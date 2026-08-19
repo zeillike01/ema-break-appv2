@@ -33,6 +33,7 @@ export const upsertBotState = mutation({
   args: {
     enabled: v.boolean(),
     exchange: v.optional(v.string()),
+    pairs: v.optional(v.array(v.string())),
     leverage: v.string(),
     orderSize: v.string(),
   },
@@ -45,18 +46,22 @@ export const upsertBotState = mutation({
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .first();
 
+    const patchData: Record<string, unknown> = {
+      enabled: args.enabled,
+      exchange: args.exchange,
+      leverage: args.leverage,
+      orderSize: args.orderSize,
+    };
+    if (args.pairs) patchData.pairs = args.pairs;
+
     if (existing) {
-      await ctx.db.patch(existing._id, {
-        enabled: args.enabled,
-        exchange: args.exchange,
-        leverage: args.leverage,
-        orderSize: args.orderSize,
-      });
+      await ctx.db.patch(existing._id, patchData);
     } else {
       await ctx.db.insert("botState", {
         userId,
         enabled: args.enabled,
         exchange: args.exchange ?? "okx",
+        pairs: args.pairs ?? ["BTC"],
         leverage: args.leverage,
         orderSize: args.orderSize,
       });
@@ -109,35 +114,42 @@ export const botRecordScan = mutation({
     lastSignalTime: v.optional(v.number()),
     lastSignalType: v.optional(v.string()),
     lastScanResult: v.string(),
+    lastSignalTimes: v.optional(v.record(v.string(), v.number())),
   },
   handler: async (ctx, args) => {
-    // Find the most recently active bot (the one that was last scanned)
+    // Find the most recently active bot
     const allBots = await ctx.db.query("botState").collect();
-    // Find the most recently scanned enabled bot
     const bot = allBots
       .filter((b) => b.enabled)
       .sort((a, b) => (b.lastScanTime ?? 0) - (a.lastScanTime ?? 0))[0];
     if (!bot) return;
-    await ctx.db.patch(bot._id, {
+
+    const patch: Record<string, unknown> = {
       lastScanTime: Date.now(),
       lastScanResult: args.lastScanResult,
-      ...(args.lastSignalTime !== undefined && {
-        lastSignalTime: args.lastSignalTime,
-        lastSignalType: args.lastSignalType,
-      }),
-    });
+    };
+    // Legacy single-pair fields for backward compat
+    if (args.lastSignalTime !== undefined) {
+      patch.lastSignalTime = args.lastSignalTime;
+      patch.lastSignalType = args.lastSignalType;
+    }
+    // New per-pair tracking
+    if (args.lastSignalTimes) {
+      patch.lastSignalTimes = args.lastSignalTimes;
+    }
+    await ctx.db.patch(bot._id, patch);
   },
 });
 
 // ── Kline fetchers ────────────────────────────────────────────
 
-async function fetchOKXKlines(bar: string, totalBars: number): Promise<Kline[]> {
+async function fetchOKXKlines(instId: string, bar: string, totalBars: number): Promise<Kline[]> {
   const all: Kline[] = [];
   let remaining = totalBars;
   let after: string | undefined;
   while (remaining > 0) {
     const batchSize = Math.min(remaining, 300);
-    const params = new URLSearchParams({ instId: "BTC-USDT", bar, limit: String(batchSize) });
+    const params = new URLSearchParams({ instId, bar, limit: String(batchSize) });
     if (after) params.set("after", after);
     const res = await fetch("https://www.okx.com/api/v5/market/candles?" + params);
     if (!res.ok) throw new Error("OKX candles: " + res.status);
@@ -176,6 +188,19 @@ async function fetchHLCandles(coin: string, interval: string, totalBars: number)
   }));
 }
 
+async function fetchHLKlines(coin: string) {
+  const [k15, k4h] = await Promise.all([fetchHLCandles(coin, "15m", 400), fetchHLCandles(coin, "4h", 200)]);
+  return { klines15m: k15, klines4h: k4h };
+}
+
+function getMexcSymbol(pair: string) {
+  return pair + "USDT";
+}
+
+function getOKXInstId(pair: string) {
+  return pair + "-USDT";
+}
+
 async function fetchMEXCKlines(symbol: string, interval: string, totalBars: number): Promise<Kline[]> {
   const all: Kline[] = [];
   let remaining = totalBars;
@@ -203,22 +228,34 @@ async function fetchMEXCKlines(symbol: string, interval: string, totalBars: numb
   return all.filter((k) => { if (seen.has(k.openTime)) return false; seen.add(k.openTime); return true; });
 }
 
-async function fetchKlines(exchange: string) {
+async function fetchKlines(exchange: string, pair: string) {
   if (exchange === "hyperliquid") {
-    const [k15, k4h] = await Promise.all([fetchHLCandles("BTC", "15m", 400), fetchHLCandles("BTC", "4h", 200)]);
-    return { klines15m: k15, klines4h: k4h };
+    return fetchHLKlines(pair);
   }
   if (exchange === "mexc") {
-    const [k15, k4h] = await Promise.all([fetchMEXCKlines("BTCUSDT", "15m", 400), fetchMEXCKlines("BTCUSDT", "4h", 200)]);
+    const sym = getMexcSymbol(pair);
+    const [k15, k4h] = await Promise.all([fetchMEXCKlines(sym, "15m", 400), fetchMEXCKlines(sym, "4h", 200)]);
     return { klines15m: k15, klines4h: k4h };
   }
-  const [k15, k4h] = await Promise.all([fetchOKXKlines("15m", 400), fetchOKXKlines("4H", 200)]);
+  const inst = getOKXInstId(pair);
+  const [k15, k4h] = await Promise.all([fetchOKXKlines(inst, "15m", 400), fetchOKXKlines(inst, "4H", 200)]);
   return { klines15m: k15, klines4h: k4h };
 }
 
 // ── Exchange order placement ──────────────────────────────────
 
-async function placeHLOrder(side: "buy" | "sell", size: string) {
+async function hlGetAssetId(coin: string): Promise<number> {
+  const metaRes = await fetch("https://api.hyperliquid-testnet.xyz/info", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "metaAndAssetCtxs" }),
+  });
+  const [meta] = (await metaRes.json()) as [any, any[]];
+  const idx = meta.universe.findIndex((a: any) => a.name === coin);
+  if (idx === -1) throw new Error("Coin not found: " + coin);
+  return idx;
+}
+
+async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "BTC") {
   const { privateKeyToAccount } = await import("viem/accounts");
   const { keccak256, toBytes, toHex } = await import("viem");
   const { encode: msgpackEncode } = await import("@msgpack/msgpack");
@@ -226,13 +263,7 @@ async function placeHLOrder(side: "buy" | "sell", size: string) {
   if (!pk) throw new Error("HYPERLIQUID_PRIVATE_KEY not set");
   const wallet = privateKeyToAccount(pk as `0x${string}`);
 
-  // Get asset ID
-  const metaRes = await fetch("https://api.hyperliquid-testnet.xyz/info", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ type: "metaAndAssetCtxs" }),
-  });
-  const [meta] = (await metaRes.json()) as [any, any[]];
-  const assetId = meta.universe.findIndex((a: any) => a.name === "BTC");
+  const assetId = await hlGetAssetId(coin);
 
   // Get mid price
   const midsRes = await fetch("https://api.hyperliquid-testnet.xyz/info", {
@@ -240,7 +271,7 @@ async function placeHLOrder(side: "buy" | "sell", size: string) {
     body: JSON.stringify({ type: "allMids" }),
   });
   const mids = (await midsRes.json()) as Record<string, string>;
-  const mid = parseFloat(mids["BTC"] ?? "0");
+  const mid = parseFloat(mids[coin] ?? "0");
   if (mid === 0) throw new Error("No BTC mid price");
   const price = Math.round((side === "buy" ? mid * 1.05 : mid * 0.95) * 10) / 10;
 
@@ -284,7 +315,7 @@ async function placeHLOrder(side: "buy" | "sell", size: string) {
   return result;
 }
 
-async function placeOKXOrder(side: "buy" | "sell", size: string, leverage: string) {
+async function placeOKXOrder(side: "buy" | "sell", size: string, leverage: string, pair: string = "BTC") {
   const apiKey = process.env.OKX_API_KEY;
   const secret = process.env.OKX_SECRET_KEY;
   const pass = process.env.OKX_PASSPHRASE;
@@ -301,24 +332,25 @@ async function placeOKXOrder(side: "buy" | "sell", size: string, leverage: strin
   const hdrs: Record<string, string> = { "OK-ACCESS-KEY": apiKey, "OK-ACCESS-TIMESTAMP": ts, "OK-ACCESS-PASSPHRASE": pass, "x-simulated-trading": "1", "Content-Type": "application/json" };
 
   // Set leverage
-  const levBody = JSON.stringify({ instId: "BTC-USDT-SWAP", lever: leverage, mgnMode: "cross" });
+  const instId = pair + "-USDT-SWAP";
+  const levBody = JSON.stringify({ instId, lever: leverage, mgnMode: "cross" });
   await fetch("https://www.okx.com/api/v5/account/set-leverage", { method: "POST", headers: { ...hdrs, "OK-ACCESS-SIGN": await sign(ts, "POST", "/api/v5/account/set-leverage", levBody) }, body: levBody });
 
   // Place order
-  const orderBody = JSON.stringify({ instId: "BTC-USDT-SWAP", tdMode: "cross", side, ordType: "market", sz: size });
+  const orderBody = JSON.stringify({ instId, tdMode: "cross", side, ordType: "market", sz: size });
   const res = await fetch("https://www.okx.com/api/v5/trade/order", { method: "POST", headers: { ...hdrs, "OK-ACCESS-SIGN": await sign(ts, "POST", "/api/v5/trade/order", orderBody) }, body: orderBody });
   const data = await res.json();
   if (data.code !== "0") throw new Error("OKX order: " + data.msg);
   return data.data?.[0];
 }
 
-async function placeMEXCOrder(side: "BUY" | "SELL", quantity: string) {
+async function placeMEXCOrder(side: "BUY" | "SELL", quantity: string, pair: string = "BTC") {
   const apiKey = process.env.MEXC_API_KEY;
   const secret = process.env.MEXC_SECRET_KEY;
   if (!apiKey || !secret) throw new Error("MEXC not configured");
 
   const ts = Date.now().toString();
-  const bodyStr = JSON.stringify({ symbol: "BTCUSDT", side, type: "MARKET", quantity });
+  const bodyStr = JSON.stringify({ symbol: pair + "USDT", side, type: "MARKET", quantity });
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sigBytes = await crypto.subtle.sign("HMAC", key, enc.encode(apiKey + ts + bodyStr));
@@ -354,55 +386,58 @@ export const botScan = action({
 
     for (const bot of activeBots) {
       const exchange = bot.exchange ?? "okx";
+      const pairs: string[] = bot.pairs ?? ["BTC"];
+      const lastSignalTimes: Record<string, number> = bot.lastSignalTimes ?? {};
 
-      try {
-        const { klines15m, klines4h } = await fetchKlines(exchange);
+      for (const pair of pairs) {
+        try {
+          const { klines15m, klines4h } = await fetchKlines(exchange, pair);
 
-        if (klines15m.length < 60 || klines4h.length < 30) {
-          results.push({ userId: bot.userId, action: "skip", reason: "Insufficient data" });
-          continue;
+          if (klines15m.length < 60 || klines4h.length < 30) {
+            results.push({ userId: bot.userId, pair, action: "skip", reason: "Insufficient data" });
+            continue;
+          }
+
+          const signals = scanForSignals(klines15m, klines4h, 5, "macd");
+          const currentPrice = klines15m[klines15m.length - 1].close;
+
+          if (signals.length === 0) {
+            results.push({ userId: bot.userId, pair, action: "scan", reason: "No signals" });
+            continue;
+          }
+
+          const latest = signals[signals.length - 1];
+          const pairLastTime = lastSignalTimes[pair] ?? 0;
+          const isNew = latest.time > pairLastTime;
+
+          if (!isNew) {
+            results.push({ userId: bot.userId, pair, action: "scan", reason: "Signal already executed" });
+            continue;
+          }
+
+          // Place the trade
+          if (exchange === "hyperliquid") {
+            await placeHLOrder(latest.type === "LONG" ? "buy" : "sell", bot.orderSize, pair);
+          } else if (exchange === "mexc") {
+            await placeMEXCOrder(latest.type === "LONG" ? "BUY" : "SELL", bot.orderSize, pair);
+          } else {
+            await placeOKXOrder(latest.type === "LONG" ? "buy" : "sell", bot.orderSize, bot.leverage, pair);
+          }
+
+          // Update per-pair signal time
+          lastSignalTimes[pair] = latest.time;
+
+          results.push({ userId: bot.userId, pair, action: "trade", signal: latest.type, price: currentPrice, exchange });
+        } catch (err: any) {
+          results.push({ userId: bot.userId, pair, action: "error", reason: err.message });
         }
-
-        const signals = scanForSignals(klines15m, klines4h, 5, "macd");
-        const currentPrice = klines15m[klines15m.length - 1].close;
-
-        if (signals.length === 0) {
-          results.push({ userId: bot.userId, action: "scan", reason: "No signals" });
-          continue;
-        }
-
-        const latest = signals[signals.length - 1];
-        const isNew = !bot.lastSignalTime || latest.time > bot.lastSignalTime;
-
-        if (!isNew) {
-          results.push({ userId: bot.userId, action: "scan", reason: "Signal already executed" });
-          continue;
-        }
-
-        // Place the trade
-        if (exchange === "hyperliquid") {
-          await placeHLOrder(latest.type === "LONG" ? "buy" : "sell", bot.orderSize);
-        } else if (exchange === "mexc") {
-          await placeMEXCOrder(latest.type === "LONG" ? "BUY" : "SELL", bot.orderSize);
-        } else {
-          await placeOKXOrder(latest.type === "LONG" ? "buy" : "sell", bot.orderSize, bot.leverage);
-        }
-
-        // Record the scan
-        await ctx.runMutation(api.bot.botRecordScan, {
-          lastSignalTime: latest.time,
-          lastSignalType: latest.type,
-          lastScanResult: "trade: " + latest.type + " signal executed",
-        });
-
-        results.push({ userId: bot.userId, action: "trade", signal: latest.type, price: currentPrice, exchange });
-      } catch (err: any) {
-        // Record the error
-        await ctx.runMutation(api.bot.botRecordScan, {
-          lastScanResult: "error: " + err.message,
-        });
-        results.push({ userId: bot.userId, action: "error", reason: err.message });
       }
+
+      // Record all results for this bot
+      await ctx.runMutation(api.bot.botRecordScan, {
+        lastScanResult: results.filter((r) => r.userId === bot.userId).map((r) => r.pair + ":" + r.action).join(", "),
+        lastSignalTimes,
+      });
     }
 
     return { scanned: activeBots.length, results };

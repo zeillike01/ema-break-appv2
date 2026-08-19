@@ -37,10 +37,12 @@ const schema = defineSchema(
       userId: v.string(),
       enabled: v.boolean(),
       exchange: v.optional(v.string()),       // "okx" | "mexc" | "hyperliquid"
+      pairs: v.optional(v.array(v.string())),  // e.g. ["BTC", "ETH", "HYPE"]
       leverage: v.string(),        // e.g. "50"
       orderSize: v.string(),       // number of contracts, e.g. "1"
-      lastSignalTime: v.optional(v.number()), // timestamp of last executed signal
-      lastSignalType: v.optional(v.string()),  // "LONG" or "SHORT"
+      lastSignalTime: v.optional(v.number()), // legacy: last executed signal timestamp
+      lastSignalType: v.optional(v.string()),  // legacy: "LONG" or "SHORT"
+      lastSignalTimes: v.optional(v.record(v.string(), v.number())), // per-pair: { BTC: 123, ETH: 456 }
       lastScanTime: v.optional(v.number()),    // when scanAndTrade last ran
       lastScanResult: v.optional(v.string()),  // summary of what happened
     }).index("by_user", ["userId"]),

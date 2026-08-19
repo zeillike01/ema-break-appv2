@@ -72,6 +72,7 @@ export function OKXDemoPanel() {
 
   // Exchange selection
   const [exchange, setExchange] = useState<Exchange>("okx");
+  const [selectedPairs, setSelectedPairs] = useState<string[]>(["BTC"]);
 
   // Bot state
   const [botRunning, setBotRunning] = useState(false);
@@ -109,6 +110,13 @@ export function OKXDemoPanel() {
   // Bot state from Convex
   const botState = useQuery(api.bot.getBotState);
   const upsertBotState = useMutation(api.bot.upsertBotState);
+
+  // Initialize pairs from saved bot state
+  useEffect(() => {
+    if (botState?.pairs && botState.pairs.length > 0) {
+      setSelectedPairs(botState.pairs);
+    }
+  }, [botState?.pairs]);
   const recordScan = useMutation(api.bot.recordScan);
 
   const refresh = async () => {
@@ -303,6 +311,7 @@ export function OKXDemoPanel() {
       await upsertBotState({
         enabled: newState,
         exchange,
+        pairs: selectedPairs,
         leverage,
         orderSize,
       });
@@ -482,6 +491,35 @@ export function OKXDemoPanel() {
             >
               Setup
             </Button>
+          </div>
+        </div>
+
+        {/* Pair selector */}
+        <div className="mb-3">
+          <label className="text-[10px] text-slate-400 block mb-1.5">Trading Pairs</label>
+          <div className="flex gap-1.5">
+            {["BTC", "ETH", "HYPE"].map((pair) => (
+              <button
+                key={pair}
+                onClick={() => {
+                  if (botRunning) return;
+                  setSelectedPairs((prev) =>
+                    prev.includes(pair)
+                      ? prev.length > 1 ? prev.filter((p) => p !== pair) : prev
+                      : [...prev, pair]
+                  );
+                }}
+                disabled={botRunning}
+                className={cn(
+                  "text-[10px] font-medium px-2.5 py-1 rounded-md transition-all",
+                  selectedPairs.includes(pair)
+                    ? "bg-blue-500 text-white shadow-sm"
+                    : "bg-white/40 text-slate-400 hover:text-slate-500 border border-white/50",
+                )}
+              >
+                {pair}
+              </button>
+            ))}
           </div>
         </div>
 
