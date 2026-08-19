@@ -32,12 +32,17 @@ const schema = defineSchema(
       role: v.optional(roleValidator), // role of the user. do not remove
     }).index("email", ["email"]), // index for the email. do not remove or modify
 
-    // add other tables here
-
-    // tableName: defineTable({
-    //   ...
-    //   // table fields
-    // }).index("by_field", ["field"])
+    // Bot state per user — tracks the automated trading bot
+    botState: defineTable({
+      userId: v.string(),
+      enabled: v.boolean(),
+      leverage: v.string(),        // e.g. "50"
+      orderSize: v.string(),       // number of contracts, e.g. "1"
+      lastSignalTime: v.optional(v.number()), // timestamp of last executed signal
+      lastSignalType: v.optional(v.string()),  // "LONG" or "SHORT"
+      lastScanTime: v.optional(v.number()),    // when scanAndTrade last ran
+      lastScanResult: v.optional(v.string()),  // summary of what happened
+    }).index("by_user", ["userId"]),
   },
   {
     schemaValidation: false,

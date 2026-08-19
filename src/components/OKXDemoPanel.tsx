@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react";
-import { useAction } from "convex/react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { useAction, useQuery, useMutation } from "convex/react";
 import { api } from "../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { GlassPanel, GlassCard } from "@/components/GlassPanel";
@@ -13,6 +13,10 @@ import {
   ArrowUpDown,
   AlertTriangle,
   CheckCircle2,
+  Bot,
+  BotOff,
+  Pause,
+  Play,
 } from "lucide-react";
 
 interface BalanceInfo {
@@ -43,6 +47,14 @@ interface TradeInfo {
   ts: string;
 }
 
+interface BotResult {
+  action: string;
+  reason: string;
+  newSignal: { type: string; time: number; price: number; reason: string } | null;
+  currentPrice?: number;
+  order?: { ordId: string; sCode: string; sMsg: string };
+}
+
 export function OKXDemoPanel() {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +67,12 @@ export function OKXDemoPanel() {
   const [leverage, setLeverage] = useState("50");
   const [lastAction, setLastAction] = useState<string | null>(null);
 
+  // Bot state
+  const [botRunning, setBotRunning] = useState(false);
+  const [botResult, setBotResult] = useState<BotResult | null>(null);
+  const [botCycleCount, setBotCycleCount] = useState(0);
+  const botIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
   const getBalance = useAction(api.okx.getBalance);
   const getPrice = useAction(api.okx.getPrice);
   const getPositions = useAction(api.okx.getPositions);
@@ -62,6 +80,12 @@ export function OKXDemoPanel() {
   const placeOrder = useAction(api.okx.placeOrder);
   const closePositionAction = useAction(api.okx.closePosition);
   const setupDemo = useAction(api.okx.setupDemo);
+  const scanAndTrade = useAction(api.okx.scanAndTrade);
+
+  // Bot state from Convex
+  const botState = useQuery(api.bot.getBotState);
+  const upsertBotState = useMutation(api.bot.upsertBotState);
+  const recordScan = useMutation(api.bot.recordScan);
 
   const refresh = async () => {
     setLoading(true);
@@ -137,43 +161,115 @@ export function OKXDemoPanel() {
     setLoading(false);
   };
 
+  // ── Bot cycle ──────────────────────────────────────────────────
+
+  const runBotCycle = useCallback(async () => {
+    try {
+      const result = await scanAndTrade({
+        lastSignalTime: botState?.lastSignalTime,
+        leverage,
+        orderSize,
+      });
+
+      setBotResult(result as BotResult);
+      setBotCycleCount((c) => c + 1);
+
+      // Record scan in Convex
+      await recordScan({
+        lastScanResult: `${result.action}: ${result.reason}`,
+        ...(result.newSignal && {
+          lastSignalTime: result.newSignal.time,
+          lastSignalType: result.newSignal.type,
+        }),
+      });
+
+      // Refresh balances/positions after a trade
+      if (result.action === "trade") {
+        setLastAction(
+          `${result.newSignal?.type} order executed — ${result.order?.ordId ?? ""}`,
+        );
+        await refresh();
+      }
+    } catch (e: any) {
+      setBotResult({ action: "error", reason: e.message, newSignal: null });
+    }
+  }, [scanAndTrade, botState?.lastSignalTime, leverage, orderSize, recordScan]);
+
+  // Auto-scan interval (every 60 seconds — we're on 15m candles)
+  useEffect(() => {
+    if (botRunning) {
+      // Run immediately on start
+      runBotCycle();
+      botIntervalRef.current = setInterval(runBotCycle, 60_000);
+    } else {
+      if (botIntervalRef.current) {
+        clearInterval(botIntervalRef.current);
+        botIntervalRef.current = null;
+      }
+    }
+    return () => {
+      if (botIntervalRef.current) {
+        clearInterval(botIntervalRef.current);
+      }
+    };
+  }, [botRunning, runBotCycle]);
+
+  const toggleBot = async () => {
+    const newState = !botRunning;
+    setBotRunning(newState);
+    setError(null);
+    try {
+      await upsertBotState({
+        enabled: newState,
+        leverage,
+        orderSize,
+      });
+    } catch (e: any) {
+      setError(e.message);
+      setBotRunning(!newState);
+    }
+  };
+
   // Auto-refresh on mount
   useEffect(() => {
     refresh();
-    const interval = setInterval(refresh, 15000);
+    const interval = setInterval(refresh, 15_000);
     return () => clearInterval(interval);
   }, []);
 
   return (
     <GlassPanel className="p-6">
+      {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-3">
-          <div className={cn(
-            "flex size-10 items-center justify-center rounded-xl",
-            connected
-              ? "bg-emerald-100/60 text-emerald-600"
-              : "bg-slate-100/60 text-slate-400"
-          )}>
+          <div
+            className={cn(
+              "flex size-10 items-center justify-center rounded-xl",
+              connected
+                ? "bg-emerald-100/60 text-emerald-600"
+                : "bg-slate-100/60 text-slate-400",
+            )}
+          >
             <Activity className="size-5" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-slate-700">OKX Demo Trading</h3>
+            <h3 className="text-sm font-semibold text-slate-700">
+              OKX Demo Trading
+            </h3>
             <p className="text-xs text-slate-400">
               {connected ? "Connected · Simulated" : "Not connected"}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={refresh}
-            disabled={loading}
-            className="text-xs"
-          >
-            {loading ? <Loader2 className="size-3 animate-spin" /> : "Refresh"}
-          </Button>
-        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={refresh}
+          disabled={loading}
+          className="text-xs"
+        >
+          {loading ? <Loader2 className="size-3 animate-spin" /> : "Refresh"}
+        </Button>
       </div>
 
       {/* Error */}
@@ -181,11 +277,14 @@ export function OKXDemoPanel() {
         <div className="mb-4 rounded-lg bg-red-50/80 border border-red-200/60 p-3 text-xs text-red-600 flex items-start gap-2">
           <AlertTriangle className="size-3.5 mt-0.5 shrink-0" />
           <div>
-            <p className="font-medium">{error.includes("credentials") ? "API Keys Required" : "Error"}</p>
+            <p className="font-medium">
+              {error.includes("credentials") ? "API Keys Required" : "Error"}
+            </p>
             <p className="mt-1 text-red-500/80">{error}</p>
             {error.includes("credentials") && (
               <p className="mt-1 text-red-500/60">
-                Go to <strong>Keys/API keys</strong> tab and add: OKX_API_KEY, OKX_SECRET_KEY, OKX_PASSPHRASE
+                Go to <strong>Keys/API keys</strong> tab and add: OKX_API_KEY,
+                OKX_SECRET_KEY, OKX_PASSPHRASE
               </p>
             )}
           </div>
@@ -200,54 +299,71 @@ export function OKXDemoPanel() {
         </div>
       )}
 
-      {/* Price + Balance */}
-      <div className="grid grid-cols-2 gap-3 mb-4">
-        <GlassCard className="p-3">
-          <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">BTC Price</p>
-          <p className="text-lg font-semibold text-slate-700">
-            ${parseFloat(price?.last ?? "0").toLocaleString("en-US", { maximumFractionDigits: 0 })}
-          </p>
-          <div className="flex gap-3 mt-1">
-            <span className="text-[10px] text-emerald-500">Bid ${parseFloat(price?.bid ?? "0").toLocaleString()}</span>
-            <span className="text-[10px] text-red-400">Ask ${parseFloat(price?.ask ?? "0").toLocaleString()}</span>
-          </div>
-        </GlassCard>
-
-        <GlassCard className="p-3">
-          <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">Demo Balance</p>
-          <p className="text-lg font-semibold text-slate-700">
-            ${parseFloat(balance?.availableEq ?? "0").toLocaleString("en-US", { maximumFractionDigits: 2 })}
-          </p>
-          <p className="text-[10px] text-slate-400 mt-1">
-            Total: ${parseFloat(balance?.totalEq ?? "0").toLocaleString("en-US", { maximumFractionDigits: 2 })}
-          </p>
-        </GlassCard>
-      </div>
-
-      {/* Controls */}
+      {/* ── Auto-Bot Section ──────────────────────────────────── */}
       <GlassCard className="p-4 mb-4">
-        <div className="flex items-center gap-2 mb-3">
-          <ArrowUpDown className="size-3.5 text-slate-400" />
-          <p className="text-xs font-medium text-slate-500">Place Order</p>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            {botRunning ? (
+              <Bot className="size-4 text-emerald-500" />
+            ) : (
+              <BotOff className="size-4 text-slate-400" />
+            )}
+            <div>
+              <p className="text-xs font-medium text-slate-600">
+                Automated Strategy Bot
+              </p>
+              <p className="text-[10px] text-slate-400">
+                EMA 50 Break + Structure Shift · MACD 8/17/9 filter
+              </p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            onClick={toggleBot}
+            disabled={!connected}
+            className={cn(
+              "text-xs h-8 gap-1.5",
+              botRunning
+                ? "bg-red-500 hover:bg-red-600 text-white"
+                : "bg-emerald-500 hover:bg-emerald-600 text-white",
+            )}
+          >
+            {botRunning ? (
+              <>
+                <Pause className="size-3" /> Stop Bot
+              </>
+            ) : (
+              <>
+                <Play className="size-3" /> Start Bot
+              </>
+            )}
+          </Button>
         </div>
 
+        {/* Bot config */}
         <div className="grid grid-cols-3 gap-2 mb-3">
           <div>
-            <label className="text-[10px] text-slate-400 block mb-1">Size (contracts)</label>
+            <label className="text-[10px] text-slate-400 block mb-1">
+              Size (contracts)
+            </label>
             <input
               type="number"
               value={orderSize}
               onChange={(e) => setOrderSize(e.target.value)}
-              className="w-full rounded-lg border border-slate-200/60 bg-white/60 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-300"
+              disabled={botRunning}
+              className="w-full rounded-lg border border-slate-200/60 bg-white/60 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-300 disabled:opacity-50"
             />
           </div>
           <div>
-            <label className="text-[10px] text-slate-400 block mb-1">Leverage</label>
+            <label className="text-[10px] text-slate-400 block mb-1">
+              Leverage
+            </label>
             <input
               type="number"
               value={leverage}
               onChange={(e) => setLeverage(e.target.value)}
-              className="w-full rounded-lg border border-slate-200/60 bg-white/60 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-300"
+              disabled={botRunning}
+              className="w-full rounded-lg border border-slate-200/60 bg-white/60 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-300 disabled:opacity-50"
             />
           </div>
           <div className="flex items-end">
@@ -255,12 +371,130 @@ export function OKXDemoPanel() {
               variant="outline"
               size="sm"
               onClick={handleSetup}
-              disabled={loading}
+              disabled={loading || botRunning}
               className="w-full text-[10px] h-8"
             >
               Setup
             </Button>
           </div>
+        </div>
+
+        {/* Bot status */}
+        <div className="flex items-center justify-between text-[10px] text-slate-400">
+          <span>
+            {botRunning ? (
+              <span className="flex items-center gap-1">
+                <span className="inline-block size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                Scanning every 60s
+                {botCycleCount > 0 && ` · Cycle #${botCycleCount}`}
+              </span>
+            ) : (
+              "Bot paused"
+            )}
+          </span>
+          {botState?.lastScanResult && (
+            <span className="max-w-[200px] truncate">
+              Last: {botState.lastScanResult}
+            </span>
+          )}
+        </div>
+
+        {/* Latest scan result */}
+        {botResult && (
+          <div
+            className={cn(
+              "mt-3 rounded-lg p-2.5 text-xs border",
+              botResult.action === "trade"
+                ? "bg-blue-50/80 border-blue-200/60 text-blue-700"
+                : botResult.action === "error"
+                  ? "bg-red-50/80 border-red-200/60 text-red-600"
+                  : botResult.action === "hold"
+                    ? "bg-amber-50/80 border-amber-200/60 text-amber-700"
+                    : "bg-slate-50/80 border-slate-200/60 text-slate-500",
+            )}
+          >
+            <div className="flex items-center gap-1.5 mb-1 font-medium">
+              {botResult.action === "trade" && (
+                <CheckCircle2 className="size-3" />
+              )}
+              {botResult.action === "error" && (
+                <AlertTriangle className="size-3" />
+              )}
+              {botResult.action.toUpperCase()}
+            </div>
+            <p className="text-[10px] opacity-80">{botResult.reason}</p>
+            {botResult.newSignal && (
+              <div className="mt-1.5 flex items-center gap-2 text-[10px]">
+                <span
+                  className={cn(
+                    "font-semibold",
+                    botResult.newSignal.type === "LONG"
+                      ? "text-emerald-600"
+                      : "text-red-500",
+                  )}
+                >
+                  {botResult.newSignal.type}
+                </span>
+                <span>
+                  @ ${botResult.newSignal.price.toLocaleString()}
+                </span>
+                {botResult.order && (
+                  <span className="text-blue-500">
+                    · {botResult.order.ordId}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </GlassCard>
+
+      {/* Price + Balance */}
+      <div className="grid grid-cols-2 gap-3 mb-4">
+        <GlassCard className="p-3">
+          <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">
+            BTC Price
+          </p>
+          <p className="text-lg font-semibold text-slate-700">
+            $
+            {parseFloat(price?.last ?? "0").toLocaleString("en-US", {
+              maximumFractionDigits: 0,
+            })}
+          </p>
+          <div className="flex gap-3 mt-1">
+            <span className="text-[10px] text-emerald-500">
+              Bid ${parseFloat(price?.bid ?? "0").toLocaleString()}
+            </span>
+            <span className="text-[10px] text-red-400">
+              Ask ${parseFloat(price?.ask ?? "0").toLocaleString()}
+            </span>
+          </div>
+        </GlassCard>
+
+        <GlassCard className="p-3">
+          <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">
+            Demo Balance
+          </p>
+          <p className="text-lg font-semibold text-slate-700">
+            $
+            {parseFloat(balance?.availableEq ?? "0").toLocaleString("en-US", {
+              maximumFractionDigits: 2,
+            })}
+          </p>
+          <p className="text-[10px] text-slate-400 mt-1">
+            Total: $
+            {parseFloat(balance?.totalEq ?? "0").toLocaleString("en-US", {
+              maximumFractionDigits: 2,
+            })}
+          </p>
+        </GlassCard>
+      </div>
+
+      {/* Manual Controls */}
+      <GlassCard className="p-4 mb-4">
+        <div className="flex items-center gap-2 mb-3">
+          <ArrowUpDown className="size-3.5 text-slate-400" />
+          <p className="text-xs font-medium text-slate-500">Manual Order</p>
         </div>
 
         <div className="grid grid-cols-3 gap-2">
@@ -294,29 +528,49 @@ export function OKXDemoPanel() {
         <GlassCard className="p-4 mb-4">
           <div className="flex items-center gap-2 mb-3">
             <Wallet className="size-3.5 text-slate-400" />
-            <p className="text-xs font-medium text-slate-500">Open Positions</p>
+            <p className="text-xs font-medium text-slate-500">
+              Open Positions
+            </p>
           </div>
           {positions.map((p) => (
-            <div key={p.posId} className="flex items-center justify-between py-2 border-t border-slate-100/60 first:border-0">
+            <div
+              key={p.posId}
+              className="flex items-center justify-between py-2 border-t border-slate-100/60 first:border-0"
+            >
               <div className="flex items-center gap-2">
-                <span className={cn(
-                  "text-[10px] font-semibold px-1.5 py-0.5 rounded",
-                  p.pos === "0" ? "text-slate-400 bg-slate-50" :
-                  parseFloat(p.upl) >= 0 ? "text-emerald-600 bg-emerald-50" : "text-red-500 bg-red-50"
-                )}>
-                  {parseFloat(p.pos) > 0 ? "LONG" : parseFloat(p.pos) < 0 ? "SHORT" : "FLAT"}
+                <span
+                  className={cn(
+                    "text-[10px] font-semibold px-1.5 py-0.5 rounded",
+                    p.pos === "0"
+                      ? "text-slate-400 bg-slate-50"
+                      : parseFloat(p.upl) >= 0
+                        ? "text-emerald-600 bg-emerald-50"
+                        : "text-red-500 bg-red-50",
+                  )}
+                >
+                  {parseFloat(p.pos) > 0
+                    ? "LONG"
+                    : parseFloat(p.pos) < 0
+                      ? "SHORT"
+                      : "FLAT"}
                 </span>
                 <span className="text-xs text-slate-500">{p.lever}x</span>
               </div>
               <div className="text-right">
-                <p className={cn(
-                  "text-xs font-medium",
-                  parseFloat(p.upl) >= 0 ? "text-emerald-600" : "text-red-500"
-                )}>
-                  ${parseFloat(p.upl).toFixed(2)} ({(parseFloat(p.uplRatio) * 100).toFixed(1)}%)
+                <p
+                  className={cn(
+                    "text-xs font-medium",
+                    parseFloat(p.upl) >= 0
+                      ? "text-emerald-600"
+                      : "text-red-500",
+                  )}
+                >
+                  ${parseFloat(p.upl).toFixed(2)} (
+                  {(parseFloat(p.uplRatio) * 100).toFixed(1)}%)
                 </p>
                 <p className="text-[10px] text-slate-400">
-                  Entry ${parseFloat(p.avgPx).toLocaleString()} · Liq ${parseFloat(p.liqPx).toLocaleString()}
+                  Entry ${parseFloat(p.avgPx).toLocaleString()} · Liq $
+                  {parseFloat(p.liqPx).toLocaleString()}
                 </p>
               </div>
             </div>
@@ -327,18 +581,30 @@ export function OKXDemoPanel() {
       {/* Recent Trades */}
       {trades.length > 0 && (
         <GlassCard className="p-4">
-          <p className="text-xs font-medium text-slate-500 mb-3">Recent Trades</p>
+          <p className="text-xs font-medium text-slate-500 mb-3">
+            Recent Trades
+          </p>
           {trades.slice(0, 5).map((t) => (
-            <div key={t.fillId} className="flex items-center justify-between py-1.5 border-t border-slate-100/60 first:border-0">
+            <div
+              key={t.fillId}
+              className="flex items-center justify-between py-1.5 border-t border-slate-100/60 first:border-0"
+            >
               <div className="flex items-center gap-2">
-                <span className={cn(
-                  "text-[10px] font-semibold",
-                  t.side === "buy" ? "text-emerald-600" : "text-red-500"
-                )}>
+                <span
+                  className={cn(
+                    "text-[10px] font-semibold",
+                    t.side === "buy" ? "text-emerald-600" : "text-red-500",
+                  )}
+                >
                   {t.side.toUpperCase()}
                 </span>
                 <span className="text-[10px] text-slate-400">
-                  {new Date(parseInt(t.ts)).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                  {new Date(parseInt(t.ts)).toLocaleString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
                 </span>
               </div>
               <div className="text-right">

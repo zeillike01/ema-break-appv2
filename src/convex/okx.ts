@@ -9,6 +9,8 @@
  */
 import { v } from "convex/values";
 import { action } from "./_generated/server";
+import type { Kline } from "../lib/types";
+import { scanForSignals } from "../lib/strategy";
 
 const OKX_BASE = "https://www.okx.com";
 
@@ -209,5 +211,220 @@ export const setupDemo = action({
       mgnMode: "cross",
     });
     return { ok: true };
+  },
+});
+
+// ── Public API helpers (no auth) ───────────────────────────────
+
+/**
+ * Fetch klines from OKX public API (no auth needed).
+ * Returns oldest-first order (reverses OKX's newest-first response).
+ */
+async function fetchOKXCandles(
+  instId: string,
+  bar: string,
+  limit: number,
+  after?: string,
+): Promise<Kline[]> {
+  const params = new URLSearchParams({
+    instId,
+    bar,
+    limit: String(Math.min(limit, 300)),
+  });
+  if (after) params.set("after", after);
+
+  const url = `${OKX_BASE}/api/v5/market/candles?${params}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`OKX candles error: ${res.status}`);
+  const data = await res.json();
+  if (data.code !== "0") throw new Error(`OKX error: ${data.msg}`);
+
+  // OKX format: [ts, o, h, l, c, vol, volCcy, volCcyQuote, confirm]
+  return (data.data as string[][]).map((r) => ({
+    openTime: parseInt(r[0]),
+    open: parseFloat(r[1]),
+    high: parseFloat(r[2]),
+    low: parseFloat(r[3]),
+    close: parseFloat(r[4]),
+    volume: parseFloat(r[5]),
+    closeTime: parseInt(r[0]) + 899_999,
+    quoteVolume: parseFloat(r[7]),
+    trades: 0,
+    isClosed: r[8] === "1",
+  })).reverse(); // OKX returns newest-first → we need oldest-first
+}
+
+/**
+ * Fetch klines in paginated chunks from OKX.
+ */
+async function fetchKlines(
+  instId: string,
+  bar: string,
+  totalBars: number,
+): Promise<Kline[]> {
+  const all: Kline[] = [];
+  let remaining = totalBars;
+  let after: string | undefined;
+
+  while (remaining > 0) {
+    const batchSize = Math.min(remaining, 300);
+    const batch = await fetchOKXCandles(instId, bar, batchSize, after);
+    all.unshift(...batch);
+    remaining -= batch.length;
+    if (batch.length < batchSize) break;
+    after = String(batch[0].openTime - 1);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+
+  // Dedup by openTime
+  const seen = new Set<number>();
+  return all.filter((k) => {
+    if (seen.has(k.openTime)) return false;
+    seen.add(k.openTime);
+    return true;
+  });
+}
+
+// ── Bot Actions ────────────────────────────────────────────────
+
+/**
+ * Fetch live 15m and 4h klines from OKX (public, no auth needed).
+ * Returns enough data for the strategy engine to compute EMAs,
+ * detect pivots, and scan for signals.
+ */
+export const getKlines = action({
+  args: {},
+  handler: async () => {
+    const [klines15m, klines4h] = await Promise.all([
+      fetchKlines("BTC-USDT", "15m", 400), // ~4 days of 15m data
+      fetchKlines("BTC-USDT", "4H", 200),  // ~33 days of 4h data
+    ]);
+    return { klines15m, klines4h };
+  },
+});
+
+/**
+ * Run a full bot cycle:
+ * 1. Fetch live klines from OKX
+ * 2. Run the strategy engine (MACD-filtered scan)
+ * 3. Check for new signals since last execution
+ * 4. Check current positions
+ * 5. If signal found and no open position, place the trade
+ *
+ * Returns what happened so the frontend can display it.
+ */
+export const scanAndTrade = action({
+  args: {
+    lastSignalTime: v.optional(v.number()), // timestamp of last executed signal
+    leverage: v.string(),
+    orderSize: v.string(),
+  },
+  handler: async (_, args) => {
+    // 1. Fetch live data
+    const [klines15m, klines4h] = await Promise.all([
+      fetchKlines("BTC-USDT", "15m", 400),
+      fetchKlines("BTC-USDT", "4H", 200),
+    ]);
+
+    if (klines15m.length < 60 || klines4h.length < 30) {
+      return {
+        action: "skip",
+        reason: `Insufficient data: ${klines15m.length} × 15m, ${klines4h.length} × 4h`,
+        signals: [],
+        newSignal: null,
+      };
+    }
+
+    // 2. Run strategy engine with MACD filter
+    const signals = scanForSignals(klines15m, klines4h, 5, "macd");
+
+    if (signals.length === 0) {
+      return {
+        action: "scan",
+        reason: "No signals in current data window",
+        signals: [],
+        newSignal: null,
+        currentPrice: klines15m[klines15m.length - 1].close,
+      };
+    }
+
+    // 3. Find the latest signal
+    const latestSignal = signals[signals.length - 1];
+
+    // Check if this is a new signal (newer than last executed)
+    const isNewSignal = !args.lastSignalTime || latestSignal.time > args.lastSignalTime;
+
+    if (!isNewSignal) {
+      return {
+        action: "scan",
+        reason: `Latest signal (${new Date(latestSignal.time).toISOString()}) already executed`,
+        signals: signals.slice(-5),
+        newSignal: null,
+        currentPrice: klines15m[klines15m.length - 1].close,
+      };
+    }
+
+    // 4. Check existing positions
+    const positions = await okxRequest(
+      "GET",
+      "/api/v5/account/positions?instId=BTC-USDT-SWAP",
+    );
+    const activePositions = (positions as any[]).filter(
+      (p) => parseFloat(p.pos) !== 0,
+    );
+
+    if (activePositions.length > 0) {
+      return {
+        action: "hold",
+        reason: `Already in position (${activePositions[0].pos} ${activePositions[0].posSide}) — skipping new signal`,
+        signals: signals.slice(-5),
+        newSignal: latestSignal,
+        currentPrice: klines15m[klines15m.length - 1].close,
+      };
+    }
+
+    // 5. Place the trade
+    const side = latestSignal.type === "LONG" ? "buy" : "sell";
+
+    try {
+      // Set leverage
+      await okxRequest("POST", "/api/v5/account/set-leverage", {
+        instId: "BTC-USDT-SWAP",
+        lever: args.leverage,
+        mgnMode: "cross",
+      });
+
+      // Place market order
+      const orderData = await okxRequest("POST", "/api/v5/trade/order", {
+        instId: "BTC-USDT-SWAP",
+        tdMode: "cross",
+        side,
+        ordType: "market",
+        sz: args.orderSize,
+      });
+
+      const order = (orderData as any[])?.[0];
+
+      return {
+        action: "trade",
+        reason: `${latestSignal.type} signal executed — ${latestSignal.reason}`,
+        newSignal: latestSignal,
+        order: {
+          ordId: order?.ordId,
+          sCode: order?.sCode,
+          sMsg: order?.sMsg,
+        },
+        currentPrice: klines15m[klines15m.length - 1].close,
+        signals: signals.slice(-5),
+      };
+    } catch (err: any) {
+      return {
+        action: "error",
+        reason: `Order failed: ${err.message}`,
+        newSignal: latestSignal,
+        currentPrice: klines15m[klines15m.length - 1].close,
+        signals: signals.slice(-5),
+      };
+    }
   },
 });
