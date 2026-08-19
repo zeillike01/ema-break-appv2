@@ -537,13 +537,18 @@ export function OKXDemoPanel() {
               "Bot paused"
             )}
           </span>
-          {botRunning && botState?.startTime && (
+          {botRunning && (
             <span className="text-[9px] text-slate-300">
-              Uptime: {(() => {
-                const mins = Math.round((Date.now() - botState.startTime) / 60000);
-                if (mins < 60) return `${mins}m`;
-                return `${Math.floor(mins / 60)}h ${mins % 60}m`;
-              })()} · {botState.totalScans ?? 0} scans · {botState.totalTrades ?? 0} trades
+              {(() => {
+                const scans = botState?.totalScans ?? 0;
+                const trades = botState?.totalTrades ?? 0;
+                const uptimeMs = botState?.startTime
+                  ? Date.now() - botState.startTime
+                  : scans * 60_000;
+                const mins = Math.round(uptimeMs / 60000);
+                const uptime = mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
+                return `${uptime} · ${scans} scans · ${trades} trades`;
+              })()}
             </span>
           )}
           <span className="max-w-[200px] truncate">
