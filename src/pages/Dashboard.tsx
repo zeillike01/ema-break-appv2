@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { GlassPanel, GlassCard } from "@/components/GlassPanel";
 import { SignalBadge, StatusDot } from "@/components/SignalBadge";
 import { cn } from "@/lib/utils";
+import { OKXDemoPanel } from "@/components/OKXDemoPanel";
 import type { Kline, StrategyState, Signal, BacktestResult } from "@/lib/types";
 import type { Interval } from "@/lib/binance";
 import {
@@ -28,7 +29,8 @@ import {
   AlertTriangle,
   ArrowRight,
   Target,
-} from "lucide-react";
+  Wallet,
+} from "lucide-react"
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -199,7 +201,7 @@ export default function Dashboard() {
   const [state, setState] = useState<StrategyState | null>(null);
   const [signals, setSignals] = useState<Signal[]>([]);
   const [backtestResult, setBacktestResult] = useState<BacktestResult | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "backtest" | "signals">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "backtest" | "signals" | "okx">("overview");
   const [lookbackBars, setLookbackBars] = useState(500);
   const [stopLoss, setStopLoss] = useState(2.0);
   const [takeProfit, setTakeProfit] = useState(4.0);
@@ -425,7 +427,7 @@ export default function Dashboard() {
           <>
             {/* Tab navigation */}
             <div className="flex gap-1 mb-4 bg-white/20 backdrop-blur-sm rounded-xl p-1 border border-white/30 w-fit">
-              {(["overview", "backtest", "signals"] as const).map((tab) => (
+              {(["overview", "backtest", "signals", "okx"] as const).map((tab) => (
                 <button
                   key={tab}
                   onClick={() => setActiveTab(tab)}
@@ -436,7 +438,7 @@ export default function Dashboard() {
                       : "text-slate-500 hover:text-slate-700",
                   )}
                 >
-                  {tab}
+                  {tab === "okx" ? "Demo Trading" : tab}
                 </button>
               ))}
             </div>
@@ -922,6 +924,13 @@ export default function Dashboard() {
                     </div>
                   )}
                 </GlassCard>
+              </div>
+            )}
+
+            {/* OKX DEMO TRADING TAB */}
+            {activeTab === "okx" && (
+              <div className="space-y-4">
+                <OKXDemoPanel />
               </div>
             )}
           </>
