@@ -55,7 +55,8 @@ function simulate(klines: Kline[], idx: number, dir: "LONG" | "SHORT", sl: numbe
   }
   const last = klines[klines.length - 1].close;
   const pnl = dir === "LONG" ? ((last - entry) / entry) * 100 : ((entry - last) / entry) * 100;
-  return { result: (pnl > 0 ? "win" : "loss") as const, pnl };
+  const result: "win" | "loss" = pnl > 0 ? "win" : "loss";
+  return { result, pnl };
 }
 
 async function main() {
