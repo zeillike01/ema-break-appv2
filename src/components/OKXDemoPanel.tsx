@@ -263,14 +263,17 @@ export function OKXDemoPanel() {
       setBotResult(result as BotResult);
       setBotCycleCount((c) => c + 1);
 
-      // Record scan in Convex
-      await recordScan({
-        lastScanResult: `${result.action}: ${result.reason}`,
-        ...(result.newSignal && {
-          lastSignalTime: result.newSignal.time,
-          lastSignalType: result.newSignal.type,
-        }),
-      });
+      // Record scan in Convex (skip if no bot record yet)
+      if (botState?._id) {
+        await recordScan({
+          botId: botState._id,
+          lastScanResult: `${result.action}: ${result.reason}`,
+          ...(result.newSignal && {
+            lastSignalTime: result.newSignal.time,
+            lastSignalType: result.newSignal.type,
+          }),
+        });
+      }
 
       // Refresh balances/positions after a trade
       if (result.action === "trade") {

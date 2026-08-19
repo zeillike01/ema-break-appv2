@@ -83,24 +83,30 @@ export const upsertBotState = mutation({
 /** Record a completed bot scan cycle */
 export const recordScan = mutation({
   args: {
+    botId: v.optional(v.id("botState")),
     lastSignalTime: v.optional(v.number()),
     lastSignalType: v.optional(v.string()),
     lastScanResult: v.string(),
   },
   handler: async (ctx, args) => {
-    const userId = (await ctx.auth.getUserIdentity())?.subject;
-    if (!userId) return;
+    // If botId is provided, use it directly; otherwise fall back to user lookup
+    let botDoc;
+    if (args.botId) {
+      botDoc = await ctx.db.get(args.botId);
+    } else {
+      const userId = (await ctx.auth.getUserIdentity())?.subject;
+      if (!userId) return;
+      botDoc = await ctx.db
+        .query("botState")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .first();
+    }
 
-    const existing = await ctx.db
-      .query("botState")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .first();
-
-    if (existing) {
-      await ctx.db.patch(existing._id, {
+    if (botDoc) {
+      await ctx.db.patch(botDoc._id, {
         lastScanTime: Date.now(),
         lastScanResult: args.lastScanResult,
-        totalScans: (existing.totalScans ?? 0) + 1,
+        totalScans: (botDoc.totalScans ?? 0) + 1,
         ...(args.lastSignalTime !== undefined && {
           lastSignalTime: args.lastSignalTime,
           lastSignalType: args.lastSignalType,
@@ -120,20 +126,17 @@ export const _getAllBots = query({
   },
 });
 
-/** Record scan for a specific user (internal, no auth required) */
+/** Record scan for a specific bot (internal, no auth required) */
 export const botRecordScan = mutation({
   args: {
+    botId: v.id("botState"),
     lastSignalTime: v.optional(v.number()),
     lastSignalType: v.optional(v.string()),
     lastScanResult: v.string(),
     lastSignalTimes: v.optional(v.record(v.string(), v.number())),
   },
   handler: async (ctx, args) => {
-    // Find the most recently active bot
-    const allBots = await ctx.db.query("botState").collect();
-    const bot = allBots
-      .filter((b) => b.enabled)
-      .sort((a, b) => (b.lastScanTime ?? 0) - (a.lastScanTime ?? 0))[0];
+    const bot = await ctx.db.get(args.botId);
     if (!bot) return;
 
     const patch: Record<string, unknown> = {
@@ -150,7 +153,7 @@ export const botRecordScan = mutation({
     if (args.lastSignalTimes) {
       patch.lastSignalTimes = args.lastSignalTimes;
     }
-    await ctx.db.patch(bot._id, patch);
+    await ctx.db.patch(args.botId, patch);
   },
 });
 
@@ -448,6 +451,7 @@ export const botScan = action({
 
       // Record all results for this bot
       await ctx.runMutation(api.bot.botRecordScan, {
+        botId: bot._id,
         lastScanResult: results.filter((r) => r.userId === bot.userId).map((r) => r.pair + ":" + r.action).join(", "),
         lastSignalTimes,
       });
