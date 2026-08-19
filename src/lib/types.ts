@@ -82,6 +82,8 @@ export interface BacktestResult {
   profitFactor: number;
   startDate: number;
   endDate: number;
+  startingCapital: number;
+  finalEquity: number;
 }
 
 /** Symbol info */

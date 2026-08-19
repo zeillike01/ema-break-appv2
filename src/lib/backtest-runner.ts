@@ -70,7 +70,7 @@ async function fetchHistory(
 }
 
 async function main() {
-  console.log(`\n  Fetching ${SYMBOL} data from OKX...`);
+  console.log(`\n  Fetching ${SYMBOL} data from OKX... (MACD 8/17/9 filter, 50x leverage, $300 capital)`);
   console.log(`  90 days × 15m candles + 4h candles\n`);
 
   const [klines15m, klines4h] = await Promise.all([
@@ -94,16 +94,25 @@ async function main() {
   console.log(`    SHORT: ${shorts.length}\n`);
 
   // ── Run backtests ──────────────────────────────────────────
+  const LEVERAGE = 50;
+  const STARTING_CAPITAL = 300;
+
   const configs = [
-    { name: "Conservative (2% SL / 4% TP)", stopLossPercent: 2, takeProfitPercent: 4 },
-    { name: "Moderate (3% SL / 6% TP)",     stopLossPercent: 3, takeProfitPercent: 6 },
-    { name: "Aggressive (1.5% SL / 4.5% TP)", stopLossPercent: 1.5, takeProfitPercent: 4.5 },
-    { name: "Wide (4% SL / 8% TP)",         stopLossPercent: 4, takeProfitPercent: 8 },
+    { name: `Conservative 2/4 (${LEVERAGE}x)`, stopLossPercent: 2, takeProfitPercent: 4 },
+    { name: `Moderate 3/6 (${LEVERAGE}x)`,     stopLossPercent: 3, takeProfitPercent: 6 },
+    { name: `Aggressive 1.5/4.5 (${LEVERAGE}x)`, stopLossPercent: 1.5, takeProfitPercent: 4.5 },
+    { name: `Wide 4/8 (${LEVERAGE}x)`,         stopLossPercent: 4, takeProfitPercent: 8 },
   ];
 
   for (const cfg of configs) {
     console.log(`  ── ${cfg.name} ──────────────────────────────────`);
-    const result = runBacktest(klines15m, klines4h, cfg);
+    const result = runBacktest(klines15m, klines4h, {
+      stopLossPercent: cfg.stopLossPercent,
+      takeProfitPercent: cfg.takeProfitPercent,
+      filterType: "macd",
+      leverage: LEVERAGE,
+      startingCapital: STARTING_CAPITAL,
+    });
 
     if (result.totalTrades === 0) {
       console.log("  No trades.\n");
@@ -133,7 +142,10 @@ async function main() {
     console.log(`  Profit factor:   ${result.profitFactor === Infinity ? "∞" : result.profitFactor.toFixed(2)}`);
     console.log(`  Max drawdown:    ${result.maxDrawdown.toFixed(2)}%`);
     console.log(`  Sharpe (annual): ${result.sharpeRatio.toFixed(2)}`);
-    console.log(`  Net profitable:  ${result.totalPnl > 0 ? "✅ YES" : "❌ NO"}\n`);
+    console.log(`  Net profitable:  ${result.totalPnl > 0 ? "✅ YES" : "❌ NO"}`);
+    console.log(`  Starting cap:    $${STARTING_CAPITAL.toFixed(2)}`);
+    console.log(`  Final equity:    $${result.finalEquity.toFixed(2)}`);
+    console.log(`  Return:          ${result.finalEquity >= STARTING_CAPITAL ? "+" : ""}${((result.finalEquity - STARTING_CAPITAL) / STARTING_CAPITAL * 100).toFixed(1)}%\n`);
 
     // Print each trade
     for (const t of result.trades) {

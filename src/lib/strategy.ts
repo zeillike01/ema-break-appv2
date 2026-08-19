@@ -1,5 +1,7 @@
 import type { Kline, Pivot, Signal, StrategyState } from "./types";
 
+export type FilterType = "ema" | "macd";
+
 /**
  * Calculate Exponential Moving Average for an array of close prices.
  * Returns an array the same length as `closes`, with NaN for indices
@@ -137,62 +139,128 @@ const FOUR_HOUR_MS = 14_400_000;
  *
  * Returns an array of signals in chronological order.
  */
+/**
+ * Calculate MACD (Moving Average Convergence Divergence).
+ * Returns the MACD line, signal line, and histogram arrays.
+ */
+export function calculateMACD(
+  closes: number[],
+  fastPeriod: number = 12,
+  slowPeriod: number = 26,
+  signalPeriod: number = 9,
+): { macdLine: number[]; signalLine: number[]; histogram: number[] } {
+  const emaFast = calculateEMA(closes, fastPeriod);
+  const emaSlow = calculateEMA(closes, slowPeriod);
+
+  const macdLine = closes.map((_, i) => {
+    if (isNaN(emaFast[i]) || isNaN(emaSlow[i])) return NaN;
+    return emaFast[i] - emaSlow[i];
+  });
+
+  const validMacd = macdLine.filter((v) => !isNaN(v));
+  const signalOfValid = calculateEMA(validMacd, signalPeriod);
+
+  const signalLine = new Array(closes.length).fill(NaN);
+  let validIdx = 0;
+  for (let i = 0; i < closes.length; i++) {
+    if (!isNaN(macdLine[i])) {
+      if (validIdx < signalOfValid.length) {
+        signalLine[i] = signalOfValid[validIdx];
+      }
+      validIdx++;
+    }
+  }
+
+  const histogram = closes.map((_, i) => {
+    if (isNaN(macdLine[i]) || isNaN(signalLine[i])) return NaN;
+    return macdLine[i] - signalLine[i];
+  });
+
+  return { macdLine, signalLine, histogram };
+}
+
+/**
+ * Find the most recent completed 4H bar for a given 15m bar.
+ */
+function findCompleted4hBar(
+  h4Bars: Array<{ closeTime: number; openTime: number }>,
+  openTime15m: number,
+): number {
+  let best = -1;
+  for (let idx = 0; idx < h4Bars.length; idx++) {
+    if (h4Bars[idx].openTime <= openTime15m) {
+      best = idx;
+    } else {
+      break;
+    }
+  }
+  if (best >= 0 && h4Bars[best].closeTime < openTime15m) {
+    return best;
+  }
+  return -1;
+}
+
 export function scanForSignals(
   klines15m: Kline[],
   klines4h: Kline[],
   pivotLookback: number = 5,
+  filterType: FilterType = "ema",
 ): Signal[] {
   const closes15m = klines15m.map((k) => k.close);
   const ema50_15m = calculateEMA(closes15m, 50);
   const closes4h = klines4h.map((k) => k.close);
-  const ema75_4h = calculateEMA(closes4h, 75);
 
-  // Detect pivots on 15m
-  const pivots = detectPivots(klines15m, pivotLookback);
-  const { higherLows, lowerHighs } = detectSwings(pivots);
-
-  // Build lookup for 4H data: keyed by closeTime, sorted chronologically
-  // We need both closeTime and openTime for proper look-ahead-free lookups
-  const h4Bars: Array<{
+  // ── 4H filter data ──────────────────────────────────────────
+  let h4FilterData: Array<{
     closeTime: number;
     openTime: number;
-    price: number;
-    ema75: number;
+    allowedLong: boolean;
+    allowedShort: boolean;
+    label: string;
   }> = [];
-  for (let i = 0; i < klines4h.length; i++) {
-    if (!isNaN(ema75_4h[i])) {
-      h4Bars.push({
+
+  if (filterType === "macd") {
+    const macd4h = calculateMACD(closes4h, 8, 17, 9);
+    for (let i = 0; i < klines4h.length; i++) {
+      if (isNaN(macd4h.histogram[i])) continue;
+      h4FilterData.push({
         closeTime: klines4h[i].closeTime,
         openTime: klines4h[i].openTime,
-        price: klines4h[i].close,
-        ema75: ema75_4h[i],
+        allowedLong: macd4h.histogram[i] > 0,
+        allowedShort: macd4h.histogram[i] < 0,
+        label: `histogram=${macd4h.histogram[i].toFixed(2)}`,
+      });
+    }
+  } else {
+    const ema75_4h = calculateEMA(closes4h, 75);
+    for (let i = 0; i < klines4h.length; i++) {
+      if (isNaN(ema75_4h[i])) continue;
+      h4FilterData.push({
+        closeTime: klines4h[i].closeTime,
+        openTime: klines4h[i].openTime,
+        allowedLong: closes4h[i] > ema75_4h[i],
+        allowedShort: closes4h[i] < ema75_4h[i],
+        label: `price=$${closes4h[i].toFixed(0)} vs EMA75=$${ema75_4h[i].toFixed(0)}`,
       });
     }
   }
 
-  /**
-   * Find the most recent *completed* 4H bar for a given 15m bar.
-   * A 15m bar with openTime T belongs to the 4H bar that was open at time T.
-   * That 4H bar's openTime is the largest 4H openTime <= T.
-   */
-  function get4hData(
-    openTime15m: number,
-  ): { price: number; ema75: number } | null {
-    let best: (typeof h4Bars)[number] | null = null;
-    for (const bar of h4Bars) {
-      if (bar.openTime <= openTime15m) {
-        best = bar;
-      } else {
-        break;
-      }
+  function get4hFilter(openTime15m: number): { allowed: boolean; label: string } | null {
+    let bestIdx = -1;
+    for (let idx = 0; idx < h4FilterData.length; idx++) {
+      if (h4FilterData[idx].openTime <= openTime15m) bestIdx = idx;
+      else break;
     }
-    // Ensure we use a fully closed 4H bar: its closeTime must be < the 15m bar's openTime
-    // (i.e. the 4H bar finished before this 15m bar started)
-    if (best && best.closeTime < openTime15m) {
-      return { price: best.price, ema75: best.ema75 };
+    if (bestIdx >= 0 && h4FilterData[bestIdx].closeTime < openTime15m) {
+      const bar = h4FilterData[bestIdx];
+      return { allowed: false, label: bar.label }; // placeholder
     }
     return null;
   }
+
+  // Detect pivots on 15m
+  const pivots = detectPivots(klines15m, pivotLookback);
+  const { higherLows, lowerHighs } = detectSwings(pivots);
 
   const signals: Signal[] = [];
 
@@ -249,35 +317,43 @@ export function scanForSignals(
 
     // LONG SIGNAL: Higher Low confirmed + 4H filter
     if (longBreakActive && recentHigherLow && recentHigherLow.index === i) {
-      const data4h = get4hData(bar.openTime);
-      if (data4h && data4h.price > data4h.ema75) {
+      const bestIdx = findCompleted4hBar(
+        h4FilterData.map((b) => ({ closeTime: b.closeTime, openTime: b.openTime })),
+        bar.openTime,
+      );
+      if (bestIdx >= 0 && h4FilterData[bestIdx].allowedLong) {
+        const fLabel = h4FilterData[bestIdx].label;
         signals.push({
           type: "LONG",
           time: bar.closeTime,
           price: bar.close,
           index: i,
           ema50: ema50_15m[i],
-          ema75_4h: data4h.ema75,
-          reason: `15m break above EMA50 @ bar ${longBreakIndex}, Higher Low confirmed at $${recentHigherLow.price.toFixed(2)}, 4H filter: price $${data4h.price.toFixed(2)} > EMA75 $${data4h.ema75.toFixed(2)}`,
+          ema75_4h: 0,
+          reason: `15m break above EMA50 @ bar ${longBreakIndex}, Higher Low @ $${recentHigherLow.price.toFixed(2)}, 4H filter (${filterType}): ${fLabel}`,
         });
-        longBreakActive = false; // Reset after signal
+        longBreakActive = false;
       }
     }
 
     // SHORT SIGNAL: Lower High confirmed + 4H filter
     if (shortBreakActive && recentLowerHigh && recentLowerHigh.index === i) {
-      const data4h = get4hData(bar.openTime);
-      if (data4h && data4h.price < data4h.ema75) {
+      const bestIdx = findCompleted4hBar(
+        h4FilterData.map((b) => ({ closeTime: b.closeTime, openTime: b.openTime })),
+        bar.openTime,
+      );
+      if (bestIdx >= 0 && h4FilterData[bestIdx].allowedShort) {
+        const fLabel = h4FilterData[bestIdx].label;
         signals.push({
           type: "SHORT",
           time: bar.closeTime,
           price: bar.close,
           index: i,
           ema50: ema50_15m[i],
-          ema75_4h: data4h.ema75,
-          reason: `15m break below EMA50 @ bar ${shortBreakIndex}, Lower High confirmed at $${recentLowerHigh.price.toFixed(2)}, 4H filter: price $${data4h.price.toFixed(2)} < EMA75 $${data4h.ema75.toFixed(2)}`,
+          ema75_4h: 0,
+          reason: `15m break below EMA50 @ bar ${shortBreakIndex}, Lower High @ $${recentLowerHigh.price.toFixed(2)}, 4H filter (${filterType}): ${fLabel}`,
         });
-        shortBreakActive = false; // Reset after signal
+        shortBreakActive = false;
       }
     }
   }

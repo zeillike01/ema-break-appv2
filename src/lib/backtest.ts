@@ -1,16 +1,22 @@
 import type { Kline, Signal, Trade, BacktestResult } from "./types";
-import { scanForSignals } from "./strategy";
+import { scanForSignals, type FilterType } from "./strategy";
 
 export interface BacktestConfig {
   pivotLookback: number;
   stopLossPercent: number;
   takeProfitPercent: number;
+  filterType: FilterType;
+  leverage: number;
+  startingCapital: number;
 }
 
 const DEFAULT_CONFIG: BacktestConfig = {
   pivotLookback: 5,
   stopLossPercent: 2.0,
   takeProfitPercent: 4.0,
+  filterType: "ema",
+  leverage: 1,
+  startingCapital: 100,
 };
 
 // Approximate 15-minute bars per year (365 * 24 * 4)
@@ -32,7 +38,7 @@ export function runBacktest(
   const TAKER_FEE_PCT = 0.04; // 0.04% per side, 0.08% round-trip
 
   // Find signals
-  const signals = scanForSignals(klines15m, klines4h, cfg.pivotLookback);
+  const signals = scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType);
 
   const trades: Trade[] = [];
   let positionOpen = false;
@@ -52,8 +58,9 @@ export function runBacktest(
         ? ((price - currentSignal.price) / currentSignal.price) * 100
         : ((currentSignal.price - price) / currentSignal.price) * 100;
 
-    // Subtract round-trip fees
-    const pnlPercent = rawPnl - TAKER_FEE_PCT * 2;
+    // Subtract round-trip fees, then apply leverage
+    const netPnlPct = rawPnl - TAKER_FEE_PCT * 2;
+    const pnlPercent = netPnlPct * cfg.leverage;
 
     trades.push({
       entrySignal: currentSignal,
@@ -147,11 +154,13 @@ export function runBacktest(
     grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0;
 
   // Max drawdown (running equity curve)
-  let equity = 100;
-  let peak = 100;
+  let equity = cfg.startingCapital;
+  let peak = cfg.startingCapital;
   let maxDrawdown = 0;
   for (const t of trades) {
-    equity *= 1 + (t.pnlPercent ?? 0) / 100;
+    const dollarPnl = equity * ((t.pnlPercent ?? 0) / 100);
+    equity += dollarPnl;
+    if (equity <= 0) { equity = 0; break; } // liquidated
     peak = Math.max(peak, equity);
     const dd = ((peak - equity) / peak) * 100;
     maxDrawdown = Math.max(maxDrawdown, dd);
@@ -180,5 +189,7 @@ export function runBacktest(
     profitFactor,
     startDate: klines15m.length > 0 ? klines15m[0].openTime : 0,
     endDate: klines15m.length > 0 ? klines15m[klines15m.length - 1].closeTime : 0,
+    startingCapital: cfg.startingCapital,
+    finalEquity: equity,
   };
 }
