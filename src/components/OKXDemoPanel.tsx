@@ -530,7 +530,9 @@ export function OKXDemoPanel() {
               <span className="flex items-center gap-1">
                 <span className="inline-block size-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 Scanning every 60s
-                {botCycleCount > 0 && ` · Cycle #${botCycleCount}`}
+                {botState?.lastScanTime && (
+                  ` · Last scan: ${Math.round((Date.now() - botState.lastScanTime) / 1000)}s ago`
+                )}
               </span>
             ) : (
               "Bot paused"
@@ -544,53 +546,57 @@ export function OKXDemoPanel() {
         </div>
 
         {/* Latest scan result */}
-        {botResult && (
-          <div
-            className={cn(
-              "mt-3 rounded-lg p-2.5 text-xs border",
-              botResult.action === "trade"
-                ? "bg-blue-50/80 border-blue-200/60 text-blue-700"
-                : botResult.action === "error"
-                  ? "bg-red-50/80 border-red-200/60 text-red-600"
-                  : botResult.action === "hold"
-                    ? "bg-amber-50/80 border-amber-200/60 text-amber-700"
-                    : "bg-slate-50/80 border-slate-200/60 text-slate-500",
-            )}
-          >
-            <div className="flex items-center gap-1.5 mb-1 font-medium">
-              {botResult.action === "trade" && (
-                <CheckCircle2 className="size-3" />
+        {(() => {
+          const action = botResult?.action ?? (botRunning ? "scan" : "");
+          if (!action) return null;
+          return (
+            <div
+              className={cn(
+                "mt-3 rounded-lg p-2.5 text-xs border",
+                action === "trade"
+                  ? "bg-blue-50/80 border-blue-200/60 text-blue-700"
+                  : action === "error"
+                    ? "bg-red-50/80 border-red-200/60 text-red-600"
+                    : action === "hold"
+                      ? "bg-amber-50/80 border-amber-200/60 text-amber-700"
+                      : "bg-slate-50/80 border-slate-200/60 text-slate-500",
               )}
-              {botResult.action === "error" && (
-                <AlertTriangle className="size-3" />
-              )}
-              {botResult.action.toUpperCase()}
-            </div>
-            <p className="text-[10px] opacity-80">{botResult.reason}</p>
-            {botResult.newSignal && (
-              <div className="mt-1.5 flex items-center gap-2 text-[10px]">
-                <span
-                  className={cn(
-                    "font-semibold",
-                    botResult.newSignal.type === "LONG"
-                      ? "text-emerald-600"
-                      : "text-red-500",
-                  )}
-                >
-                  {botResult.newSignal.type}
-                </span>
-                <span>
-                  @ ${botResult.newSignal.price.toLocaleString()}
-                </span>
-                {botResult.order && (
-                  <span className="text-blue-500">
-                    · {botResult.order.ordId}
-                  </span>
+            >
+              <div className="flex items-center gap-1.5 mb-1 font-medium">
+                {action === "trade" && (
+                  <CheckCircle2 className="size-3" />
                 )}
+                {action === "error" && (
+                  <AlertTriangle className="size-3" />
+                )}
+                {action.toUpperCase()}
               </div>
-            )}
-          </div>
-        )}
+              <p className="text-[10px] opacity-80">{botResult?.reason ?? botState?.lastScanResult}</p>
+              {botResult?.newSignal && (
+                <div className="mt-1.5 flex items-center gap-2 text-[10px]">
+                  <span
+                    className={cn(
+                      "font-semibold",
+                      botResult.newSignal.type === "LONG"
+                        ? "text-emerald-600"
+                        : "text-red-500",
+                    )}
+                  >
+                    {botResult.newSignal.type}
+                  </span>
+                  <span>
+                    @ ${botResult.newSignal.price.toLocaleString()}
+                  </span>
+                  {botResult.order && (
+                    <span className="text-blue-500">
+                      · {botResult.order.ordId}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </GlassCard>
 
       {/* Price + Balance */}
