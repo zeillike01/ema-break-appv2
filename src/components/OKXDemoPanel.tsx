@@ -311,12 +311,12 @@ export function OKXDemoPanel() {
     }
   };
 
-  // Auto-refresh on mount
+  // Auto-refresh on mount and when exchange changes
   useEffect(() => {
     refresh();
     const interval = setInterval(refresh, 15_000);
     return () => clearInterval(interval);
-  }, []);
+  }, [exchange]);
 
   return (
     <GlassPanel className="p-6">
@@ -358,7 +358,7 @@ export function OKXDemoPanel() {
         {(["okx", "mexc", "hyperliquid"] as const).map((ex) => (
           <button
             key={ex}
-            onClick={() => { setExchange(ex); setConnected(false); setError(null); setBotRunning(false); }}
+            onClick={() => { setExchange(ex); setConnected(false); setError(null); setBotRunning(false); setBalance(null); setPositions([]); setTrades([]); setPrice(null); setLastAction(null); setBotResult(null); }}
             className={cn(
               "flex-1 text-xs font-medium py-1.5 rounded-md transition-all",
               exchange === ex
