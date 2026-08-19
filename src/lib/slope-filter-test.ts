@@ -87,8 +87,8 @@ function simulateTrade(
 
 function evalFilter(
   name: string,
-  trades: TradeInfo[],
-  blocked: TradeInfo[],
+  trades: { direction: string; index: number; time: number; entryPrice: number; result: string; pnl: number }[],
+  blocked: { direction: string; index: number; time: number; entryPrice: number; result: string; pnl: number }[],
 ) {
   const passWins = trades.filter(t => t.result === "win").length;
   const passLosses = trades.filter(t => t.result === "loss").length;
@@ -397,6 +397,6 @@ async function main() {
   }
 }
 
-function evalFilterNoPrint(pass: TradeInfo[], blocked: TradeInfo[]) { return { pass, blocked }; }
+function evalFilterNoPrint(pass: { direction: string; index: number; time: number; entryPrice: number; result: string; pnl: number }[], blocked: { direction: string; index: number; time: number; entryPrice: number; result: string; pnl: number }[]) { return { pass, blocked }; }
 
 main().catch(console.error);
