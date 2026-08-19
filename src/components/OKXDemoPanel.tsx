@@ -302,6 +302,7 @@ export function OKXDemoPanel() {
     try {
       await upsertBotState({
         enabled: newState,
+        exchange,
         leverage,
         orderSize,
       });

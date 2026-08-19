@@ -36,6 +36,7 @@ const schema = defineSchema(
     botState: defineTable({
       userId: v.string(),
       enabled: v.boolean(),
+      exchange: v.optional(v.string()),       // "okx" | "mexc" | "hyperliquid"
       leverage: v.string(),        // e.g. "50"
       orderSize: v.string(),       // number of contracts, e.g. "1"
       lastSignalTime: v.optional(v.number()), // timestamp of last executed signal
