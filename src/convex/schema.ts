@@ -45,6 +45,9 @@ const schema = defineSchema(
       lastSignalTimes: v.optional(v.record(v.string(), v.number())), // per-pair: { BTC: 123, ETH: 456 }
       lastScanTime: v.optional(v.number()),    // when scanAndTrade last ran
       lastScanResult: v.optional(v.string()),  // summary of what happened
+      totalScans: v.optional(v.number()),      // total scan cycles completed
+      totalTrades: v.optional(v.number()),     // total trades placed
+      startTime: v.optional(v.number()),       // when bot was first enabled
     }).index("by_user", ["userId"]),
   },
   {

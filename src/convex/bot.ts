@@ -53,6 +53,14 @@ export const upsertBotState = mutation({
       orderSize: args.orderSize,
     };
     if (args.pairs) patchData.pairs = args.pairs;
+    // Track uptime: set startTime when enabling, clear when disabling
+    if (args.enabled && (!existing || !existing.enabled)) {
+      patchData.startTime = Date.now();
+      patchData.totalScans = 0;
+      patchData.totalTrades = 0;
+    } else if (!args.enabled) {
+      patchData.startTime = undefined;
+    }
 
     if (existing) {
       await ctx.db.patch(existing._id, patchData);
@@ -127,6 +135,7 @@ export const botRecordScan = mutation({
     const patch: Record<string, unknown> = {
       lastScanTime: Date.now(),
       lastScanResult: args.lastScanResult,
+      totalScans: (bot.totalScans ?? 0) + 1,
     };
     // Legacy single-pair fields for backward compat
     if (args.lastSignalTime !== undefined) {

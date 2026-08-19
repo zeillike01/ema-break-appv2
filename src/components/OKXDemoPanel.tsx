@@ -524,8 +524,7 @@ export function OKXDemoPanel() {
         </div>
 
         {/* Bot status */}
-        <div className="flex items-center justify-between text-[10px] text-slate-400">
-          <span>
+        <div className="flex items-center justify-between text-[10px] text-slate-400">              <span>
             {botRunning ? (
               <span className="flex items-center gap-1">
                 <span className="inline-block size-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -538,6 +537,15 @@ export function OKXDemoPanel() {
               "Bot paused"
             )}
           </span>
+          {botRunning && botState?.startTime && (
+            <span className="text-[9px] text-slate-300">
+              Uptime: {(() => {
+                const mins = Math.round((Date.now() - botState.startTime) / 60000);
+                if (mins < 60) return `${mins}m`;
+                return `${Math.floor(mins / 60)}h ${mins % 60}m`;
+              })()} · {botState.totalScans ?? 0} scans · {botState.totalTrades ?? 0} trades
+            </span>
+          )}
           {botState?.lastScanResult && (
             <span className="max-w-[200px] truncate">
               Last: {botState.lastScanResult}
