@@ -17,7 +17,10 @@ import {
   BotOff,
   Pause,
   Play,
+  ArrowLeftRight,
 } from "lucide-react";
+
+type Exchange = "okx" | "mexc";
 
 interface BalanceInfo {
   totalEq: string;
@@ -67,20 +70,31 @@ export function OKXDemoPanel() {
   const [leverage, setLeverage] = useState("50");
   const [lastAction, setLastAction] = useState<string | null>(null);
 
+  // Exchange selection
+  const [exchange, setExchange] = useState<Exchange>("okx");
+
   // Bot state
   const [botRunning, setBotRunning] = useState(false);
   const [botResult, setBotResult] = useState<BotResult | null>(null);
   const [botCycleCount, setBotCycleCount] = useState(0);
   const botIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const getBalance = useAction(api.okx.getBalance);
-  const getPrice = useAction(api.okx.getPrice);
-  const getPositions = useAction(api.okx.getPositions);
-  const getTradeHistory = useAction(api.okx.getTradeHistory);
-  const placeOrder = useAction(api.okx.placeOrder);
-  const closePositionAction = useAction(api.okx.closePosition);
-  const setupDemo = useAction(api.okx.setupDemo);
-  const scanAndTrade = useAction(api.okx.scanAndTrade);
+  // OKX actions
+  const okxGetBalance = useAction(api.okx.getBalance);
+  const okxGetPrice = useAction(api.okx.getPrice);
+  const okxGetPositions = useAction(api.okx.getPositions);
+  const okxGetTradeHistory = useAction(api.okx.getTradeHistory);
+  const okxPlaceOrder = useAction(api.okx.placeOrder);
+  const okxClosePosition = useAction(api.okx.closePosition);
+  const okxSetupDemo = useAction(api.okx.setupDemo);
+  const okxScanAndTrade = useAction(api.okx.scanAndTrade);
+
+  // MEXC actions
+  const mexcGetBalance = useAction(api.mexc.getBalance);
+  const mexcGetPrice = useAction(api.mexc.getPrice);
+  const mexcGetTradeHistory = useAction(api.mexc.getTradeHistory);
+  const mexcPlaceOrder = useAction(api.mexc.placeOrder);
+  const mexcScanAndTrade = useAction(api.mexc.scanAndTrade);
 
   // Bot state from Convex
   const botState = useQuery(api.bot.getBotState);
@@ -91,16 +105,28 @@ export function OKXDemoPanel() {
     setLoading(true);
     setError(null);
     try {
-      const [bal, pos, hist, pr] = await Promise.all([
-        getBalance(),
-        getPositions(),
-        getTradeHistory(),
-        getPrice(),
-      ]);
-      setBalance(bal);
-      setPositions(pos);
-      setTrades(hist);
-      setPrice(pr);
+      if (exchange === "mexc") {
+        const [bal, hist, pr] = await Promise.all([
+          mexcGetBalance(),
+          mexcGetTradeHistory(),
+          mexcGetPrice(),
+        ]);
+        setBalance(bal);
+        setTrades(hist);
+        setPrice(pr);
+        setPositions([]);
+      } else {
+        const [bal, pos, hist, pr] = await Promise.all([
+          okxGetBalance(),
+          okxGetPositions(),
+          okxGetTradeHistory(),
+          okxGetPrice(),
+        ]);
+        setBalance(bal);
+        setPositions(pos);
+        setTrades(hist);
+        setPrice(pr);
+      }
       setConnected(true);
     } catch (e: any) {
       setError(e.message);
@@ -113,9 +139,11 @@ export function OKXDemoPanel() {
     setLoading(true);
     setError(null);
     try {
-      await setupDemo({ leverage });
+      if (exchange === "okx") {
+        await okxSetupDemo({ leverage });
+      }
       await refresh();
-      setLastAction("Demo account configured");
+      setLastAction("Account configured");
     } catch (e: any) {
       setError(e.message);
     }
@@ -126,7 +154,11 @@ export function OKXDemoPanel() {
     setLoading(true);
     setError(null);
     try {
-      await placeOrder({ side: "buy", size: orderSize, leverage });
+      if (exchange === "mexc") {
+        await mexcPlaceOrder({ side: "BUY", quantity: orderSize });
+      } else {
+        await okxPlaceOrder({ side: "buy", size: orderSize, leverage });
+      }
       setLastAction("LONG order placed");
       await refresh();
     } catch (e: any) {
@@ -139,7 +171,11 @@ export function OKXDemoPanel() {
     setLoading(true);
     setError(null);
     try {
-      await placeOrder({ side: "sell", size: orderSize, leverage });
+      if (exchange === "mexc") {
+        await mexcPlaceOrder({ side: "SELL", quantity: orderSize });
+      } else {
+        await okxPlaceOrder({ side: "sell", size: orderSize, leverage });
+      }
       setLastAction("SHORT order placed");
       await refresh();
     } catch (e: any) {
@@ -152,7 +188,9 @@ export function OKXDemoPanel() {
     setLoading(true);
     setError(null);
     try {
-      await closePositionAction();
+      if (exchange === "okx") {
+        await okxClosePosition();
+      }
       setLastAction("Position closed");
       await refresh();
     } catch (e: any) {
@@ -165,11 +203,19 @@ export function OKXDemoPanel() {
 
   const runBotCycle = useCallback(async () => {
     try {
-      const result = await scanAndTrade({
-        lastSignalTime: botState?.lastSignalTime,
-        leverage,
-        orderSize,
-      });
+      let result: any;
+      if (exchange === "mexc") {
+        result = await mexcScanAndTrade({
+          lastSignalTime: botState?.lastSignalTime,
+          orderSize,
+        });
+      } else {
+        result = await okxScanAndTrade({
+          lastSignalTime: botState?.lastSignalTime,
+          leverage,
+          orderSize,
+        });
+      }
 
       setBotResult(result as BotResult);
       setBotCycleCount((c) => c + 1);
@@ -193,7 +239,7 @@ export function OKXDemoPanel() {
     } catch (e: any) {
       setBotResult({ action: "error", reason: e.message, newSignal: null });
     }
-  }, [scanAndTrade, botState?.lastSignalTime, leverage, orderSize, recordScan]);
+  }, [exchange, okxScanAndTrade, mexcScanAndTrade, botState?.lastSignalTime, leverage, orderSize, recordScan]);
 
   // Auto-scan interval (every 60 seconds — we're on 15m candles)
   useEffect(() => {
@@ -240,7 +286,7 @@ export function OKXDemoPanel() {
   return (
     <GlassPanel className="p-6">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-3">
           <div
             className={cn(
@@ -254,10 +300,10 @@ export function OKXDemoPanel() {
           </div>
           <div>
             <h3 className="text-sm font-semibold text-slate-700">
-              OKX Demo Trading
+              {exchange === "mexc" ? "MEXC" : "OKX"} Demo Trading
             </h3>
             <p className="text-xs text-slate-400">
-              {connected ? "Connected · Simulated" : "Not connected"}
+              {connected ? "Connected \u00b7 Simulated" : "Not connected"}
             </p>
           </div>
         </div>
@@ -270,6 +316,24 @@ export function OKXDemoPanel() {
         >
           {loading ? <Loader2 className="size-3 animate-spin" /> : "Refresh"}
         </Button>
+      </div>
+
+      {/* Exchange selector */}
+      <div className="flex items-center gap-1.5 mb-4 p-1 rounded-lg bg-white/40 border border-white/50">
+        {(["okx", "mexc"] as const).map((ex) => (
+          <button
+            key={ex}
+            onClick={() => { setExchange(ex); setConnected(false); setError(null); setBotRunning(false); }}
+            className={cn(
+              "flex-1 text-xs font-medium py-1.5 rounded-md transition-all",
+              exchange === ex
+                ? "bg-white shadow-sm text-slate-700"
+                : "text-slate-400 hover:text-slate-500",
+            )}
+          >
+            {ex.toUpperCase()}
+          </button>
+        ))}
       </div>
 
       {/* Error */}
@@ -341,10 +405,10 @@ export function OKXDemoPanel() {
         </div>
 
         {/* Bot config */}
-        <div className="grid grid-cols-3 gap-2 mb-3">
+        <div className={cn("gap-2 mb-3", exchange === "mexc" ? "grid grid-cols-2" : "grid grid-cols-3")}>
           <div>
             <label className="text-[10px] text-slate-400 block mb-1">
-              Size (contracts)
+              {exchange === "mexc" ? "Quantity (BTC)" : "Size (contracts)"}
             </label>
             <input
               type="number"
@@ -354,18 +418,20 @@ export function OKXDemoPanel() {
               className="w-full rounded-lg border border-slate-200/60 bg-white/60 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-300 disabled:opacity-50"
             />
           </div>
-          <div>
-            <label className="text-[10px] text-slate-400 block mb-1">
-              Leverage
-            </label>
-            <input
-              type="number"
-              value={leverage}
-              onChange={(e) => setLeverage(e.target.value)}
-              disabled={botRunning}
-              className="w-full rounded-lg border border-slate-200/60 bg-white/60 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-300 disabled:opacity-50"
-            />
-          </div>
+          {exchange === "okx" && (
+            <div>
+              <label className="text-[10px] text-slate-400 block mb-1">
+                Leverage
+              </label>
+              <input
+                type="number"
+                value={leverage}
+                onChange={(e) => setLeverage(e.target.value)}
+                disabled={botRunning}
+                className="w-full rounded-lg border border-slate-200/60 bg-white/60 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-300 disabled:opacity-50"
+              />
+            </div>
+          )}
           <div className="flex items-end">
             <Button
               variant="outline"
