@@ -546,11 +546,9 @@ export function OKXDemoPanel() {
               })()} · {botState.totalScans ?? 0} scans · {botState.totalTrades ?? 0} trades
             </span>
           )}
-          {botState?.lastScanResult && (
-            <span className="max-w-[200px] truncate">
-              Last: {botState.lastScanResult}
+          <span className="max-w-[200px] truncate">
+              Last: {botState?.lastScanResult}
             </span>
-          )}
         </div>
 
         {/* Latest scan result */}
