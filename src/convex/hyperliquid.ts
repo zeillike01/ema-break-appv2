@@ -1,0 +1,611 @@
+/**
+ * Hyperliquid exchange integration.
+ *
+ * API keys are read from environment variables (set via Freebuff Keys tab):
+ *   HYPERLIQUID_PRIVATE_KEY — wallet private key (0x...)
+ *   HYPERLIQUID_ACCOUNT_ADDRESS — wallet address (0x...)
+ *
+ * Uses the @nktkas/hyperliquid SDK with testnet by default.
+ * All actions execute server-side — keys never reach the client.
+ */
+import { v } from "convex/values";
+import { action } from "./_generated/server";
+import type { Kline } from "../lib/types";
+import { scanForSignals } from "../lib/strategy";
+
+// ── Helpers ───────────────────────────────────────────────────
+
+function getCredentials() {
+  const privateKey = process.env.HYPERLIQUID_PRIVATE_KEY;
+  const accountAddress = process.env.HYPERLIQUID_ACCOUNT_ADDRESS;
+
+  if (!privateKey || !accountAddress) {
+    throw new Error(
+      "Hyperliquid credentials not configured. Add HYPERLIQUID_PRIVATE_KEY and HYPERLIQUID_ACCOUNT_ADDRESS in the project's Keys/API keys tab.",
+    );
+  }
+  return { privateKey, accountAddress };
+}
+
+/**
+ * Fetch candles from Hyperliquid public API (no auth).
+ * Uses the raw REST endpoint to avoid SDK import issues in Convex.
+ */
+async function fetchHLCandles(
+  coin: string,
+  interval: string,
+  startTime: number,
+  endTime: number,
+): Promise<Kline[]> {
+  const url = "https://api.hyperliquid-testnet.xyz/info";
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      type: "candleSnapshot",
+      req: { coin, interval, startTime, endTime },
+    }),
+  });
+
+  if (!res.ok) throw new Error(`Hyperliquid candle error: ${res.status}`);
+  const data = (await res.json()) as Array<{
+    t: number; // open time ms
+    T: number; // close time ms
+    s: string; // symbol
+    i: string; // interval
+    o: string; // open
+    c: string; // close
+    h: string; // high
+    l: string; // low
+    v: string; // volume
+    n: number; // trades
+  }>;
+
+  return data.map((r) => ({
+    openTime: r.t,
+    open: parseFloat(r.o),
+    high: parseFloat(r.h),
+    low: parseFloat(r.l),
+    close: parseFloat(r.c),
+    volume: parseFloat(r.v),
+    closeTime: r.T,
+    quoteVolume: 0,
+    trades: r.n,
+    isClosed: true, // all returned candles are closed
+  }));
+}
+
+/**
+ * Fetch klines in paginated chunks from Hyperliquid.
+ */
+async function fetchKlines(
+  coin: string,
+  interval: string,
+  totalBars: number,
+): Promise<Kline[]> {
+  const now = Date.now();
+  const intervalMs =
+    interval === "15m" ? 15 * 60 * 1000 : 4 * 60 * 60 * 1000;
+  const startTime = now - totalBars * intervalMs;
+
+  const all = await fetchHLCandles(coin, interval, startTime, now);
+
+  // Dedup by openTime
+  const seen = new Set<number>();
+  return all.filter((k) => {
+    if (seen.has(k.openTime)) return false;
+    seen.add(k.openTime);
+    return true;
+  });
+}
+
+/**
+ * Make a request to Hyperliquid's exchange endpoint with EIP-712 signing.
+ * Implements the signing flow from the Hyperliquid Python SDK.
+ */
+async function hlExchangeRequest(
+  action: Record<string, unknown>,
+): Promise<unknown> {
+  const { privateKey, accountAddress } = getCredentials();
+  const isTestnet = true;
+
+  // Dynamic import to avoid bundling issues
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const { keccak256, toBytes, toHex } = await import("viem");
+  const { encode: msgpackEncode } = await import("@msgpack/msgpack");
+
+  const wallet = privateKeyToAccount(privateKey as `0x${string}`);
+
+  // 1. Encode action with msgpack
+  const actionBytes = msgpackEncode(action);
+
+  // 2. Create nonce (timestamp ms)
+  const nonce = Date.now();
+
+  // 3. Hash: keccak256(msgpack(action) + nonce_bytes(8, big) + 0x00)
+  const nonceBytes = new Uint8Array(8);
+  const view = new DataView(nonceBytes.buffer);
+  view.setBigUint64(0, BigInt(nonce));
+  const dataForHash = new Uint8Array(actionBytes.length + 9);
+  dataForHash.set(new Uint8Array(actionBytes), 0);
+  dataForHash.set(nonceBytes, actionBytes.length);
+  dataForHash[actionBytes.length + 8] = 0x00; // no vault
+
+  const hash = keccak256(dataForHash);
+
+  // 4. Construct phantom agent
+  const phantomAgent = {
+    source: isTestnet ? "b" : "a",
+    connectionId: hash,
+  };
+
+  // 5. EIP-712 sign
+  const signature = await wallet.signTypedData({
+    domain: {
+      chainId: 1337,
+      name: "Exchange",
+      verifyingContract:
+        "0x0000000000000000000000000000000000000000",
+      version: "1",
+    },
+    types: {
+      Agent: [
+        { name: "source", type: "string" },
+        { name: "connectionId", type: "bytes32" },
+      ],
+    },
+    primaryType: "Agent",
+    message: phantomAgent,
+  });
+
+  // 6. Extract r, s, v from signature
+  const sigBytes = toBytes(signature);
+  const r = toHex(sigBytes.slice(0, 32));
+  const s = toHex(sigBytes.slice(32, 64));
+  const v = sigBytes[64];
+
+  // 7. POST to exchange endpoint
+  const body = {
+    action,
+    nonce,
+    signature: { r, s, v },
+    vaultAddress: null,
+    expiresAfter: null,
+  };
+
+  const baseUrl = isTestnet
+    ? "https://api.hyperliquid-testnet.xyz"
+    : "https://api.hyperliquid.xyz";
+
+  const res = await fetch(`${baseUrl}/exchange`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  const result = await res.json();
+  if (result.status === "err") {
+    throw new Error(`Hyperliquid exchange error: ${JSON.stringify(result)}`);
+  }
+  return result;
+}
+
+/**
+ * Get the BTC asset ID from meta.
+ */
+async function getBTCAssetId(): Promise<number> {
+  const url = "https://api.hyperliquid-testnet.xyz/info";
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "metaAndAssetCtxs" }),
+  });
+  const data = (await res.json()) as [any, any[]];
+  const universe = data[0].universe;
+  const idx = universe.findIndex((a: any) => a.name === "BTC");
+  return idx;
+}
+
+// ── Actions ───────────────────────────────────────────────────
+
+/** Get current BTC price from Hyperliquid */
+export const getPrice = action({
+  args: {},
+  handler: async () => {
+    const url = "https://api.hyperliquid-testnet.xyz/info";
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "allMids" }),
+    });
+    const mids = (await res.json()) as Record<string, string>;
+    const last = mids["BTC"] ?? "0";
+    return {
+      last,
+      bid: last,
+      ask: last,
+    };
+  },
+});
+
+/** Get clearinghouse state (balance, positions) */
+export const getBalance = action({
+  args: {},
+  handler: async () => {
+    const { accountAddress } = getCredentials();
+    const url = "https://api.hyperliquid-testnet.xyz/info";
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "clearinghouseState",
+        user: accountAddress,
+      }),
+    });
+    const state = (await res.json()) as any;
+    const crossMargin = state?.crossMarginSummary ?? {};
+    const accountValue = crossMargin?.accountValue ?? "0";
+    const available = crossMargin?.totalMarginUsed
+      ? (
+          parseFloat(accountValue) -
+          parseFloat(crossMargin.totalMarginUsed)
+        ).toString()
+      : accountValue;
+
+    return {
+      totalEq: accountValue,
+      availableEq: available,
+      frozenBal: crossMargin?.totalMarginUsed ?? "0",
+    };
+  },
+});
+
+/** Get open positions */
+export const getPositions = action({
+  args: {},
+  handler: async () => {
+    const { accountAddress } = getCredentials();
+    const url = "https://api.hyperliquid-testnet.xyz/info";
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "clearinghouseState",
+        user: accountAddress,
+      }),
+    });
+    const state = (await res.json()) as any;
+    const positions = state?.assetPositions ?? [];
+
+    return positions
+      .filter((p: any) => parseFloat(p.position.szi) !== 0)
+      .map((p: any) => ({
+        posId: p.position.coin,
+        posSide: parseFloat(p.position.szi) > 0 ? "long" : "short",
+        pos: p.position.szi,
+        avgPx: p.position.entryPx ?? "0",
+        upl: p.position.unrealizedPnl ?? "0",
+        uplRatio: p.position.returnPnl ?? "0",
+        lever: p.position.leverage?.value ?? "1",
+        liqPx: p.position.liquidationPx ?? "0",
+      }));
+  },
+});
+
+/** Get recent fills/trades */
+export const getTradeHistory = action({
+  args: {},
+  handler: async () => {
+    const { accountAddress } = getCredentials();
+    const url = "https://api.hyperliquid-testnet.xyz/info";
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "userFills",
+        user: accountAddress,
+      }),
+    });
+    const fills = (await res.json()) as any[];
+
+    return (fills ?? []).slice(0, 50).map((t: any) => ({
+      fillId: t.cloid ?? t.oid?.toString() ?? "",
+      orderId: t.oid?.toString() ?? "",
+      side: t.dir === "Open Long" || t.dir === "Close Short" ? "buy" : "sell",
+      price: t.px ?? "0",
+      size: t.sz ?? "0",
+      fee: t.fee ?? "0",
+      feeCcy: "USDC",
+      ts: t.time?.toString() ?? Date.now().toString(),
+    }));
+  },
+});
+
+/** Set leverage on BTC */
+export const setupDemo = action({
+  args: {
+    leverage: v.string(),
+  },
+  handler: async (_, args) => {
+    const assetId = await getBTCAssetId();
+    await hlExchangeRequest({
+      type: "updateLeverage",
+      asset: assetId,
+      isCross: true,
+      leverage: parseInt(args.leverage),
+    });
+    return { ok: true };
+  },
+});
+
+/** Place a market order on BTC perps */
+export const placeOrder = action({
+  args: {
+    side: v.union(v.literal("buy"), v.literal("sell")),
+    size: v.string(), // size in BTC (e.g. "0.01")
+  },
+  handler: async (_, args) => {
+    const { accountAddress } = getCredentials();
+
+    // Get BTC asset ID
+    const assetId = await getBTCAssetId();
+
+    // Get current mid price
+    const url = "https://api.hyperliquid-testnet.xyz/info";
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "allMids" }),
+    });
+    const mids = (await res.json()) as Record<string, string>;
+    const mid = parseFloat(mids["BTC"] ?? "0");
+
+    if (mid === 0) throw new Error("Could not get BTC mid price");
+
+    // Aggressive price: +5% for buy, -5% for sell (IoC ensures fill at best price)
+    const slippage = 0.05;
+    const price =
+      args.side === "buy" ? mid * (1 + slippage) : mid * (1 - slippage);
+    // Round to 1 decimal for Hyperliquid
+    const roundedPrice = Math.round(price * 10) / 10;
+
+    const result = await hlExchangeRequest({
+      type: "order",
+      orders: [
+        {
+          a: assetId,
+          b: args.side === "buy",
+          p: roundedPrice.toString(),
+          s: args.size,
+          r: false,
+          t: { limit: { tif: "Ioc" } },
+        },
+      ],
+      grouping: "na",
+    });
+
+    return {
+      ordId: (result as any)?.response?.data?.statuses?.[0]?.oid ?? "unknown",
+      sCode: (result as any)?.status === "ok" ? "0" : "-1",
+      sMsg: JSON.stringify(result),
+    };
+  },
+});
+
+/** Close all open positions */
+export const closePosition = action({
+  args: {},
+  handler: async () => {
+    const { accountAddress } = getCredentials();
+
+    // Get current positions
+    const url = "https://api.hyperliquid-testnet.xyz/info";
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "clearinghouseState",
+        user: accountAddress,
+      }),
+    });
+    const state = (await res.json()) as any;
+    const positions = (state?.assetPositions ?? []).filter(
+      (p: any) => parseFloat(p.position.szi) !== 0,
+    );
+
+    if (positions.length === 0) return { ok: true, msg: "No positions to close" };
+
+    // Close each position with an IoC order in the opposite direction
+    const results = [];
+    for (const p of positions) {
+      const coin = p.position.coin;
+      const szi = parseFloat(p.position.szi);
+      const isBuy = szi < 0; // close short = buy, close long = sell
+      const closeSize = Math.abs(szi).toString();
+
+      const result = await hlExchangeRequest({
+        type: "order",
+        orders: [
+          {
+            a: p.position.asset,
+            b: isBuy,
+            p: isBuy ? "100000" : "1", // aggressive price
+            s: closeSize,
+            r: true, // reduce only
+            t: { limit: { tif: "Ioc" } },
+          },
+        ],
+        grouping: "na",
+      });
+      results.push(result);
+    }
+
+    return { ok: true, msg: `Closed ${results.length} position(s)` };
+  },
+});
+
+// ── Public API (no auth) ─────────────────────────────────────
+
+/**
+ * Fetch live 15m and 4h klines from Hyperliquid testnet.
+ */
+export const getKlines = action({
+  args: {},
+  handler: async () => {
+    const [klines15m, klines4h] = await Promise.all([
+      fetchKlines("BTC", "15m", 400),
+      fetchKlines("BTC", "4h", 200),
+    ]);
+    return { klines15m, klines4h };
+  },
+});
+
+/**
+ * Run a full bot cycle on Hyperliquid:
+ * 1. Fetch live klines
+ * 2. Run strategy (MACD filter)
+ * 3. Check for new signals
+ * 4. Place trade if signal found
+ */
+export const scanAndTrade = action({
+  args: {
+    lastSignalTime: v.optional(v.number()),
+    leverage: v.string(),
+    orderSize: v.string(),
+  },
+  handler: async (_, args) => {
+    // 1. Fetch live data
+    const [klines15m, klines4h] = await Promise.all([
+      fetchKlines("BTC", "15m", 400),
+      fetchKlines("BTC", "4h", 200),
+    ]);
+
+    if (klines15m.length < 60 || klines4h.length < 30) {
+      return {
+        action: "skip" as const,
+        reason: `Insufficient data: ${klines15m.length} × 15m, ${klines4h.length} × 4h`,
+        signals: [],
+        newSignal: null,
+      };
+    }
+
+    // 2. Run strategy with MACD filter
+    const signals = scanForSignals(klines15m, klines4h, 5, "macd");
+
+    if (signals.length === 0) {
+      return {
+        action: "scan" as const,
+        reason: "No signals in current data window",
+        signals: [],
+        newSignal: null,
+        currentPrice: klines15m[klines15m.length - 1].close,
+      };
+    }
+
+    // 3. Check latest signal
+    const latestSignal = signals[signals.length - 1];
+    const isNewSignal =
+      !args.lastSignalTime || latestSignal.time > args.lastSignalTime;
+
+    if (!isNewSignal) {
+      return {
+        action: "scan" as const,
+        reason: `Latest signal (${new Date(latestSignal.time).toISOString()}) already executed`,
+        signals: signals.slice(-5),
+        newSignal: null,
+        currentPrice: klines15m[klines15m.length - 1].close,
+      };
+    }
+
+    // 4. Check existing positions
+    const { accountAddress } = getCredentials();
+    const url = "https://api.hyperliquid-testnet.xyz/info";
+    const stateRes = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "clearinghouseState",
+        user: accountAddress,
+      }),
+    });
+    const state = (await stateRes.json()) as any;
+    const activePositions = (state?.assetPositions ?? []).filter(
+      (p: any) => parseFloat(p.position.szi) !== 0,
+    );
+
+    if (activePositions.length > 0) {
+      return {
+        action: "hold" as const,
+        reason: `Already in position — skipping new signal`,
+        signals: signals.slice(-5),
+        newSignal: latestSignal,
+        currentPrice: klines15m[klines15m.length - 1].close,
+      };
+    }
+
+    // 5. Set leverage and place trade
+    const assetId = await getBTCAssetId();
+
+    try {
+      // Set leverage
+      await hlExchangeRequest({
+        type: "updateLeverage",
+        asset: assetId,
+        isCross: true,
+        leverage: parseInt(args.leverage),
+      });
+
+      // Get mid price for aggressive order
+      const midRes = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "allMids" }),
+      });
+      const mids = (await midRes.json()) as Record<string, string>;
+      const mid = parseFloat(mids["BTC"] ?? "0");
+
+      const isBuy = latestSignal.type === "LONG";
+      const price = isBuy ? mid * 1.05 : mid * 0.95;
+      const roundedPrice = Math.round(price * 10) / 10;
+
+      const result = await hlExchangeRequest({
+        type: "order",
+        orders: [
+          {
+            a: assetId,
+            b: isBuy,
+            p: roundedPrice.toString(),
+            s: args.orderSize,
+            r: false,
+            t: { limit: { tif: "Ioc" } },
+          },
+        ],
+        grouping: "na",
+      });
+
+      const oid =
+        (result as any)?.response?.data?.statuses?.[0]?.oid ?? "unknown";
+
+      return {
+        action: "trade" as const,
+        reason: `${latestSignal.type} signal executed — ${latestSignal.reason}`,
+        newSignal: latestSignal,
+        order: {
+          ordId: String(oid),
+          sCode: (result as any)?.status === "ok" ? "0" : "-1",
+          sMsg: JSON.stringify(result),
+        },
+        currentPrice: klines15m[klines15m.length - 1].close,
+        signals: signals.slice(-5),
+      };
+    } catch (err: any) {
+      return {
+        action: "error" as const,
+        reason: `Order failed: ${err.message}`,
+        newSignal: latestSignal,
+        currentPrice: klines15m[klines15m.length - 1].close,
+        signals: signals.slice(-5),
+      };
+    }
+  },
+});

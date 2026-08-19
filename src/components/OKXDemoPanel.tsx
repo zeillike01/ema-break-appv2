@@ -20,7 +20,7 @@ import {
   ArrowLeftRight,
 } from "lucide-react";
 
-type Exchange = "okx" | "mexc";
+type Exchange = "okx" | "mexc" | "hyperliquid";
 
 interface BalanceInfo {
   totalEq: string;
@@ -96,6 +96,16 @@ export function OKXDemoPanel() {
   const mexcPlaceOrder = useAction(api.mexc.placeOrder);
   const mexcScanAndTrade = useAction(api.mexc.scanAndTrade);
 
+  // Hyperliquid actions
+  const hlGetBalance = useAction(api.hyperliquid.getBalance);
+  const hlGetPrice = useAction(api.hyperliquid.getPrice);
+  const hlGetPositions = useAction(api.hyperliquid.getPositions);
+  const hlGetTradeHistory = useAction(api.hyperliquid.getTradeHistory);
+  const hlPlaceOrder = useAction(api.hyperliquid.placeOrder);
+  const hlClosePosition = useAction(api.hyperliquid.closePosition);
+  const hlSetupDemo = useAction(api.hyperliquid.setupDemo);
+  const hlScanAndTrade = useAction(api.hyperliquid.scanAndTrade);
+
   // Bot state from Convex
   const botState = useQuery(api.bot.getBotState);
   const upsertBotState = useMutation(api.bot.upsertBotState);
@@ -105,7 +115,18 @@ export function OKXDemoPanel() {
     setLoading(true);
     setError(null);
     try {
-      if (exchange === "mexc") {
+      if (exchange === "hyperliquid") {
+        const [bal, pos, hist, pr] = await Promise.all([
+          hlGetBalance(),
+          hlGetPositions(),
+          hlGetTradeHistory(),
+          hlGetPrice(),
+        ]);
+        setBalance(bal);
+        setPositions(pos);
+        setTrades(hist);
+        setPrice(pr);
+      } else if (exchange === "mexc") {
         const [bal, hist, pr] = await Promise.all([
           mexcGetBalance(),
           mexcGetTradeHistory(),
@@ -141,6 +162,8 @@ export function OKXDemoPanel() {
     try {
       if (exchange === "okx") {
         await okxSetupDemo({ leverage });
+      } else if (exchange === "hyperliquid") {
+        await hlSetupDemo({ leverage });
       }
       await refresh();
       setLastAction("Account configured");
@@ -156,6 +179,8 @@ export function OKXDemoPanel() {
     try {
       if (exchange === "mexc") {
         await mexcPlaceOrder({ side: "BUY", quantity: orderSize });
+      } else if (exchange === "hyperliquid") {
+        await hlPlaceOrder({ side: "buy", size: orderSize });
       } else {
         await okxPlaceOrder({ side: "buy", size: orderSize, leverage });
       }
@@ -173,6 +198,8 @@ export function OKXDemoPanel() {
     try {
       if (exchange === "mexc") {
         await mexcPlaceOrder({ side: "SELL", quantity: orderSize });
+      } else if (exchange === "hyperliquid") {
+        await hlPlaceOrder({ side: "sell", size: orderSize });
       } else {
         await okxPlaceOrder({ side: "sell", size: orderSize, leverage });
       }
@@ -190,6 +217,8 @@ export function OKXDemoPanel() {
     try {
       if (exchange === "okx") {
         await okxClosePosition();
+      } else if (exchange === "hyperliquid") {
+        await hlClosePosition();
       }
       setLastAction("Position closed");
       await refresh();
@@ -204,7 +233,13 @@ export function OKXDemoPanel() {
   const runBotCycle = useCallback(async () => {
     try {
       let result: any;
-      if (exchange === "mexc") {
+      if (exchange === "hyperliquid") {
+        result = await hlScanAndTrade({
+          lastSignalTime: botState?.lastSignalTime,
+          leverage,
+          orderSize,
+        });
+      } else if (exchange === "mexc") {
         result = await mexcScanAndTrade({
           lastSignalTime: botState?.lastSignalTime,
           orderSize,
@@ -239,7 +274,7 @@ export function OKXDemoPanel() {
     } catch (e: any) {
       setBotResult({ action: "error", reason: e.message, newSignal: null });
     }
-  }, [exchange, okxScanAndTrade, mexcScanAndTrade, botState?.lastSignalTime, leverage, orderSize, recordScan]);
+  }, [exchange, okxScanAndTrade, mexcScanAndTrade, hlScanAndTrade, botState?.lastSignalTime, leverage, orderSize, recordScan]);
 
   // Auto-scan interval (every 60 seconds — we're on 15m candles)
   useEffect(() => {
@@ -300,7 +335,7 @@ export function OKXDemoPanel() {
           </div>
           <div>
             <h3 className="text-sm font-semibold text-slate-700">
-              {exchange === "mexc" ? "MEXC" : "OKX"} Demo Trading
+              {exchange === "hyperliquid" ? "Hyperliquid" : exchange === "mexc" ? "MEXC" : "OKX"} Demo Trading
             </h3>
             <p className="text-xs text-slate-400">
               {connected ? "Connected \u00b7 Simulated" : "Not connected"}
@@ -320,7 +355,7 @@ export function OKXDemoPanel() {
 
       {/* Exchange selector */}
       <div className="flex items-center gap-1.5 mb-4 p-1 rounded-lg bg-white/40 border border-white/50">
-        {(["okx", "mexc"] as const).map((ex) => (
+        {(["okx", "mexc", "hyperliquid"] as const).map((ex) => (
           <button
             key={ex}
             onClick={() => { setExchange(ex); setConnected(false); setError(null); setBotRunning(false); }}
@@ -331,7 +366,7 @@ export function OKXDemoPanel() {
                 : "text-slate-400 hover:text-slate-500",
             )}
           >
-            {ex.toUpperCase()}
+            {ex === "hyperliquid" ? "Hyperliquid" : ex.toUpperCase()}
           </button>
         ))}
       </div>
@@ -347,8 +382,12 @@ export function OKXDemoPanel() {
             <p className="mt-1 text-red-500/80">{error}</p>
             {error.includes("credentials") && (
               <p className="mt-1 text-red-500/60">
-                Go to <strong>Keys/API keys</strong> tab and add: OKX_API_KEY,
-                OKX_SECRET_KEY, OKX_PASSPHRASE
+                Go to <strong>Keys/API keys</strong> tab and add:
+                {exchange === "hyperliquid"
+                  ? " HYPERLIQUID_PRIVATE_KEY, HYPERLIQUID_ACCOUNT_ADDRESS"
+                  : exchange === "mexc"
+                    ? " MEXC_API_KEY, MEXC_SECRET_KEY"
+                    : " OKX_API_KEY, OKX_SECRET_KEY, OKX_PASSPHRASE"}
               </p>
             )}
           </div>
@@ -408,7 +447,7 @@ export function OKXDemoPanel() {
         <div className={cn("gap-2 mb-3", exchange === "mexc" ? "grid grid-cols-2" : "grid grid-cols-3")}>
           <div>
             <label className="text-[10px] text-slate-400 block mb-1">
-              {exchange === "mexc" ? "Quantity (BTC)" : "Size (contracts)"}
+              {exchange === "mexc" ? "Quantity (BTC)" : "Size (BTC)"}
             </label>
             <input
               type="number"
@@ -418,7 +457,7 @@ export function OKXDemoPanel() {
               className="w-full rounded-lg border border-slate-200/60 bg-white/60 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-300 disabled:opacity-50"
             />
           </div>
-          {exchange === "okx" && (
+          {exchange !== "mexc" && (
             <div>
               <label className="text-[10px] text-slate-400 block mb-1">
                 Leverage
