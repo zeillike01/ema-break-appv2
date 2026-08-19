@@ -53,7 +53,7 @@ const CONFIGS: { name: string; cfg: Partial<BacktestConfig> }[] = [
   { name: "0.5/1.5 (1:3)",   cfg: { stopLossPercent: 0.5, takeProfitPercent: 1.5, leverage: 50, startingCapital: STARTING_CAPITAL, pivotLookback: 5, filterType: "macd" } },
   { name: "0.5/2.0 (1:4)",   cfg: { stopLossPercent: 0.5, takeProfitPercent: 2.0, leverage: 50, startingCapital: STARTING_CAPITAL, pivotLookback: 5, filterType: "macd" } },
   { name: "1.0/2.0 (1:2)",   cfg: { stopLossPercent: 1.0, takeProfitPercent: 2.0, leverage: 50, startingCapital: STARTING_CAPITAL, pivotLookback: 5, filterType: "macd" } },
-  { name: "0.3/1.2 No MACD", cfg: { stopLossPercent: 0.3, takeProfitPercent: 1.2, leverage: 50, startingCapital: STARTING_CAPITAL, pivotLookback: 5, filterType: "none" } },
+  { name: "0.3/1.2 No MACD", cfg: { stopLossPercent: 0.3, takeProfitPercent: 1.2, leverage: 50, startingCapital: STARTING_CAPITAL, pivotLookback: 5, filterType: "ema" } },
 ];
 
 // ── Main ──────────────────────────────────────────────────────
