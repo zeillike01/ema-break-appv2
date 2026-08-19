@@ -12,16 +12,13 @@ import { api } from "./_generated/api";
 
 // ── Queries & Mutations ───────────────────────────────────────
 
-/** Get bot state for the current user */
+/** Get bot state — single shared record across all sessions */
 export const getBotState = query({
   args: {},
   handler: async (ctx) => {
-    const userId = (await ctx.auth.getUserIdentity())?.subject;
-    if (!userId) return null;
-
     const state = await ctx.db
       .query("botState")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .withIndex("by_name", (q) => q.eq("name", "main"))
       .first();
 
     return state ?? null;
@@ -41,9 +38,10 @@ export const upsertBotState = mutation({
     const userId = (await ctx.auth.getUserIdentity())?.subject;
     if (!userId) throw new Error("Not authenticated");
 
+    const BOT_NAME = "main";
     const existing = await ctx.db
       .query("botState")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .withIndex("by_name", (q) => q.eq("name", BOT_NAME))
       .first();
 
     const patchData: Record<string, unknown> = {
@@ -69,6 +67,7 @@ export const upsertBotState = mutation({
       await ctx.db.patch(existing._id, patchData);
     } else {
       await ctx.db.insert("botState", {
+        name: BOT_NAME,
         userId,
         enabled: args.enabled,
         exchange: args.exchange ?? "okx",
@@ -80,27 +79,18 @@ export const upsertBotState = mutation({
   },
 });
 
-/** Record a completed bot scan cycle */
+/** Record a completed bot scan cycle — targets the single shared "main" bot */
 export const recordScan = mutation({
   args: {
-    botId: v.optional(v.id("botState")),
     lastSignalTime: v.optional(v.number()),
     lastSignalType: v.optional(v.string()),
     lastScanResult: v.string(),
   },
   handler: async (ctx, args) => {
-    // If botId is provided, use it directly; otherwise fall back to user lookup
-    let botDoc;
-    if (args.botId) {
-      botDoc = await ctx.db.get(args.botId);
-    } else {
-      const userId = (await ctx.auth.getUserIdentity())?.subject;
-      if (!userId) return;
-      botDoc = await ctx.db
-        .query("botState")
-        .withIndex("by_user", (q) => q.eq("userId", userId))
-        .first();
-    }
+    const botDoc = await ctx.db
+      .query("botState")
+      .withIndex("by_name", (q) => q.eq("name", "main"))
+      .first();
 
     if (botDoc) {
       await ctx.db.patch(botDoc._id, {
@@ -118,25 +108,30 @@ export const recordScan = mutation({
 
 // ── Internal helpers for cron ────────────────────────────────
 
-/** Get all bot states (internal, no auth) */
-export const _getAllBots = query({
+/** Get the single shared bot (internal, no auth) */
+export const _getMainBot = query({
   args: {},
-  handler: async (ctx): Promise<any[]> => {
-    return await ctx.db.query("botState").collect();
+  handler: async (ctx): Promise<any> => {
+    return await ctx.db
+      .query("botState")
+      .withIndex("by_name", (q) => q.eq("name", "main"))
+      .first();
   },
 });
 
-/** Record scan for a specific bot (internal, no auth required) */
+/** Record scan for the shared bot (internal, no auth required) */
 export const botRecordScan = mutation({
   args: {
-    botId: v.id("botState"),
     lastSignalTime: v.optional(v.number()),
     lastSignalType: v.optional(v.string()),
     lastScanResult: v.string(),
     lastSignalTimes: v.optional(v.record(v.string(), v.number())),
   },
   handler: async (ctx, args) => {
-    const bot = await ctx.db.get(args.botId);
+    const bot = await ctx.db
+      .query("botState")
+      .withIndex("by_name", (q) => q.eq("name", "main"))
+      .first();
     if (!bot) return;
 
     const patch: Record<string, unknown> = {
@@ -144,16 +139,14 @@ export const botRecordScan = mutation({
       lastScanResult: args.lastScanResult,
       totalScans: (bot.totalScans ?? 0) + 1,
     };
-    // Legacy single-pair fields for backward compat
     if (args.lastSignalTime !== undefined) {
       patch.lastSignalTime = args.lastSignalTime;
       patch.lastSignalType = args.lastSignalType;
     }
-    // New per-pair tracking
     if (args.lastSignalTimes) {
       patch.lastSignalTimes = args.lastSignalTimes;
     }
-    await ctx.db.patch(args.botId, patch);
+    await ctx.db.patch(bot._id, patch);
   },
 });
 
@@ -390,73 +383,64 @@ async function placeMEXCOrder(side: "BUY" | "SELL", quantity: string, pair: stri
 export const botScan = action({
   args: {},
   handler: async (ctx): Promise<any> => {
-    // Read all bot states from DB
-    const allBots = await ctx.runQuery(api.bot._getAllBots);
-    const activeBots = (allBots as any[]).filter((b) => b.enabled);
-
-    if (activeBots.length === 0) {
-      return { scanned: 0, message: "No active bots" };
+    const bot = await ctx.runQuery(api.bot._getMainBot) as any;
+    if (!bot || !bot.enabled) {
+      return { scanned: 0, message: "No active bot" };
     }
 
+    const exchange = bot.exchange ?? "okx";
+    const pairs: string[] = bot.pairs ?? ["BTC"];
+    const lastSignalTimes: Record<string, number> = bot.lastSignalTimes ?? {};
     const results: any[] = [];
 
-    for (const bot of activeBots) {
-      const exchange = bot.exchange ?? "okx";
-      const pairs: string[] = bot.pairs ?? ["BTC"];
-      const lastSignalTimes: Record<string, number> = bot.lastSignalTimes ?? {};
+    for (const pair of pairs) {
+      try {
+        const { klines15m, klines4h } = await fetchKlines(exchange, pair);
 
-      for (const pair of pairs) {
-        try {
-          const { klines15m, klines4h } = await fetchKlines(exchange, pair);
-
-          if (klines15m.length < 60 || klines4h.length < 30) {
-            results.push({ userId: bot.userId, pair, action: "skip", reason: "Insufficient data" });
-            continue;
-          }
-
-          const signals = scanForSignals(klines15m, klines4h, 5, "macd");
-          const currentPrice = klines15m[klines15m.length - 1].close;
-
-          if (signals.length === 0) {
-            results.push({ userId: bot.userId, pair, action: "scan", reason: "No signals" });
-            continue;
-          }
-
-          const latest = signals[signals.length - 1];
-          const pairLastTime = lastSignalTimes[pair] ?? 0;
-          const isNew = latest.time > pairLastTime;
-
-          if (!isNew) {
-            results.push({ userId: bot.userId, pair, action: "scan", reason: "Signal already executed" });
-            continue;
-          }
-
-          // Place the trade
-          if (exchange === "hyperliquid") {
-            await placeHLOrder(latest.type === "LONG" ? "buy" : "sell", bot.orderSize, pair);
-          } else if (exchange === "mexc") {
-            await placeMEXCOrder(latest.type === "LONG" ? "BUY" : "SELL", bot.orderSize, pair);
-          } else {
-            await placeOKXOrder(latest.type === "LONG" ? "buy" : "sell", bot.orderSize, bot.leverage, pair);
-          }
-
-          // Update per-pair signal time
-          lastSignalTimes[pair] = latest.time;
-
-          results.push({ userId: bot.userId, pair, action: "trade", signal: latest.type, price: currentPrice, exchange });
-        } catch (err: any) {
-          results.push({ userId: bot.userId, pair, action: "error", reason: err.message });
+        if (klines15m.length < 60 || klines4h.length < 30) {
+          results.push({ pair, action: "skip", reason: "Insufficient data" });
+          continue;
         }
-      }
 
-      // Record all results for this bot
-      await ctx.runMutation(api.bot.botRecordScan, {
-        botId: bot._id,
-        lastScanResult: results.filter((r) => r.userId === bot.userId).map((r) => r.pair + ":" + r.action).join(", "),
-        lastSignalTimes,
-      });
+        const signals = scanForSignals(klines15m, klines4h, 5, "macd");
+        const currentPrice = klines15m[klines15m.length - 1].close;
+
+        if (signals.length === 0) {
+          results.push({ pair, action: "scan", reason: "No signals" });
+          continue;
+        }
+
+        const latest = signals[signals.length - 1];
+        const pairLastTime = lastSignalTimes[pair] ?? 0;
+        const isNew = latest.time > pairLastTime;
+
+        if (!isNew) {
+          results.push({ pair, action: "scan", reason: "Signal already executed" });
+          continue;
+        }
+
+        // Place the trade
+        if (exchange === "hyperliquid") {
+          await placeHLOrder(latest.type === "LONG" ? "buy" : "sell", bot.orderSize, pair);
+        } else if (exchange === "mexc") {
+          await placeMEXCOrder(latest.type === "LONG" ? "BUY" : "SELL", bot.orderSize, pair);
+        } else {
+          await placeOKXOrder(latest.type === "LONG" ? "buy" : "sell", bot.orderSize, bot.leverage, pair);
+        }
+
+        lastSignalTimes[pair] = latest.time;
+        results.push({ pair, action: "trade", signal: latest.type, price: currentPrice, exchange });
+      } catch (err: any) {
+        results.push({ pair, action: "error", reason: err.message });
+      }
     }
 
-    return { scanned: activeBots.length, results };
+    // Record scan results
+    await ctx.runMutation(api.bot.botRecordScan, {
+      lastScanResult: results.map((r) => r.pair + ":" + r.action).join(", "),
+      lastSignalTimes,
+    });
+
+    return { scanned: 1, results };
   },
 });

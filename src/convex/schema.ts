@@ -32,9 +32,10 @@ const schema = defineSchema(
       role: v.optional(roleValidator), // role of the user. do not remove
     }).index("email", ["email"]), // index for the email. do not remove or modify
 
-    // Bot state per user — tracks the automated trading bot
+    // Bot state — tracks the automated trading bot (single shared record)
     botState: defineTable({
-      userId: v.string(),
+      name: v.string(),            // unique bot name, e.g. "main" — all sessions share this
+      userId: v.string(),          // who created it (kept for backward compat)
       enabled: v.boolean(),
       exchange: v.optional(v.string()),       // "okx" | "mexc" | "hyperliquid"
       pairs: v.optional(v.array(v.string())),  // e.g. ["BTC", "ETH", "HYPE"]
@@ -48,7 +49,9 @@ const schema = defineSchema(
       totalScans: v.optional(v.number()),      // total scan cycles completed
       totalTrades: v.optional(v.number()),     // total trades placed
       startTime: v.optional(v.number()),       // when bot was first enabled
-    }).index("by_user", ["userId"]),
+    })
+      .index("by_user", ["userId"])
+      .index("by_name", ["name"]),
   },
   {
     schemaValidation: false,
