@@ -16,39 +16,39 @@ import {
 const features = [
   {
     icon: <Activity className="size-5" />,
-    title: "EMA 50 Break + MSS",
+    title: "EMA 50 Break + Market Structure Shift",
     description:
-      "Smart entry detection using EMA 50 breakouts combined with market structure shifts on the 15m timeframe.",
+      "Entries are triggered when price breaks the 15-minute EMA 50 and confirms a subsequent swing structure shift — no retest required.",
   },
   {
     icon: <Shield className="size-5" />,
-    title: "4H Higher Timeframe Filter",
+    title: "Higher-Timeframe Trend Filter",
     description:
-      "Every signal is validated against the 4H EMA 75 — only trading in the direction of the higher timeframe trend.",
+      "Every signal is validated against the 4-hour EMA 75. Trades only execute in the direction the higher timeframe is already leaning.",
   },
   {
     icon: <Target className="size-5" />,
-    title: "Pivot-Based Swing Detection",
+    title: "Institutional-Grade Swing Detection",
     description:
-      "Institutional-grade swing high / swing low detection using pivot analysis for precise market structure mapping.",
+      "Pivot-based swing high and swing low identification maps market structure with precision, removing subjectivity from every entry.",
   },
   {
     icon: <BarChart3 className="size-5" />,
-    title: "Historical Backtesting",
+    title: "Full Historical Backtesting",
     description:
-      "Test the strategy on months of historical data. See win rate, profit factor, drawdown, and every signal visually.",
+      "Load months of data, simulate every trade, and review win rate, profit factor, drawdown, and equity curve before committing real capital.",
   },
   {
     icon: <Zap className="size-5" />,
-    title: "Real-Time State Analysis",
+    title: "Live Strategy State",
     description:
-      "See the current EMA values, break status, structure formation, and 4H filter state at a glance.",
+      "At a glance, see current EMA values, break status, structural formation, and whether the higher-timeframe filter is allowing entries.",
   },
   {
     icon: <Layers className="size-5" />,
-    title: "Multi-Asset Support",
+    title: "Multi-Asset Coverage",
     description:
-      "Works across all USDT perpetual futures — BTC, ETH, SOL, and 10+ popular crypto pairs.",
+      "Built for USDT perpetual futures across BTC, ETH, SOL, and ten additional liquid pairs — all sourced directly from Binance.",
   },
 ];
 
@@ -78,14 +78,14 @@ export default function Landing() {
               <TrendingUp className="size-5 text-white" />
             </div>
             <span className="text-lg font-bold tracking-tight text-slate-800">
-              EdgeFlow
+              Trading Bot
             </span>
           </div>
           <Button
             onClick={() => navigate("/auth")}
             className="rounded-full bg-slate-900/90 px-5 text-sm font-medium text-white backdrop-blur-sm hover:bg-slate-800 shadow-lg shadow-slate-900/20"
           >
-            Launch App
+            Open Dashboard
             <ArrowRight className="ml-1.5 size-3.5" />
           </Button>
         </nav>
@@ -96,7 +96,7 @@ export default function Landing() {
             <motion.div {...fadeUp} transition={{ delay: 0.1 }}>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-50 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-emerald-700 backdrop-blur-sm">
                 <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Live Strategy Engine
+                Backtesting Engine Online
               </span>
             </motion.div>
 
@@ -105,10 +105,10 @@ export default function Landing() {
               transition={{ delay: 0.2 }}
               className="mt-6 text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl md:text-6xl leading-[1.1]"
             >
-              EMA 50 Break
+              Systematic Strategy,
               <br />
               <span className="bg-gradient-to-r from-sky-600 to-indigo-600 bg-clip-text text-transparent">
-                + Market Structure Shift
+                Verified with Data
               </span>
             </motion.h1>
 
@@ -117,9 +117,10 @@ export default function Landing() {
               transition={{ delay: 0.3 }}
               className="mx-auto mt-5 max-w-xl text-base text-slate-500 leading-relaxed md:text-lg"
             >
-              A systematic crypto trading strategy using 15-minute EMA 50 breakouts,
-              confirmed by market structure shifts — filtered by the 4-hour trend.
-              Backtest it. Trust the data.
+              A rules-based crypto trading strategy built on 15-minute EMA 50
+              breakouts confirmed by market structure shifts — filtered through
+              the 4-hour trend. Load the data. Run the backtest. Let the numbers
+              speak.
             </motion.p>
 
             <motion.div
@@ -141,7 +142,7 @@ export default function Landing() {
                 size="lg"
                 className="rounded-full border-slate-200 bg-white/50 px-8 text-sm font-medium text-slate-700 backdrop-blur-sm hover:bg-white/70"
               >
-                View Strategy Rules
+                Review Strategy Rules
               </Button>
             </motion.div>
           </div>
@@ -222,11 +223,12 @@ export default function Landing() {
           <div className="mx-auto max-w-5xl">
             <div className="text-center mb-12">
               <h2 className="text-2xl font-bold text-slate-800 sm:text-3xl">
-                Built for systematic traders
+                Every rule is coded. No discretion.
               </h2>
               <p className="mt-2 text-sm text-slate-500 max-w-lg mx-auto">
-                Every rule is coded. Every signal is verified. No discretion, no
-                guesswork — just the strategy, backtested.
+                The strategy runs exactly as written — entry logic, structure
+                detection, and trend filters are all deterministic. You review
+                the output.
               </p>
             </div>
 
@@ -259,18 +261,19 @@ export default function Landing() {
         <section className="px-6 pb-20">
           <GlassPanel className="mx-auto max-w-3xl p-8 text-center md:p-12">
             <h2 className="text-2xl font-bold text-slate-800 sm:text-3xl">
-              Ready to see if this edge works?
+              Ready to validate the edge?
             </h2>
             <p className="mt-2 text-sm text-slate-500 max-w-md mx-auto">
-              Load historical data, run the backtest, and review every signal.
-              Version 1 is focused entirely on historical signal testing.
+              Pull historical candle data, run the backtest, and inspect every
+              signal the strategy would have produced. Version 1 is built
+              exclusively for historical signal analysis.
             </p>
             <Button
               onClick={() => navigate("/auth")}
               size="lg"
               className="mt-6 rounded-full bg-gradient-to-r from-sky-500 to-indigo-600 px-8 text-sm font-semibold text-white shadow-xl shadow-sky-500/25 hover:from-sky-600 hover:to-indigo-700"
             >
-              Launch EdgeFlow
+              Launch Trading Bot
               <ArrowRight className="ml-2 size-4" />
             </Button>
           </GlassPanel>
@@ -284,11 +287,11 @@ export default function Landing() {
                 <TrendingUp className="size-3 text-white" />
               </div>
               <span className="text-sm font-semibold text-slate-700">
-                EdgeFlow
+                Trading Bot
               </span>
             </div>
             <p className="text-[11px] text-slate-400">
-              Crypto trading strategy backtesting tool. Not financial advice.
+              Crypto strategy backtesting tool. Not financial advice.
             </p>
           </div>
         </footer>

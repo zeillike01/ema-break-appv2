@@ -315,17 +315,17 @@ export default function Dashboard() {
               <TrendingUp className="size-5 text-white" />
             </div>
             <div>
-              <h1 className="text-lg font-bold tracking-tight text-slate-800">
-                EdgeFlow
-              </h1>
-              <p className="text-[11px] text-slate-400">
-                EMA 50 Break + Market Structure Shift (15m) · 4H Filter
-              </p>
+            <h1 className="text-lg font-bold tracking-tight text-slate-800">
+              Trading Bot
+            </h1>
+            <p className="text-[11px] text-slate-400">
+              EMA 50 Break + Market Structure Shift · 15m Entry · 4H Filter
+            </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-xs text-slate-400">
-              {user?.name || "Trader"}
+              {user?.name || "Account"}
             </span>
             <Button
               variant="outline"
@@ -423,17 +423,16 @@ export default function Dashboard() {
 
         {/* No data state */}
         {klines15m.length === 0 && !loading && (
-          <GlassPanel className="p-12 text-center">
-            <div className="flex flex-col items-center">
+          <GlassPanel className="p-12 text-center">              <div className="flex flex-col items-center">
               <div className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-100 to-indigo-100 text-sky-500 mb-4">
                 <Activity className="size-7" />
               </div>
               <h2 className="text-lg font-semibold text-slate-700">
-                No data loaded yet
+                No market data loaded
               </h2>
               <p className="mt-1.5 text-sm text-slate-400 max-w-sm">
-                Select a trading pair and click <strong>Load & Analyze</strong> to
-                fetch historical candles and run the strategy.
+                Select a pair and click <strong>Load &amp; Analyze</strong> to pull
+                historical candles and run the strategy.
               </p>
             </div>
           </GlassPanel>
@@ -897,7 +896,7 @@ export default function Dashboard() {
                   {signals.length === 0 ? (
                     <div className="py-8 text-center">
                       <p className="text-sm text-slate-400">
-                        No signals found with the current data and settings.
+                        No signals were detected in this dataset. Try loading more candles or selecting a different pair.
                       </p>
                     </div>
                   ) : (
