@@ -422,10 +422,10 @@ export function OKXDemoPanel() {
               <BotOff className="size-4 text-slate-400" />
             )}
             <div>
-              <p className="text-xs font-medium text-slate-600">
+              <p className="text-xs font-semibold text-slate-700">
                 Automated Strategy Bot
               </p>
-              <p className="text-[10px] text-slate-400">
+              <p className="text-[10px] text-slate-500">
                 EMA 50 Break + Structure Shift · MACD 8/17/9 filter
               </p>
             </div>
@@ -469,7 +469,7 @@ export function OKXDemoPanel() {
           </div>
           {exchange !== "mexc" && (
             <div>
-              <label className="text-[10px] text-slate-400 block mb-1">
+              <label className="text-[10px] text-slate-600 block mb-1">
                 Leverage
               </label>
               <input
@@ -496,7 +496,7 @@ export function OKXDemoPanel() {
 
         {/* Pair selector */}
         <div className="mb-3">
-          <label className="text-[10px] text-slate-400 block mb-1.5">Trading Pairs</label>
+          <label className="text-[10px] text-slate-600 block mb-1.5">Trading Pairs</label>
           <div className="flex gap-1.5">
             {["BTC", "ETH", "HYPE"].map((pair) => (
               <button
@@ -524,7 +524,7 @@ export function OKXDemoPanel() {
         </div>
 
         {/* Bot status */}
-        <div className="flex items-center justify-between text-[10px] text-slate-400">              <span>
+        <div className="flex items-center justify-between text-[10px] text-slate-600">              <span>
             {botRunning ? (
               <span className="flex items-center gap-1">
                 <span className="inline-block size-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -538,7 +538,7 @@ export function OKXDemoPanel() {
             )}
           </span>
           {botRunning && (
-            <span className="text-[9px] text-slate-300">
+            <span className="text-[10px] text-slate-600">
               {(() => {
                 const scans = botState?.totalScans ?? 0;
                 const trades = botState?.totalTrades ?? 0;
@@ -551,7 +551,7 @@ export function OKXDemoPanel() {
               })()}
             </span>
           )}
-          <span className="max-w-[200px] truncate">
+          <span className="text-[10px] text-slate-600 max-w-[200px] truncate">
               Last: {botState?.lastScanResult}
             </span>
         </div>
