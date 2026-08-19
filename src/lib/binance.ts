@@ -54,8 +54,24 @@ export async function fetchKlines(
 }
 
 /**
+ * Deduplicate an array of Klines by openTime, keeping the first occurrence.
+ */
+function dedupKlines(klines: Kline[]): Kline[] {
+  const seen = new Set<number>();
+  const result: Kline[] = [];
+  for (const k of klines) {
+    if (!seen.has(k.openTime)) {
+      seen.add(k.openTime);
+      result.push(k);
+    }
+  }
+  return result;
+}
+
+/**
  * Fetch historical klines in chunks to handle limits > 1500.
  * Works backwards from `endTime` or current time.
+ * Results are deduplicated by openTime.
  */
 export async function fetchHistoricalKlines(
   symbol: string,
@@ -88,7 +104,7 @@ export async function fetchHistoricalKlines(
     await new Promise((r) => setTimeout(r, 100));
   }
 
-  return allKlines;
+  return dedupKlines(allKlines);
 }
 
 /**

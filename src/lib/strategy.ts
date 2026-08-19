@@ -100,33 +100,36 @@ export function detectSwings(pivots: Pivot[]): {
 }
 
 /**
- * Determine whether a close at `index` represents a break above EMA 50.
- * The break happens when the close crosses from below to above EMA 50.
+ * Determine whether a close at `index` represents a break above EMA.
+ * The break happens when the close crosses from strictly below to strictly above.
+ * Uses strict inequality to avoid ambiguity when close equals the EMA.
  */
 export function hasBrokenAboveEma(
   closes: number[],
-  ema50: number[],
+  ema: number[],
   index: number,
 ): boolean {
   if (index < 1) return false;
-  if (isNaN(ema50[index]) || isNaN(ema50[index - 1])) return false;
-  // Previous bar close was at or below EMA, current close is above
-  return closes[index - 1] <= ema50[index - 1] && closes[index] > ema50[index];
+  if (isNaN(ema[index]) || isNaN(ema[index - 1])) return false;
+  return closes[index - 1] < ema[index - 1] && closes[index] > ema[index];
 }
 
 /**
- * Determine whether a close at `index` represents a break below EMA 50.
+ * Determine whether a close at `index` represents a break below EMA.
+ * Uses strict inequality to avoid ambiguity when close equals the EMA.
  */
 export function hasBrokenBelowEma(
   closes: number[],
-  ema50: number[],
+  ema: number[],
   index: number,
 ): boolean {
   if (index < 1) return false;
-  if (isNaN(ema50[index]) || isNaN(ema50[index - 1])) return false;
-  // Previous bar close was at or above EMA, current close is below
-  return closes[index - 1] >= ema50[index - 1] && closes[index] < ema50[index];
+  if (isNaN(ema[index]) || isNaN(ema[index - 1])) return false;
+  return closes[index - 1] > ema[index - 1] && closes[index] < ema[index];
 }
+
+// 4-hour interval in milliseconds (4 * 60 * 60 * 1000)
+const FOUR_HOUR_MS = 14_400_000;
 
 /**
  * Scan for all entry signals across a 15m kline series, using a 4h kline
@@ -148,28 +151,47 @@ export function scanForSignals(
   const pivots = detectPivots(klines15m, pivotLookback);
   const { higherLows, lowerHighs } = detectSwings(pivots);
 
-  // Build maps: for each 4h bar close, what's the price & EMA
-  const h4Map = new Map<number, { price: number; ema75: number }>();
+  // Build lookup for 4H data: keyed by closeTime, sorted chronologically
+  // We need both closeTime and openTime for proper look-ahead-free lookups
+  const h4Bars: Array<{
+    closeTime: number;
+    openTime: number;
+    price: number;
+    ema75: number;
+  }> = [];
   for (let i = 0; i < klines4h.length; i++) {
     if (!isNaN(ema75_4h[i])) {
-      h4Map.set(klines4h[i].closeTime, {
+      h4Bars.push({
+        closeTime: klines4h[i].closeTime,
+        openTime: klines4h[i].openTime,
         price: klines4h[i].close,
         ema75: ema75_4h[i],
       });
     }
   }
 
-  // Find the most recent 4h bar for a given 15m timestamp
-  function get4hData(timestamp: number): { price: number; ema75: number } | null {
-    let best: { price: number; ema75: number } | null = null;
-    for (const [time, data] of h4Map) {
-      if (time <= timestamp) {
-        best = data;
+  /**
+   * Find the most recent *completed* 4H bar for a given 15m bar.
+   * A 15m bar with openTime T belongs to the 4H bar that was open at time T.
+   * That 4H bar's openTime is the largest 4H openTime <= T.
+   */
+  function get4hData(
+    openTime15m: number,
+  ): { price: number; ema75: number } | null {
+    let best: (typeof h4Bars)[number] | null = null;
+    for (const bar of h4Bars) {
+      if (bar.openTime <= openTime15m) {
+        best = bar;
       } else {
         break;
       }
     }
-    return best;
+    // Ensure we use a fully closed 4H bar: its closeTime must be < the 15m bar's openTime
+    // (i.e. the 4H bar finished before this 15m bar started)
+    if (best && best.closeTime < openTime15m) {
+      return { price: best.price, ema75: best.ema75 };
+    }
+    return null;
   }
 
   const signals: Signal[] = [];
@@ -200,7 +222,8 @@ export function scanForSignals(
       shortBreakIndex = i;
     }
 
-    // Reset breaks if price re-crosses in the opposite direction
+    // Reset break states if price crosses back through the EMA
+    // (only reset once we have a confirmed opposing close, not on a single wick)
     if (longBreakActive && closes15m[i] < ema50_15m[i]) {
       longBreakActive = false;
     }
@@ -226,7 +249,7 @@ export function scanForSignals(
 
     // LONG SIGNAL: Higher Low confirmed + 4H filter
     if (longBreakActive && recentHigherLow && recentHigherLow.index === i) {
-      const data4h = get4hData(bar.closeTime);
+      const data4h = get4hData(bar.openTime);
       if (data4h && data4h.price > data4h.ema75) {
         signals.push({
           type: "LONG",
@@ -243,7 +266,7 @@ export function scanForSignals(
 
     // SHORT SIGNAL: Lower High confirmed + 4H filter
     if (shortBreakActive && recentLowerHigh && recentLowerHigh.index === i) {
-      const data4h = get4hData(bar.closeTime);
+      const data4h = get4hData(bar.openTime);
       if (data4h && data4h.price < data4h.ema75) {
         signals.push({
           type: "SHORT",
@@ -297,12 +320,12 @@ export function getCurrentState(
   let brokeBelowEma = false;
   for (let i = klines15m.length - 1; i >= 1; i--) {
     if (isNaN(ema50_15m[i]) || isNaN(ema50_15m[i - 1])) continue;
-    if (closes15m[i] > ema50_15m[i] && closes15m[i - 1] <= ema50_15m[i - 1]) {
+    if (closes15m[i] > ema50_15m[i] && closes15m[i - 1] < ema50_15m[i - 1]) {
       brokeAboveEma = true;
       brokeBelowEma = false;
       break;
     }
-    if (closes15m[i] < ema50_15m[i] && closes15m[i - 1] >= ema50_15m[i - 1]) {
+    if (closes15m[i] < ema50_15m[i] && closes15m[i - 1] > ema50_15m[i - 1]) {
       brokeBelowEma = true;
       brokeAboveEma = false;
       break;

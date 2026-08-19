@@ -11,7 +11,7 @@ import {
   POPULAR_SYMBOLS,
   fetchHistoricalKlines,
 } from "@/lib/binance";
-import { scanForSignals, getCurrentState } from "@/lib/strategy";
+import { scanForSignals, getCurrentState, calculateEMA } from "@/lib/strategy";
 import { runBacktest, type BacktestConfig } from "@/lib/backtest";
 import {
   TrendingUp,
@@ -250,8 +250,6 @@ export default function Dashboard() {
   const runBacktestNow = useCallback(() => {
     if (klines15m.length === 0 || klines4h.length === 0) return;
     const result = runBacktest(klines15m, klines4h, {
-      symbol,
-      lookbackBars,
       stopLossPercent: stopLoss,
       takeProfitPercent: takeProfit,
     });
@@ -267,32 +265,16 @@ export default function Dashboard() {
   const ema50_15m = klines15m.length > 0
     ? (() => {
         const closes = klines15m.map((k) => k.close);
-        const period = 50;
-        if (closes.length < period) return NaN;
-        let sum = 0;
-        for (let i = 0; i < period; i++) sum += closes[i];
-        let ema = sum / period;
-        const mult = 2 / (period + 1);
-        for (let i = period; i < closes.length; i++) {
-          ema = (closes[i] - ema) * mult + ema;
-        }
-        return ema;
+        const arr = calculateEMA(closes, 50);
+        return arr[arr.length - 1];
       })()
     : NaN;
 
   const ema75_4h = klines4h.length > 0
     ? (() => {
         const closes = klines4h.map((k) => k.close);
-        const period = 75;
-        if (closes.length < period) return NaN;
-        let sum = 0;
-        for (let i = 0; i < period; i++) sum += closes[i];
-        let ema = sum / period;
-        const mult = 2 / (period + 1);
-        for (let i = period; i < closes.length; i++) {
-          ema = (closes[i] - ema) * mult + ema;
-        }
-        return ema;
+        const arr = calculateEMA(closes, 75);
+        return arr[arr.length - 1];
       })()
     : NaN;
 
@@ -596,20 +578,10 @@ export default function Dashboard() {
                 >
                   <Sparkline
                     klines={klines15m}
-                    ema={(() => {
-                      const closes = klines15m.map((k) => k.close);
-                      const ema: number[] = new Array(closes.length).fill(NaN);
-                      if (closes.length >= 50) {
-                        let sum = 0;
-                        for (let i = 0; i < 50; i++) sum += closes[i];
-                        ema[49] = sum / 50;
-                        const mult = 2 / 51;
-                        for (let i = 50; i < closes.length; i++) {
-                          ema[i] = (closes[i] - ema[i - 1]) * mult + ema[i - 1];
-                        }
-                      }
-                      return ema;
-                    })()}
+                    ema={calculateEMA(
+                      klines15m.map((k) => k.close),
+                      50,
+                    )}
                     height={120}
                     signals={signals}
                   />
