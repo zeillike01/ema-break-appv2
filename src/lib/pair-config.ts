@@ -15,14 +15,14 @@ export interface PairConfig {
 }
 
 export const PAIR_CONFIGS: Record<string, PairConfig> = {
-  BTC:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.01 },
-  ETH:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 25, riskPct: 0.01 },
-  HYPE: { ema15m: 11, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 10, riskPct: 0.015 },
+  BTC:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.025 },
+  ETH:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 25, riskPct: 0.025 },
+  HYPE: { ema15m: 11, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 10, riskPct: 0.03 },
 };
 
 /** Get config for a coin, falling back to defaults */
 export function getPairConfig(coin: string): PairConfig {
-  return PAIR_CONFIGS[coin] ?? { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.01 };
+  return PAIR_CONFIGS[coin] ?? { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.025 };
 }
 
 /**
