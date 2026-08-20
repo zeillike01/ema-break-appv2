@@ -363,13 +363,15 @@ export const setupDemo = action({
   },
 });
 
-/** Place a market order on any coin perps (sets leverage first) */
+/** Place a market order on any coin perps (sets leverage first, optionally places SL/TP) */
 export const placeOrder = action({
   args: {
     side: v.union(v.literal("buy"), v.literal("sell")),
     size: v.string(),
     coin: v.optional(v.string()),
     leverage: v.optional(v.string()),
+    slPct: v.optional(v.string()),  // e.g. "0.3" for 0.3% stop loss
+    tpPct: v.optional(v.string()),  // e.g. "1.2" for 1.2% take profit
   },
   handler: async (_, args) => {
     const coin = args.coin ?? "BTC";
@@ -441,11 +443,65 @@ export const placeOrder = action({
       );
     }
 
+    const entryPrice = parseFloat(filledPrice ?? mid.toString());
+
+    // Place SL/TP trigger orders if percentages provided
+    const slTpResults: string[] = [];
+    if (entryPrice > 0 && (args.slPct || args.tpPct)) {
+      const isLong = args.side === "buy";
+
+      // Stop Loss
+      if (args.slPct) {
+        const slPctVal = parseFloat(args.slPct) / 100;
+        const slPrice = isLong
+          ? entryPrice * (1 - slPctVal)
+          : entryPrice * (1 + slPctVal);
+        const roundedSl = roundToTickSize(slPrice, coin);
+
+        await hlExchangeRequest({
+          type: "order",
+          orders: [{
+            a: assetId,
+            b: !isLong,
+            p: roundedSl.toString(),
+            s: filledSz ?? args.size,
+            r: true,
+            t: { trigger: { isMarket: true, triggerPx: roundedSl.toString(), tpsl: "sl" } },
+          }],
+          grouping: "na",
+        });
+        slTpResults.push(`SL @ $${roundedSl}`);
+      }
+
+      // Take Profit
+      if (args.tpPct) {
+        const tpPctVal = parseFloat(args.tpPct) / 100;
+        const tpPrice = isLong
+          ? entryPrice * (1 + tpPctVal)
+          : entryPrice * (1 - tpPctVal);
+        const roundedTp = roundToTickSize(tpPrice, coin);
+
+        await hlExchangeRequest({
+          type: "order",
+          orders: [{
+            a: assetId,
+            b: !isLong,
+            p: roundedTp.toString(),
+            s: filledSz ?? args.size,
+            r: true,
+            t: { trigger: { isMarket: true, triggerPx: roundedTp.toString(), tpsl: "tp" } },
+          }],
+          grouping: "na",
+        });
+        slTpResults.push(`TP @ $${roundedTp}`);
+      }
+    }
+
     return {
       ordId: String(orderOid),
       sCode: "0",
       sMsg: filledPrice
-        ? `Filled: ${filledSz} @ $${filledPrice}`
+        ? `Filled: ${filledSz} @ $${filledPrice}${slTpResults.length ? ` · ${slTpResults.join(" · ")}` : ""}`
         : `Order ${orderOid}`,
     };
   },
@@ -627,7 +683,7 @@ export const scanAndTrade = action({
 
       const isBuy = latestSignal.type === "LONG";
       const price = isBuy ? mid * 1.05 : mid * 0.95;
-      const roundedPrice = roundToTickSize(price, "BTC");
+      const roundedPrice = roundToTickSize(price, coin);
 
       const result = await hlExchangeRequest({
         type: "order",
@@ -648,10 +704,36 @@ export const scanAndTrade = action({
         (result as any)?.response?.data?.statuses?.[0]?.oid ?? "unknown";
       const statusObj = (result as any)?.response?.data?.statuses?.[0];
       const isFilled = statusObj?.filled !== undefined;
+      const filledPrice = statusObj?.filled?.avgPx;
+      const filledSz = statusObj?.filled?.sz;
 
       if (!isFilled) {
         const errorMsg = statusObj?.error ?? JSON.stringify(result);
         throw new Error(`Order rejected: ${errorMsg}`);
+      }
+
+      // Place SL/TP trigger orders (0.3% SL, 1.2% TP — matching backtest config)
+      const slPctVal = 0.003;
+      const tpPctVal = 0.012;
+      const entryPrice = parseFloat(filledPrice ?? mid.toString());
+
+      if (entryPrice > 0) {
+        const slPrice = isBuy ? entryPrice * (1 - slPctVal) : entryPrice * (1 + slPctVal);
+        const tpPrice = isBuy ? entryPrice * (1 + tpPctVal) : entryPrice * (1 - tpPctVal);
+        const roundedSl = roundToTickSize(slPrice, coin);
+        const roundedTp = roundToTickSize(tpPrice, coin);
+        const size = filledSz ?? args.orderSize;
+
+        await hlExchangeRequest({
+          type: "order",
+          orders: [
+            { a: orderAssetId, b: !isBuy, p: roundedSl.toString(), s: size, r: true,
+              t: { trigger: { isMarket: true, triggerPx: roundedSl.toString(), tpsl: "sl" } } },
+            { a: orderAssetId, b: !isBuy, p: roundedTp.toString(), s: size, r: true,
+              t: { trigger: { isMarket: true, triggerPx: roundedTp.toString(), tpsl: "tp" } } },
+          ],
+          grouping: "na",
+        });
       }
 
       return {
@@ -661,7 +743,7 @@ export const scanAndTrade = action({
         order: {
           ordId: String(oid),
           sCode: (result as any)?.status === "ok" ? "0" : "-1",
-          sMsg: JSON.stringify(result),
+          sMsg: `Filled: ${filledSz} @ $${filledPrice} · SL @ $${roundToTickSize(entryPrice * (1 - (isBuy ? 0.003 : -0.003)), coin)} · TP @ $${roundToTickSize(entryPrice * (1 + (isBuy ? 0.012 : -0.012)), coin)}`,
         },
         currentPrice: klines15m[klines15m.length - 1].close,
         signals: signals.slice(-5),

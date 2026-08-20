@@ -68,6 +68,8 @@ export function OKXDemoPanel() {
   const [loading, setLoading] = useState(false);
   const [orderSize, setOrderSize] = useState("1");
   const [leverage, setLeverage] = useState("50");
+  const [slPct, setSlPct] = useState("0.3");
+  const [tpPct, setTpPct] = useState("1.2");
   const [lastAction, setLastAction] = useState<string | null>(null);
 
   // Exchange selection
@@ -188,7 +190,7 @@ export function OKXDemoPanel() {
       if (exchange === "mexc") {
         await mexcPlaceOrder({ side: "BUY", quantity: orderSize });
       } else      if (exchange === "hyperliquid") {
-        const result = await hlPlaceOrder({ side: "buy", size: orderSize, coin: selectedPairs[0] ?? "BTC", leverage }) as any;
+        const result = await hlPlaceOrder({ side: "buy", size: orderSize, coin: selectedPairs[0] ?? "BTC", leverage, slPct: slPct || undefined, tpPct: tpPct || undefined }) as any;
         setLastAction(`LONG: ${result?.sMsg ?? "order placed"}`);
       } else {
         await okxPlaceOrder({ side: "buy", size: orderSize, leverage });
@@ -208,7 +210,7 @@ export function OKXDemoPanel() {
       if (exchange === "mexc") {
         await mexcPlaceOrder({ side: "SELL", quantity: orderSize });
       } else      if (exchange === "hyperliquid") {
-        const result = await hlPlaceOrder({ side: "sell", size: orderSize, coin: selectedPairs[0] ?? "BTC", leverage }) as any;
+        const result = await hlPlaceOrder({ side: "sell", size: orderSize, coin: selectedPairs[0] ?? "BTC", leverage, slPct: slPct || undefined, tpPct: tpPct || undefined }) as any;
         setLastAction(`SHORT: ${result?.sMsg ?? "order placed"}`);
       } else {
         await okxPlaceOrder({ side: "sell", size: orderSize, leverage });
@@ -681,6 +683,31 @@ export function OKXDemoPanel() {
           )}
         </div>
 
+        {/* SL/TP inputs */}
+        <div className="grid grid-cols-2 gap-2 mb-2">
+          <div>
+            <label className="text-[10px] text-slate-400 block mb-1">Stop Loss %</label>
+            <input
+              type="number"
+              step="0.1"
+              value={slPct}
+              onChange={(e) => setSlPct(e.target.value)}
+              className="w-full rounded-lg border border-slate-200/60 bg-white/60 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-red-300"
+              placeholder="0.3"
+            />
+          </div>
+          <div>
+            <label className="text-[10px] text-slate-400 block mb-1">Take Profit %</label>
+            <input
+              type="number"
+              step="0.1"
+              value={tpPct}
+              onChange={(e) => setTpPct(e.target.value)}
+              className="w-full rounded-lg border border-slate-200/60 bg-white/60 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-emerald-300"
+              placeholder="1.2"
+            />
+          </div>
+        </div>
         <div className="grid grid-cols-3 gap-2">
           <Button
             onClick={handleLong}

@@ -369,6 +369,45 @@ async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "
     const errorMsg = status?.error ?? JSON.stringify(result);
     throw new Error(`Order rejected by Hyperliquid: ${errorMsg}`);
   }
+
+  // Place SL/TP trigger orders (0.3% SL, 1.2% TP — matching backtest config)
+  const filledPrice = parseFloat(status?.filled?.avgPx ?? String(mid));
+  const filledSz = status?.filled?.sz ?? size;
+  const isLong = side === "buy";
+  const slPrice = roundToTickSize(isLong ? filledPrice * 0.997 : filledPrice * 1.003, coin);
+  const tpPrice = roundToTickSize(isLong ? filledPrice * 1.012 : filledPrice * 0.988, coin);
+
+  const slTpAction = {
+    type: "order",
+    orders: [
+      { a: assetId, b: !isLong, p: String(slPrice), s: filledSz, r: true,
+        t: { trigger: { isMarket: true, triggerPx: String(slPrice), tpsl: "sl" } } },
+      { a: assetId, b: !isLong, p: String(tpPrice), s: filledSz, r: true,
+        t: { trigger: { isMarket: true, triggerPx: String(tpPrice), tpsl: "tp" } } },
+    ],
+    grouping: "na",
+  };
+  const slTpBytes = msgpackEncode(slTpAction);
+  const slTpNonce = Date.now();
+  const slTpNonceBytes = new Uint8Array(8);
+  new DataView(slTpNonceBytes.buffer).setBigUint64(0, BigInt(slTpNonce));
+  const slTpHashInput = new Uint8Array(slTpBytes.length + 9);
+  slTpHashInput.set(new Uint8Array(slTpBytes), 0);
+  slTpHashInput.set(slTpNonceBytes, slTpBytes.length);
+  slTpHashInput[slTpBytes.length + 8] = 0x00;
+  const slTpHash = keccak256(slTpHashInput);
+  const slTpSig = await wallet.signTypedData({
+    domain: { chainId: 1337, name: "Exchange", verifyingContract: "0x0000000000000000000000000000000000000000", version: "1" },
+    types: { Agent: [{ name: "source", type: "string" }, { name: "connectionId", type: "bytes32" }] },
+    primaryType: "Agent",
+    message: { source: "b", connectionId: slTpHash },
+  });
+  const slTpSigBytes = toBytes(slTpSig);
+  await fetch("https://api.hyperliquid-testnet.xyz/exchange", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: slTpAction, nonce: slTpNonce, signature: { r: toHex(slTpSigBytes.slice(0, 32)), s: toHex(slTpSigBytes.slice(32, 64)), v: slTpSigBytes[64] }, vaultAddress: null, expiresAfter: null }),
+  });
+
   return result;
 }
 
