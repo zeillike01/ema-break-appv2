@@ -250,7 +250,7 @@ async function fetchK(coin: string, interval: string, start: number, end: number
     const [k15, k4h] = await Promise.all([fetchK(coin, "15m", now - lb, now), fetchK(coin, "4h", now - lb, now)]);
     console.log(`Data: ${k15.length} 15m, ${k4h.length} 4H | $${k15[0].close.toFixed(2)} -> $${k15[k15.length - 1].close.toFixed(2)}`);
 
-    for (const [label, trail] of [["FIXED TP (1:4)", false], ["TRAILING STOP", true]]) {
+    for (const [label, trail] of [["FIXED TP (1:4)", false], ["TRAILING STOP", true]] as [string, boolean][]) {
       const { stats } = runBacktest(k15, k4h, 50, trail);
       console.log(`\n--- ${label} ---`);
       console.log(`Trades: ${stats.total} (${stats.wins}W / ${stats.losses}L)`);
@@ -265,7 +265,7 @@ async function fetchK(coin: string, interval: string, start: number, end: number
       if (trail) {
         console.log(`\nExit Distribution:`);
         const sorted = Object.entries(stats.exitDist)
-          .map(([r, c]) => ({ r: parseFloat(r), c }))
+          .map(([r, c]) => ({ r: parseFloat(r), c: c as number }))
           .sort((a, b) => a.r - b.r);
         for (const { r, c } of sorted) {
           const pct = ((c / stats.total) * 100).toFixed(1);
