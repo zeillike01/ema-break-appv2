@@ -523,12 +523,14 @@ export const scanAndTrade = action({
     lastSignalTime: v.optional(v.number()),
     leverage: v.string(),
     orderSize: v.string(),
+    coin: v.optional(v.string()),
   },
   handler: async (_, args) => {
+    const coin = args.coin ?? "BTC";
     // 1. Fetch live data
     const [klines15m, klines4h] = await Promise.all([
-      fetchKlines("BTC", "15m", 400),
-      fetchKlines("BTC", "4h", 200),
+      fetchKlines(coin, "15m", 400),
+      fetchKlines(coin, "4h", 200),
     ]);
 
     if (klines15m.length < 60 || klines4h.length < 30) {
@@ -595,25 +597,25 @@ export const scanAndTrade = action({
     }
 
     // 5. Set leverage and place trade
-    try {
-      const orderAssetId = await getAssetId("BTC");
+    try {      const orderAssetId = await getAssetId(coin);
 
-      // Set leverage
+      // Set leverage (capped to Hyperliquid max per coin)
+      const maxLev: Record<string, number> = { BTC: 40, ETH: 25, HYPE: 10 };
+      const lev = Math.min(parseInt(args.leverage), maxLev[coin] ?? 40);
       await hlExchangeRequest({
         type: "updateLeverage",
         asset: orderAssetId,
         isCross: true,
-        leverage: parseInt(args.leverage),
+        leverage: lev,
       });
 
       // Get mid price for aggressive order
       const midRes = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "allMids" }),
       });
       const mids = (await midRes.json()) as Record<string, string>;
-      const mid = parseFloat(mids["BTC"] ?? "0");
+      const mid = parseFloat(mids[coin] ?? "0");
 
       const isBuy = latestSignal.type === "LONG";
       const price = isBuy ? mid * 1.05 : mid * 0.95;
@@ -646,7 +648,7 @@ export const scanAndTrade = action({
 
       return {
         action: "trade" as const,
-        reason: `${latestSignal.type} signal executed — ${latestSignal.reason}`,
+        reason: `${coin} ${latestSignal.type} signal executed — ${latestSignal.reason}`,
         newSignal: latestSignal,
         order: {
           ordId: String(oid),

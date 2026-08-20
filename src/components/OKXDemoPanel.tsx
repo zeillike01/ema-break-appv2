@@ -248,6 +248,7 @@ export function OKXDemoPanel() {
           lastSignalTime: botState?.lastSignalTime,
           leverage,
           orderSize,
+          coin: selectedPairs[0] ?? "BTC",
         });
       } else if (exchange === "mexc") {
         result = await mexcScanAndTrade({
