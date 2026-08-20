@@ -265,10 +265,10 @@ export function OKXDemoPanel() {
       setBotResult(result as BotResult);
       setBotCycleCount((c) => c + 1);
 
-      // Record scan in Convex
+      // Record scan in Convex — only save signal time on actual trades
       await recordScan({
         lastScanResult: `${result.action}: ${result.reason}`,
-        ...(result.newSignal && {
+        ...(result.action === "trade" && result.newSignal && {
           lastSignalTime: result.newSignal.time,
           lastSignalType: result.newSignal.type,
         }),

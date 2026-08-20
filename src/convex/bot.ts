@@ -264,6 +264,13 @@ async function hlGetAssetId(coin: string): Promise<number> {
   return idx;
 }
 
+/** Round price to the correct tick size for each coin on Hyperliquid */
+function roundToTickSize(price: number, coin: string): number {
+  const tickSizes: Record<string, number> = { BTC: 0.5, ETH: 0.1, HYPE: 0.01, SOL: 0.01, DOGE: 0.00001 };
+  const tick = tickSizes[coin] ?? 0.01;
+  return Math.round(price / tick) * tick;
+}
+
 async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "BTC") {
   const { privateKeyToAccount } = await import("viem/accounts");
   const { keccak256, toBytes, toHex } = await import("viem");
@@ -281,8 +288,8 @@ async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "
   });
   const mids = (await midsRes.json()) as Record<string, string>;
   const mid = parseFloat(mids[coin] ?? "0");
-  if (mid === 0) throw new Error("No BTC mid price");
-  const price = Math.round((side === "buy" ? mid * 1.05 : mid * 0.95) * 10) / 10;
+  if (mid === 0) throw new Error(`No ${coin} mid price`);
+  const price = roundToTickSize(side === "buy" ? mid * 1.05 : mid * 0.95, coin);
 
   const action = {
     type: "order",
