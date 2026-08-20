@@ -301,17 +301,23 @@ async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "
     message: { source: "b", connectionId: levHash },
   });
   const levSigBytes = toBytes(levSig);
-  await fetch("https://api.hyperliquid-testnet.xyz/exchange", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: levAction, nonce: levNonce, signature: { r: toHex(levSigBytes.slice(0, 32)), s: toHex(levSigBytes.slice(32, 64)), v: levSigBytes[64] }, vaultAddress: null, expiresAfter: null }),
-  });
+  try {
+    const levRes = await fetch("https://api.hyperliquid-testnet.xyz/exchange", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: levAction, nonce: levNonce, signature: { r: toHex(levSigBytes.slice(0, 32)), s: toHex(levSigBytes.slice(32, 64)), v: levSigBytes[64] }, vaultAddress: null, expiresAfter: null }),
+    });
+    const levText = await levRes.text();
+    try { JSON.parse(levText); } catch { /* non-JSON response, leverage may have failed */ }
+  } catch { /* leverage update failed, continue with order anyway */ }
 
   // Get mid price
   const midsRes = await fetch("https://api.hyperliquid-testnet.xyz/info", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ type: "allMids" }),
   });
-  const mids = (await midsRes.json()) as Record<string, string>;
+  const midsText = await midsRes.text();
+  let mids: Record<string, string>;
+  try { mids = JSON.parse(midsText); } catch { throw new Error(`Failed to fetch ${coin} price: ${midsText.substring(0, 200)}`); }
   const mid = parseFloat(mids[coin] ?? "0");
   if (mid === 0) throw new Error(`No ${coin} mid price`);
   const price = roundToTickSize(side === "buy" ? mid * 1.05 : mid * 0.95, coin);
@@ -351,7 +357,9 @@ async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  const result = await res.json();
+  const text = await res.text();
+  let result: any;
+  try { result = JSON.parse(text); } catch { throw new Error(`Hyperliquid API returned non-JSON: ${text.substring(0, 200)}`); }
   if (result.status === "err") throw new Error("HL order: " + JSON.stringify(result));
 
   // Verify the order actually filled
