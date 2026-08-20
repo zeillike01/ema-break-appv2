@@ -340,7 +340,7 @@ export default function Dashboard() {
                 <ChevronDown className="size-3 text-slate-400" />
               </button>
               {dropdownOpen && (
-                <div className="absolute top-full left-0 z-50 mt-1 w-52 rounded-xl border border-white/40 bg-white/80 backdrop-blur-xl shadow-xl overflow-hidden">
+                <div className="absolute top-full left-0 z-50 mt-1 w-52 max-h-64 overflow-y-auto rounded-xl border border-white/40 bg-white/80 backdrop-blur-xl shadow-xl">
                   {POPULAR_SYMBOLS.map((s) => (
                     <button
                       key={s.symbol}
@@ -892,7 +892,8 @@ export default function Dashboard() {
                     </div>
                   ) : (
                     <div className="max-h-[500px] overflow-y-auto">
-                      <table className="w-full text-xs">
+                      <div className="overflow-x-auto">
+                      <table className="w-full text-xs min-w-[600px]">
                         <thead className="sticky top-0 bg-white/60 backdrop-blur-sm">
                           <tr className="border-b border-white/30 text-left">
                             <th className="pb-2 font-medium text-slate-400">#</th>
@@ -938,6 +939,7 @@ export default function Dashboard() {
                           ))}
                         </tbody>
                       </table>
+                      </div>
                     </div>
                   )}
                 </GlassCard>
