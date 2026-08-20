@@ -25,7 +25,6 @@ interface Trade {
 
 // Trailing stop levels: [triggerR, lockR]
 const TRAILING_LEVELS: [number, number][] = [
-  [0.7, 0.5],
   [1.2, 1.0],
   [1.7, 1.5],
   [2.2, 2.0],
