@@ -204,9 +204,10 @@ export function scanForSignals(
   klines4h: Kline[],
   pivotLookback: number = 5,
   filterType: FilterType = "ema",
+  emaPeriod15m: number = 50,
 ): Signal[] {
   const closes15m = klines15m.map((k) => k.close);
-  const ema50_15m = calculateEMA(closes15m, 50);
+  const ema50_15m = calculateEMA(closes15m, emaPeriod15m);
   const closes4h = klines4h.map((k) => k.close);
 
   // ── 4H filter data ──────────────────────────────────────────
@@ -329,7 +330,7 @@ export function scanForSignals(
           index: i,
           ema50: ema50_15m[i],
           ema75_4h: 0,
-          reason: `15m break above EMA50 @ bar ${longBreakIndex}, Higher Low @ $${recentHigherLow.price.toFixed(2)}, 4H filter (${filterType}): ${fLabel}`,
+          reason: `15m break above EMA${emaPeriod15m} @ bar ${longBreakIndex}, Higher Low @ $${recentHigherLow.price.toFixed(2)}, 4H filter (${filterType}): ${fLabel}`,
         });
         longBreakActive = false;
       }
@@ -350,7 +351,7 @@ export function scanForSignals(
           index: i,
           ema50: ema50_15m[i],
           ema75_4h: 0,
-          reason: `15m break below EMA50 @ bar ${shortBreakIndex}, Lower High @ $${recentLowerHigh.price.toFixed(2)}, 4H filter (${filterType}): ${fLabel}`,
+          reason: `15m break below EMA${emaPeriod15m} @ bar ${shortBreakIndex}, Lower High @ $${recentLowerHigh.price.toFixed(2)}, 4H filter (${filterType}): ${fLabel}`,
         });
         shortBreakActive = false;
       }

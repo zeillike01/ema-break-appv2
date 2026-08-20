@@ -431,7 +431,7 @@ export function OKXDemoPanel() {
                 Automated Strategy Bot
               </p>
               <p className="text-[10px] text-slate-500">
-                EMA 50 Break + Structure Shift · MACD 8/17/9 filter
+                EMA Break + Structure Shift · MACD 8/17/9 · BTC:41 ETH:50 HYPE:11
               </p>
             </div>
           </div>

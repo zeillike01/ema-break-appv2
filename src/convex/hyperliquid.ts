@@ -12,6 +12,7 @@ import { v } from "convex/values";
 import { action } from "./_generated/server";
 import type { Kline } from "../lib/types";
 import { scanForSignals } from "../lib/strategy";
+import { getPairConfig } from "../lib/pair-config";
 
 // ── Helpers ───────────────────────────────────────────────────
 
@@ -606,8 +607,9 @@ export const scanAndTrade = action({
       };
     }
 
-    // 2. Run strategy with MACD filter
-    const signals = scanForSignals(klines15m, klines4h, 5, "macd");
+    // 2. Run strategy with MACD filter and per-pair EMA
+    const cfg = getPairConfig(coin);
+    const signals = scanForSignals(klines15m, klines4h, 5, "macd", cfg.ema15m);
 
     if (signals.length === 0) {
       return {
@@ -664,8 +666,7 @@ export const scanAndTrade = action({
     try {      const orderAssetId = await getAssetId(coin);
 
       // Set leverage (capped to Hyperliquid max per coin)
-      const maxLev: Record<string, number> = { BTC: 40, ETH: 25, HYPE: 10 };
-      const lev = Math.min(parseInt(args.leverage), maxLev[coin] ?? 40);
+      const lev = Math.min(parseInt(args.leverage), cfg.maxLev);
       await hlExchangeRequest({
         type: "updateLeverage",
         asset: orderAssetId,
@@ -712,9 +713,9 @@ export const scanAndTrade = action({
         throw new Error(`Order rejected: ${errorMsg}`);
       }
 
-      // Place SL/TP trigger orders (0.3% SL, 1.2% TP — matching backtest config)
-      const slPctVal = 0.003;
-      const tpPctVal = 0.012;
+      // Place SL/TP trigger orders using per-pair config
+      const slPctVal = cfg.slPct;
+      const tpPctVal = cfg.tpPct;
       const entryPrice = parseFloat(filledPrice ?? mid.toString());
 
       if (entryPrice > 0) {

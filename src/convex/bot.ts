@@ -7,6 +7,7 @@
 import { v } from "convex/values";
 import { query, mutation, action } from "./_generated/server";
 import { scanForSignals } from "../lib/strategy";
+import { getPairConfig } from "../lib/pair-config";
 import type { Kline } from "../lib/types";
 import { api } from "./_generated/api";
 
@@ -370,12 +371,13 @@ async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "
     throw new Error(`Order rejected by Hyperliquid: ${errorMsg}`);
   }
 
-  // Place SL/TP trigger orders (0.3% SL, 1.2% TP — matching backtest config)
+  // Place SL/TP trigger orders using per-pair config
   const filledPrice = parseFloat(status?.filled?.avgPx ?? String(mid));
   const filledSz = status?.filled?.sz ?? size;
   const isLong = side === "buy";
-  const slPrice = roundToTickSize(isLong ? filledPrice * 0.997 : filledPrice * 1.003, coin);
-  const tpPrice = roundToTickSize(isLong ? filledPrice * 1.012 : filledPrice * 0.988, coin);
+  const pcfg = getPairConfig(coin);
+  const slPrice = roundToTickSize(isLong ? filledPrice * (1 - pcfg.slPct) : filledPrice * (1 + pcfg.slPct), coin);
+  const tpPrice = roundToTickSize(isLong ? filledPrice * (1 + pcfg.tpPct) : filledPrice * (1 - pcfg.tpPct), coin);
 
   const slTpAction = {
     type: "order",
@@ -489,7 +491,8 @@ export const botScan = action({
           continue;
         }
 
-        const signals = scanForSignals(klines15m, klines4h, 5, "macd");
+        const cfg = getPairConfig(pair);
+        const signals = scanForSignals(klines15m, klines4h, 5, "macd", cfg.ema15m);
         const currentPrice = klines15m[klines15m.length - 1].close;
 
         if (signals.length === 0) {
