@@ -183,7 +183,13 @@ async function hlExchangeRequest(
     body: JSON.stringify(body),
   });
 
-  const result = await res.json();
+  const text = await res.text();
+  let result: any;
+  try {
+    result = JSON.parse(text);
+  } catch {
+    throw new Error(`Hyperliquid API returned non-JSON: ${text.substring(0, 200)}`);
+  }
   if (result.status === "err") {
     throw new Error(`Hyperliquid exchange error: ${JSON.stringify(result)}`);
   }
@@ -371,12 +377,14 @@ export const placeOrder = action({
 
     // Set leverage before placing the order
     if (args.leverage) {
+      const maxLev: Record<string, number> = { BTC: 40, ETH: 25, HYPE: 10 };
+      const lev = Math.min(parseInt(args.leverage), maxLev[coin] ?? 40);
       try {
         await hlExchangeRequest({
           type: "updateLeverage",
           asset: assetId,
           isCross: true,
-          leverage: Math.min(parseInt(args.leverage), 40), // Hyperliquid max for BTC
+          leverage: lev,
         });
       } catch {
         // Ignore — leverage may already be set or at max
