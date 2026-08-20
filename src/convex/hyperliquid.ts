@@ -193,6 +193,23 @@ async function hlExchangeRequest(
 /**
  * Get the asset ID for any coin from meta.
  */
+/**
+ * Round a price to the correct tick size for a given coin.
+ * Hyperliquid rejects prices that aren't divisible by the tick size.
+ * BTC: $0.5, ETH: $0.1, others: $0.01 (safe default).
+ */
+function roundToTickSize(price: number, coin: string): number {
+  const tickSizes: Record<string, number> = {
+    BTC: 0.5,
+    ETH: 0.1,
+    HYPE: 0.01,
+    SOL: 0.01,
+    DOGE: 0.00001,
+  };
+  const tick = tickSizes[coin] ?? 0.01;
+  return Math.round(price / tick) * tick;
+}
+
 async function getAssetId(coin: string): Promise<number> {
   const url = "https://api.hyperliquid-testnet.xyz/info";
   const res = await fetch(url, {
@@ -366,8 +383,8 @@ export const placeOrder = action({
     const slippage = 0.05;
     const price =
       args.side === "buy" ? mid * (1 + slippage) : mid * (1 - slippage);
-    // Round to 1 decimal for Hyperliquid
-    const roundedPrice = Math.round(price * 10) / 10;
+    // Round to the correct tick size for this coin
+    const roundedPrice = roundToTickSize(price, coin);
 
     const result = await hlExchangeRequest({
       type: "order",
@@ -585,7 +602,7 @@ export const scanAndTrade = action({
 
       const isBuy = latestSignal.type === "LONG";
       const price = isBuy ? mid * 1.05 : mid * 0.95;
-      const roundedPrice = Math.round(price * 10) / 10;
+      const roundedPrice = roundToTickSize(price, "BTC");
 
       const result = await hlExchangeRequest({
         type: "order",
