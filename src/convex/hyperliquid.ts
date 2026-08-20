@@ -357,16 +357,31 @@ export const setupDemo = action({
   },
 });
 
-/** Place a market order on any coin perps */
+/** Place a market order on any coin perps (sets leverage first) */
 export const placeOrder = action({
   args: {
     side: v.union(v.literal("buy"), v.literal("sell")),
     size: v.string(),
     coin: v.optional(v.string()),
+    leverage: v.optional(v.string()),
   },
   handler: async (_, args) => {
     const coin = args.coin ?? "BTC";
     const assetId = await getAssetId(coin);
+
+    // Set leverage before placing the order
+    if (args.leverage) {
+      try {
+        await hlExchangeRequest({
+          type: "updateLeverage",
+          asset: assetId,
+          isCross: true,
+          leverage: Math.min(parseInt(args.leverage), 40), // Hyperliquid max for BTC
+        });
+      } catch {
+        // Ignore — leverage may already be set or at max
+      }
+    }
 
     const url = "https://api.hyperliquid-testnet.xyz/info";
     const res = await fetch(url, {
