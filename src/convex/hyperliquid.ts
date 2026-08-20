@@ -531,21 +531,32 @@ export const closePosition = action({
 
     if (positions.length === 0) return { ok: true, msg: "No positions to close" };
 
-    // Close each position with an IoC order in the opposite direction
+    // 1. Get mid prices for proper pricing
+    const midsRes = await fetch("https://api.hyperliquid-testnet.xyz/info", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "allMids" }),
+    });
+    const mids = (await midsRes.json()) as Record<string, string>;
+
+    // 2. Close each position with an IoC order in the opposite direction
     const results = [];
     for (const p of positions) {
       const coin = p.position.coin;
+      const assetId = await getAssetId(coin);
       const szi = parseFloat(p.position.szi);
       const isBuy = szi < 0; // close short = buy, close long = sell
       const closeSize = Math.abs(szi).toString();
+      const mid = parseFloat(mids[coin] ?? "0");
+      // Aggressive price: +5% for buy to close short, -5% for sell to close long
+      const closePrice = roundToTickSize(isBuy ? mid * 1.05 : mid * 0.95, coin);
 
       const result = await hlExchangeRequest({
         type: "order",
         orders: [
           {
-            a: p.position.asset,
+            a: assetId,
             b: isBuy,
-            p: isBuy ? "100000" : "1", // aggressive price
+            p: closePrice.toString(),
             s: closeSize,
             r: true, // reduce only
             t: { limit: { tif: "Ioc" } },
