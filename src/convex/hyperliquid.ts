@@ -191,9 +191,9 @@ async function hlExchangeRequest(
 }
 
 /**
- * Get the BTC asset ID from meta.
+ * Get the asset ID for any coin from meta.
  */
-async function getBTCAssetId(): Promise<number> {
+async function getAssetId(coin: string): Promise<number> {
   const url = "https://api.hyperliquid-testnet.xyz/info";
   const res = await fetch(url, {
     method: "POST",
@@ -202,7 +202,8 @@ async function getBTCAssetId(): Promise<number> {
   });
   const data = (await res.json()) as [any, any[]];
   const universe = data[0].universe;
-  const idx = universe.findIndex((a: any) => a.name === "BTC");
+  const idx = universe.findIndex((a: any) => a.name === coin);
+  if (idx === -1) throw new Error(`Coin not found on Hyperliquid: ${coin}`);
   return idx;
 }
 
@@ -321,13 +322,14 @@ export const getTradeHistory = action({
   },
 });
 
-/** Set leverage on BTC */
+/** Set leverage on a coin */
 export const setupDemo = action({
   args: {
     leverage: v.string(),
+    coin: v.optional(v.string()),
   },
   handler: async (_, args) => {
-    const assetId = await getBTCAssetId();
+    const assetId = await getAssetId(args.coin ?? "BTC");
     await hlExchangeRequest({
       type: "updateLeverage",
       asset: assetId,
@@ -338,19 +340,17 @@ export const setupDemo = action({
   },
 });
 
-/** Place a market order on BTC perps */
+/** Place a market order on any coin perps */
 export const placeOrder = action({
   args: {
     side: v.union(v.literal("buy"), v.literal("sell")),
-    size: v.string(), // size in BTC (e.g. "0.01")
+    size: v.string(),
+    coin: v.optional(v.string()),
   },
   handler: async (_, args) => {
-    const { accountAddress } = getCredentials();
+    const coin = args.coin ?? "BTC";
+    const assetId = await getAssetId(coin);
 
-    // Get BTC asset ID
-    const assetId = await getBTCAssetId();
-
-    // Get current mid price
     const url = "https://api.hyperliquid-testnet.xyz/info";
     const res = await fetch(url, {
       method: "POST",
@@ -358,9 +358,9 @@ export const placeOrder = action({
       body: JSON.stringify({ type: "allMids" }),
     });
     const mids = (await res.json()) as Record<string, string>;
-    const mid = parseFloat(mids["BTC"] ?? "0");
+    const mid = parseFloat(mids[coin] ?? "0");
 
-    if (mid === 0) throw new Error("Could not get BTC mid price");
+    if (mid === 0) throw new Error(`Could not get ${coin} mid price`);
 
     // Aggressive price: +5% for buy, -5% for sell (IoC ensures fill at best price)
     const slippage = 0.05;
@@ -544,13 +544,13 @@ export const scanAndTrade = action({
     }
 
     // 5. Set leverage and place trade
-    const assetId = await getBTCAssetId();
-
     try {
+      const orderAssetId = await getAssetId("BTC");
+
       // Set leverage
       await hlExchangeRequest({
         type: "updateLeverage",
-        asset: assetId,
+        asset: orderAssetId,
         isCross: true,
         leverage: parseInt(args.leverage),
       });
@@ -572,7 +572,7 @@ export const scanAndTrade = action({
         type: "order",
         orders: [
           {
-            a: assetId,
+            a: orderAssetId,
             b: isBuy,
             p: roundedPrice.toString(),
             s: args.orderSize,

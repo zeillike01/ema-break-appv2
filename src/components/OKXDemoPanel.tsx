@@ -188,7 +188,7 @@ export function OKXDemoPanel() {
       if (exchange === "mexc") {
         await mexcPlaceOrder({ side: "BUY", quantity: orderSize });
       } else if (exchange === "hyperliquid") {
-        await hlPlaceOrder({ side: "buy", size: orderSize });
+        await hlPlaceOrder({ side: "buy", size: orderSize, coin: selectedPairs[0] ?? "BTC" });
       } else {
         await okxPlaceOrder({ side: "buy", size: orderSize, leverage });
       }
@@ -207,7 +207,7 @@ export function OKXDemoPanel() {
       if (exchange === "mexc") {
         await mexcPlaceOrder({ side: "SELL", quantity: orderSize });
       } else if (exchange === "hyperliquid") {
-        await hlPlaceOrder({ side: "sell", size: orderSize });
+        await hlPlaceOrder({ side: "sell", size: orderSize, coin: selectedPairs[0] ?? "BTC" });
       } else {
         await okxPlaceOrder({ side: "sell", size: orderSize, leverage });
       }
