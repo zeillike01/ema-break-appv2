@@ -7,7 +7,7 @@
 import { v } from "convex/values";
 import { query, mutation, action } from "./_generated/server";
 import { scanForSignals } from "../lib/strategy";
-import { getPairConfig } from "../lib/pair-config";
+import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
 import type { Kline } from "../lib/types";
 import { api } from "./_generated/api";
 
@@ -272,6 +272,22 @@ function roundToTickSize(price: number, coin: string): number {
   return Math.round(price / tick) * tick;
 }
 
+/** Fetch Hyperliquid account value (USDC balance) */
+async function hlGetBalance(): Promise<number> {
+  const pk = process.env.HYPERLIQUID_PRIVATE_KEY;
+  if (!pk) throw new Error("HYPERLIQUID_PRIVATE_KEY not set");
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const wallet = privateKeyToAccount(pk as `0x${string}`);
+
+  const res = await fetch("https://api.hyperliquid-testnet.xyz/info", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "clearinghouseState", user: wallet.address }),
+  });
+  const state = (await res.json()) as any;
+  return parseFloat(state?.crossMarginSummary?.accountValue ?? "0");
+}
+
 async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "BTC", leverage: number = 20) {
   const { privateKeyToAccount } = await import("viem/accounts");
   const { keccak256, toBytes, toHex } = await import("viem");
@@ -509,13 +525,23 @@ export const botScan = action({
           continue;
         }
 
+        // Calculate position size
+        let size = bot.orderSize;
+        if (exchange === "hyperliquid") {
+          // Dynamic risk-based sizing for Hyperliquid
+          const balance = await hlGetBalance();
+          const pcfg = getPairConfig(pair);
+          const sizeCalc = calculatePositionSize(balance, currentPrice, pair, Math.min(parseInt(bot.leverage), pcfg.maxLev));
+          size = sizeCalc.toFixed(pair === "HYPE" ? 0 : pair === "ETH" ? 2 : 3);
+        }
+
         // Place the trade
         if (exchange === "hyperliquid") {
-          await placeHLOrder(latest.type === "LONG" ? "buy" : "sell", bot.orderSize, pair, parseInt(bot.leverage));
+          await placeHLOrder(latest.type === "LONG" ? "buy" : "sell", size, pair, parseInt(bot.leverage));
         } else if (exchange === "mexc") {
-          await placeMEXCOrder(latest.type === "LONG" ? "BUY" : "SELL", bot.orderSize, pair);
+          await placeMEXCOrder(latest.type === "LONG" ? "BUY" : "SELL", size, pair);
         } else {
-          await placeOKXOrder(latest.type === "LONG" ? "buy" : "sell", bot.orderSize, bot.leverage, pair);
+          await placeOKXOrder(latest.type === "LONG" ? "buy" : "sell", size, bot.leverage, pair);
         }
 
         lastSignalTimes[pair] = latest.time;

@@ -12,7 +12,7 @@ import { v } from "convex/values";
 import { action } from "./_generated/server";
 import type { Kline } from "../lib/types";
 import { scanForSignals } from "../lib/strategy";
-import { getPairConfig } from "../lib/pair-config";
+import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
 
 // ── Helpers ───────────────────────────────────────────────────
 
@@ -405,6 +405,22 @@ export const placeOrder = action({
 
     if (mid === 0) throw new Error(`Could not get ${coin} mid price`);
 
+    // Calculate position size dynamically based on account balance
+    const { accountAddress } = getCredentials();
+    const balanceRes = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "clearinghouseState", user: accountAddress }),
+    });
+    const balanceState = (await balanceRes.json()) as any;
+    const accountBalance = parseFloat(balanceState?.crossMarginSummary?.accountValue ?? "0");
+
+    const cfg = getPairConfig(coin);
+    const levCap = args.leverage ? Math.min(parseInt(args.leverage), cfg.maxLev) : cfg.maxLev;
+    const dynamicSize = calculatePositionSize(accountBalance, mid, coin, levCap);
+    const sizeStep = coin === "HYPE" ? 0 : coin === "ETH" ? 2 : 3;
+    const finalSize = dynamicSize.toFixed(sizeStep);
+
     // Aggressive price: +5% for buy, -5% for sell (IoC ensures fill at best price)
     const slippage = 0.05;
     const price =
@@ -419,7 +435,7 @@ export const placeOrder = action({
           a: assetId,
           b: args.side === "buy",
           p: roundedPrice.toString(),
-          s: args.size,
+          s: finalSize,
           r: false,
           t: { limit: { tif: "Ioc" } },
         },
@@ -693,6 +709,18 @@ export const scanAndTrade = action({
       const mids = (await midRes.json()) as Record<string, string>;
       const mid = parseFloat(mids[coin] ?? "0");
 
+      // Calculate dynamic position size based on account balance
+      const balanceRes = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "clearinghouseState", user: accountAddress }),
+      });
+      const balanceState = (await balanceRes.json()) as any;
+      const accountBalance = parseFloat(balanceState?.crossMarginSummary?.accountValue ?? "0");
+      const dynSize = calculatePositionSize(accountBalance, mid, coin, lev);
+      const sizeStep = coin === "HYPE" ? 0 : coin === "ETH" ? 2 : 3;
+      const orderSize = dynSize.toFixed(sizeStep);
+
       const isBuy = latestSignal.type === "LONG";
       const price = isBuy ? mid * 1.05 : mid * 0.95;
       const roundedPrice = roundToTickSize(price, coin);
@@ -704,7 +732,7 @@ export const scanAndTrade = action({
             a: orderAssetId,
             b: isBuy,
             p: roundedPrice.toString(),
-            s: args.orderSize,
+            s: orderSize,
             r: false,
             t: { limit: { tif: "Ioc" } },
           },

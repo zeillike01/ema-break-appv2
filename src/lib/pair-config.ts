@@ -11,15 +11,74 @@ export interface PairConfig {
   slPct: number;       // Stop loss as decimal (0.003 = 0.3%)
   tpPct: number;       // Take profit as decimal (0.012 = 1.2%)
   maxLev: number;      // Max leverage (Hyperliquid cap)
+  riskPct: number;     // Max risk per trade as decimal (0.01 = 1% of account)
 }
 
 export const PAIR_CONFIGS: Record<string, PairConfig> = {
-  BTC:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40 },
-  ETH:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 25 },
-  HYPE: { ema15m: 11, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 10 },
+  BTC:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.01 },
+  ETH:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 25, riskPct: 0.01 },
+  HYPE: { ema15m: 11, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 10, riskPct: 0.015 },
 };
 
 /** Get config for a coin, falling back to defaults */
 export function getPairConfig(coin: string): PairConfig {
-  return PAIR_CONFIGS[coin] ?? { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40 };
+  return PAIR_CONFIGS[coin] ?? { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.01 };
+}
+
+/**
+ * Size step (minimum increment) per coin on Hyperliquid.
+ * BTC: 0.001, ETH: 0.01, HYPE: 1
+ */
+export const SIZE_STEP: Record<string, number> = {
+  BTC: 0.001,
+  ETH: 0.01,
+  HYPE: 1,
+};
+
+/**
+ * Risk-based position sizing.
+ *
+ * Formula:
+ *   Risk Amount = Account Balance × Risk %
+ *   Position Size (coin) = Risk Amount / (Entry Price × SL %)
+ *
+ * Example (BTC, $937 account, 1% risk, 0.3% SL, $72,000):
+ *   Risk = $937 × 0.01 = $9.37
+ *   Size = $9.37 / ($72,000 × 0.003) = 0.0434 BTC
+ *   Notional = 0.0434 × $72,000 = $3,124
+ *   Margin (40x) = $3,124 / 40 = $78
+ *   If stopped: loss = $9.37 (1% of account)
+ */
+export function calculatePositionSize(
+  accountBalance: number,
+  entryPrice: number,
+  coin: string,
+  leverageCap?: number,
+): number {
+  const cfg = getPairConfig(coin);
+  const maxLev = leverageCap ?? cfg.maxLev;
+
+  // Risk amount in USDC
+  const riskAmount = accountBalance * cfg.riskPct;
+
+  // Position size in coin units
+  // Risk per 1x = entryPrice * slPct (the distance to SL)
+  // With leverage, the notional can be larger, but risk stays the same
+  const sizeCoin = riskAmount / (entryPrice * cfg.slPct);
+
+  // Round down to size step
+  const step = SIZE_STEP[coin] ?? 0.001;
+  const roundedSize = Math.floor(sizeCoin / step) * step;
+
+  // Ensure margin doesn't exceed available balance
+  const notional = roundedSize * entryPrice;
+  const marginRequired = notional / maxLev;
+  if (marginRequired > accountBalance * 0.8) {
+    // Cap at 80% of account to leave buffer for fees
+    const safeNotional = accountBalance * 0.8 * maxLev;
+    const safeSize = Math.floor(safeNotional / entryPrice / step) * step;
+    return Math.max(safeSize, step);
+  }
+
+  return Math.max(roundedSize, step);
 }

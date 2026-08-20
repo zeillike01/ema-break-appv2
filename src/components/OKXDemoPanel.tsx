@@ -462,7 +462,7 @@ export function OKXDemoPanel() {
         <div className={cn("gap-2 mb-3", exchange === "mexc" ? "grid grid-cols-2" : "grid grid-cols-3")}>
           <div>
             <label className="text-[10px] text-slate-400 block mb-1">
-              {exchange === "mexc" ? "Quantity (BTC)" : "Size (BTC)"}
+              {exchange === "mexc" ? "Quantity (BTC)" : "Size (Auto)"}
             </label>
             <input
               type="number"
