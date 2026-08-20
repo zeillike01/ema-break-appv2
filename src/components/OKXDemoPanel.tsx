@@ -656,9 +656,29 @@ export function OKXDemoPanel() {
 
       {/* Manual Controls */}
       <GlassCard className="p-4 mb-4">
-        <div className="flex items-center gap-2 mb-3">
-          <ArrowUpDown className="size-3.5 text-slate-400" />
-          <p className="text-xs font-medium text-slate-500">Manual Order</p>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <ArrowUpDown className="size-3.5 text-slate-400" />
+            <p className="text-xs font-medium text-slate-500">Manual Order</p>
+          </div>
+          {exchange === "hyperliquid" && (
+            <div className="flex gap-1">
+              {["BTC", "ETH", "HYPE"].map((pair) => (
+                <button
+                  key={pair}
+                  onClick={() => setSelectedPairs([pair])}
+                  className={cn(
+                    "text-[10px] font-medium px-2 py-0.5 rounded-md transition-all",
+                    selectedPairs[0] === pair
+                      ? "bg-blue-500 text-white shadow-sm"
+                      : "bg-white/40 text-slate-400 hover:text-slate-500 border border-white/50",
+                  )}
+                >
+                  {pair}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-3 gap-2">
