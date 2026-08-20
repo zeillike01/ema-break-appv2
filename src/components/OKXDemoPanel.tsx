@@ -187,12 +187,13 @@ export function OKXDemoPanel() {
     try {
       if (exchange === "mexc") {
         await mexcPlaceOrder({ side: "BUY", quantity: orderSize });
-      } else if (exchange === "hyperliquid") {
-        await hlPlaceOrder({ side: "buy", size: orderSize, coin: selectedPairs[0] ?? "BTC" });
+      } else      if (exchange === "hyperliquid") {
+        const result = await hlPlaceOrder({ side: "buy", size: orderSize, coin: selectedPairs[0] ?? "BTC" }) as any;
+        setLastAction(`LONG: ${result?.sMsg ?? "order placed"}`);
       } else {
         await okxPlaceOrder({ side: "buy", size: orderSize, leverage });
+        setLastAction("LONG order placed");
       }
-      setLastAction("LONG order placed");
       await refresh();
     } catch (e: any) {
       setError(e.message);
@@ -206,12 +207,13 @@ export function OKXDemoPanel() {
     try {
       if (exchange === "mexc") {
         await mexcPlaceOrder({ side: "SELL", quantity: orderSize });
-      } else if (exchange === "hyperliquid") {
-        await hlPlaceOrder({ side: "sell", size: orderSize, coin: selectedPairs[0] ?? "BTC" });
+      } else      if (exchange === "hyperliquid") {
+        const result = await hlPlaceOrder({ side: "sell", size: orderSize, coin: selectedPairs[0] ?? "BTC" }) as any;
+        setLastAction(`SHORT: ${result?.sMsg ?? "order placed"}`);
       } else {
         await okxPlaceOrder({ side: "sell", size: orderSize, leverage });
+        setLastAction("SHORT order placed");
       }
-      setLastAction("SHORT order placed");
       await refresh();
     } catch (e: any) {
       setError(e.message);

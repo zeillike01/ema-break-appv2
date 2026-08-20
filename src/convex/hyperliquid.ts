@@ -384,10 +384,29 @@ export const placeOrder = action({
       grouping: "na",
     });
 
+    // Check the actual order status from Hyperliquid
+    const status = (result as any)?.response?.data?.statuses?.[0];
+    const orderOid = status?.oid ?? "unknown";
+    const orderStatus = status?.status;
+    const isFilled = status?.filled !== undefined;
+    const filledPrice = status?.filled?.avgPx;
+    const filledSz = status?.filled?.sz;
+
+    // If the order was rejected (not filled), throw an error
+    if (!isFilled && orderStatus !== "filled") {
+      const errorMsg = status?.error ?? JSON.stringify(result);
+      throw new Error(
+        `Order rejected by Hyperliquid: ${errorMsg}. ` +
+        `Check your testnet USDC balance — you may need to deposit funds on the Hyperliquid testnet site.`,
+      );
+    }
+
     return {
-      ordId: (result as any)?.response?.data?.statuses?.[0]?.oid ?? "unknown",
-      sCode: (result as any)?.status === "ok" ? "0" : "-1",
-      sMsg: JSON.stringify(result),
+      ordId: String(orderOid),
+      sCode: "0",
+      sMsg: filledPrice
+        ? `Filled: ${filledSz} @ $${filledPrice}`
+        : `Order ${orderOid}`,
     };
   },
 });
@@ -585,6 +604,13 @@ export const scanAndTrade = action({
 
       const oid =
         (result as any)?.response?.data?.statuses?.[0]?.oid ?? "unknown";
+      const statusObj = (result as any)?.response?.data?.statuses?.[0];
+      const isFilled = statusObj?.filled !== undefined;
+
+      if (!isFilled) {
+        const errorMsg = statusObj?.error ?? JSON.stringify(result);
+        throw new Error(`Order rejected: ${errorMsg}`);
+      }
 
       return {
         action: "trade" as const,
