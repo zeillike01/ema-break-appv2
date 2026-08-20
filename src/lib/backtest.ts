@@ -12,11 +12,11 @@ export interface BacktestConfig {
 
 const DEFAULT_CONFIG: BacktestConfig = {
   pivotLookback: 5,
-  stopLossPercent: 2.0,
-  takeProfitPercent: 4.0,
+  stopLossPercent: 0.3,
+  takeProfitPercent: 1.2,
   filterType: "ema",
-  leverage: 1,
-  startingCapital: 100,
+  leverage: 50,
+  startingCapital: 300,
 };
 
 // Approximate 15-minute bars per year (365 * 24 * 4)

@@ -133,7 +133,7 @@ function Sparkline({
 function EquityCurve({ result }: { result: BacktestResult }) {
   if (result.trades.length === 0) return null;
 
-  const equity = [100];
+  const equity = [result.startingCapital];
   for (const t of result.trades) {
     if (t.pnlPercent !== null) {
       equity.push(equity[equity.length - 1] * (1 + t.pnlPercent / 100));
@@ -171,12 +171,12 @@ function EquityCurve({ result }: { result: BacktestResult }) {
         stroke={result.totalPnl >= 0 ? "rgb(16,185,129)" : "rgb(239,68,68)"}
         strokeWidth="1.5"
       />
-      {/* 100 baseline */}
+      {/* baseline */}
       <line
         x1="0"
-        y1={toY(100).toFixed(1)}
+        y1={toY(result.startingCapital).toFixed(1)}
         x2={w}
-        y2={toY(100).toFixed(1)}
+        y2={toY(result.startingCapital).toFixed(1)}
         stroke="rgb(148,163,184)"
         strokeWidth="0.5"
         strokeDasharray="4 4"
@@ -203,8 +203,9 @@ export default function Dashboard() {
   const [backtestResult, setBacktestResult] = useState<BacktestResult | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "backtest" | "signals" | "okx">("overview");
   const [lookbackBars, setLookbackBars] = useState(500);
-  const [stopLoss, setStopLoss] = useState(2.0);
-  const [takeProfit, setTakeProfit] = useState(4.0);
+  const [stopLoss, setStopLoss] = useState(0.3);
+  const [takeProfit, setTakeProfit] = useState(1.2);
+  const [btLeverage, setBtLeverage] = useState(50);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Close dropdown on outside click
@@ -254,10 +255,12 @@ export default function Dashboard() {
     const result = runBacktest(klines15m, klines4h, {
       stopLossPercent: stopLoss,
       takeProfitPercent: takeProfit,
+      leverage: btLeverage,
+      startingCapital: 300,
     });
     setBacktestResult(result);
     setActiveTab("backtest");
-  }, [klines15m, klines4h, symbol, lookbackBars, stopLoss, takeProfit]);
+  }, [klines15m, klines4h, symbol, lookbackBars, stopLoss, takeProfit, btLeverage]);
 
   const handleSignOut = async () => {
     await signOut();
@@ -681,8 +684,8 @@ export default function Dashboard() {
                         type="number"
                         value={stopLoss}
                         onChange={(e) => setStopLoss(Number(e.target.value))}
-                        step={0.5}
-                        min={0.5}
+                        step={0.1}
+                        min={0.1}
                         max={10}
                         className="mt-1 block w-24 rounded-lg border border-white/40 bg-white/50 px-3 py-1.5 text-sm text-slate-700 backdrop-blur-sm outline-none focus:border-sky-300"
                       />
@@ -695,9 +698,23 @@ export default function Dashboard() {
                         type="number"
                         value={takeProfit}
                         onChange={(e) => setTakeProfit(Number(e.target.value))}
-                        step={0.5}
-                        min={0.5}
+                        step={0.1}
+                        min={0.1}
                         max={20}
+                        className="mt-1 block w-24 rounded-lg border border-white/40 bg-white/50 px-3 py-1.5 text-sm text-slate-700 backdrop-blur-sm outline-none focus:border-sky-300"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
+                        Leverage
+                      </label>
+                      <input
+                        type="number"
+                        value={btLeverage}
+                        onChange={(e) => setBtLeverage(Number(e.target.value))}
+                        step={1}
+                        min={1}
+                        max={125}
                         className="mt-1 block w-24 rounded-lg border border-white/40 bg-white/50 px-3 py-1.5 text-sm text-slate-700 backdrop-blur-sm outline-none focus:border-sky-300"
                       />
                     </div>
@@ -789,7 +806,7 @@ export default function Dashboard() {
                     </div>
 
                     {/* Equity curve */}
-                    <GlassCard title="Equity Curve" subtitle="Starting capital: 100">
+                    <GlassCard title="Equity Curve" subtitle={`Starting capital: $${backtestResult.startingCapital}`}>
                       <EquityCurve result={backtestResult} />
                     </GlassCard>
 
