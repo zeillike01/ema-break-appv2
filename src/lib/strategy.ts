@@ -186,18 +186,17 @@ function findCompleted4hBar(
   h4Bars: Array<{ closeTime: number; openTime: number }>,
   openTime15m: number,
 ): number {
+  // Find the last 4H bar whose closeTime is strictly before the 15m bar's openTime.
+  // This ensures the 4H bar is fully completed before we act on its data.
   let best = -1;
   for (let idx = 0; idx < h4Bars.length; idx++) {
-    if (h4Bars[idx].openTime <= openTime15m) {
+    if (h4Bars[idx].closeTime < openTime15m) {
       best = idx;
     } else {
       break;
     }
   }
-  if (best >= 0 && h4Bars[best].closeTime < openTime15m) {
-    return best;
-  }
-  return -1;
+  return best;
 }
 
 export function scanForSignals(
