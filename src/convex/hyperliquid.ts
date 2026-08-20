@@ -421,6 +421,8 @@ export const placeOrder = action({
     const sizeStep = coin === "HYPE" ? 0 : coin === "ETH" ? 2 : 3;
     const finalSize = dynamicSize.toFixed(sizeStep);
 
+    console.log(`[placeOrder] ${coin} ${args.side}: mid=$${mid}, balance=$${accountBalance}, dynamicSize=${dynamicSize}, finalSize=${finalSize}, lev=${levCap}`);
+
     // Aggressive price: +5% for buy, -5% for sell (IoC ensures fill at best price)
     const slippage = 0.05;
     const price =
@@ -481,7 +483,7 @@ export const placeOrder = action({
             a: assetId,
             b: !isLong,
             p: roundedSl.toString(),
-            s: filledSz ?? args.size,
+            s: filledSz ?? finalSize,
             r: true,
             t: { trigger: { isMarket: true, triggerPx: roundedSl.toString(), tpsl: "sl" } },
           }],
@@ -504,7 +506,7 @@ export const placeOrder = action({
             a: assetId,
             b: !isLong,
             p: roundedTp.toString(),
-            s: filledSz ?? args.size,
+            s: filledSz ?? finalSize,
             r: true,
             t: { trigger: { isMarket: true, triggerPx: roundedTp.toString(), tpsl: "tp" } },
           }],
@@ -725,6 +727,9 @@ export const scanAndTrade = action({
       const price = isBuy ? mid * 1.05 : mid * 0.95;
       const roundedPrice = roundToTickSize(price, coin);
 
+      // Debug: log order params before sending
+      console.log(`[scanAndTrade] ${coin} ${isBuy ? 'LONG' : 'SHORT'}: mid=$${mid}, price=$${price}, rounded=$${roundedPrice}, size=${orderSize}, assetId=${orderAssetId}, lev=${lev}`);
+
       const result = await hlExchangeRequest({
         type: "order",
         orders: [
@@ -762,14 +767,17 @@ export const scanAndTrade = action({
         const tpPrice = isBuy ? entryPrice * (1 + tpPctVal) : entryPrice * (1 - tpPctVal);
         const roundedSl = roundToTickSize(slPrice, coin);
         const roundedTp = roundToTickSize(tpPrice, coin);
-        const size = filledSz ?? args.orderSize;
+        console.log(`[scanAndTrade] SL/TP: entry=$${entryPrice}, slRaw=$${slPrice}, slRounded=$${roundedSl}, tpRaw=$${tpPrice}, tpRounded=$${roundedTp}, size=${filledSz ?? args.orderSize}`);
+        // Use the dynamic order size (not the fallback args.orderSize which may be wrong)
+        const slTpSize = orderSize;
+        console.log(`[scanAndTrade] SL/TP size: ${slTpSize} (filledSz=${filledSz}, args.orderSize=${args.orderSize})`);
 
         await hlExchangeRequest({
           type: "order",
           orders: [
-            { a: orderAssetId, b: !isBuy, p: roundedSl.toString(), s: size, r: true,
+            { a: orderAssetId, b: !isBuy, p: roundedSl.toString(), s: slTpSize, r: true,
               t: { trigger: { isMarket: true, triggerPx: roundedSl.toString(), tpsl: "sl" } } },
-            { a: orderAssetId, b: !isBuy, p: roundedTp.toString(), s: size, r: true,
+            { a: orderAssetId, b: !isBuy, p: roundedTp.toString(), s: slTpSize, r: true,
               t: { trigger: { isMarket: true, triggerPx: roundedTp.toString(), tpsl: "tp" } } },
           ],
           grouping: "na",

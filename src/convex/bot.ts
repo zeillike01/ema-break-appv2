@@ -338,6 +338,7 @@ async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "
   const mid = parseFloat(mids[coin] ?? "0");
   if (mid === 0) throw new Error(`No ${coin} mid price`);
   const price = roundToTickSize(side === "buy" ? mid * 1.05 : mid * 0.95, coin);
+  console.log(`[placeHLOrder] ${coin} ${side}: mid=$${mid}, price=$${price}, size=${size}, assetId=${assetId}, lev=${leverage}`);
 
   const action = {
     type: "order",
@@ -394,6 +395,7 @@ async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "
   const pcfg = getPairConfig(coin);
   const slPrice = roundToTickSize(isLong ? filledPrice * (1 - pcfg.slPct) : filledPrice * (1 + pcfg.slPct), coin);
   const tpPrice = roundToTickSize(isLong ? filledPrice * (1 + pcfg.tpPct) : filledPrice * (1 - pcfg.tpPct), coin);
+  console.log(`[placeHLOrder] SL/TP: entry=$${filledPrice}, sl=$${slPrice}, tp=$${tpPrice}, sz=${filledSz}`);
 
   const slTpAction = {
     type: "order",
