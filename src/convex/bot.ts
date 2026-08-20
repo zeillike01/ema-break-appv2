@@ -271,7 +271,7 @@ function roundToTickSize(price: number, coin: string): number {
   return Math.round(price / tick) * tick;
 }
 
-async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "BTC") {
+async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "BTC", leverage: number = 20) {
   const { privateKeyToAccount } = await import("viem/accounts");
   const { keccak256, toBytes, toHex } = await import("viem");
   const { encode: msgpackEncode } = await import("@msgpack/msgpack");
@@ -280,6 +280,31 @@ async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "
   const wallet = privateKeyToAccount(pk as `0x${string}`);
 
   const assetId = await hlGetAssetId(coin);
+
+  // Set leverage before placing order
+  const maxLev: Record<string, number> = { BTC: 40, ETH: 25, HYPE: 10 };
+  const lev = Math.min(leverage, maxLev[coin] ?? 40);
+  const levAction = { type: "updateLeverage", asset: assetId, isCross: true, leverage: lev };
+  const levBytes = msgpackEncode(levAction);
+  const levNonce = Date.now();
+  const levNonceBytes = new Uint8Array(8);
+  new DataView(levNonceBytes.buffer).setBigUint64(0, BigInt(levNonce));
+  const levHashInput = new Uint8Array(levBytes.length + 9);
+  levHashInput.set(new Uint8Array(levBytes), 0);
+  levHashInput.set(levNonceBytes, levBytes.length);
+  levHashInput[levBytes.length + 8] = 0x00;
+  const levHash = keccak256(levHashInput);
+  const levSig = await wallet.signTypedData({
+    domain: { chainId: 1337, name: "Exchange", verifyingContract: "0x0000000000000000000000000000000000000000", version: "1" },
+    types: { Agent: [{ name: "source", type: "string" }, { name: "connectionId", type: "bytes32" }] },
+    primaryType: "Agent",
+    message: { source: "b", connectionId: levHash },
+  });
+  const levSigBytes = toBytes(levSig);
+  await fetch("https://api.hyperliquid-testnet.xyz/exchange", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: levAction, nonce: levNonce, signature: { r: toHex(levSigBytes.slice(0, 32)), s: toHex(levSigBytes.slice(32, 64)), v: levSigBytes[64] }, vaultAddress: null, expiresAfter: null }),
+  });
 
   // Get mid price
   const midsRes = await fetch("https://api.hyperliquid-testnet.xyz/info", {
@@ -328,6 +353,14 @@ async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "
   });
   const result = await res.json();
   if (result.status === "err") throw new Error("HL order: " + JSON.stringify(result));
+
+  // Verify the order actually filled
+  const status = result?.response?.data?.statuses?.[0];
+  const isFilled = status?.filled !== undefined;
+  if (!isFilled) {
+    const errorMsg = status?.error ?? JSON.stringify(result);
+    throw new Error(`Order rejected by Hyperliquid: ${errorMsg}`);
+  }
   return result;
 }
 
@@ -428,7 +461,7 @@ export const botScan = action({
 
         // Place the trade
         if (exchange === "hyperliquid") {
-          await placeHLOrder(latest.type === "LONG" ? "buy" : "sell", bot.orderSize, pair);
+          await placeHLOrder(latest.type === "LONG" ? "buy" : "sell", bot.orderSize, pair, parseInt(bot.leverage));
         } else if (exchange === "mexc") {
           await placeMEXCOrder(latest.type === "LONG" ? "BUY" : "SELL", bot.orderSize, pair);
         } else {
