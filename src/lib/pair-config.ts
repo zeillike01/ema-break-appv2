@@ -12,17 +12,23 @@ export interface PairConfig {
   tpPct: number;       // Take profit as decimal (0.012 = 1.2%)
   maxLev: number;      // Max leverage (Hyperliquid cap)
   riskPct: number;     // Max risk per trade as decimal (0.01 = 1% of account)
+  /** Confirmation timeframe: "3m" or "5m" */
+  confirmTf: string;
+  /** EMA period on the confirmation timeframe */
+  confirmEma: number;
 }
 
 export const PAIR_CONFIGS: Record<string, PairConfig> = {
-  BTC:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.025 },
-  ETH:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 25, riskPct: 0.025 },
-  HYPE: { ema15m: 11, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 10, riskPct: 0.03 },
+  BTC:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.025, confirmTf: "5m", confirmEma: 31 },
+  ETH:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 25, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
+  HYPE: { ema15m: 11, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 10, riskPct: 0.03, confirmTf: "3m", confirmEma: 31 },
+  SOL:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
+  DOGE: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
 };
 
 /** Get config for a coin, falling back to defaults */
 export function getPairConfig(coin: string): PairConfig {
-  return PAIR_CONFIGS[coin] ?? { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.025 };
+  return PAIR_CONFIGS[coin] ?? { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 };
 }
 
 /**

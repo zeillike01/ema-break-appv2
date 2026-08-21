@@ -1,7 +1,13 @@
 /**
- * 90-day backtest comparing:
+ * Per-pair backtest comparing:
  *  1. Base strategy (15m EMA Break + Structure Shift + 4H MACD)
- *  2. Full strategy (+ 3m EMA 31 confirmation)
+ *  2. Full strategy (+ confirmation EMA filter per pair)
+ *
+ * BTC:  5m EMA 31
+ * ETH:  3m EMA 31
+ * HYPE: 3m EMA 31
+ * SOL:  3m EMA 31
+ * DOGE: 3m EMA 31
  */
 
 import { runBacktest } from "./backtest";
@@ -10,7 +16,7 @@ import { getPairConfig } from "./pair-config";
 type Kline = { openTime: number; open: number; high: number; low: number; close: number; volume: number; closeTime: number; quoteVolume: number; trades: number; isClosed: boolean };
 
 async function fetchHLCandles(coin: string, interval: string, startTime: number, endTime: number): Promise<Kline[]> {
-  const msMap: Record<string, number> = { "3m": 3 * 60_000, "15m": 15 * 60_000, "4h": 4 * 3_600_000 };
+  const msMap: Record<string, number> = { "3m": 3 * 60_000, "5m": 5 * 60_000, "15m": 15 * 60_000, "4h": 4 * 3_600_000 };
   const ms = msMap[interval] ?? 15 * 60_000;
   const maxBars = Math.min(5000, Math.ceil((endTime - startTime) / ms));
 
@@ -40,7 +46,6 @@ function printResult(label: string, r: ReturnType<typeof runBacktest>) {
   console.log(`  Final Equity: $${r.finalEquity.toFixed(2)} (from $${r.startingCapital})`);
   console.log(`  Max Drawdown: -${r.maxDrawdown.toFixed(1)}%`);
   console.log(`  Profit Factor: ${pf}`);
-  console.log(`  Sharpe:       ${r.sharpeRatio.toFixed(2)}`);
 }
 
 async function backtestPair(coin: string) {
@@ -48,11 +53,14 @@ async function backtestPair(coin: string) {
   const days60 = 60 * 86_400_000;
   const days90 = 90 * 86_400_000;
 
-  console.log(`\n  Fetching ${coin} candles...`);
-  const [klines15m, klines4h, klines3m] = await Promise.all([
+  const cfg = getPairConfig(coin);
+  const confirmTf = cfg.confirmTf;
+
+  console.log(`\n  Fetching ${coin} candles (confirm: ${confirmTf})...`);
+  const [klines15m, klines4h, klinesConfirm] = await Promise.all([
     fetchHLCandles(coin, "15m", now - days60, now),
     fetchHLCandles(coin, "4h", now - days90, now),
-    fetchHLCandles(coin, "3m", now - days60, now),
+    fetchHLCandles(coin, confirmTf, now - days60, now),
   ]);
 
   const start = new Date(klines15m[0].openTime).toISOString().slice(0, 10);
@@ -60,9 +68,8 @@ async function backtestPair(coin: string) {
   const days = Math.round((klines15m[klines15m.length - 1].openTime - klines15m[0].openTime) / 86_400_000);
 
   console.log(`  Period: ${start} → ${end} (${days} days)`);
-  console.log(`  Data: ${klines15m.length} × 15m | ${klines4h.length} × 4h | ${klines3m.length} × 3m`);
+  console.log(`  Data: ${klines15m.length} × 15m | ${klines4h.length} × 4h | ${klinesConfirm.length} × ${confirmTf}`);
 
-  const cfg = getPairConfig(coin);
   const params = {
     stopLossPercent: cfg.slPct * 100,
     takeProfitPercent: cfg.tpPct * 100,
@@ -70,19 +77,18 @@ async function backtestPair(coin: string) {
     startingCapital: 300,
   };
 
-  // Base strategy (no 3m filter)
+  // Base strategy (no confirmation filter)
   const base = runBacktest(klines15m, klines4h, params);
 
-  // Full strategy (+ 3m EMA 31 filter)
-  const full = runBacktest(klines15m, klines4h, { ...params, klines3m });
+  // Full strategy (+ confirmation EMA filter)
+  const full = runBacktest(klines15m, klines4h, { ...params, klinesConfirm, confirmEma: cfg.confirmEma });
 
-  // Print results
-  printResult(`BASE (${days}d, no 3m filter)`, base);
-  printResult(`FULL (+3m EMA 31 filter)`, full);
+  printResult(`BASE (${days}d, no filter)`, base);
+  printResult(`FULL (+${confirmTf} EMA ${cfg.confirmEma})`, full);
 
   // Trade details for full strategy
   if (full.trades.length > 0) {
-    console.log(`\n  Full Strategy Trades (3m EMA 31):`);
+    console.log(`\n  Full Strategy Trades (${confirmTf} EMA ${cfg.confirmEma}):`);
     let eq = 300;
     for (let i = 0; i < full.trades.length; i++) {
       const t = full.trades[i];
@@ -96,18 +102,18 @@ async function backtestPair(coin: string) {
     }
   }
 
-  return { coin, base, full, days };
+  return { coin, base, full, days, confirmTf };
 }
 
 async function main() {
   const pairs = ["BTC", "ETH", "HYPE", "SOL", "DOGE"];
 
   console.log("═══════════════════════════════════════════════════════════════════");
-  console.log("  BACKTEST: 3m EMA 31 Filter — Hyperliquid Testnet");
-  console.log("  Strategy: 15m EMA Break + Structure Shift + 4H MACD + 3m EMA 31");
+  console.log("  PER-PAIR BACKTEST — Confirmation EMA Filter");
+  console.log("  BTC: 5m EMA 31 | Others: 3m EMA 31");
   console.log("═══════════════════════════════════════════════════════════════════");
 
-  const results: Array<{ coin: string; base: ReturnType<typeof runBacktest>; full: ReturnType<typeof runBacktest>; days: number }> = [];
+  const results: Array<{ coin: string; base: ReturnType<typeof runBacktest>; full: ReturnType<typeof runBacktest>; days: number; confirmTf: string }> = [];
 
   for (const pair of pairs) {
     try {
@@ -120,25 +126,27 @@ async function main() {
 
   // Summary table
   console.log("\n\n═══════════════════════════════════════════════════════════════════");
-  console.log("  SUMMARY — Base vs Full (+3m EMA 31)");
+  console.log("  SUMMARY — Base vs Full (per-pair confirmation EMA)");
   console.log("═══════════════════════════════════════════════════════════════════");
 
   const h1 = "Pair".padEnd(6);
-  const h2 = "Base Trades".padEnd(14);
-  const h3 = "Base Win%".padEnd(10);
-  const h4 = "Base PnL".padEnd(10);
-  const h5 = "Full Trades".padEnd(14);
-  const h6 = "Full Win%".padEnd(10);
-  const h7 = "Full PnL".padEnd(10);
-  const h8 = "Δ PnL".padEnd(10);
+  const h2 = "Confirm".padEnd(10);
+  const h3 = "Base Trades".padEnd(13);
+  const h4 = "Base Win%".padEnd(10);
+  const h5 = "Base PnL".padEnd(10);
+  const h6 = "Full Trades".padEnd(13);
+  const h7 = "Full Win%".padEnd(10);
+  const h8 = "Full PnL".padEnd(10);
+  const h9 = "Δ PnL".padEnd(10);
 
-  console.log(`  ${h1} | ${h2} | ${h3} | ${h4} | ${h5} | ${h6} | ${h7} | ${h8}`);
-  console.log("  " + "─".repeat(100));
+  console.log(`  ${h1} | ${h2} | ${h3} | ${h4} | ${h5} | ${h6} | ${h7} | ${h8} | ${h9}`);
+  console.log("  " + "─".repeat(110));
 
   let totalBasePnl = 0;
   let totalFullPnl = 0;
 
   for (const r of results) {
+    const ct = `${r.confirmTf}EMA${getPairConfig(r.coin).confirmEma}`;
     const bt = String(r.base.totalTrades) + "t";
     const bwr = r.base.winRate.toFixed(1) + "%";
     const bp = (r.base.totalPnl >= 0 ? "+" : "") + r.base.totalPnl.toFixed(1) + "%";
@@ -149,26 +157,26 @@ async function main() {
     const dp = (delta >= 0 ? "+" : "") + delta.toFixed(1) + "%";
 
     console.log(
-      `  ${r.coin.padEnd(6)} | ${bt.padEnd(14)} | ${bwr.padEnd(10)} | ${bp.padEnd(10)} | ${ft.padEnd(14)} | ${fwr.padEnd(10)} | ${fp.padEnd(10)} | ${dp.padEnd(10)}`,
+      `  ${r.coin.padEnd(6)} | ${ct.padEnd(10)} | ${bt.padEnd(13)} | ${bwr.padEnd(10)} | ${bp.padEnd(10)} | ${ft.padEnd(13)} | ${fwr.padEnd(10)} | ${fp.padEnd(10)} | ${dp.padEnd(10)}`,
     );
 
     totalBasePnl += r.base.totalPnl;
     totalFullPnl += r.full.totalPnl;
   }
 
-  console.log("  " + "─".repeat(100));
+  console.log("  " + "─".repeat(110));
   const tbp = (totalBasePnl >= 0 ? "+" : "") + totalBasePnl.toFixed(1) + "%";
   const tfp = (totalFullPnl >= 0 ? "+" : "") + totalFullPnl.toFixed(1) + "%";
   const tDelta = totalFullPnl - totalBasePnl;
   const tdp = (tDelta >= 0 ? "+" : "") + tDelta.toFixed(1) + "%";
-  console.log(`  ${"TOTAL".padEnd(6)} | ${"".padEnd(14)} | ${"".padEnd(10)} | ${tbp.padEnd(10)} | ${"".padEnd(14)} | ${"".padEnd(10)} | ${tfp.padEnd(10)} | ${tdp.padEnd(10)}`);
+  console.log(`  ${"TOTAL".padEnd(6)} | ${"".padEnd(10)} | ${"".padEnd(13)} | ${"".padEnd(10)} | ${tbp.padEnd(10)} | ${"".padEnd(13)} | ${"".padEnd(10)} | ${tfp.padEnd(10)} | ${tdp.padEnd(10)}`);
 
   console.log("\n═══════════════════════════════════════════════════════════════════");
   console.log("  INSIGHTS");
   console.log("═══════════════════════════════════════════════════════════════════");
-  console.log("  • Base: 15m EMA Break + Structure Shift + 4H MACD(8,17,9)");
-  console.log("  • Full: Base + 3m EMA 31 price must break above/below");
-  console.log("  • 3m data available: ~52 days (same as 15m on HL testnet)");
+  console.log("  • BTC uses 5m EMA 31 (slower, less whipsaw)");
+  console.log("  • ETH/HYPE/SOL/DOGE use 3m EMA 31 (faster, catches momentum)");
+  console.log("  • 3m/5m data: ~52 days (same as 15m on HL testnet)");
   console.log("═══════════════════════════════════════════════════════════════════");
 }
 

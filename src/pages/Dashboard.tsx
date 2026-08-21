@@ -238,9 +238,9 @@ export default function Dashboard() {
       const bars4h = await fetchHistoricalKlines(symbol, "4h", bars4hCount);
       setKlines4h(bars4h);
 
-      setLoadingMsg("Loading 3m candles...");
-      const bars3m = await fetchHistoricalKlines(symbol, "3m", 200);
-      setKlines3m(bars3m);
+      setLoadingMsg(`Loading ${pairCfg.confirmTf} candles...`);
+      const barsC = await fetchHistoricalKlines(symbol, pairCfg.confirmTf as Interval, 200);
+      setKlines3m(barsC);
 
       setLoadingMsg("Analyzing strategy...");
       const currentState = getCurrentState(bars15m, bars4h, 5, pairCfg.ema15m, "macd");
@@ -271,11 +271,12 @@ export default function Dashboard() {
       takeProfitPercent: takeProfit,
       leverage: btLeverage,
       startingCapital: 300,
-      klines3m: klines3m.length > 0 ? klines3m : undefined,
+      klinesConfirm: klines3m.length > 0 ? klines3m : undefined,
+      confirmEma: displayCfg.confirmEma,
     });
     setBacktestResult(result);
     setActiveTab("backtest");
-  }, [klines15m, klines4h, symbol, lookbackBars, stopLoss, takeProfit, btLeverage]);
+  }, [klines15m, klines4h, klines3m, symbol, lookbackBars, stopLoss, takeProfit, btLeverage]);
 
   const handleSignOut = async () => {
     await signOut();
@@ -310,14 +311,16 @@ export default function Dashboard() {
       ? state.lastSwingHigh?.price ?? null
       : null;
 
-  // 3m EMA 31 confirmation for the currently loaded symbol
-  const ema3mResult = klines3m.length > 40 && state
+  // Confirmation EMA filter for the currently loaded symbol
+  const confirmTf = displayCfg.confirmTf;
+  const confirmEma = displayCfg.confirmEma;
+  const emaConfirmResult = klines3m.length > 40 && state
     ? (() => {
         const direction = state.brokeAboveEma && state.higherLowFormed ? "LONG" as const
           : state.brokeBelowEma && state.lowerHighFormed ? "SHORT" as const
           : null;
         if (!direction) return null;
-        const check = checkEma3mFilter(klines3m, direction);
+        const check = checkEma3mFilter(klines3m, direction, confirmEma);
         return { direction, ...check };
       })()
     : null;
@@ -616,27 +619,27 @@ export default function Dashboard() {
                   </GlassCard>
                 )}
 
-                {/* 3m EMA 31 Final Filter */}
-                {ema3mResult && (
-                  <GlassCard title="3m EMA 31 Filter" subtitle="Final entry gate — price must break 3m EMA 31">
+                {/* Confirmation EMA Filter */}
+                {emaConfirmResult && (
+                  <GlassCard title={`${confirmTf.toUpperCase()} EMA ${confirmEma} Filter`} subtitle="Final entry gate — price must break confirmation EMA">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       <div>
                         <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
                           Direction
                         </p>
                         <div className="flex items-center gap-2">
-                          <SignalBadge type={ema3mResult.direction} size="sm" />
+                          <SignalBadge type={emaConfirmResult.direction} size="sm" />
                           <span className="text-sm font-medium text-slate-700">
-                            {ema3mResult.direction} signal
+                            {emaConfirmResult.direction} signal
                           </span>
                         </div>
                       </div>
                       <div>
                         <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
-                          3m EMA 31
+                          {`${confirmTf.toUpperCase()} EMA ${confirmEma}`}
                         </p>
                         <p className="text-sm font-bold text-slate-700">
-                          {isNaN(ema3mResult.emaValue) ? "—" : `$${ema3mResult.emaValue.toFixed(2)}`}
+                          {isNaN(emaConfirmResult.emaValue) ? "—" : `$${emaConfirmResult.emaValue.toFixed(2)}`}
                         </p>
                       </div>
                       <div>
@@ -645,29 +648,29 @@ export default function Dashboard() {
                         </p>
                         <p className={cn(
                           "text-sm font-bold",
-                          ema3mResult.confirmed ? "text-emerald-700" : "text-amber-700",
+                          emaConfirmResult.confirmed ? "text-emerald-700" : "text-amber-700",
                         )}>
-                          {isNaN(ema3mResult.lastClose) ? "—" : `$${ema3mResult.lastClose.toFixed(2)}`}
+                          {isNaN(emaConfirmResult.lastClose) ? "—" : `$${emaConfirmResult.lastClose.toFixed(2)}`}
                         </p>
                         <p className={cn(
                           "text-[10px] mt-0.5 font-medium",
-                          ema3mResult.confirmed ? "text-emerald-600" : "text-amber-600",
+                          emaConfirmResult.confirmed ? "text-emerald-600" : "text-amber-600",
                         )}>
-                          {ema3mResult.confirmed ? "Price broke 3m EMA 31" : "Price below 3m EMA 31 — wait"}
+                          {emaConfirmResult.confirmed ? "Price broke confirmation EMA" : "Price below confirmation EMA — wait"}
                         </p>
                       </div>
                     </div>
                     <div className="mt-3 pt-3 border-t border-white/30">
                       <div className="flex items-center gap-2">
-                        {ema3mResult.confirmed ? (
+                        {emaConfirmResult.confirmed ? (
                           <div className="flex items-center gap-2 text-emerald-700">
                             <Zap className="size-4" />
-                            <span className="text-sm font-semibold">3m EMA 31 CONFIRMED — ready to enter {ema3mResult.direction}</span>
+                            <span className="text-sm font-semibold">CONFIRMED — ready to enter {emaConfirmResult.direction}</span>
                           </div>
                         ) : (
                           <div className="flex items-center gap-2 text-amber-700">
                             <AlertTriangle className="size-4" />
-                            <span className="text-sm font-medium">Waiting for price to break 3m EMA 31…</span>
+                            <span className="text-sm font-medium">Waiting for price to break confirmation EMA…</span>
                           </div>
                         )}
                       </div>

@@ -243,31 +243,32 @@ async function fetchMEXCKlines(symbol: string, interval: string, totalBars: numb
   return all.filter((k) => { if (seen.has(k.openTime)) return false; seen.add(k.openTime); return true; });
 }
 
-async function fetchKlines(exchange: string, pair: string) {
+async function fetchKlines(exchange: string, pair: string, confirmTf = "3m") {
   if (exchange === "hyperliquid") {
-    const [k15, k4h, k3] = await Promise.all([
+    const [k15, k4h, kC] = await Promise.all([
       fetchHLCandles(pair, "15m", 400),
       fetchHLCandles(pair, "4h", 200),
-      fetchHLCandles(pair, "3m", 200),
+      fetchHLCandles(pair, confirmTf, 200),
     ]);
-    return { klines15m: k15, klines4h: k4h, klines3m: k3 };
+    return { klines15m: k15, klines4h: k4h, klinesConfirm: kC };
   }
   if (exchange === "mexc") {
     const sym = getMexcSymbol(pair);
-    const [k15, k4h, k3] = await Promise.all([
+    const [k15, k4h, kC] = await Promise.all([
       fetchMEXCKlines(sym, "15m", 400),
       fetchMEXCKlines(sym, "4h", 200),
-      fetchMEXCKlines(sym, "3m", 200),
+      fetchMEXCKlines(sym, confirmTf, 200),
     ]);
-    return { klines15m: k15, klines4h: k4h, klines3m: k3 };
+    return { klines15m: k15, klines4h: k4h, klinesConfirm: kC };
   }
   const inst = getOKXInstId(pair);
-  const [k15, k4h, k3] = await Promise.all([
+  const okxTf = confirmTf === "3m" ? "3m" : confirmTf;
+  const [k15, k4h, kC] = await Promise.all([
     fetchOKXKlines(inst, "15m", 400),
     fetchOKXKlines(inst, "4H", 200),
-    fetchOKXKlines(inst, "3m", 200),
+    fetchOKXKlines(inst, okxTf, 200),
   ]);
-  return { klines15m: k15, klines4h: k4h, klines3m: k3 };
+  return { klines15m: k15, klines4h: k4h, klinesConfirm: kC };
 }
 
 // ── Exchange order placement ──────────────────────────────────
@@ -552,14 +553,14 @@ export const botScan = action({
 
     for (const pair of pairs) {
       try {
-        const { klines15m, klines4h, klines3m } = await fetchKlines(exchange, pair);
+        const cfg = getPairConfig(pair);
+        const { klines15m, klines4h, klinesConfirm } = await fetchKlines(exchange, pair, cfg.confirmTf);
 
-        if (klines15m.length < 60 || klines4h.length < 30 || klines3m.length < 40) {
+        if (klines15m.length < 60 || klines4h.length < 30 || klinesConfirm.length < 40) {
           results.push({ pair, action: "skip", reason: "Insufficient data" });
           continue;
         }
 
-        const cfg = getPairConfig(pair);
         const signals = scanForSignals(klines15m, klines4h, 5, "macd", cfg.ema15m);
         const currentPrice = klines15m[klines15m.length - 1].close;
 
@@ -577,15 +578,15 @@ export const botScan = action({
           continue;
         }
 
-        // ── 3m EMA 31 confirmation filter ────────────────────────
-        // Final gate: price must be above 3m EMA 31 for LONG, below for SHORT.
-        const ema3mCheck = checkEma3mFilter(klines3m, latest.type);
-        if (!ema3mCheck.confirmed) {
-          results.push({ pair, action: "wait", reason: ema3mCheck.label });
+        // ── Confirmation EMA filter ────────────────────────
+        // Final gate: price must be above EMA on confirmTf for LONG, below for SHORT.
+        const confirmCheck = checkEma3mFilter(klinesConfirm, latest.type, cfg.confirmEma);
+        if (!confirmCheck.confirmed) {
+          results.push({ pair, action: "wait", reason: confirmCheck.label });
           continue;
         }
 
-        console.log(`[botScan] ${pair} ${latest.type} confirmed by 3m EMA 31: ${ema3mCheck.label}`);
+        console.log(`[botScan] ${pair} ${latest.type} confirmed by ${cfg.confirmTf} EMA ${cfg.confirmEma}: ${confirmCheck.label}`);
 
         // Position guards: never stack on the same pair, cap total open trades
         if (exchange === "hyperliquid") {

@@ -440,12 +440,12 @@ export function isStructureIntact(
 
 // ── 3m EMA 31 confirmation filter ──────────────────────────
 
-export interface Ema3mFilterResult {
-  /** Whether price has broken above (LONG) or below (SHORT) the 3m EMA 31 */
+export interface EmaConfirmationResult {
+  /** Whether price has broken above (LONG) or below (SHORT) the EMA */
   confirmed: boolean;
-  /** Current 3m EMA 31 value */
+  /** Current EMA value */
   emaValue: number;
-  /** Last closed 3m price */
+  /** Last closed price */
   lastClose: number;
   /** Human-readable label */
   label: string;
@@ -459,18 +459,19 @@ export interface Ema3mFilterResult {
  * If the price hasn't broken the 3m EMA 31 yet, wait.
  */
 export function checkEma3mFilter(
-  klines3m: Kline[],
+  klines: Kline[],
   direction: "LONG" | "SHORT",
-): Ema3mFilterResult {
-  const closes = klines3m.map((k) => k.close);
-  const ema = calculateEMA(closes, 31);
+  emaPeriod = 31,
+): EmaConfirmationResult {
+  const closes = klines.map((k) => k.close);
+  const ema = calculateEMA(closes, emaPeriod);
 
   // Use only closed candles
   const now = Date.now();
-  let end = klines3m.length;
-  while (end > 0 && klines3m[end - 1].closeTime > now) end--;
+  let end = klines.length;
+  while (end > 0 && klines[end - 1].closeTime > now) end--;
 
-  const lastClose = end >= 1 ? klines3m[end - 1].close : NaN;
+  const lastClose = end >= 1 ? klines[end - 1].close : NaN;
   const emaVal = end >= 1 ? ema[end - 1] : NaN;
 
   if (isNaN(lastClose) || isNaN(emaVal)) {
@@ -478,7 +479,7 @@ export function checkEma3mFilter(
       confirmed: false,
       emaValue: NaN,
       lastClose,
-      label: `3m EMA 31: no data — waiting for ${direction}`,
+      label: `EMA ${emaPeriod}: no data — waiting for ${direction}`,
     };
   }
 
@@ -489,7 +490,7 @@ export function checkEma3mFilter(
     confirmed,
     emaValue: emaVal,
     lastClose,
-    label: `3m EMA31 $${emaVal.toFixed(2)} | price $${lastClose.toFixed(2)} (${dist}%) — ${confirmed ? "confirmed" : "waiting"} for ${direction}`,
+    label: `EMA${emaPeriod} $${emaVal.toFixed(2)} | price $${lastClose.toFixed(2)} (${dist}%) — ${confirmed ? "confirmed" : "waiting"} for ${direction}`,
   };
 }
 
