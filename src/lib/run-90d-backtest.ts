@@ -1,107 +1,77 @@
 /**
- * Backtest using OKX API — maximizes available data by fetching
- * from both endpoints in the right order.
+ * Backtest using Hyperliquid testnet API (same endpoint as the live bot).
+ * Available: 52 days on 15m, 90 days on 4h, 17 days on 5m.
  */
 import type { Kline } from "./types";
 import { runBacktest } from "./backtest";
 import { getPairConfig } from "./pair-config";
 
-const INST_ID = "BTC-USDT";
+const HL_API = "https://api.hyperliquid-testnet.xyz/info";
 
-async function fetchOKXPage(
-  endpoint: string,
-  instId: string,
-  bar: string,
-  limit: number,
-  after?: string,
+async function fetchHLCandles(
+  coin: string,
+  interval: string,
+  startTime: number,
+  endTime: number,
 ): Promise<Kline[]> {
-  const params = new URLSearchParams({ instId, bar, limit: String(Math.min(limit, 300)) });
-  if (after) params.set("after", after);
-  const res = await fetch(`https://www.okx.com/api/v5/${endpoint}?${params}`);
-  if (!res.ok) return [];
-  const data = await res.json();
-  if (data.code !== "0" || !data.data) return [];
-  return (data.data as string[][]).map((r) => ({
-    openTime: parseInt(r[0]),
-    open: parseFloat(r[1]),
-    high: parseFloat(r[2]),
-    low: parseFloat(r[3]),
-    close: parseFloat(r[4]),
-    volume: parseFloat(r[5]),
-    closeTime: parseInt(r[6]),
-    quoteVolume: parseFloat(r[7]),
-    trades: 0,
+  const res = await fetch(HL_API, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "candleSnapshot", req: { coin, interval, startTime, endTime } }),
+  });
+  if (!res.ok) throw new Error(`HL API error: ${res.status}`);
+  const data = (await res.json()) as any[];
+  return data.map((r: any) => ({
+    openTime: r.t,
+    open: parseFloat(r.o),
+    high: parseFloat(r.h),
+    low: parseFloat(r.l),
+    close: parseFloat(r.c),
+    volume: parseFloat(r.v),
+    closeTime: r.T,
+    quoteVolume: 0,
+    trades: r.n,
     isClosed: true,
   }));
 }
 
-async function fetchMaxOKX(instId: string, bar: string): Promise<Kline[]> {
-  // Strategy: fetch from history-candles going backwards as far as possible,
-  // then fetch from market/candles for the most recent data.
-  const all: Kline[] = [];
-
-  // 1. Fetch ALL history-candles (older data)
-  let after: string | undefined;
-  let maxPages = 50; // Safety limit
-  while (maxPages-- > 0) {
-    const batch = await fetchOKXPage("market/history-candles", instId, bar, 300, after);
-    if (batch.length === 0) break;
-    all.push(...batch);
-    console.log(`    history batch: ${batch.length} candles (oldest: ${new Date(batch[0].openTime).toISOString().slice(0, 10)})`);
-    after = String(batch[0].openTime - 1);
-    await new Promise((r) => setTimeout(r, 120));
-  }
-
-  // 2. Fetch ALL market-candles (recent data)
-  after = undefined;
-  maxPages = 50;
-  while (maxPages-- > 0) {
-    const batch = await fetchOKXPage("market/candles", instId, bar, 300, after);
-    if (batch.length === 0) break;
-    all.push(...batch);
-    console.log(`    recent batch: ${batch.length} candles (newest: ${new Date(batch[0].openTime).toISOString().slice(0, 10)})`);
-    after = String(batch[0].openTime - 1);
-    await new Promise((r) => setTimeout(r, 120));
-  }
-
-  // Deduplicate and sort ascending
-  const seen = new Set<number>();
-  return all
-    .filter((k) => { if (seen.has(k.openTime)) return false; seen.add(k.openTime); return true; })
-    .sort((a, b) => a.openTime - b.openTime);
-}
-
 async function main() {
-  const cfg = getPairConfig("BTC");
+  const now = Date.now();
+  const days90 = 90 * 86_400_000;
+  const days60 = 60 * 86_400_000;
+  const days20 = 20 * 86_400_000;
 
-  console.log("Fetching 15m candles (max available)...");
-  const klines15m = await fetchMaxOKX(INST_ID, "15m");
-  console.log(`  Total: ${klines15m.length} candles\n`);
+  console.log("Fetching BTC 15m candles (60 days)...");
+  const klines15m = await fetchHLCandles("BTC", "15m", now - days60, now);
+  console.log(`  → ${klines15m.length} candles`);
 
-  console.log("Fetching 4h candles (max available)...");
-  const klines4h = await fetchMaxOKX(INST_ID, "4H");
-  console.log(`  Total: ${klines4h.length} candles\n`);
+  console.log("Fetching BTC 4h candles (90 days)...");
+  const klines4h = await fetchHLCandles("BTC", "4h", now - days90, now);
+  console.log(`  → ${klines4h.length} candles`);
 
-  console.log("Fetching 5m candles (max available)...");
-  const klines5m = await fetchMaxOKX(INST_ID, "5m");
-  console.log(`  Total: ${klines5m.length} candles\n`);
+  console.log("Fetching BTC 5m candles (20 days)...");
+  const klines5m = await fetchHLCandles("BTC", "5m", now - days20, now);
+  console.log(`  → ${klines5m.length} candles`);
 
   if (klines15m.length < 100) {
     console.log("Insufficient data. Aborting.");
     return;
   }
 
+  const cfg = getPairConfig("BTC");
+
   const start = new Date(klines15m[0].openTime).toISOString().slice(0, 10);
   const end = new Date(klines15m[klines15m.length - 1].openTime).toISOString().slice(0, 10);
   const days = Math.round((klines15m[klines15m.length - 1].openTime - klines15m[0].openTime) / 86_400_000);
 
-  // Filter 5m to same period
+  // Filter 5m to same period as 15m
   const pStart = klines15m[0].openTime;
   const pEnd = klines15m[klines15m.length - 1].openTime;
   const klines5mP = klines5m.filter((k) => k.openTime >= pStart && k.openTime <= pEnd);
 
-  console.log("═".repeat(65));
+  console.log("\n" + "═".repeat(65));
   console.log(`  BTCUSDT Backtest: ${start} → ${end} (${days} days)`);
+  console.log(`  Exchange: Hyperliquid Testnet`);
   console.log(`  Config: SL=${(cfg.slPct * 100).toFixed(2)}% TP=${(cfg.tpPct * 100).toFixed(2)}% Leverage=50x`);
   console.log(`  Data: ${klines15m.length} × 15m | ${klines4h.length} × 4h | ${klines5mP.length} × 5m`);
   console.log("═".repeat(65));
@@ -113,8 +83,10 @@ async function main() {
     startingCapital: 300,
   };
 
-  console.log("\nRunning backtest...");
+  console.log("\nRunning backtest WITHOUT 5m filter...");
   const base = runBacktest(klines15m, klines4h, params);
+
+  console.log("Running backtest WITH 5m MACD filter...");
   const full = runBacktest(klines15m, klines4h, { ...params, klines5m: klines5mP });
 
   console.log("\n" + "═".repeat(65));
@@ -127,6 +99,7 @@ async function main() {
   console.log("═".repeat(65));
   printResult(full);
 
+  // Print trade logs
   for (const [label, result] of [["FULL (+5m MACD)", full], ["BASE (no 5m)", base]] as const) {
     if (result.trades.length > 0) {
       console.log(`\n${"─".repeat(65)}`);
