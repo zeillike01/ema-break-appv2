@@ -1,5 +1,5 @@
 import type { Kline, Signal, Trade, BacktestResult } from "./types";
-import { scanForSignals, checkMacdConfirmation, isStructureIntact, type FilterType } from "./strategy";
+import { scanForSignals, checkMacdConfirmation, type FilterType } from "./strategy";
 
 export interface BacktestConfig {
   pivotLookback: number;
@@ -102,14 +102,6 @@ export function runBacktest(
         const macdCheck = checkMacdConfirmation(klines5mUpTo, sig.type);
         if (!macdCheck.confirmed) {
           continue; // 5m MACD histogram doesn't agree
-        }
-        // Check structure intact on 5m
-        const structPrice = sig.structurePrice ?? 0;
-        if (structPrice > 0) {
-          const structCheck = isStructureIntact(klines5mUpTo, sig.type, structPrice);
-          if (!structCheck.intact) {
-            continue; // Structure broken on 5m
-          }
         }
       }
       // Enter at this bar's open price (realistic execution)

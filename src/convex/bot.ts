@@ -6,7 +6,7 @@
  */
 import { v } from "convex/values";
 import { query, mutation, action } from "./_generated/server";
-import { scanForSignals, checkMacdConfirmation, isStructureIntact } from "../lib/strategy";
+import { scanForSignals, checkMacdConfirmation } from "../lib/strategy";
 import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
 import type { Kline } from "../lib/types";
 import { api } from "./_generated/api";
@@ -578,19 +578,10 @@ export const botScan = action({
 
         // ── 5m MACD confirmation filter ────────────────────────
         // Before placing the trade, confirm the 5m MACD(8,17,9) histogram
-        // agrees with the direction AND market structure is still intact.
+        // agrees with the direction: green for LONG, red for SHORT.
         const macdCheck = checkMacdConfirmation(klines5m, latest.type);
         if (!macdCheck.confirmed) {
-          // Structure check only matters when MACD is NOT confirmed
-          // — we log and skip this signal; the next scan will re-check.
           results.push({ pair, action: "wait", reason: `5m MACD not confirmed: ${macdCheck.label}` });
-          continue;
-        }
-
-        // Even with MACD confirmed, verify market structure is intact
-        const structCheck = isStructureIntact(klines5m, latest.type, latest.structurePrice ?? 0);
-        if (!structCheck.intact) {
-          results.push({ pair, action: "skip", reason: `Structure broken on 5m: price=${structCheck.lastClose}` });
           continue;
         }
 

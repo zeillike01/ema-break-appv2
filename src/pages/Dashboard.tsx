@@ -12,7 +12,7 @@ import {
   POPULAR_SYMBOLS,
   fetchHistoricalKlines,
 } from "@/lib/binance";
-import { scanForSignals, getCurrentState, calculateEMA, checkMacdConfirmation, isStructureIntact } from "@/lib/strategy";
+import { scanForSignals, getCurrentState, calculateEMA, checkMacdConfirmation } from "@/lib/strategy";
 import { getPairConfig } from "@/lib/pair-config";
 import { runBacktest, type BacktestConfig } from "@/lib/backtest";
 import {
@@ -317,10 +317,7 @@ export default function Dashboard() {
           : null;
         if (!direction) return null;
         const check = checkMacdConfirmation(klines5m, direction);
-        const struct = latestHLorLHPrice !== null
-          ? isStructureIntact(klines5m, direction, latestHLorLHPrice)
-          : null;
-        return { direction, ...check, structIntact: struct?.intact ?? true };
+        return { direction, ...check };
       })()
     : null;
 
@@ -621,7 +618,7 @@ export default function Dashboard() {
                 {/* 5m MACD Confirmation */}
                 {macd5mResult && (
                   <GlassCard title="5m MACD Confirmation" subtitle="MACD(8,17,9) histogram on 5-minute chart — final entry gate">
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div>
                         <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
                           Direction
@@ -650,16 +647,10 @@ export default function Dashboard() {
                           {macd5mResult.confirmed ? "Histogram confirms direction" : "Histogram contradicts — wait"}
                         </p>
                       </div>
-                      <div>
-                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
-                          Structure Intact
-                        </p>
-                        <StatusDot active={macd5mResult.structIntact} label={macd5mResult.structIntact ? "Market structure holding" : "Structure broken"} />
-                      </div>
                     </div>
                     <div className="mt-3 pt-3 border-t border-white/30">
                       <div className="flex items-center gap-2">
-                        {macd5mResult.confirmed && macd5mResult.structIntact ? (
+                        {macd5mResult.confirmed ? (
                           <div className="flex items-center gap-2 text-emerald-700">
                             <Zap className="size-4" />
                             <span className="text-sm font-semibold">5m MACD CONFIRMED — ready to enter {macd5mResult.direction}</span>
