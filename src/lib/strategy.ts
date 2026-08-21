@@ -363,18 +363,38 @@ export function scanForSignals(
 
 /**
  * Get the current live strategy state from 15m and 4h kline data.
+ *
+ * Pass `filterType: "macd"` and the pair's EMA period to match the live bot
+ * (bot.ts uses `scanForSignals(k15, k4h, 5, "macd", cfg.ema15m)`).
  */
 export function getCurrentState(
   klines15m: Kline[],
   klines4h: Kline[],
   pivotLookback: number = 5,
+  emaPeriod15m: number = 50,
+  filterType: FilterType = "ema",
 ): StrategyState | null {
   if (klines15m.length < 50 || klines4h.length < 75) return null;
 
   const closes15m = klines15m.map((k) => k.close);
-  const ema50_15m = calculateEMA(closes15m, 50);
+  const ema50_15m = calculateEMA(closes15m, emaPeriod15m);
   const closes4h = klines4h.map((k) => k.close);
   const ema75_4h = calculateEMA(closes4h, 75);
+
+  // 4H filter — same logic as scanForSignals (MACD histogram or EMA75)
+  let macdHistogram4h: number = NaN;
+  let filterLong: boolean;
+  let filterShort: boolean;
+  if (filterType === "macd") {
+    const macd4h = calculateMACD(closes4h, 8, 17, 9);
+    macdHistogram4h = macd4h.histogram[macd4h.histogram.length - 1];
+    filterLong = macdHistogram4h > 0;
+    filterShort = macdHistogram4h < 0;
+  } else {
+    const lastEma75 = ema75_4h[ema75_4h.length - 1];
+    filterLong = closes4h[closes4h.length - 1] > lastEma75;
+    filterShort = closes4h[closes4h.length - 1] < lastEma75;
+  }
 
   const last15m = klines15m[klines15m.length - 1];
   const last4h = klines4h[klines4h.length - 1];
@@ -428,7 +448,8 @@ export function getCurrentState(
     prevSwingLow,
     higherLowFormed: recentHLs.length > 0,
     lowerHighFormed: recentLHs.length > 0,
-    fourHourFilterLong: last4h.close > ema75_4h[ema75_4h.length - 1],
-    fourHourFilterShort: last4h.close < ema75_4h[ema75_4h.length - 1],
+    fourHourFilterLong: filterLong,
+    fourHourFilterShort: filterShort,
+    macdHistogram4h,
   };
 }

@@ -45,6 +45,8 @@ export interface StrategyState {
   lowerHighFormed: boolean;
   fourHourFilterLong: boolean;
   fourHourFilterShort: boolean;
+  /** Latest 4H MACD histogram (NaN when the EMA filter is used) */
+  macdHistogram4h?: number;
 }
 
 /** A generated signal */
