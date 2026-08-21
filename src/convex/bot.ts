@@ -340,7 +340,7 @@ async function placeHLOrder(side: "buy" | "sell", size: string, coin: string = "
   const assetId = await hlGetAssetId(coin);
 
   // Set leverage before placing order
-  const maxLev: Record<string, number> = { BTC: 40, ETH: 25, HYPE: 10 };
+  const maxLev: Record<string, number> = { BTC: 40, ETH: 25, HYPE: 10, SOL: 20, DOGE: 20 };
   const lev = Math.min(leverage, maxLev[coin] ?? 40);
   const levAction = { type: "updateLeverage", asset: assetId, isCross: true, leverage: lev };
   const levBytes = msgpackEncode(levAction);

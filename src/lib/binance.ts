@@ -127,6 +127,7 @@ export async function fetchPrice(symbol: string): Promise<number> {
 export const POPULAR_SYMBOLS = [
   { symbol: "BTCUSDT", base: "BTC" },
   { symbol: "ETHUSDT", base: "ETH" },
+  { symbol: "HYPEUSDT", base: "HYPE" },
   { symbol: "SOLUSDT", base: "SOL" },
   { symbol: "BNBUSDT", base: "BNB" },
   { symbol: "XRPUSDT", base: "XRP" },

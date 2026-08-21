@@ -503,7 +503,7 @@ export function OKXDemoPanel() {
         <div className="mb-3">
           <label className="text-[10px] text-slate-600 block mb-1.5">Trading Pairs</label>
           <div className="flex gap-1.5">
-            {["BTC", "ETH", "HYPE"].map((pair) => (
+            {["BTC", "ETH", "HYPE", "SOL", "DOGE"].map((pair) => (
               <button
                 key={pair}
                 onClick={() => {
@@ -667,7 +667,7 @@ export function OKXDemoPanel() {
           </div>
           {exchange === "hyperliquid" && (
             <div className="flex gap-1">
-              {["BTC", "ETH", "HYPE"].map((pair) => (
+              {["BTC", "ETH", "HYPE", "SOL", "DOGE"].map((pair) => (
                 <button
                   key={pair}
                   onClick={() => setSelectedPairs([pair])}
