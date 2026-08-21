@@ -6,6 +6,8 @@ export interface BacktestConfig {
   stopLossPercent: number;
   takeProfitPercent: number;
   filterType: FilterType;
+  /** EMA period on 15m entry (default 50) */
+  ema15m: number;
   leverage: number;
   startingCapital: number;
   /** Confirmation timeframe klines for EMA entry confirmation (optional) */
@@ -19,6 +21,7 @@ const DEFAULT_CONFIG: BacktestConfig = {
   stopLossPercent: 0.3,
   takeProfitPercent: 1.2,
   filterType: "ema",
+  ema15m: 50,
   leverage: 50,
   startingCapital: 300,
 };
@@ -41,7 +44,7 @@ export function runBacktest(
   const cfg = { ...DEFAULT_CONFIG, ...config };
   const TAKER_FEE_PCT = 0.04; // 0.04% per side, 0.08% round-trip
   // Find signals
-  const signals = scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType);
+  const signals = scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m);
 
   const trades: Trade[] = [];
   let positionOpen = false;

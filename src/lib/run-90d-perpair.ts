@@ -73,6 +73,8 @@ async function backtestPair(coin: string) {
   const params = {
     stopLossPercent: cfg.slPct * 100,
     takeProfitPercent: cfg.tpPct * 100,
+    filterType: "macd" as const,
+    ema15m: cfg.ema15m,
     leverage: Math.min(50, cfg.maxLev),
     startingCapital: 300,
   };
