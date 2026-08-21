@@ -554,9 +554,10 @@ export const botScan = action({
     for (const pair of pairs) {
       try {
         const cfg = getPairConfig(pair);
-        const { klines15m, klines4h, klinesConfirm } = await fetchKlines(exchange, pair, cfg.confirmTf);
+        const hasConfirm = !!cfg.confirmTf;
+        const { klines15m, klines4h, klinesConfirm } = await fetchKlines(exchange, pair, hasConfirm ? cfg.confirmTf : "3m");
 
-        if (klines15m.length < 60 || klines4h.length < 30 || klinesConfirm.length < 40) {
+        if (klines15m.length < 60 || klines4h.length < 30 || (hasConfirm && klinesConfirm.length < 40)) {
           results.push({ pair, action: "skip", reason: "Insufficient data" });
           continue;
         }
@@ -578,15 +579,15 @@ export const botScan = action({
           continue;
         }
 
-        // ── Confirmation EMA filter ────────────────────────
-        // Final gate: price must be above EMA on confirmTf for LONG, below for SHORT.
-        const confirmCheck = checkEma3mFilter(klinesConfirm, latest.type, cfg.confirmEma);
-        if (!confirmCheck.confirmed) {
-          results.push({ pair, action: "wait", reason: confirmCheck.label });
-          continue;
+        // ── Confirmation EMA filter (skip if confirmTf is empty) ──────
+        if (hasConfirm) {
+          const confirmCheck = checkEma3mFilter(klinesConfirm, latest.type, cfg.confirmEma);
+          if (!confirmCheck.confirmed) {
+            results.push({ pair, action: "wait", reason: confirmCheck.label });
+            continue;
+          }
+          console.log(`[botScan] ${pair} ${latest.type} confirmed by ${cfg.confirmTf} EMA ${cfg.confirmEma}: ${confirmCheck.label}`);
         }
-
-        console.log(`[botScan] ${pair} ${latest.type} confirmed by ${cfg.confirmTf} EMA ${cfg.confirmEma}: ${confirmCheck.label}`);
 
         // Position guards: never stack on the same pair, cap total open trades
         if (exchange === "hyperliquid") {
