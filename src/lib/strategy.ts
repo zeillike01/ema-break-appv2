@@ -330,6 +330,7 @@ export function scanForSignals(
           index: i,
           ema50: ema50_15m[i],
           ema75_4h: 0,
+          structurePrice: recentHigherLow.price,
           reason: `15m break above EMA${emaPeriod15m} @ bar ${longBreakIndex}, Higher Low @ $${recentHigherLow.price.toFixed(2)}, 4H filter (${filterType}): ${fLabel}`,
         });
         longBreakActive = false;
@@ -351,6 +352,7 @@ export function scanForSignals(
           index: i,
           ema50: ema50_15m[i],
           ema75_4h: 0,
+          structurePrice: recentLowerHigh.price,
           reason: `15m break below EMA${emaPeriod15m} @ bar ${shortBreakIndex}, Lower High @ $${recentLowerHigh.price.toFixed(2)}, 4H filter (${filterType}): ${fLabel}`,
         });
         shortBreakActive = false;
@@ -359,6 +361,81 @@ export function scanForSignals(
   }
 
   return signals;
+}
+
+// ── 5m MACD entry-confirmation filter ─────────────────────────
+
+export interface MacdConfirmationResult {
+  /** true when the histogram has the right color for the direction */
+  confirmed: boolean;
+  /** latest closed 5m histogram value */
+  histogram: number;
+  /** previous closed 5m histogram value */
+  prevHistogram: number;
+  /** human-readable status for logs/UI */
+  label: string;
+}
+
+/**
+ * Check whether the 5m MACD(8,17,9) histogram confirms a direction on the
+ * last CLOSED 5m candle.
+ *
+ *   LONG:  histogram > 0 (green)
+ *   SHORT: histogram < 0 (red)
+ *
+ * If the histogram is the wrong color, `confirmed` is false and the caller
+ * should keep waiting (as long as market structure is intact).
+ */
+export function checkMacdConfirmation(
+  klines5m: Kline[],
+  direction: "LONG" | "SHORT",
+): MacdConfirmationResult {
+  const closes = klines5m.map((k) => k.close);
+  const { histogram } = calculateMACD(closes, 8, 17, 9);
+
+  // Last two CLOSED candles (the final element may be forming — drop it if
+  // its closeTime is in the future).
+  const now = Date.now();
+  let end = klines5m.length;
+  while (end > 0 && klines5m[end - 1].closeTime > now) end--;
+
+  const hist = end >= 1 ? histogram[end - 1] : NaN;
+  const prevHist = end >= 2 ? histogram[end - 2] : NaN;
+
+  const confirmed = direction === "LONG" ? hist > 0 : hist < 0;
+  const color = isNaN(hist) ? "unknown" : hist > 0 ? "green" : hist < 0 ? "red" : "flat";
+
+  return {
+    confirmed,
+    histogram: hist,
+    prevHistogram: prevHist,
+    label: `5m MACD hist ${isNaN(hist) ? "n/a" : hist.toFixed(3)} (${color}) — ${confirmed ? "confirmed" : "waiting"} for ${direction}`,
+  };
+}
+
+/**
+ * Check that market structure is still intact on the 5m series.
+ *
+ *   LONG:  structure breaks when price CLOSES below the Higher Low.
+ *   SHORT: structure breaks when price CLOSES above the Lower High.
+ *
+ * Uses only closed candles.
+ */
+export function isStructureIntact(
+  klines5m: Kline[],
+  direction: "LONG" | "SHORT",
+  structurePrice: number,
+): { intact: boolean; lastClose: number } {
+  const now = Date.now();
+  let end = klines5m.length;
+  while (end > 0 && klines5m[end - 1].closeTime > now) end--;
+
+  const lastClose = end >= 1 ? klines5m[end - 1].close : NaN;
+  if (isNaN(lastClose)) return { intact: false, lastClose };
+
+  const intact =
+    direction === "LONG" ? lastClose > structurePrice : lastClose < structurePrice;
+  return { intact, lastClose };
 }
 
 /**

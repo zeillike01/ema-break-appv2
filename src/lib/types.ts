@@ -58,6 +58,8 @@ export interface Signal {
   ema50: number;
   ema75_4h: number;
   reason: string;
+  /** Price of the confirming Higher Low (LONG) or Lower High (SHORT) swing */
+  structurePrice?: number;
 }
 
 /** Backtest trade result */
