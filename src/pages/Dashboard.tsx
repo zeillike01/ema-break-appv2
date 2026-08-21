@@ -13,6 +13,7 @@ import {
   fetchHistoricalKlines,
 } from "@/lib/binance";
 import { scanForSignals, getCurrentState, calculateEMA } from "@/lib/strategy";
+import { getPairConfig } from "@/lib/pair-config";
 import { runBacktest, type BacktestConfig } from "@/lib/backtest";
 import {
   TrendingUp,
@@ -222,6 +223,9 @@ export default function Dashboard() {
   const loadData = useCallback(async () => {
     setLoading(true);
     setLoadingMsg("Loading 15m candles...");
+    // Use the SAME strategy params as the live bot: per-pair EMA + MACD 4H filter
+    const coin = symbol.replace(/USDT$/, "");
+    const pairCfg = getPairConfig(coin);
     try {
       const bars15m = await fetchHistoricalKlines(symbol, "15m", lookbackBars);
       setKlines15m(bars15m);
@@ -233,12 +237,16 @@ export default function Dashboard() {
       setKlines4h(bars4h);
 
       setLoadingMsg("Analyzing strategy...");
-      const currentState = getCurrentState(bars15m, bars4h);
+      const currentState = getCurrentState(bars15m, bars4h, 5, pairCfg.ema15m, "macd");
       setState(currentState);
 
       setLoadingMsg("Scanning for signals...");
-      const foundSignals = scanForSignals(bars15m, bars4h);
+      const foundSignals = scanForSignals(bars15m, bars4h, 5, "macd", pairCfg.ema15m);
       setSignals(foundSignals);
+
+      // Prefill backtest SL/TP from the pair config the bot actually uses
+      setStopLoss(pairCfg.slPct * 100);
+      setTakeProfit(pairCfg.tpPct * 100);
 
       setBacktestResult(null);
       setActiveTab("overview");
@@ -267,10 +275,13 @@ export default function Dashboard() {
     navigate("/");
   };
 
+  const displayCoin = symbol.replace(/USDT$/, "");
+  const displayCfg = getPairConfig(displayCoin);
+
   const ema50_15m = klines15m.length > 0
     ? (() => {
         const closes = klines15m.map((k) => k.close);
-        const arr = calculateEMA(closes, 50);
+        const arr = calculateEMA(closes, displayCfg.ema15m);
         return arr[arr.length - 1];
       })()
     : NaN;
@@ -465,7 +476,7 @@ export default function Dashboard() {
 
                   <GlassPanel className="p-4">
                     <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
-                      15m EMA 50
+                      15m EMA {displayCfg.ema15m}
                     </p>
                     <p className="text-xl font-bold text-sky-700 mt-1">
                       {isNaN(ema50_15m) ? "—" : formatPrice(ema50_15m)}
@@ -484,20 +495,22 @@ export default function Dashboard() {
 
                   <GlassPanel className="p-4">
                     <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
-                      4H EMA 75
+                      4H Filter (MACD)
                     </p>
                     <p className="text-xl font-bold text-violet-700 mt-1">
-                      {isNaN(ema75_4h) ? "—" : formatPrice(ema75_4h)}
+                      {state?.macdHistogram4h !== undefined && !isNaN(state.macdHistogram4h)
+                        ? state.macdHistogram4h.toFixed(2)
+                        : "—"}
                     </p>
                     <p className={cn(
                       "text-[10px] mt-0.5 font-medium",
-                      !isNaN(ema75_4h) && state?.fourHourFilterLong ? "text-emerald-600" : !isNaN(ema75_4h) ? "text-rose-600" : "text-slate-400",
+                      state?.fourHourFilterLong ? "text-emerald-600" : state?.fourHourFilterShort ? "text-rose-600" : "text-slate-400",
                     )}>
-                      {!isNaN(ema75_4h)
-                        ? state?.fourHourFilterLong
-                          ? "Longs allowed"
-                          : "Shorts allowed"
-                        : "—"}
+                      {state?.fourHourFilterLong
+                        ? "Histogram > 0 · Longs allowed"
+                        : state?.fourHourFilterShort
+                          ? "Histogram < 0 · Shorts allowed"
+                          : "—"}
                     </p>
                   </GlassPanel>
 
@@ -526,8 +539,8 @@ export default function Dashboard() {
                           Break Status
                         </p>
                         <div className="space-y-2">
-                          <StatusDot active={state.brokeAboveEma} label="Broke above EMA 50" />
-                          <StatusDot active={state.brokeBelowEma} label="Broke below EMA 50" />
+                          <StatusDot active={state.brokeAboveEma} label={`Broke above EMA ${displayCfg.ema15m}`} />
+                          <StatusDot active={state.brokeBelowEma} label={`Broke below EMA ${displayCfg.ema15m}`} />
                         </div>
                       </div>
                       <div>
@@ -579,13 +592,13 @@ export default function Dashboard() {
                 {/* 15m Chart */}
                 <GlassCard
                   title="15m Price Chart"
-                  subtitle={`EMA 50 · ${signals.length} signals detected`}
+                  subtitle={`EMA ${displayCfg.ema15m} · ${signals.length} signals detected`}
                 >
                   <Sparkline
                     klines={klines15m}
                     ema={calculateEMA(
                       klines15m.map((k) => k.close),
-                      50,
+                      displayCfg.ema15m,
                     )}
                     height={120}
                     signals={signals}
@@ -597,7 +610,7 @@ export default function Dashboard() {
                     </div>
                     <div className="flex items-center gap-1.5">
                       <div className="w-4 h-0.5 bg-violet-500 rounded border-dashed" style={{ borderTop: "2px dashed rgb(168,85,247)", height: 0, background: "none" }} />
-                      <span className="text-[10px] text-slate-400">EMA 50</span>
+                      <span className="text-[10px] text-slate-400">EMA {displayCfg.ema15m}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <div className="size-2 rounded-full bg-emerald-500" />
@@ -899,8 +912,8 @@ export default function Dashboard() {
                             <th className="pb-2 font-medium text-slate-400">#</th>
                             <th className="pb-2 font-medium text-slate-400">Type</th>
                             <th className="pb-2 font-medium text-slate-400">Price</th>
-                            <th className="pb-2 font-medium text-slate-400">EMA 50</th>
-                            <th className="pb-2 font-medium text-slate-400">4H EMA 75</th>
+                            <th className="pb-2 font-medium text-slate-400">EMA {displayCfg.ema15m}</th>
+                            <th className="pb-2 font-medium text-slate-400">4H Filter</th>
                             <th className="pb-2 font-medium text-slate-400">Date</th>
                             <th className="pb-2 font-medium text-slate-400">Reason</th>
                           </tr>
@@ -927,7 +940,7 @@ export default function Dashboard() {
                                 {formatPrice(sig.ema50)}
                               </td>
                               <td className="py-2.5 text-violet-600">
-                                {formatPrice(sig.ema75_4h)}
+                                {sig.ema75_4h ? formatPrice(sig.ema75_4h) : "—"}
                               </td>
                               <td className="py-2.5 text-slate-400">
                                 {formatDate(sig.time)}

@@ -127,6 +127,7 @@ export const botRecordScan = mutation({
     lastSignalType: v.optional(v.string()),
     lastScanResult: v.string(),
     lastSignalTimes: v.optional(v.record(v.string(), v.number())),
+    tradesPlaced: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const bot = await ctx.db
@@ -146,6 +147,9 @@ export const botRecordScan = mutation({
     }
     if (args.lastSignalTimes) {
       patch.lastSignalTimes = args.lastSignalTimes;
+    }
+    if (args.tradesPlaced && args.tradesPlaced > 0) {
+      patch.totalTrades = (bot.totalTrades ?? 0) + args.tradesPlaced;
     }
     await ctx.db.patch(bot._id, patch);
   },
@@ -253,6 +257,27 @@ async function fetchKlines(exchange: string, pair: string) {
 }
 
 // ── Exchange order placement ──────────────────────────────────
+
+/** Max open positions the bot allows across all pairs at once */
+const MAX_CONCURRENT_TRADES = 3;
+
+/** Fetch currently open Hyperliquid positions (coin list) */
+async function hlGetOpenPositions(): Promise<Array<{ coin: string; szi: number }>> {
+  const pk = process.env.HYPERLIQUID_PRIVATE_KEY;
+  if (!pk) return [];
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const wallet = privateKeyToAccount(pk as `0x${string}`);
+
+  const res = await fetch("https://api.hyperliquid-testnet.xyz/info", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "clearinghouseState", user: wallet.address }),
+  });
+  const state = (await res.json()) as any;
+  return (state?.assetPositions ?? [])
+    .filter((p: any) => parseFloat(p.position.szi) !== 0)
+    .map((p: any) => ({ coin: p.position.coin as string, szi: parseFloat(p.position.szi) }));
+}
 
 async function hlGetAssetId(coin: string): Promise<number> {
   const metaRes = await fetch("https://api.hyperliquid-testnet.xyz/info", {
@@ -500,6 +525,17 @@ export const botScan = action({
     const lastSignalTimes: Record<string, number> = bot.lastSignalTimes ?? {};
     const results: any[] = [];
 
+    // Check open positions once per scan cycle (Hyperliquid only)
+    let openPositions: Array<{ coin: string; szi: number }> = [];
+    if (exchange === "hyperliquid") {
+      try {
+        openPositions = await hlGetOpenPositions();
+      } catch (err: any) {
+        console.error("[botScan] Failed to fetch open positions:", err.message);
+      }
+    }
+    let tradesPlaced = 0;
+
     for (const pair of pairs) {
       try {
         const { klines15m, klines4h } = await fetchKlines(exchange, pair);
@@ -527,6 +563,18 @@ export const botScan = action({
           continue;
         }
 
+        // Position guards: never stack on the same pair, cap total open trades
+        if (exchange === "hyperliquid") {
+          if (openPositions.some((p) => p.coin === pair)) {
+            results.push({ pair, action: "skip", reason: "Position already open on this pair" });
+            continue;
+          }
+          if (openPositions.length >= MAX_CONCURRENT_TRADES) {
+            results.push({ pair, action: "skip", reason: `Max concurrent trades (${MAX_CONCURRENT_TRADES}) reached` });
+            continue;
+          }
+        }
+
         // Calculate position size
         let size = bot.orderSize;
         if (exchange === "hyperliquid") {
@@ -547,6 +595,11 @@ export const botScan = action({
         }
 
         lastSignalTimes[pair] = latest.time;
+        tradesPlaced++;
+        // Track the new position locally so later pairs in this same scan respect the caps
+        if (exchange === "hyperliquid") {
+          openPositions.push({ coin: pair, szi: latest.type === "LONG" ? 1 : -1 });
+        }
         results.push({ pair, action: "trade", signal: latest.type, price: currentPrice, exchange });
       } catch (err: any) {
         results.push({ pair, action: "error", reason: err.message });
@@ -557,6 +610,7 @@ export const botScan = action({
     await ctx.runMutation(api.bot.botRecordScan, {
       lastScanResult: results.map((r) => r.pair + ":" + r.action).join(", "),
       lastSignalTimes,
+      tradesPlaced,
     });
 
     return { scanned: 1, results };
