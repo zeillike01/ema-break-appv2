@@ -1,5 +1,5 @@
 import type { Kline, Signal, Trade, BacktestResult } from "./types";
-import { scanForSignals, type FilterType } from "./strategy";
+import { scanForSignals, checkMacdConfirmation, isStructureIntact, type FilterType } from "./strategy";
 
 export interface BacktestConfig {
   pivotLookback: number;
@@ -8,6 +8,8 @@ export interface BacktestConfig {
   filterType: FilterType;
   leverage: number;
   startingCapital: number;
+  /** 5m klines for MACD entry confirmation (optional) */
+  klines5m?: Kline[];
 }
 
 const DEFAULT_CONFIG: BacktestConfig = {
@@ -36,6 +38,7 @@ export function runBacktest(
 ): BacktestResult {
   const cfg = { ...DEFAULT_CONFIG, ...config };
   const TAKER_FEE_PCT = 0.04; // 0.04% per side, 0.08% round-trip
+  const use5mFilter = cfg.klines5m && cfg.klines5m.length > 30;
 
   // Find signals
   const signals = scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType);
@@ -87,6 +90,28 @@ export function runBacktest(
     const sig = signals.find((s) => s.index === i - 1);
 
     if (!positionOpen && sig) {
+      // ── 5m MACD confirmation filter ──────────────────────
+      if (use5mFilter && cfg.klines5m) {
+        // Find 5m candles up to this signal's time
+        const signalTime = sig.time;
+        const klines5mUpTo = cfg.klines5m.filter((k) => k.openTime <= signalTime);
+        if (klines5mUpTo.length < 30) {
+          // Not enough 5m data to compute MACD — skip this signal
+          continue;
+        }
+        const macdCheck = checkMacdConfirmation(klines5mUpTo, sig.type);
+        if (!macdCheck.confirmed) {
+          continue; // 5m MACD histogram doesn't agree
+        }
+        // Check structure intact on 5m
+        const structPrice = sig.structurePrice ?? 0;
+        if (structPrice > 0) {
+          const structCheck = isStructureIntact(klines5mUpTo, sig.type, structPrice);
+          if (!structCheck.intact) {
+            continue; // Structure broken on 5m
+          }
+        }
+      }
       // Enter at this bar's open price (realistic execution)
       currentSignal = { ...sig, price: bar.open };
       positionOpen = true;

@@ -86,7 +86,10 @@ export async function fetchHistoricalKlines(
   // 15m bars: 15min = 900_000ms
   // 4h bars: 4h = 14_400_000ms
   const intervalMs =
-    interval === "15m" ? 900_000 : interval === "4h" ? 14_400_000 : 3_600_000;
+    interval === "5m" ? 300_000
+    : interval === "15m" ? 900_000
+    : interval === "4h" ? 14_400_000
+    : 3_600_000;
 
   while (remaining > 0) {
     const batchSize = Math.min(remaining, 1500);

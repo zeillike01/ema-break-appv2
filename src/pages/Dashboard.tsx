@@ -270,10 +270,11 @@ export default function Dashboard() {
       takeProfitPercent: takeProfit,
       leverage: btLeverage,
       startingCapital: 300,
+      klines5m: klines5m.length > 0 ? klines5m : undefined,
     });
     setBacktestResult(result);
     setActiveTab("backtest");
-  }, [klines15m, klines4h, symbol, lookbackBars, stopLoss, takeProfit, btLeverage]);
+  }, [klines15m, klines4h, klines5m, symbol, lookbackBars, stopLoss, takeProfit, btLeverage]);
 
   const handleSignOut = async () => {
     await signOut();
@@ -412,6 +413,7 @@ export default function Dashboard() {
                 <option value={300}>300</option>
                 <option value={500}>500</option>
                 <option value={1000}>1,000</option>
+                <option value={8640}>90 Days</option>
               </select>
             </div>
 
