@@ -19,7 +19,7 @@ export interface PairConfig {
 }
 
 export const PAIR_CONFIGS: Record<string, PairConfig> = {
-  BTC:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.025, confirmTf: "5m", confirmEma: 31 },
+  BTC:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   ETH:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 25, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   HYPE: { ema15m: 11, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 10, riskPct: 0.03, confirmTf: "3m", confirmEma: 31 },
   SOL:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
