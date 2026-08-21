@@ -7,6 +7,7 @@
 import { v } from "convex/values";
 import { query, mutation, action } from "./_generated/server";
 import { scanForSignals, checkEma3mFilter } from "../lib/strategy";
+import { sendTelegramMessage, formatTradeAlert } from "./telegram";
 import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
 import type { Kline } from "../lib/types";
 import { api } from "./_generated/api";
@@ -627,9 +628,39 @@ export const botScan = action({
           openPositions.push({ coin: pair, szi: latest.type === "LONG" ? 1 : -1 });
         }
         results.push({ pair, action: "trade", signal: latest.type, price: currentPrice, exchange });
+
+        // Send Telegram alert
+        try {
+          const pcfg = getPairConfig(pair);
+          const slPrice = latest.type === "LONG"
+            ? currentPrice * (1 - pcfg.slPct)
+            : currentPrice * (1 + pcfg.slPct);
+          const tpPrice = latest.type === "LONG"
+            ? currentPrice * (1 + pcfg.tpPct)
+            : currentPrice * (1 - pcfg.tpPct);
+          const alertMsg = formatTradeAlert("OPENED", pair, latest.type, currentPrice, {
+            sl: slPrice,
+            tp: tpPrice,
+            leverage: Math.min(parseInt(bot.leverage), pcfg.maxLev),
+            size,
+          });
+          await sendTelegramMessage(alertMsg);
+        } catch { /* don't fail the scan if telegram is down */ }
       } catch (err: any) {
         results.push({ pair, action: "error", reason: err.message });
       }
+    }
+
+    // Send scan summary if trades were placed
+    if (tradesPlaced > 0) {
+      try {
+        const summaryParts = results.map((r) => ({
+          pair: r.pair,
+          action: r.action,
+        }));
+        const { formatScanSummary } = await import("./telegram");
+        await sendTelegramMessage(formatScanSummary(summaryParts));
+      } catch { /* ignore */ }
     }
 
     // Record scan results
