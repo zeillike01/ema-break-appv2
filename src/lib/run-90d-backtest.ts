@@ -49,10 +49,6 @@ async function main() {
   const klines4h = await fetchHLCandles("BTC", "4h", now - days90, now);
   console.log(`  → ${klines4h.length} candles`);
 
-  console.log("Fetching BTC 5m candles (20 days)...");
-  const klines5m = await fetchHLCandles("BTC", "5m", now - days20, now);
-  console.log(`  → ${klines5m.length} candles`);
-
   if (klines15m.length < 100) {
     console.log("Insufficient data. Aborting.");
     return;
@@ -64,16 +60,11 @@ async function main() {
   const end = new Date(klines15m[klines15m.length - 1].openTime).toISOString().slice(0, 10);
   const days = Math.round((klines15m[klines15m.length - 1].openTime - klines15m[0].openTime) / 86_400_000);
 
-  // Filter 5m to same period as 15m
-  const pStart = klines15m[0].openTime;
-  const pEnd = klines15m[klines15m.length - 1].openTime;
-  const klines5mP = klines5m.filter((k) => k.openTime >= pStart && k.openTime <= pEnd);
-
   console.log("\n" + "═".repeat(65));
   console.log(`  BTCUSDT Backtest: ${start} → ${end} (${days} days)`);
   console.log(`  Exchange: Hyperliquid Testnet`);
   console.log(`  Config: SL=${(cfg.slPct * 100).toFixed(2)}% TP=${(cfg.tpPct * 100).toFixed(2)}% Leverage=50x`);
-  console.log(`  Data: ${klines15m.length} × 15m | ${klines4h.length} × 4h | ${klines5mP.length} × 5m`);
+  console.log(`  Data: ${klines15m.length} × 15m | ${klines4h.length} × 4h`);
   console.log("═".repeat(65));
 
   const params = {
@@ -83,24 +74,16 @@ async function main() {
     startingCapital: 300,
   };
 
-  console.log("\nRunning backtest WITHOUT 5m filter...");
+  console.log("Running backtest...");
   const base = runBacktest(klines15m, klines4h, params);
-
-  console.log("Running backtest WITH 5m MACD filter...");
-  const full = runBacktest(klines15m, klines4h, { ...params, klines5m: klines5mP });
 
   console.log("\n" + "═".repeat(65));
   console.log("  BASE STRATEGY (15m EMA Break + 4H MACD)");
   console.log("═".repeat(65));
   printResult(base);
 
-  console.log("\n" + "═".repeat(65));
-  console.log("  FULL STRATEGY (+ 5m MACD Confirmation)");
-  console.log("═".repeat(65));
-  printResult(full);
-
   // Print trade logs
-  for (const [label, result] of [["FULL (+5m MACD)", full], ["BASE (no 5m)", base]] as const) {
+  for (const [label, result] of [["BASE", base]] as const) {
     if (result.trades.length > 0) {
       console.log(`\n${"─".repeat(65)}`);
       console.log(`  ${label} — ${result.trades.length} TRADES`);

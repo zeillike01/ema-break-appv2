@@ -12,7 +12,7 @@ import {
   POPULAR_SYMBOLS,
   fetchHistoricalKlines,
 } from "@/lib/binance";
-import { scanForSignals, getCurrentState, calculateEMA, checkMacdConfirmation } from "@/lib/strategy";
+import { scanForSignals, getCurrentState, calculateEMA } from "@/lib/strategy";
 import { getPairConfig } from "@/lib/pair-config";
 import { runBacktest, type BacktestConfig } from "@/lib/backtest";
 import {
@@ -199,7 +199,7 @@ export default function Dashboard() {
   const [loadingMsg, setLoadingMsg] = useState("");
   const [klines15m, setKlines15m] = useState<Kline[]>([]);
   const [klines4h, setKlines4h] = useState<Kline[]>([]);
-  const [klines5m, setKlines5m] = useState<Kline[]>([]);
+
   const [state, setState] = useState<StrategyState | null>(null);
   const [signals, setSignals] = useState<Signal[]>([]);
   const [backtestResult, setBacktestResult] = useState<BacktestResult | null>(null);
@@ -237,10 +237,6 @@ export default function Dashboard() {
       const bars4h = await fetchHistoricalKlines(symbol, "4h", bars4hCount);
       setKlines4h(bars4h);
 
-      setLoadingMsg("Loading 5m candles...");
-      const bars5m = await fetchHistoricalKlines(symbol, "5m", 200);
-      setKlines5m(bars5m);
-
       setLoadingMsg("Analyzing strategy...");
       const currentState = getCurrentState(bars15m, bars4h, 5, pairCfg.ema15m, "macd");
       setState(currentState);
@@ -270,11 +266,10 @@ export default function Dashboard() {
       takeProfitPercent: takeProfit,
       leverage: btLeverage,
       startingCapital: 300,
-      klines5m: klines5m.length > 0 ? klines5m : undefined,
     });
     setBacktestResult(result);
     setActiveTab("backtest");
-  }, [klines15m, klines4h, klines5m, symbol, lookbackBars, stopLoss, takeProfit, btLeverage]);
+  }, [klines15m, klines4h, symbol, lookbackBars, stopLoss, takeProfit, btLeverage]);
 
   const handleSignOut = async () => {
     await signOut();
@@ -309,17 +304,6 @@ export default function Dashboard() {
       ? state.lastSwingHigh?.price ?? null
       : null;
 
-  // 5m MACD confirmation for the currently loaded symbol
-  const macd5mResult = klines5m.length > 30 && state
-    ? (() => {
-        const direction = state.brokeAboveEma && state.higherLowFormed ? "LONG" as const
-          : state.brokeBelowEma && state.lowerHighFormed ? "SHORT" as const
-          : null;
-        if (!direction) return null;
-        const check = checkMacdConfirmation(klines5m, direction);
-        return { direction, ...check };
-      })()
-    : null;
 
   return (
     <main className="min-h-screen relative">
@@ -608,57 +592,6 @@ export default function Dashboard() {
                           <div className="flex items-center gap-2 text-slate-500">
                             <AlertTriangle className="size-4" />
                             <span className="text-sm font-medium">No signal active — waiting for conditions</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </GlassCard>
-                )}
-
-                {/* 5m MACD Confirmation */}
-                {macd5mResult && (
-                  <GlassCard title="5m MACD Confirmation" subtitle="MACD(8,17,9) histogram on 5-minute chart — final entry gate">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div>
-                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
-                          Direction
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <SignalBadge type={macd5mResult.direction} size="sm" />
-                          <span className="text-sm font-medium text-slate-700">
-                            {macd5mResult.direction} signal
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
-                          5m MACD Histogram
-                        </p>
-                        <p className={cn(
-                          "text-sm font-bold",
-                          macd5mResult.confirmed ? "text-emerald-700" : "text-amber-700",
-                        )}>
-                          {isNaN(macd5mResult.histogram) ? "—" : macd5mResult.histogram.toFixed(3)}
-                        </p>
-                        <p className={cn(
-                          "text-[10px] mt-0.5 font-medium",
-                          macd5mResult.confirmed ? "text-emerald-600" : "text-amber-600",
-                        )}>
-                          {macd5mResult.confirmed ? "Histogram confirms direction" : "Histogram contradicts — wait"}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="mt-3 pt-3 border-t border-white/30">
-                      <div className="flex items-center gap-2">
-                        {macd5mResult.confirmed ? (
-                          <div className="flex items-center gap-2 text-emerald-700">
-                            <Zap className="size-4" />
-                            <span className="text-sm font-semibold">5m MACD CONFIRMED — ready to enter {macd5mResult.direction}</span>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-2 text-amber-700">
-                            <AlertTriangle className="size-4" />
-                            <span className="text-sm font-medium">Waiting for 5m MACD confirmation…</span>
                           </div>
                         )}
                       </div>
