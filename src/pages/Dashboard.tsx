@@ -7,11 +7,8 @@ import { SignalBadge, StatusDot } from "@/components/SignalBadge";
 import { cn } from "@/lib/utils";
 import { OKXDemoPanel } from "@/components/OKXDemoPanel";
 import type { Kline, StrategyState, Signal, BacktestResult } from "@/lib/types";
-import type { Interval } from "@/lib/binance";
-import {
-  POPULAR_SYMBOLS,
-  fetchHistoricalKlines,
-} from "@/lib/binance";
+import { POPULAR_SYMBOLS } from "@/lib/binance";
+import { fetchHLKlines } from "@/lib/hyperliquid-klines";
 import { scanForSignals, getCurrentState, calculateEMA, checkEma3mFilter } from "@/lib/strategy";
 import { getPairConfig } from "@/lib/pair-config";
 import { runBacktest, type BacktestConfig } from "@/lib/backtest";
@@ -229,17 +226,19 @@ export default function Dashboard() {
     const coin = symbol.replace(/USDT$/, "");
     const pairCfg = getPairConfig(coin);
     try {
-      const bars15m = await fetchHistoricalKlines(symbol, "15m", lookbackBars);
+      const bars15m = await fetchHLKlines(coin, "15m", lookbackBars);
       setKlines15m(bars15m);
 
       setLoadingMsg("Loading 4H candles...");
       // 4h: need enough bars to cover same time period
       const bars4hCount = Math.ceil((lookbackBars * 15) / (4 * 60)) + 200;
-      const bars4h = await fetchHistoricalKlines(symbol, "4h", bars4hCount);
+      const bars4h = await fetchHLKlines(coin, "4h", bars4hCount);
       setKlines4h(bars4h);
 
       setLoadingMsg(`Loading ${pairCfg.confirmTf} candles...`);
-      const barsC = await fetchHistoricalKlines(symbol, pairCfg.confirmTf as Interval, 200);
+      const barsC = pairCfg.confirmTf
+        ? await fetchHLKlines(coin, pairCfg.confirmTf, 200)
+        : [];
       setKlines3m(barsC);
 
       setLoadingMsg("Analyzing strategy...");
