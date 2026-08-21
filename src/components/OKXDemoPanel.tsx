@@ -639,20 +639,22 @@ export function OKXDemoPanel() {
 
         <GlassCard className="p-3">
           <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">
-            Demo Balance
+            Total Equity
           </p>
           <p className="text-lg font-semibold text-slate-700">
             $
-            {parseFloat(balance?.availableEq ?? "0").toLocaleString("en-US", {
-              maximumFractionDigits: 2,
-            })}
-          </p>
-          <p className="text-[10px] text-slate-400 mt-1">
-            Total: $
             {parseFloat(balance?.totalEq ?? "0").toLocaleString("en-US", {
               maximumFractionDigits: 2,
             })}
           </p>
+          <div className="flex gap-3 mt-1">
+            <p className="text-[10px] text-slate-400">
+              Available: ${parseFloat(balance?.availableEq ?? "0").toLocaleString("en-US", { maximumFractionDigits: 2 })}
+            </p>
+            <p className="text-[10px] text-slate-400">
+              Margin: ${parseFloat(balance?.frozenBal ?? "0").toLocaleString("en-US", { maximumFractionDigits: 2 })}
+            </p>
+          </div>
         </GlassCard>
       </div>
 
