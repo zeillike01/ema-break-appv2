@@ -1,5 +1,5 @@
 import type { Kline, Signal, Trade, BacktestResult } from "./types";
-import { scanForSignals, type FilterType } from "./strategy";
+import { scanForSignals, checkEma3mFilter, type FilterType } from "./strategy";
 
 export interface BacktestConfig {
   pivotLookback: number;
@@ -8,7 +8,8 @@ export interface BacktestConfig {
   filterType: FilterType;
   leverage: number;
   startingCapital: number;
-
+  /** 3m klines for EMA 31 entry confirmation (optional) */
+  klines3m?: Kline[];
 }
 
 const DEFAULT_CONFIG: BacktestConfig = {
@@ -87,6 +88,16 @@ export function runBacktest(
     const sig = signals.find((s) => s.index === i - 1);
 
     if (!positionOpen && sig) {
+      // ── 3m EMA 31 confirmation filter ──────────────────
+      if (cfg.klines3m && cfg.klines3m.length > 40) {
+        const klines3mUpTo = cfg.klines3m.filter((k) => k.openTime <= sig.time);
+        if (klines3mUpTo.length >= 40) {
+          const ema3mCheck = checkEma3mFilter(klines3mUpTo, sig.type);
+          if (!ema3mCheck.confirmed) {
+            continue; // 3m EMA 31 not broken yet — skip this signal
+          }
+        }
+      }
       // Enter at this bar's open price (realistic execution)
       currentSignal = { ...sig, price: bar.open };
       positionOpen = true;

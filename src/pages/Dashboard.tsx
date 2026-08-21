@@ -12,7 +12,7 @@ import {
   POPULAR_SYMBOLS,
   fetchHistoricalKlines,
 } from "@/lib/binance";
-import { scanForSignals, getCurrentState, calculateEMA } from "@/lib/strategy";
+import { scanForSignals, getCurrentState, calculateEMA, checkEma3mFilter } from "@/lib/strategy";
 import { getPairConfig } from "@/lib/pair-config";
 import { runBacktest, type BacktestConfig } from "@/lib/backtest";
 import {
@@ -199,6 +199,7 @@ export default function Dashboard() {
   const [loadingMsg, setLoadingMsg] = useState("");
   const [klines15m, setKlines15m] = useState<Kline[]>([]);
   const [klines4h, setKlines4h] = useState<Kline[]>([]);
+  const [klines3m, setKlines3m] = useState<Kline[]>([]);
 
   const [state, setState] = useState<StrategyState | null>(null);
   const [signals, setSignals] = useState<Signal[]>([]);
@@ -237,6 +238,10 @@ export default function Dashboard() {
       const bars4h = await fetchHistoricalKlines(symbol, "4h", bars4hCount);
       setKlines4h(bars4h);
 
+      setLoadingMsg("Loading 3m candles...");
+      const bars3m = await fetchHistoricalKlines(symbol, "3m", 200);
+      setKlines3m(bars3m);
+
       setLoadingMsg("Analyzing strategy...");
       const currentState = getCurrentState(bars15m, bars4h, 5, pairCfg.ema15m, "macd");
       setState(currentState);
@@ -266,6 +271,7 @@ export default function Dashboard() {
       takeProfitPercent: takeProfit,
       leverage: btLeverage,
       startingCapital: 300,
+      klines3m: klines3m.length > 0 ? klines3m : undefined,
     });
     setBacktestResult(result);
     setActiveTab("backtest");
@@ -304,6 +310,17 @@ export default function Dashboard() {
       ? state.lastSwingHigh?.price ?? null
       : null;
 
+  // 3m EMA 31 confirmation for the currently loaded symbol
+  const ema3mResult = klines3m.length > 40 && state
+    ? (() => {
+        const direction = state.brokeAboveEma && state.higherLowFormed ? "LONG" as const
+          : state.brokeBelowEma && state.lowerHighFormed ? "SHORT" as const
+          : null;
+        if (!direction) return null;
+        const check = checkEma3mFilter(klines3m, direction);
+        return { direction, ...check };
+      })()
+    : null;
 
   return (
     <main className="min-h-screen relative">
@@ -592,6 +609,65 @@ export default function Dashboard() {
                           <div className="flex items-center gap-2 text-slate-500">
                             <AlertTriangle className="size-4" />
                             <span className="text-sm font-medium">No signal active — waiting for conditions</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </GlassCard>
+                )}
+
+                {/* 3m EMA 31 Final Filter */}
+                {ema3mResult && (
+                  <GlassCard title="3m EMA 31 Filter" subtitle="Final entry gate — price must break 3m EMA 31">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div>
+                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
+                          Direction
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <SignalBadge type={ema3mResult.direction} size="sm" />
+                          <span className="text-sm font-medium text-slate-700">
+                            {ema3mResult.direction} signal
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
+                          3m EMA 31
+                        </p>
+                        <p className="text-sm font-bold text-slate-700">
+                          {isNaN(ema3mResult.emaValue) ? "—" : `$${ema3mResult.emaValue.toFixed(2)}`}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
+                          3m Price
+                        </p>
+                        <p className={cn(
+                          "text-sm font-bold",
+                          ema3mResult.confirmed ? "text-emerald-700" : "text-amber-700",
+                        )}>
+                          {isNaN(ema3mResult.lastClose) ? "—" : `$${ema3mResult.lastClose.toFixed(2)}`}
+                        </p>
+                        <p className={cn(
+                          "text-[10px] mt-0.5 font-medium",
+                          ema3mResult.confirmed ? "text-emerald-600" : "text-amber-600",
+                        )}>
+                          {ema3mResult.confirmed ? "Price broke 3m EMA 31" : "Price below 3m EMA 31 — wait"}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="mt-3 pt-3 border-t border-white/30">
+                      <div className="flex items-center gap-2">
+                        {ema3mResult.confirmed ? (
+                          <div className="flex items-center gap-2 text-emerald-700">
+                            <Zap className="size-4" />
+                            <span className="text-sm font-semibold">3m EMA 31 CONFIRMED — ready to enter {ema3mResult.direction}</span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 text-amber-700">
+                            <AlertTriangle className="size-4" />
+                            <span className="text-sm font-medium">Waiting for price to break 3m EMA 31…</span>
                           </div>
                         )}
                       </div>

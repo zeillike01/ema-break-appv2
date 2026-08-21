@@ -6,7 +6,7 @@
  */
 import { v } from "convex/values";
 import { query, mutation, action } from "./_generated/server";
-import { scanForSignals } from "../lib/strategy";
+import { scanForSignals, checkEma3mFilter } from "../lib/strategy";
 import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
 import type { Kline } from "../lib/types";
 import { api } from "./_generated/api";
@@ -187,7 +187,8 @@ async function fetchOKXKlines(instId: string, bar: string, totalBars: number): P
 
 async function fetchHLCandles(coin: string, interval: string, totalBars: number): Promise<Kline[]> {
   const now = Date.now();
-  const ms = interval === "15m" ? 15 * 60_000 : 4 * 3_600_000;
+  const msMap: Record<string, number> = { "3m": 3 * 60_000, "15m": 15 * 60_000, "4h": 4 * 3_600_000 };
+  const ms = msMap[interval] ?? 15 * 60_000;
   const res = await fetch("https://api.hyperliquid-testnet.xyz/info", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -244,26 +245,29 @@ async function fetchMEXCKlines(symbol: string, interval: string, totalBars: numb
 
 async function fetchKlines(exchange: string, pair: string) {
   if (exchange === "hyperliquid") {
-    const [k15, k4h] = await Promise.all([
+    const [k15, k4h, k3] = await Promise.all([
       fetchHLCandles(pair, "15m", 400),
       fetchHLCandles(pair, "4h", 200),
+      fetchHLCandles(pair, "3m", 200),
     ]);
-    return { klines15m: k15, klines4h: k4h };
+    return { klines15m: k15, klines4h: k4h, klines3m: k3 };
   }
   if (exchange === "mexc") {
     const sym = getMexcSymbol(pair);
-    const [k15, k4h] = await Promise.all([
+    const [k15, k4h, k3] = await Promise.all([
       fetchMEXCKlines(sym, "15m", 400),
       fetchMEXCKlines(sym, "4h", 200),
+      fetchMEXCKlines(sym, "3m", 200),
     ]);
-    return { klines15m: k15, klines4h: k4h };
+    return { klines15m: k15, klines4h: k4h, klines3m: k3 };
   }
   const inst = getOKXInstId(pair);
-  const [k15, k4h] = await Promise.all([
+  const [k15, k4h, k3] = await Promise.all([
     fetchOKXKlines(inst, "15m", 400),
     fetchOKXKlines(inst, "4H", 200),
+    fetchOKXKlines(inst, "3m", 200),
   ]);
-  return { klines15m: k15, klines4h: k4h };
+  return { klines15m: k15, klines4h: k4h, klines3m: k3 };
 }
 
 // ── Exchange order placement ──────────────────────────────────
@@ -548,9 +552,9 @@ export const botScan = action({
 
     for (const pair of pairs) {
       try {
-        const { klines15m, klines4h } = await fetchKlines(exchange, pair);
+        const { klines15m, klines4h, klines3m } = await fetchKlines(exchange, pair);
 
-        if (klines15m.length < 60 || klines4h.length < 30) {
+        if (klines15m.length < 60 || klines4h.length < 30 || klines3m.length < 40) {
           results.push({ pair, action: "skip", reason: "Insufficient data" });
           continue;
         }
@@ -572,6 +576,16 @@ export const botScan = action({
           results.push({ pair, action: "scan", reason: "Signal already executed" });
           continue;
         }
+
+        // ── 3m EMA 31 confirmation filter ────────────────────────
+        // Final gate: price must be above 3m EMA 31 for LONG, below for SHORT.
+        const ema3mCheck = checkEma3mFilter(klines3m, latest.type);
+        if (!ema3mCheck.confirmed) {
+          results.push({ pair, action: "wait", reason: ema3mCheck.label });
+          continue;
+        }
+
+        console.log(`[botScan] ${pair} ${latest.type} confirmed by 3m EMA 31: ${ema3mCheck.label}`);
 
         // Position guards: never stack on the same pair, cap total open trades
         if (exchange === "hyperliquid") {

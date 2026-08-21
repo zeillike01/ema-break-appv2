@@ -438,6 +438,61 @@ export function isStructureIntact(
   return { intact, lastClose };
 }
 
+// ── 3m EMA 31 confirmation filter ──────────────────────────
+
+export interface Ema3mFilterResult {
+  /** Whether price has broken above (LONG) or below (SHORT) the 3m EMA 31 */
+  confirmed: boolean;
+  /** Current 3m EMA 31 value */
+  emaValue: number;
+  /** Last closed 3m price */
+  lastClose: number;
+  /** Human-readable label */
+  label: string;
+}
+
+/**\ * 3m EMA 31 filter — final entry gate.
+ *
+ * LONG:  price must be ABOVE 3m EMA 31 → confirmed.
+ * SHORT: price must be BELOW 3m EMA 31 → confirmed.
+ *
+ * If the price hasn't broken the 3m EMA 31 yet, wait.
+ */
+export function checkEma3mFilter(
+  klines3m: Kline[],
+  direction: "LONG" | "SHORT",
+): Ema3mFilterResult {
+  const closes = klines3m.map((k) => k.close);
+  const ema = calculateEMA(closes, 31);
+
+  // Use only closed candles
+  const now = Date.now();
+  let end = klines3m.length;
+  while (end > 0 && klines3m[end - 1].closeTime > now) end--;
+
+  const lastClose = end >= 1 ? klines3m[end - 1].close : NaN;
+  const emaVal = end >= 1 ? ema[end - 1] : NaN;
+
+  if (isNaN(lastClose) || isNaN(emaVal)) {
+    return {
+      confirmed: false,
+      emaValue: NaN,
+      lastClose,
+      label: `3m EMA 31: no data — waiting for ${direction}`,
+    };
+  }
+
+  const confirmed = direction === "LONG" ? lastClose > emaVal : lastClose < emaVal;
+  const dist = ((lastClose - emaVal) / emaVal * 100).toFixed(3);
+
+  return {
+    confirmed,
+    emaValue: emaVal,
+    lastClose,
+    label: `3m EMA31 $${emaVal.toFixed(2)} | price $${lastClose.toFixed(2)} (${dist}%) — ${confirmed ? "confirmed" : "waiting"} for ${direction}`,
+  };
+}
+
 /**
  * Get the current live strategy state from 15m and 4h kline data.
  *
