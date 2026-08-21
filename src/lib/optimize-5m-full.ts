@@ -222,14 +222,14 @@ async function main() {
   console.log("  AGGREGATED BY CONFIG (sum PnL across all pairs)");
   console.log("═══════════════════════════════════════════════════════════════════\n");
 
-  const byConfig: Record<string, { totalPnl: number; totalTrades: number; totalWins: number; configs: typeof allResults }> = {};
+  const byConfig: Record<string, { totalPnl: number; totalTrades: number; totalWinPct: number; count: number }> = {};
   for (const r of allResults) {
     const key = r.config;
-    if (!byConfig[key]) byConfig[key] = { totalPnl: 0, totalTrades: 0, totalWins: 0, configs: [] };
+    if (!byConfig[key]) byConfig[key] = { totalPnl: 0, totalTrades: 0, totalWinPct: 0, count: 0 };
     byConfig[key].totalPnl += r.pnl;
     byConfig[key].totalTrades += r.trades;
-    byConfig[key].totalWins += r.wins;
-    byConfig[key].configs.push(r);
+    byConfig[key].totalWinPct += r.wr;
+    byConfig[key].count++;
   }
 
   const aggResults = Object.entries(byConfig)
@@ -237,7 +237,7 @@ async function main() {
       config,
       totalPnl: data.totalPnl,
       totalTrades: data.totalTrades,
-      wr: data.totalTrades > 0 ? (data.totalWins / data.totalTrades) * 100 : 0,
+      wr: data.count > 0 ? data.totalWinPct / data.count : 0,
     }))
     .sort((a, b) => b.totalPnl - a.totalPnl);
 
