@@ -3,7 +3,7 @@ import type { Kline } from "./types";
 const BINANCE_FUTURES_BASE = "https://fapi.binance.com";
 
 /** Interval strings for Binance API */
-export type Interval = "15m" | "4h" | "1h" | "5m" | "3m" | "1d";
+export type Interval = "15m" | "4h" | "1h" | "5m" | "3m" | "10m" | "1d";
 
 /**
  * Fetch klines from Binance USDT-M Futures API.

@@ -187,7 +187,7 @@ async function fetchOKXKlines(instId: string, bar: string, totalBars: number): P
 
 async function fetchHLCandles(coin: string, interval: string, totalBars: number): Promise<Kline[]> {
   const now = Date.now();
-  const msMap: Record<string, number> = { "3m": 3 * 60_000, "15m": 15 * 60_000, "4h": 4 * 3_600_000 };
+  const msMap: Record<string, number> = { "3m": 3 * 60_000, "5m": 5 * 60_000, "10m": 10 * 60_000, "15m": 15 * 60_000, "4h": 4 * 3_600_000 };
   const ms = msMap[interval] ?? 15 * 60_000;
   const res = await fetch("https://api.hyperliquid-testnet.xyz/info", {
     method: "POST",
