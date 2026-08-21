@@ -127,10 +127,10 @@ export function OKXDemoPanel() {
     try {
       if (exchange === "hyperliquid") {
         const [bal, pos, hist, pr] = await Promise.all([
-          hlGetBalance(),
-          hlGetPositions(),
-          hlGetTradeHistory(),
-          hlGetPrice(),
+          hlGetBalance({}),
+          hlGetPositions({}),
+          hlGetTradeHistory({}),
+          hlGetPrice({ coin: selectedPairs[0] ?? "BTC" }),
         ]);
         setBalance(bal);
         setPositions(pos);
@@ -173,7 +173,7 @@ export function OKXDemoPanel() {
       if (exchange === "okx") {
         await okxSetupDemo({ leverage });
       } else if (exchange === "hyperliquid") {
-        await hlSetupDemo({ leverage });
+        await hlSetupDemo({});
       }
       await refresh();
       setLastAction("Account configured");
@@ -190,7 +190,7 @@ export function OKXDemoPanel() {
       if (exchange === "mexc") {
         await mexcPlaceOrder({ side: "BUY", quantity: orderSize });
       } else      if (exchange === "hyperliquid") {
-        const result = await hlPlaceOrder({ side: "buy", size: orderSize, coin: selectedPairs[0] ?? "BTC", leverage, slPct: slPct || undefined, tpPct: tpPct || undefined }) as any;
+        const result = await hlPlaceOrder({ side: "buy", size: orderSize, coin: selectedPairs[0] ?? "BTC", leverage: parseInt(leverage) }) as any;
         setLastAction(`LONG: ${result?.sMsg ?? "order placed"}`);
       } else {
         await okxPlaceOrder({ side: "buy", size: orderSize, leverage });
@@ -210,7 +210,7 @@ export function OKXDemoPanel() {
       if (exchange === "mexc") {
         await mexcPlaceOrder({ side: "SELL", quantity: orderSize });
       } else      if (exchange === "hyperliquid") {
-        const result = await hlPlaceOrder({ side: "sell", size: orderSize, coin: selectedPairs[0] ?? "BTC", leverage, slPct: slPct || undefined, tpPct: tpPct || undefined }) as any;
+        const result = await hlPlaceOrder({ side: "sell", size: orderSize, coin: selectedPairs[0] ?? "BTC", leverage: parseInt(leverage) }) as any;
         setLastAction(`SHORT: ${result?.sMsg ?? "order placed"}`);
       } else {
         await okxPlaceOrder({ side: "sell", size: orderSize, leverage });
