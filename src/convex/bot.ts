@@ -6,7 +6,7 @@
  */
 import { v } from "convex/values";
 import { query, mutation, action } from "./_generated/server";
-import { scanForSignals } from "../lib/strategy";
+import { scanForSignals, checkMacdConfirmation, isStructureIntact } from "../lib/strategy";
 import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
 import type { Kline } from "../lib/types";
 import { api } from "./_generated/api";
@@ -244,16 +244,29 @@ async function fetchMEXCKlines(symbol: string, interval: string, totalBars: numb
 
 async function fetchKlines(exchange: string, pair: string) {
   if (exchange === "hyperliquid") {
-    return fetchHLKlines(pair);
+    const [k15, k4h, k5] = await Promise.all([
+      fetchHLCandles(pair, "15m", 400),
+      fetchHLCandles(pair, "4h", 200),
+      fetchHLCandles(pair, "5m", 200),
+    ]);
+    return { klines15m: k15, klines4h: k4h, klines5m: k5 };
   }
   if (exchange === "mexc") {
     const sym = getMexcSymbol(pair);
-    const [k15, k4h] = await Promise.all([fetchMEXCKlines(sym, "15m", 400), fetchMEXCKlines(sym, "4h", 200)]);
-    return { klines15m: k15, klines4h: k4h };
+    const [k15, k4h, k5] = await Promise.all([
+      fetchMEXCKlines(sym, "15m", 400),
+      fetchMEXCKlines(sym, "4h", 200),
+      fetchMEXCKlines(sym, "5m", 200),
+    ]);
+    return { klines15m: k15, klines4h: k4h, klines5m: k5 };
   }
   const inst = getOKXInstId(pair);
-  const [k15, k4h] = await Promise.all([fetchOKXKlines(inst, "15m", 400), fetchOKXKlines(inst, "4H", 200)]);
-  return { klines15m: k15, klines4h: k4h };
+  const [k15, k4h, k5] = await Promise.all([
+    fetchOKXKlines(inst, "15m", 400),
+    fetchOKXKlines(inst, "4H", 200),
+    fetchOKXKlines(inst, "5m", 200),
+  ]);
+  return { klines15m: k15, klines4h: k4h, klines5m: k5 };
 }
 
 // ── Exchange order placement ──────────────────────────────────
@@ -538,9 +551,9 @@ export const botScan = action({
 
     for (const pair of pairs) {
       try {
-        const { klines15m, klines4h } = await fetchKlines(exchange, pair);
+        const { klines15m, klines4h, klines5m } = await fetchKlines(exchange, pair);
 
-        if (klines15m.length < 60 || klines4h.length < 30) {
+        if (klines15m.length < 60 || klines4h.length < 30 || klines5m.length < 30) {
           results.push({ pair, action: "skip", reason: "Insufficient data" });
           continue;
         }
@@ -562,6 +575,26 @@ export const botScan = action({
           results.push({ pair, action: "scan", reason: "Signal already executed" });
           continue;
         }
+
+        // ── 5m MACD confirmation filter ────────────────────────
+        // Before placing the trade, confirm the 5m MACD(8,17,9) histogram
+        // agrees with the direction AND market structure is still intact.
+        const macdCheck = checkMacdConfirmation(klines5m, latest.type);
+        if (!macdCheck.confirmed) {
+          // Structure check only matters when MACD is NOT confirmed
+          // — we log and skip this signal; the next scan will re-check.
+          results.push({ pair, action: "wait", reason: `5m MACD not confirmed: ${macdCheck.label}` });
+          continue;
+        }
+
+        // Even with MACD confirmed, verify market structure is intact
+        const structCheck = isStructureIntact(klines5m, latest.type, latest.structurePrice ?? 0);
+        if (!structCheck.intact) {
+          results.push({ pair, action: "skip", reason: `Structure broken on 5m: price=${structCheck.lastClose}` });
+          continue;
+        }
+
+        console.log(`[botScan] ${pair} ${latest.type} confirmed by 5m MACD: ${macdCheck.label}`);
 
         // Position guards: never stack on the same pair, cap total open trades
         if (exchange === "hyperliquid") {
@@ -600,7 +633,7 @@ export const botScan = action({
         if (exchange === "hyperliquid") {
           openPositions.push({ coin: pair, szi: latest.type === "LONG" ? 1 : -1 });
         }
-        results.push({ pair, action: "trade", signal: latest.type, price: currentPrice, exchange });
+        results.push({ pair, action: "trade", signal: latest.type, price: currentPrice, exchange, macd: macdCheck.label });
       } catch (err: any) {
         results.push({ pair, action: "error", reason: err.message });
       }
