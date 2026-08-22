@@ -388,22 +388,9 @@ export const paperScan = action({
           results.push({ pair, action: "skip", detail: "position open" });
           continue;
         }
-        // ── Concurrency ladder ──
-        // Start with 2 slots; +1 slot per equity doubling of start balance;
-        // max = one slot per pair. When slots exceed the margin budget,
-        // per-trade risk scales down to keep total margin ≤ 85%.
-        const growth = Math.max(1, balance / START_BALANCE);
-        const maxConcurrent = Math.min(
-          pairs.length,
-          2 + Math.floor(Math.log2(growth)),
-        );
-        if (openCoins.size >= maxConcurrent) {
-          results.push({ pair, action: "skip", detail: `max concurrent trades (${maxConcurrent})` });
-          continue;
-        }
-        const marginFracFull = cfg.riskPct / (cfg.slPct * SCAN_LEVERAGE);
-        const riskScale = Math.min(1, MAX_MARGIN_FRACTION / maxConcurrent / marginFracFull);
-        const effRiskPct = cfg.riskPct * riskScale;
+        // No artificial concurrency limit: every signal trades as long as the
+        // pair has no open position (duplicate guard below is the only gate).
+        // Paper sizing has no margin lock, so concurrent positions are fine.
 
         // 3m confirmation filter (aggregated from live 1m candles)
         if (cfg.confirmTf) {
@@ -436,7 +423,6 @@ export const paperScan = action({
           entryPrice,
           pair,
           SCAN_LEVERAGE,
-         effRiskPct,
         );
         const slPrice = latest.type === "LONG"
           ? entryPrice * (1 - cfg.slPct)
