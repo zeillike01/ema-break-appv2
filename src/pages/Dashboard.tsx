@@ -6,6 +6,7 @@ import { GlassPanel, GlassCard } from "@/components/GlassPanel";
 import { SignalBadge, StatusDot } from "@/components/SignalBadge";
 import { cn } from "@/lib/utils";
 import { OKXDemoPanel } from "@/components/OKXDemoPanel";
+import { PaperTradingPanel } from "@/components/PaperTradingPanel";
 import type { Kline, StrategyState, Signal, BacktestResult } from "@/lib/types";
 import { POPULAR_SYMBOLS } from "@/lib/binance";
 import { fetchHLKlines } from "@/lib/hyperliquid-klines";
@@ -201,7 +202,7 @@ export default function Dashboard() {
   const [state, setState] = useState<StrategyState | null>(null);
   const [signals, setSignals] = useState<Signal[]>([]);
   const [backtestResult, setBacktestResult] = useState<BacktestResult | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "backtest" | "signals" | "okx">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "backtest" | "signals" | "okx" | "paper">("overview");
   const [lookbackBars, setLookbackBars] = useState(500);
   const [stopLoss, setStopLoss] = useState(0.3);
   const [takeProfit, setTakeProfit] = useState(1.2);
@@ -470,7 +471,7 @@ export default function Dashboard() {
           <>
             {/* Tab navigation */}
             <div className="flex gap-1 mb-4 bg-white/20 backdrop-blur-sm rounded-xl p-1 border border-white/30 w-fit">
-              {(["overview", "backtest", "signals", "okx"] as const).map((tab) => (
+              {(["overview", "backtest", "signals", "paper", "okx"] as const).map((tab) => (
                 <button
                   key={tab}
                   onClick={() => setActiveTab(tab)}
@@ -481,7 +482,7 @@ export default function Dashboard() {
                       : "text-slate-500 hover:text-slate-700",
                   )}
                 >
-                  {tab === "okx" ? "Demo Trading" : tab}
+                  {tab === "okx" ? "Demo Trading" : tab === "paper" ? "Paper Trade (MEXC)" : tab}
                 </button>
               ))}
             </div>
@@ -1044,6 +1045,13 @@ export default function Dashboard() {
                     </div>
                   )}
                 </GlassCard>
+              </div>
+            )}
+
+            {/* PAPER TRADING TAB (MEXC live data) */}
+            {activeTab === "paper" && (
+              <div className="space-y-4">
+                <PaperTradingPanel />
               </div>
             )}
 

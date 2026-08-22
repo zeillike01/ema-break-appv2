@@ -52,6 +52,37 @@ const schema = defineSchema(
     })
       .index("by_user", ["userId"])
       .index("by_name", ["name"]),
+
+    // Paper trading account (MEXC live data, simulated funds — single shared record)
+    paperAccount: defineTable({
+      name: v.string(),            // "main"
+      balance: v.number(),         // realized balance, starts at 300
+      startBalance: v.number(),    // 300
+      enabled: v.boolean(),        // scan loop on/off
+      pairs: v.optional(v.array(v.string())),
+      lastSignalTimes: v.optional(v.record(v.string(), v.number())),
+      lastScanTime: v.optional(v.number()),
+      lastScanResult: v.optional(v.string()),
+      totalScans: v.optional(v.number()),
+    }).index("by_name", ["name"]),
+
+    // Paper trades (simulated — no orders ever placed)
+    paperTrades: defineTable({
+      coin: v.string(),
+      type: v.string(),            // "LONG" | "SHORT"
+      entryPrice: v.number(),
+      slPrice: v.number(),
+      tpPrice: v.number(),
+      sizeCoin: v.number(),
+      leverage: v.number(),
+      status: v.string(),          // "open" | "closed"
+      entryTime: v.number(),
+      exitPrice: v.optional(v.number()),
+      exitTime: v.optional(v.number()),
+      pnlUsd: v.optional(v.number()),
+      pnlPercent: v.optional(v.number()),
+      reason: v.optional(v.string()), // "Take Profit" | "Stop Loss"
+    }).index("by_status", ["status"]),
   },
   {
     schemaValidation: false,
