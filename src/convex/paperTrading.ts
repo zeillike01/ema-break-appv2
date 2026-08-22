@@ -150,7 +150,7 @@ export const ensureAccount = mutation({
       balance: START_BALANCE,
       startBalance: START_BALANCE,
       enabled: false,
-      pairs: ["BTC", "HYPE", "SOL", "NEAR", "ONDO"], // ETH out (weakest), DOGE out (+0.93R) for NEAR (+1.56R)
+      pairs: ["HYPE", "SOL", "NEAR", "ONDO", "DOT", "PUMPFUN"], // BTC out (+0.73R) for DOT (+1.66R); PUMPFUN added from R-lock scanner
       lastSignalTimes: {},
       totalScans: 0,
     });

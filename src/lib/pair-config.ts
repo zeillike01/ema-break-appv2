@@ -28,6 +28,7 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
   NEAR: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   ONDO: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   PUMPFUN: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
+  DOT:   { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 }, // scanner 90d: +1.66R — replaces BTC
 };
 
 /** Get config for a coin, falling back to defaults */

@@ -176,7 +176,7 @@ export const ensureLiveAccount = mutation({
       name: "main",
       enabled: false,
       armed: false,          // real orders OFF until you flip this yourself
-      pairs: ["BTC", "HYPE", "SOL", "NEAR", "ONDO"],
+      pairs: ["HYPE", "SOL", "NEAR", "ONDO", "DOT", "PUMPFUN"],
       riskPct: 0.01,         // conservative live default
       leverage: 20,
       totalScans: 0,
