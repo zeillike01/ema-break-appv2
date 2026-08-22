@@ -18,8 +18,13 @@ type Kline = {
 
 const BASE = "https://contract.mexc.com";
 const STEP_SEC: Record<string, number> = { Min15: 900, Hour4: 14400, Min1: 60 };
-const LEV = 20;
-const CAPITAL = 150;
+// Usage: bun run src/lib/run-90d-mexc-detail.ts [COIN ...] [--lev N] [--cap N]
+const argList = process.argv.slice(2);
+const levIdx = argList.indexOf("--lev");
+const capIdx = argList.indexOf("--cap");
+const LEV = levIdx >= 0 ? parseInt(argList[levIdx + 1]) : 20;
+const CAPITAL = capIdx >= 0 ? parseFloat(argList[capIdx + 1]) : 150;
+const COIN_ARGS = argList.filter((a, i) => !a.startsWith("--") && argList[i - 1] !== "--lev" && argList[i - 1] !== "--cap");
 
 async function fetchMexc(
   symbol: string,
@@ -163,7 +168,7 @@ async function main() {
   console.log("═══════════════════════════════════════════════════════════════════");
 
   // Usage: bun run src/lib/run-90d-mexc-detail.ts [COIN ...] (default: all)
-  const argPairs = process.argv.slice(2).map((s) => s.toUpperCase());
+  const argPairs = COIN_ARGS.map((s) => s.toUpperCase());
   const pairs = argPairs.length ? argPairs : ["BTC", "ETH", "HYPE", "SOL", "DOGE"];
   const nowSec = Math.floor(Date.now() / 1000);
   const startSec = nowSec - days * 86400;
