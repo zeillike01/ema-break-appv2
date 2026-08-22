@@ -123,13 +123,17 @@ async function backtestPair(coin: string, days: number) {
   const periodStart = new Date(k15[0].openTime).toISOString().slice(0, 10);
   const periodEnd = new Date(k15[k15.length - 1].openTime).toISOString().slice(0, 10);
 
+  // Settings from CLI args: bun run src/lib/run-90d-mexc.ts [leverage] [capital]
+  const LEV = parseInt(process.argv[2] ?? "50");
+  const CAP = parseFloat(process.argv[3] ?? "150");
+
   const params = {
     stopLossPercent: cfg.slPct * 100,
     takeProfitPercent: cfg.tpPct * 100,
     filterType: "macd" as const,
     ema15m: cfg.ema15m,
-    leverage: Math.min(20, cfg.maxLev),
-    startingCapital: 300,
+    leverage: LEV,
+    startingCapital: CAP,
   };
 
   const base = runBacktest(k15, k4h, params);

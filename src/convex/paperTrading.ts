@@ -19,8 +19,8 @@ import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
 const TAKER_FEE_PCT = 0.04; // 0.04% per side (matches backtest assumption)
 const MAX_CONCURRENT_TRADES = 3;
-const START_BALANCE = 300;
-const SCAN_LEVERAGE = 20; // paper leverage cap per trade
+const START_BALANCE = 150;
+const SCAN_LEVERAGE = 50; // paper leverage — fixed x50 for all pairs (no real funds)
 const REGULAR_SCAN_MS = 4.5 * 60_000;  // full scan at least every ~5 min
 const PENDING_TTL_MS = 2 * 3_600_000;  // unconfirmed signals wait up to 2h for the 3m EMA break
 
@@ -360,7 +360,7 @@ export const paperScan = action({
           balance,
           entryPrice,
           pair,
-          Math.min(SCAN_LEVERAGE, cfg.maxLev),
+          SCAN_LEVERAGE,
         );
         const slPrice = latest.type === "LONG"
           ? entryPrice * (1 - cfg.slPct)
@@ -376,7 +376,7 @@ export const paperScan = action({
           slPrice,
           tpPrice,
           sizeCoin,
-          leverage: Math.min(SCAN_LEVERAGE, cfg.maxLev),
+          leverage: SCAN_LEVERAGE,
           entryTime: entryBar.closeTime,
         });
         lastSignalTimes[pair] = activeTime!;

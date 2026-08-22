@@ -127,7 +127,7 @@ export function PaperTradingPanel() {
               onClick={() => resetAccount({})}
               className="text-xs"
             >
-              <RotateCcw className="size-3 mr-1" /> Reset $300
+              <RotateCcw className="size-3 mr-1" /> Reset $150
             </Button>
           </div>
         </div>
