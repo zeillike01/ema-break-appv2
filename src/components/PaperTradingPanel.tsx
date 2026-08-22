@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Play, Square, RotateCcw, Loader2, TrendingUp, TrendingDown, Wallet, Activity } from "lucide-react";
 
-const PAIRS = ["HYPE", "SOL", "NEAR", "ONDO", "DOT", "PUMPFUN"]; // BTC out for DOT; PUMPFUN in from R-lock scanner
+const PAIRS = ["SOL", "NEAR", "ONDO", "DOT", "PUMPFUN"]; // BTC & HYPE cut (least profit); 5-pair book
 
 export function PaperTradingPanel() {
   const account = useQuery(api.paperTrading.getAccount);
