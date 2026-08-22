@@ -64,6 +64,8 @@ const schema = defineSchema(
       lastScanTime: v.optional(v.number()),
       lastScanResult: v.optional(v.string()),
       totalScans: v.optional(v.number()),
+      fastScanUntil: v.optional(v.number()),   // scan every tick while a signal awaits confirmation
+      pendingSignals: v.optional(v.record(v.string(), v.number())), // pair → signal time awaiting 3m EMA 31 break
     }).index("by_name", ["name"]),
 
     // Paper trades (simulated — no orders ever placed)

@@ -42,20 +42,14 @@ export function PaperTradingPanel() {
     setScanning(false);
   }, [paperScan]);
 
-  // Auto-scan every 60s while enabled
+  // NOTE: scheduled scanning is handled by the server-side Convex cron
+  // (adaptive: ~5 min regular, every minute while a signal awaits confirmation).
+  // The browser never needs to stay open — runScan is manual-only now.
   useEffect(() => {
-    if (!account) return;
-    if (account.enabled && !scanRef.current) {
-      scanRef.current = setInterval(runScan, 60_000);
-      void runScan();
-    } else if (!account.enabled && scanRef.current) {
-      clearInterval(scanRef.current);
-      scanRef.current = null;
-    }
     return () => {
       if (scanRef.current) { clearInterval(scanRef.current); scanRef.current = null; }
     };
-  }, [account?.enabled, runScan]);
+  }, []);
 
   if (!account) return null;
 
@@ -147,7 +141,7 @@ export function PaperTradingPanel() {
               ) : (
                 <span className="inline-flex items-center gap-1.5">
                   <span className="inline-block size-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  Live — scans every 60s · {account.totalScans ?? 0} scans done
+                  Live 24/7 (server cron) · ~5 min cadence, every minute while a signal awaits confirmation · {account.totalScans ?? 0} scans done
                 </span>
               )}
             </span>

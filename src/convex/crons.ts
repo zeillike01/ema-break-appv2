@@ -1,9 +1,14 @@
 /**
  * Convex cron jobs.
  *
- * MEXC paper trader: scans live market data every 5 minutes, 24/7 —
- * no browser needs to be open. Respects the account's `enabled` flag,
- * so Start/Stop on the dashboard still controls it.
+ * MEXC paper trader — ADAPTIVE scanning, 24/7, no browser needed:
+ *   - Cron ticks every minute (near-zero cost when idle)
+ *   - Full scan every ~5 min (regular cadence)
+ *   - Full scan EVERY tick while a signal awaits its 3m EMA 31 break
+ *     (fast mode — catches the entry moment within ~1 min)
+ *
+ * Respects the account's `enabled` flag, so Start/Stop on the
+ * dashboard still controls it.
  */
 import { cronJobs } from "convex/server";
 import { api } from "./_generated/api";
@@ -11,9 +16,9 @@ import { api } from "./_generated/api";
 const crons = cronJobs();
 
 crons.interval(
-  "mexc-paper-trader-scan",
-  { minutes: 5 },
-  api.paperTrading.paperScan,
+  "mexc-paper-trader-tick",
+  { minutes: 1 },
+  api.paperTrading.paperTick,
   {},
 );
 

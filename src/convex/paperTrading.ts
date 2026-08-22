@@ -21,6 +21,8 @@ const TAKER_FEE_PCT = 0.04; // 0.04% per side (matches backtest assumption)
 const MAX_CONCURRENT_TRADES = 3;
 const START_BALANCE = 300;
 const SCAN_LEVERAGE = 20; // paper leverage cap per trade
+const REGULAR_SCAN_MS = 4.5 * 60_000;  // full scan at least every ~5 min
+const PENDING_TTL_MS = 2 * 3_600_000;  // unconfirmed signals wait up to 2h for the 3m EMA break
 
 // ── MEXC live data helpers (public, key-free) ─────────────────
 
@@ -188,7 +190,26 @@ export const resetAccount = mutation({
   },
 });
 
-// ── Scan: resolve open trades, then look for new signals ──────
+// ── Adaptive scan: tick gating + full scan ───────────────────
+
+/**
+ * Cron entry point — fires every minute, decides whether a full scan is worth it:
+ *   - Full scan every ~5 min (regular cadence)
+ *   - Full scan EVERY tick while a signal awaits its 3m EMA 31 break (fast mode)
+ *   - Otherwise idle (near-zero cost)
+ */
+export const paperTick = action({
+  args: {},
+  handler: async (ctx): Promise<{ status: string }> => {
+    const acc = await ctx.runMutation(api.paperTrading.ensureAccount);
+    if (!acc || !acc.enabled) return { status: "disabled" };
+    const now = Date.now();
+    const fastDue = (acc.fastScanUntil ?? 0) > now;
+    const regularDue = now - (acc.lastScanTime ?? 0) >= REGULAR_SCAN_MS;
+    if (!fastDue && !regularDue) return { status: "idle" };
+    return await ctx.runAction(api.paperTrading.paperScan, {});
+  },
+});
 
 export const paperScan = action({
   args: {},
@@ -202,6 +223,9 @@ export const paperScan = action({
     const results: Array<{ pair: string; action: string; detail?: string }> = [];
     let balance = acc.balance;
     const lastSignalTimes: Record<string, number> = { ...(acc.lastSignalTimes ?? {}) };
+    const pendingSignals: Record<string, number> = { ...(acc.pendingSignals ?? {}) };
+    let fastScanUntil = acc.fastScanUntil ?? 0;
+    const now = Date.now();
 
     // 1. Resolve open paper trades against the latest live candles
     const openTrades = await ctx.runQuery(api.paperTrading.getTrades);
@@ -263,9 +287,37 @@ export const paperScan = action({
 
         const signals = scanForSignals(k15, k4h, 5, "macd", cfg.ema15m);
         const latest = signals[signals.length - 1];
-        if (!latest) { results.push({ pair, action: "no-signal" }); continue; }
-        if (lastSignalTimes[pair] && latest.time <= lastSignalTimes[pair]) {
-          results.push({ pair, action: "no-signal", detail: "already seen" });
+
+        // ── Determine which signal we're working on ──
+        // A pending signal stays alive (waiting for its 3m EMA break) until it
+        // confirms or expires. A NEWER signal supersedes a pending one.
+        const pendingTime = pendingSignals[pair];
+        const seenUpTo = lastSignalTimes[pair] ?? 0;
+        let activeTime: number | null = null;
+        let activeType: "LONG" | "SHORT" | null = null;
+
+        if (pendingTime && (!latest || latest.time !== pendingTime)) {
+          // pending signal no longer present in the signal list — expire it
+          delete pendingSignals[pair];
+          lastSignalTimes[pair] = pendingTime;
+          results.push({ pair, action: "expire-pending" });
+        }
+
+        if (latest) {
+          if (latest.time === (pendingSignals[pair] ?? -1)) {
+            // still waiting on this one
+            activeTime = latest.time;
+            activeType = latest.type;
+          } else if (latest.time > seenUpTo) {
+            // brand-new signal
+            activeTime = latest.time;
+            activeType = latest.type;
+          } else {
+            results.push({ pair, action: "no-signal", detail: "already seen" });
+            continue;
+          }
+        } else {
+          results.push({ pair, action: "no-signal" });
           continue;
         }
 
@@ -282,12 +334,20 @@ export const paperScan = action({
         if (cfg.confirmTf) {
           const k1m = await fetchMexcKlines(pair, "1m", 600);
           const k3m = aggregate1mTo3m(k1m);
-          const confirm = k3m.filter((k) => k.openTime <= latest.time);
+          const confirm = k3m.filter((k) => k.closeTime <= now);
           if (confirm.length >= 40) {
-            const check = checkEma3mFilter(confirm, latest.type, cfg.confirmEma);
+            const check = checkEma3mFilter(confirm, activeType!, cfg.confirmEma);
             if (!check.confirmed) {
-              lastSignalTimes[pair] = latest.time;
-              results.push({ pair, action: "wait-confirm", detail: `3m EMA ${cfg.confirmEma} not broken` });
+              // WAIT for the break — keep signal alive, scan fast until it confirms or expires
+              if (now - activeTime > PENDING_TTL_MS) {
+                lastSignalTimes[pair] = activeTime!;
+                delete pendingSignals[pair];
+                results.push({ pair, action: "expire-pending", detail: `3m EMA ${cfg.confirmEma} never broke in ${PENDING_TTL_MS / 60_000}min` });
+              } else {
+                pendingSignals[pair] = activeTime!;
+                fastScanUntil = Math.max(fastScanUntil, now + PENDING_TTL_MS);
+                results.push({ pair, action: "wait-confirm", detail: `3m EMA ${cfg.confirmEma} not broken — watching every tick` });
+              }
               continue;
             }
           }
@@ -319,9 +379,10 @@ export const paperScan = action({
           leverage: Math.min(SCAN_LEVERAGE, cfg.maxLev),
           entryTime: entryBar.closeTime,
         });
-        lastSignalTimes[pair] = latest.time;
+        lastSignalTimes[pair] = activeTime!;
+        delete pendingSignals[pair];
         openCoins.add(pair);
-        results.push({ pair, action: "paper-trade", detail: `${latest.type} @ ${entryPrice}` });
+        results.push({ pair, action: "paper-trade", detail: `${activeType} @ ${entryPrice}` });
       } catch (e: any) {
         results.push({ pair, action: "error", detail: e.message });
       }
@@ -329,6 +390,8 @@ export const paperScan = action({
 
     await ctx.runMutation(api.paperTrading.recordScan, {
       lastSignalTimes,
+      pendingSignals,
+      fastScanUntil,
       result: results.map((r) => `${r.pair}:${r.action}${r.detail ? `(${r.detail})` : ""}`).join(" | "),
     });
 
@@ -399,6 +462,8 @@ export const closeTrade = mutation({
 export const recordScan = mutation({
   args: {
     lastSignalTimes: v.record(v.string(), v.number()),
+    pendingSignals: v.record(v.string(), v.number()),
+    fastScanUntil: v.number(),
     result: v.string(),
   },
   handler: async (ctx, args) => {
@@ -409,6 +474,8 @@ export const recordScan = mutation({
     if (!acc) return;
     await ctx.db.patch(acc._id, {
       lastSignalTimes: args.lastSignalTimes,
+      pendingSignals: args.pendingSignals,
+      fastScanUntil: args.fastScanUntil,
       lastScanTime: Date.now(),
       lastScanResult: args.result,
       totalScans: (acc.totalScans ?? 0) + 1,
