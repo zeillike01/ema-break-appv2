@@ -22,4 +22,12 @@ crons.interval(
   {},
 );
 
+// LIVE trading tick — inert until the live account is enabled AND armed
+crons.interval(
+  "mexc-live-trader-tick",
+  { minutes: 1 },
+  api.mexcLive.liveTick,
+  {},
+);
+
 export default crons;

@@ -72,6 +72,46 @@ const schema = defineSchema(
       firstEnabledAt: v.optional(v.number()),  // very first time the bot was started
     }).index("by_name", ["name"]),
 
+    // ── LIVE TRADING (MEXC futures — real money) ──
+    liveAccount: defineTable({
+      name: v.string(),                          // "main"
+      enabled: v.boolean(),                      // scan loop on/off
+      armed: v.boolean(),                        // REAL ORDERS ALLOWED — default false
+      pairs: v.optional(v.array(v.string())),
+      riskPct: v.optional(v.number()),           // risk per trade as decimal (0.01 = 1%)
+      leverage: v.optional(v.number()),          // uniform leverage
+      lastScanTime: v.optional(v.number()),
+      lastScanResult: v.optional(v.string()),
+      totalScans: v.optional(v.number()),
+      scanLockUntil: v.optional(v.number()),
+      enabledSince: v.optional(v.number()),
+      totalEnabledMs: v.optional(v.number()),
+      firstEnabledAt: v.optional(v.number()),
+      lastSignalTimes: v.optional(v.record(v.string(), v.number())),
+    }).index("by_name", ["name"]),
+
+    liveTrades: defineTable({
+      coin: v.string(),
+      type: v.string(),                          // "LONG" | "SHORT"
+      entryPrice: v.number(),
+      slPrice: v.number(),                       // initial -1R stop
+      maxTargetPrice: v.number(),                // 8R full-exit level
+      sizeCoin: v.number(),
+      contracts: v.number(),                     // MEXC contract count for the order
+      leverage: v.number(),
+      entryTime: v.number(),
+      status: v.string(),                        // "open" | "closed"
+      entryOrderId: v.optional(v.string()),
+      slTriggerId: v.optional(v.string()),       // current exchange-side stop trigger
+      trailPeakR: v.optional(v.number()),
+      trailLockPrice: v.optional(v.number()),
+      exitPrice: v.optional(v.number()),
+      exitTime: v.optional(v.number()),
+      reason: v.optional(v.string()),
+      pnlUsd: v.optional(v.number()),
+      pnlPercent: v.optional(v.number()),
+    }).index("by_status", ["status"]),
+
     // Paper trades (simulated — no orders ever placed)
     paperTrades: defineTable({
       coin: v.string(),
