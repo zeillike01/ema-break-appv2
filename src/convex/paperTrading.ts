@@ -565,6 +565,25 @@ export const releaseScanLock = mutation({
   },
 });
 
+/** Permanently delete closed trades that were race-bug cleanup artifacts ($0 dups). */
+export const purgeDuplicateTrades = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const closed = await ctx.db
+      .query("paperTrades")
+      .filter((q) => q.eq(q.field("status"), "closed"))
+      .collect();
+    let deleted = 0;
+    for (const t of closed) {
+      if ((t.reason ?? "").includes("duplicate removed")) {
+        await ctx.db.delete(t._id);
+        deleted++;
+      }
+    }
+    return deleted;
+  },
+});
+
 /** Close duplicate open trades (same coin), keeping the earliest entry. */
 export const dedupeOpenTrades = mutation({
   args: {},

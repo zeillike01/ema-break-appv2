@@ -72,7 +72,9 @@ export function PaperTradingPanel() {
   if (!account) return null;
 
   const openTrades = (trades ?? []).filter((t: any) => t.status === "open");
-  const closedTrades = (trades ?? []).filter((t: any) => t.status === "closed");
+  // Stats only count real strategy outcomes — exclude race-bug cleanup rows ($0 dups)
+  const isRealTrade = (t: any) => !(t.reason ?? "").includes("duplicate removed");
+  const closedTrades = (trades ?? []).filter((t: any) => t.status === "closed" && isRealTrade(t));
   const wins = closedTrades.filter((t: any) => (t.pnlUsd ?? 0) > 0).length;
   const winRate = closedTrades.length > 0 ? (wins / closedTrades.length) * 100 : 0;
   const totalPnl = closedTrades.reduce((s: number, t: any) => s + (t.pnlUsd ?? 0), 0);
