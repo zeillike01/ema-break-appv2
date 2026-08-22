@@ -277,6 +277,10 @@ export default function Dashboard() {
     const result = runBacktest(klines15m, klines4h, {
       stopLossPercent: stopLoss,
       takeProfitPercent: takeProfit,
+      // Match the live paper trader: ride to 8R with a stepped trailing lock from 3R
+      tpMode: "rlock",
+      lockStartR: 3,
+      maxTargetR: 8,
       leverage: btLeverage,
       startingCapital: 300,
       klinesConfirm: klines3m.length > 0 ? klines3m : undefined,
