@@ -172,9 +172,13 @@ export const setEnabled = mutation({
       pairs: args.pairs ?? acc.pairs,
     };
     if (args.enabled) {
-      // Starting a run: stamp the session start (and the very first start ever)
-      patch.enabledSince = now;
-      if (!acc.firstEnabledAt) patch.firstEnabledAt = now;
+      // Idempotent start: if the bot is ALREADY running, do nothing — redundant
+      // Start clicks must not reset the uptime session or re-trigger anything.
+      // Only a genuine off→on transition stamps a new session.
+      if (!acc.enabled) {
+        patch.enabledSince = now;
+        if (!acc.firstEnabledAt) patch.firstEnabledAt = now;
+      }
     } else if (acc.enabledSince) {
       // Stopping: bank the session length into total runtime
       patch.totalEnabledMs = (acc.totalEnabledMs ?? 0) + (now - acc.enabledSince);

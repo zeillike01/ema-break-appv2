@@ -100,10 +100,15 @@ export function PaperTradingPanel() {
   const sessionMs = account?.enabled && account?.enabledSince ? Date.now() - account.enabledSince : 0;
   const totalRunMs = (account?.totalEnabledMs ?? 0) + sessionMs;
 
-  const toggleBot = async () => {
-    const next = !account.enabled;
+  // Explicit start/stop — never a blind toggle. Clicking Start while already
+  // running (e.g. stale browser view) is a safe no-op: the server keeps the
+  // original session stamps and no duplicate scan fires.
+  const setRunning = async (next: boolean) => {
+    const wasEnabled = account.enabled;
     await setEnabled({ enabled: next, pairs: selectedPairs });
-    if (next) await runScan();
+    // Immediate scan only on a genuine off→on transition; the scan lock makes
+    // this safe even if a cron tick is mid-scan.
+    if (next && !wasEnabled) await runScan();
   };
 
   return (
@@ -147,21 +152,25 @@ export function PaperTradingPanel() {
             ))}
           </div>
           <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              onClick={toggleBot}
-              disabled={scanning}
-              className={cn(
-                "text-xs",
-                account.enabled ? "bg-red-500 hover:bg-red-600 text-white" : "bg-emerald-500 hover:bg-emerald-600 text-white",
-              )}
-            >
-              {account.enabled ? (
-                <><Square className="size-3 mr-1" /> Stop</>
-              ) : (
-                <><Play className="size-3 mr-1" /> Start Paper Trading</>
-              )}
-            </Button>
+            {account.enabled ? (
+              <Button
+                size="sm"
+                onClick={() => setRunning(false)}
+                disabled={scanning}
+                className="text-xs bg-red-500 hover:bg-red-600 text-white"
+              >
+                <Square className="size-3 mr-1" /> Stop
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                onClick={() => setRunning(true)}
+                disabled={scanning}
+                className="text-xs bg-emerald-500 hover:bg-emerald-600 text-white"
+              >
+                <Play className="size-3 mr-1" /> Start Paper Trading
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
