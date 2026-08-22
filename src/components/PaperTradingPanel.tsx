@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Play, Square, RotateCcw, Loader2, TrendingUp, TrendingDown, Wallet, Activity } from "lucide-react";
 
-const PAIRS = ["BTC", "ETH", "HYPE", "SOL", "DOGE"];
+const PAIRS = ["BTC", "HYPE", "SOL", "DOGE"]; // ETH removed — weakest expectancy in 90d backtest
 
 export function PaperTradingPanel() {
   const account = useQuery(api.paperTrading.getAccount);
