@@ -25,7 +25,7 @@ const MEXC_TAKER_FEE_PCT = 0.06;
 const MAX_MARGIN_FRACTION = 0.85; // never commit more than 85% of balance as margin
 const START_BALANCE = 150;
 const SCAN_LEVERAGE = 20; // paper leverage — uniform x20 for all pairs
-const REGULAR_SCAN_MS = 4.5 * 60_000;  // full scan at least every ~5 min
+const REGULAR_SCAN_MS = 6 * 60_000;  // full scan at least every ~5 min
 const PENDING_TTL_MS = 2 * 3_600_000;  // unconfirmed signals wait up to 2h for the 3m EMA break
 
 // ── MEXC live data helpers (public, key-free) ─────────────────
