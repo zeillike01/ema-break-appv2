@@ -17,7 +17,11 @@ import {
 import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
-const TAKER_FEE_PCT = 0.04; // 0.04% per side (matches backtest assumption)
+// Real MEXC futures fees (standard tier):
+//   maker 0.02% (TP limit exits) · taker 0.06% (market entry + SL trigger exits)
+// Worst-case round trip: 0.12% of notional · TP round trip: 0.08%
+const MEXC_MAKER_FEE_PCT = 0.02;
+const MEXC_TAKER_FEE_PCT = 0.06;
 const MAX_MARGIN_FRACTION = 0.85; // never commit more than 85% of balance as margin
 const START_BALANCE = 150;
 const SCAN_LEVERAGE = 20; // paper leverage — uniform x20 for all pairs
@@ -416,9 +420,13 @@ export const paperScan = action({
 
 async function closePaperTrade(ctx: any, trade: any, exitPrice: number, exitTime: number, reason: string) {
   const side = trade.type === "LONG" ? 1 : -1;
-  const rawPct = ((exitPrice - trade.entryPrice) / trade.entryPrice) * 100 * side;
-  const feesUsd = trade.entryPrice * trade.sizeCoin * (TAKER_FEE_PCT / 100) * 2;
+  const notional = trade.entryPrice * trade.sizeCoin;
+  // Entry is always a market order (taker). Exit: SL fires as a trigger-market
+  // order (taker); TP is a resting limit order (maker).
+  const exitFeePct = reason === "Take Profit" ? MEXC_MAKER_FEE_PCT : MEXC_TAKER_FEE_PCT;
+  const feesUsd = notional * ((MEXC_TAKER_FEE_PCT + exitFeePct) / 100);
   const pnlUsd = ((exitPrice - trade.entryPrice) * trade.sizeCoin * side) - feesUsd;
+  const marginUsd = notional / trade.leverage;
 
   await ctx.runMutation(api.paperTrading.closeTrade, {
     id: trade._id,
@@ -426,7 +434,7 @@ async function closePaperTrade(ctx: any, trade: any, exitPrice: number, exitTime
     exitTime,
     reason,
     pnlUsd,
-    pnlPercent: rawPct * trade.leverage,
+    pnlPercent: (pnlUsd / marginUsd) * 100,
   });
 }
 

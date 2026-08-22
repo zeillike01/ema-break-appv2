@@ -42,7 +42,10 @@ export function runBacktest(
   config: Partial<BacktestConfig> = {},
 ): BacktestResult {
   const cfg = { ...DEFAULT_CONFIG, ...config };
-  const TAKER_FEE_PCT = 0.04; // 0.04% per side, 0.08% round-trip
+  // Real MEXC futures fees: taker 0.06% (market entry + SL trigger exit),
+  // maker 0.02% (TP limit exit). Conservative round trips: SL 0.12%, TP 0.08%.
+  const TAKER_FEE_PCT = 0.06;
+  const MAKER_FEE_PCT = 0.02;
   // Find signals
   const signals = scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m);
 
@@ -64,8 +67,9 @@ export function runBacktest(
         ? ((price - currentSignal.price) / currentSignal.price) * 100
         : ((currentSignal.price - price) / currentSignal.price) * 100;
 
-    // Subtract round-trip fees, then apply leverage
-    const netPnlPct = rawPnl - TAKER_FEE_PCT * 2;
+    // Subtract round-trip fees (exit fee depends on exit type), then apply leverage
+    const exitFeePct = reason === "Take Profit" ? MAKER_FEE_PCT : TAKER_FEE_PCT;
+    const netPnlPct = rawPnl - (TAKER_FEE_PCT + exitFeePct);
     const pnlPercent = netPnlPct * cfg.leverage;
 
     trades.push({
