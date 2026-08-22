@@ -162,7 +162,9 @@ async function main() {
   console.log(`  $${CAPITAL} start · x${LEV} uniform · per-pair SL/TP · 4H MACD + 3m EMA 31`);
   console.log("═══════════════════════════════════════════════════════════════════");
 
-  const pairs = ["BTC", "ETH", "HYPE", "SOL", "DOGE"];
+  // Usage: bun run src/lib/run-90d-mexc-detail.ts [COIN ...] (default: all)
+  const argPairs = process.argv.slice(2).map((s) => s.toUpperCase());
+  const pairs = argPairs.length ? argPairs : ["BTC", "ETH", "HYPE", "SOL", "DOGE"];
   const nowSec = Math.floor(Date.now() / 1000);
   const startSec = nowSec - days * 86400;
   const allRows: TradeRow[] = [];

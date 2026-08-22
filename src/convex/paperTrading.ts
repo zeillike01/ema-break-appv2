@@ -146,7 +146,7 @@ export const ensureAccount = mutation({
       balance: START_BALANCE,
       startBalance: START_BALANCE,
       enabled: false,
-      pairs: ["BTC", "HYPE", "SOL", "DOGE"], // ETH removed — weakest expectancy (+0.66R vs +0.93R portfolio avg)
+      pairs: ["BTC", "HYPE", "SOL", "DOGE", "ONDO"], // ETH removed (weakest); ONDO added (+1.47R avg in 90d scan)
       lastSignalTimes: {},
       totalScans: 0,
     });
