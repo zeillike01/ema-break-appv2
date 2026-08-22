@@ -225,7 +225,11 @@ export const setLiveRisk = mutation({
 });
 
 export const recordLiveScan = mutation({
-  args: { result: v.string(), lastSignalTimes: v.optional(v.record(v.string(), v.number())) },
+  args: {
+    result: v.string(),
+    lastSignalTimes: v.optional(v.record(v.string(), v.number())),
+    baseEquity: v.optional(v.number()), // stamps the ladder baseline on first scan
+  },
   handler: async (ctx, args) => {
     const acc = await ctx.db.query("liveAccount").withIndex("by_name", (q) => q.eq("name", "main")).first();
     if (!acc) return;
@@ -234,6 +238,7 @@ export const recordLiveScan = mutation({
       lastScanResult: args.result,
       totalScans: (acc.totalScans ?? 0) + 1,
       ...(args.lastSignalTimes ? { lastSignalTimes: args.lastSignalTimes } : {}),
+      ...(args.baseEquity !== undefined && !acc.baseEquity ? { baseEquity: args.baseEquity } : {}),
     });
   },
 });
