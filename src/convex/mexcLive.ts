@@ -171,14 +171,21 @@ export const ensureLiveAccount = mutation({
   args: {},
   handler: async (ctx) => {
     const existing = await ctx.db.query("liveAccount").withIndex("by_name", (q) => q.eq("name", "main")).first();
-    if (existing) return existing;
+    if (existing) {
+      // one-time migration: old accounts were created at x20
+      if ((existing.leverage ?? 50) === 20) {
+        await ctx.db.patch(existing._id, { leverage: 50 });
+        return { ...existing, leverage: 50 };
+      }
+      return existing;
+    }
     const id = await ctx.db.insert("liveAccount", {
       name: "main",
       enabled: false,
       armed: false,          // real orders OFF until you flip this yourself
       pairs: ["SOL", "NEAR", "ONDO", "DOT", "PUMPFUN"],
       riskPct: 0.01,         // conservative live default
-      leverage: 20,
+      leverage: 50,
       totalScans: 0,
     });
     return ctx.db.get(id);
@@ -418,7 +425,7 @@ export const liveScan = action({
     const results: string[] = [];
     try {
       const pairs = acc.pairs ?? [];
-      const leverage = acc.leverage ?? 20;
+      const leverage = acc.leverage ?? 50;
       const riskPct = acc.riskPct ?? 0.01;
       const now = Date.now();
 
