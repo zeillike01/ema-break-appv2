@@ -24,6 +24,10 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
   HYPE: { ema15m: 11, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 10, riskPct: 0.03, confirmTf: "3m", confirmEma: 31 },
   SOL:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   DOGE: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
+  // Scanner finds (90d MEXC): NEAR +1.56R, ONDO +1.47R, PUMPFUN +1.72R — beat SOL's +1.12R
+  NEAR: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
+  ONDO: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
+  PUMPFUN: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
 };
 
 /** Get config for a coin, falling back to defaults */
