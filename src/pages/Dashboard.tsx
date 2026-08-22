@@ -9,7 +9,7 @@ import { OKXDemoPanel } from "@/components/OKXDemoPanel";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
 import type { Kline, StrategyState, Signal, BacktestResult } from "@/lib/types";
 import { POPULAR_SYMBOLS } from "@/lib/binance";
-import { fetchHLKlines } from "@/lib/hyperliquid-klines";
+import { fetchMexcLiveKlines } from "@/lib/mexc-klines";
 import { scanForSignals, getCurrentState, calculateEMA, checkEma3mFilter } from "@/lib/strategy";
 import { getPairConfig } from "@/lib/pair-config";
 import { runBacktest, type BacktestConfig } from "@/lib/backtest";
@@ -227,18 +227,20 @@ export default function Dashboard() {
     const coin = symbol.replace(/USDT$/, "");
     const pairCfg = getPairConfig(coin);
     try {
-      const bars15m = await fetchHLKlines(coin, "15m", lookbackBars);
+      // MEXC live futures data — same source as the paper trader,
+      // so backtest results match paper-trading conditions exactly
+      const bars15m = await fetchMexcLiveKlines(coin, "15m", lookbackBars);
       setKlines15m(bars15m);
 
       setLoadingMsg("Loading 4H candles...");
       // 4h: need enough bars to cover same time period
       const bars4hCount = Math.ceil((lookbackBars * 15) / (4 * 60)) + 200;
-      const bars4h = await fetchHLKlines(coin, "4h", bars4hCount);
+      const bars4h = await fetchMexcLiveKlines(coin, "4h", bars4hCount);
       setKlines4h(bars4h);
 
       setLoadingMsg(`Loading ${pairCfg.confirmTf} candles...`);
       const barsC = pairCfg.confirmTf
-        ? await fetchHLKlines(coin, pairCfg.confirmTf, 200)
+        ? await fetchMexcLiveKlines(coin, pairCfg.confirmTf, 200)
         : [];
       setKlines3m(barsC);
 
