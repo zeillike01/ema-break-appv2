@@ -18,9 +18,9 @@ import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
 const TAKER_FEE_PCT = 0.04; // 0.04% per side (matches backtest assumption)
-const MAX_CONCURRENT_TRADES = 3;
+const MAX_MARGIN_FRACTION = 0.85; // never commit more than 85% of balance as margin
 const START_BALANCE = 150;
-const SCAN_LEVERAGE = 50; // paper leverage — fixed x50 for all pairs (no real funds)
+const SCAN_LEVERAGE = 20; // paper leverage — uniform x20 for all pairs
 const REGULAR_SCAN_MS = 4.5 * 60_000;  // full scan at least every ~5 min
 const PENDING_TTL_MS = 2 * 3_600_000;  // unconfirmed signals wait up to 2h for the 3m EMA break
 
@@ -325,8 +325,12 @@ export const paperScan = action({
           results.push({ pair, action: "skip", detail: "position open" });
           continue;
         }
-        if (openCoins.size >= MAX_CONCURRENT_TRADES) {
-          results.push({ pair, action: "skip", detail: "max concurrent trades" });
+        // Dynamic concurrent cap: how many positions fit in 85% of balance as margin?
+        // margin per trade = risk% / (SL% × leverage) — as a fraction of balance
+        const marginFrac = cfg.riskPct / (cfg.slPct * SCAN_LEVERAGE);
+        const maxConcurrent = Math.max(1, Math.floor(MAX_MARGIN_FRACTION / marginFrac));
+        if (openCoins.size >= maxConcurrent) {
+          results.push({ pair, action: "skip", detail: `max concurrent trades (${maxConcurrent})` });
           continue;
         }
 
