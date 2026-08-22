@@ -78,6 +78,9 @@ const schema = defineSchema(
       tpPrice: v.number(),
       sizeCoin: v.number(),
       leverage: v.number(),
+      // R-lock trailing exit state (tpMode rlock)
+      trailPeakR: v.optional(v.number()),     // best R multiple reached since entry
+      trailLockPrice: v.optional(v.number()), // current locked exit price (0 = not locked yet)
       status: v.string(),          // "open" | "closed"
       entryTime: v.number(),
       exitPrice: v.optional(v.number()),

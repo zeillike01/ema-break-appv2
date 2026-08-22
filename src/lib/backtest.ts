@@ -14,6 +14,12 @@ export interface BacktestConfig {
   klinesConfirm?: Kline[];
   /** EMA period on the confirmation timeframe (default 31) */
   confirmEma?: number;
+  /** Exit mode: "fixed" = TP at takeProfitPercent (legacy 4R), "rlock" = ride to maxTargetR with stepped 0.5R trailing lock */
+  tpMode?: "fixed" | "rlock";
+  /** rlock: profit level (in R) where locking starts (default 3) */
+  lockStartR?: number;
+  /** rlock: full-exit level in R (default 8) */
+  maxTargetR?: number;
 }
 
 const DEFAULT_CONFIG: BacktestConfig = {
@@ -51,6 +57,9 @@ export function runBacktest(
 
   const trades: Trade[] = [];
   let positionOpen = false;
+  // R-lock trailing state (tpMode "rlock"), reset on each close
+  let peakR = 0;
+  let lockPrice = 0;
   let exitPrice: number | null = null;
   let exitTime: number | null = null;
   let exitReason = "";
@@ -88,6 +97,8 @@ export function runBacktest(
     exitPrice = null;
     exitTime = null;
     exitReason = "";
+    peakR = 0;
+    lockPrice = 0;
   }
 
   for (let i = 1; i < klines15m.length; i++) {
@@ -114,17 +125,40 @@ export function runBacktest(
 
     if (positionOpen && currentSignal) {
       const entryPrice = currentSignal.price;
+      const rlock = cfg.tpMode === "rlock";
+      const riskDist = entryPrice * (cfg.stopLossPercent / 100);
 
       if (currentSignal.type === "LONG") {
         const slPrice = entryPrice * (1 - cfg.stopLossPercent / 100);
         const tpPrice = entryPrice * (1 + cfg.takeProfitPercent / 100);
+        const maxPrice = entryPrice + riskDist * (cfg.maxTargetR ?? 8);
 
-        // Check stop loss (hit first on this bar)
+        // Conservative within-bar ordering: adverse exits before favorable ones
         if (bar.low <= slPrice) {
           closePosition(slPrice, bar.closeTime, "Stop Loss");
           continue;
         }
-        // Check take profit
+        if (rlock) {
+          // Trailing lock: exit at the locked rung if price falls back to it
+          if (lockPrice > 0 && bar.low <= lockPrice) {
+            closePosition(lockPrice, bar.closeTime, "Trail Lock");
+            continue;
+          }
+          if (bar.high >= maxPrice) {
+            closePosition(maxPrice, bar.closeTime, "Max Target 8R");
+            continue;
+          }
+          // Update peak and step the lock up in 0.5R rungs once past lockStartR
+          const barPeakR = (bar.high - entryPrice) / riskDist;
+          if (barPeakR > peakR) peakR = barPeakR;
+          if (peakR >= (cfg.lockStartR ?? 3)) {
+            const lockR = Math.floor(peakR / 0.5) * 0.5;
+            const newLock = entryPrice + riskDist * lockR;
+            if (newLock > lockPrice) lockPrice = newLock;
+          }
+          continue;
+        }
+        // Check take profit (legacy fixed TP)
         if (bar.high >= tpPrice) {
           closePosition(tpPrice, bar.closeTime, "Take Profit");
           continue;
@@ -133,13 +167,32 @@ export function runBacktest(
         // SHORT
         const slPrice = entryPrice * (1 + cfg.stopLossPercent / 100);
         const tpPrice = entryPrice * (1 - cfg.takeProfitPercent / 100);
+        const maxPrice = entryPrice - riskDist * (cfg.maxTargetR ?? 8);
 
         // Check stop loss
         if (bar.high >= slPrice) {
           closePosition(slPrice, bar.closeTime, "Stop Loss");
           continue;
         }
-        // Check take profit
+        if (rlock) {
+          if (lockPrice > 0 && bar.high >= lockPrice) {
+            closePosition(lockPrice, bar.closeTime, "Trail Lock");
+            continue;
+          }
+          if (bar.low <= maxPrice) {
+            closePosition(maxPrice, bar.closeTime, "Max Target 8R");
+            continue;
+          }
+          const barPeakR = (entryPrice - bar.low) / riskDist;
+          if (barPeakR > peakR) peakR = barPeakR;
+          if (peakR >= (cfg.lockStartR ?? 3)) {
+            const lockR = Math.floor(peakR / 0.5) * 0.5;
+            const newLock = entryPrice - riskDist * lockR;
+            if (lockPrice === 0 || newLock < lockPrice) lockPrice = newLock;
+          }
+          continue;
+        }
+        // Check take profit (legacy fixed TP)
         if (bar.low <= tpPrice) {
           closePosition(tpPrice, bar.closeTime, "Take Profit");
           continue;

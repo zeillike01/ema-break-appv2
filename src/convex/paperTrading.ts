@@ -246,31 +246,68 @@ export const paperScan = action({
         const k15 = await fetchMexcKlines(trade.coin, "15m", 30);
         // candles that closed after entry
         const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
+        const riskDist = Math.abs(trade.entryPrice - trade.slPrice); // 1R in price terms
+        const maxTargetR = 8;
+        const lockStartR = 3;
+        let peakR = trade.trailPeakR ?? 0;
+        let lockPrice = trade.trailLockPrice ?? 0;
         let closed = false;
         for (const bar of relevant) {
-          // conservative: check SL before TP within the same candle
+          // conservative within-bar ordering: adverse exits before favorable ones
           if (trade.type === "LONG") {
+            const maxPrice = trade.entryPrice + riskDist * maxTargetR;
             if (bar.low <= trade.slPrice) {
               await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss");
               closed = true; break;
             }
-            if (bar.high >= trade.tpPrice) {
-              await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit");
+            if (lockPrice > 0 && bar.low <= lockPrice) {
+              await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Trail Lock");
               closed = true; break;
             }
+            if (bar.high >= maxPrice) {
+              await closePaperTrade(ctx, trade, maxPrice, bar.closeTime, "Max Target 8R");
+              closed = true; break;
+            }
+            const barPeakR = (bar.high - trade.entryPrice) / riskDist;
+            if (barPeakR > peakR) peakR = barPeakR;
+            if (peakR >= lockStartR) {
+              const lockR = Math.floor(peakR / 0.5) * 0.5;
+              const newLock = trade.entryPrice + riskDist * lockR;
+              if (newLock > lockPrice) lockPrice = newLock;
+            }
           } else {
+            const maxPrice = trade.entryPrice - riskDist * maxTargetR;
             if (bar.high >= trade.slPrice) {
               await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss");
               closed = true; break;
             }
-            if (bar.low <= trade.tpPrice) {
-              await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit");
+            if (lockPrice > 0 && bar.high >= lockPrice) {
+              await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Trail Lock");
               closed = true; break;
+            }
+            if (bar.low <= maxPrice) {
+              await closePaperTrade(ctx, trade, maxPrice, bar.closeTime, "Max Target 8R");
+              closed = true; break;
+            }
+            const barPeakR = (trade.entryPrice - bar.low) / riskDist;
+            if (barPeakR > peakR) peakR = barPeakR;
+            if (peakR >= lockStartR) {
+              const lockR = Math.floor(peakR / 0.5) * 0.5;
+              const newLock = trade.entryPrice - riskDist * lockR;
+              if (lockPrice === 0 || newLock < lockPrice) lockPrice = newLock;
             }
           }
         }
         if (closed) {
           results.push({ pair: trade.coin, action: "closed", detail: trade.reason ?? "" });
+        } else if (peakR !== (trade.trailPeakR ?? 0) || lockPrice !== (trade.trailLockPrice ?? 0)) {
+          // persist trailing state so the next scan continues from here
+          await ctx.runMutation(api.paperTrading.updateTradeTrail, {
+            id: trade._id,
+            trailPeakR: peakR,
+            trailLockPrice: lockPrice,
+          });
+          results.push({ pair: trade.coin, action: "trail-update", detail: `peak ${peakR.toFixed(1)}R lock ${lockPrice > 0 ? lockPrice.toPrecision(6) : "none"}` });
         }
       } catch (e: any) {
         results.push({ pair: trade.coin, action: "resolve-error", detail: e.message });
@@ -379,9 +416,10 @@ export const paperScan = action({
         const slPrice = latest.type === "LONG"
           ? entryPrice * (1 - cfg.slPct)
           : entryPrice * (1 + cfg.slPct);
+        // tpPrice now stores the 8R max target (rlock exit mode)
         const tpPrice = latest.type === "LONG"
-          ? entryPrice * (1 + cfg.tpPct)
-          : entryPrice * (1 - cfg.tpPct);
+          ? entryPrice + Math.abs(entryPrice - slPrice) * 8
+          : entryPrice - Math.abs(entryPrice - slPrice) * 8;
 
         const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin: pair,
@@ -565,6 +603,21 @@ export const releaseScanLock = mutation({
   },
 });
 
+/** Persist trailing-lock state between scans. */
+export const updateTradeTrail = mutation({
+  args: {
+    id: v.id("paperTrades"),
+    trailPeakR: v.number(),
+    trailLockPrice: v.number(),
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.patch(args.id, {
+      trailPeakR: args.trailPeakR,
+      trailLockPrice: args.trailLockPrice,
+    });
+  },
+});
+
 /** Permanently delete closed trades that were race-bug cleanup artifacts ($0 dups). */
 export const purgeDuplicateTrades = mutation({
   args: {},
@@ -633,7 +686,7 @@ export const insertTrade = mutation({
       .filter((q) => q.eq(q.field("status"), "open"))
       .first();
     if (dup) return false;
-    await ctx.db.insert("paperTrades", { ...args, status: "open" });
+    await ctx.db.insert("paperTrades", { ...args, status: "open", trailPeakR: 0, trailLockPrice: 0 });
     return true;
   },
 });
