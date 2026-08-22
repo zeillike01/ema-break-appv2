@@ -88,6 +88,8 @@ export interface BacktestResult {
   endDate: number;
   startingCapital: number;
   finalEquity: number;
+  /** Compounded fixed-fractional equity curve (starts at startingCapital, one point per trade) */
+  equityCurve: number[];
 }
 
 /** Symbol info */

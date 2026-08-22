@@ -10,6 +10,8 @@ export interface BacktestConfig {
   ema15m: number;
   leverage: number;
   startingCapital: number;
+  /** Fraction of CURRENT equity risked per trade for the compounded equity curve (default 0.025 = 2.5%) */
+  riskPct?: number;
   /** Confirmation timeframe klines for EMA entry confirmation (optional) */
   klinesConfirm?: Kline[];
   /** EMA period on the confirmation timeframe (default 31) */
@@ -30,6 +32,7 @@ const DEFAULT_CONFIG: BacktestConfig = {
   ema15m: 50,
   leverage: 50,
   startingCapital: 300,
+  riskPct: 0.025,
 };
 
 // Approximate 15-minute bars per year (365 * 24 * 4)
@@ -227,14 +230,19 @@ export function runBacktest(
   const profitFactor =
     grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0;
 
-  // Max drawdown (running equity curve)
+  // Max drawdown — COMPOUNDED fixed-fractional equity curve.
+  // Each trade risks riskPct of CURRENT equity; 1R = stopLoss × leverage in leveraged-pnl points.
   let equity = cfg.startingCapital;
   let peak = cfg.startingCapital;
   let maxDrawdown = 0;
+  const equityCurve: number[] = [equity];
+  const rPoints = Math.max(cfg.stopLossPercent * cfg.leverage, 1e-9); // leveraged % that equals 1R
+  const riskPct = cfg.riskPct ?? 0.025;
   for (const t of trades) {
-    const dollarPnl = equity * ((t.pnlPercent ?? 0) / 100);
-    equity += dollarPnl;
-    if (equity <= 0) { equity = 0; break; } // liquidated
+    const rMultiple = (t.pnlPercent ?? 0) / rPoints;
+    equity += equity * riskPct * rMultiple;
+    equityCurve.push(equity);
+    if (equity <= 0) { equity = 0; break; } // wiped out
     peak = Math.max(peak, equity);
     const dd = ((peak - equity) / peak) * 100;
     maxDrawdown = Math.max(maxDrawdown, dd);
@@ -265,5 +273,6 @@ export function runBacktest(
     endDate: klines15m.length > 0 ? klines15m[klines15m.length - 1].closeTime : 0,
     startingCapital: cfg.startingCapital,
     finalEquity: equity,
+    equityCurve,
   };
 }

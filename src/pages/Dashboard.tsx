@@ -135,12 +135,19 @@ function Sparkline({
 function EquityCurve({ result }: { result: BacktestResult }) {
   if (result.trades.length === 0) return null;
 
-  const equity = [result.startingCapital];
-  for (const t of result.trades) {
-    if (t.pnlPercent !== null) {
-      equity.push(equity[equity.length - 1] * (1 + t.pnlPercent / 100));
-    }
-  }
+  // Use the engine's compounded fixed-fractional equity curve (riskPct of current equity per trade)
+  const equity = result.equityCurve?.length === result.trades.length + 1
+    ? result.equityCurve
+    : (() => {
+        // Fallback (shouldn't normally trigger)
+        const eq = [result.startingCapital];
+        for (const t of result.trades) {
+          if (t.pnlPercent !== null) {
+            eq.push(eq[eq.length - 1] * (1 + t.pnlPercent / 100));
+          }
+        }
+        return eq;
+      })();
 
   const min = Math.min(...equity) * 0.95;
   const max = Math.max(...equity) * 1.05;
@@ -282,7 +289,8 @@ export default function Dashboard() {
       lockStartR: 3,
       maxTargetR: 8,
       leverage: btLeverage,
-      startingCapital: 300,
+      startingCapital: 150,
+      riskPct: displayCfg.riskPct,
       klinesConfirm: klines3m.length > 0 ? klines3m : undefined,
       confirmEma: displayCfg.confirmEma,
     });
@@ -842,7 +850,7 @@ export default function Dashboard() {
                 {backtestResult ? (
                   <>
                     {/* Stats grid */}
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                       <GlassPanel className="p-4">
                         <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
                           Total Trades
@@ -871,6 +879,17 @@ export default function Dashboard() {
                           backtestResult.totalPnl >= 0 ? "text-emerald-700" : "text-rose-700",
                         )}>
                           {formatPct(backtestResult.totalPnl)}
+                        </p>
+                      </GlassPanel>
+                      <GlassPanel className={cn("p-4", backtestResult.finalEquity >= backtestResult.startingCapital ? "border-emerald-200/40" : "border-rose-200/40")}>
+                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
+                          Final Equity
+                        </p>
+                        <p className={cn(
+                          "text-xl font-bold mt-1",
+                          backtestResult.finalEquity >= backtestResult.startingCapital ? "text-emerald-700" : "text-rose-700",
+                        )}>
+                          ${backtestResult.finalEquity.toLocaleString("en-US", { maximumFractionDigits: 2 })}
                         </p>
                       </GlassPanel>
                       <GlassPanel className="p-4">
@@ -917,7 +936,7 @@ export default function Dashboard() {
                     </div>
 
                     {/* Equity curve */}
-                    <GlassCard title="Equity Curve" subtitle={`Starting capital: $${backtestResult.startingCapital}`}>
+                    <GlassCard title="Equity Curve" subtitle={`Compounded from $${backtestResult.startingCapital} · ${(displayCfg.riskPct * 100).toFixed(1)}% of current equity risked per trade → final $${backtestResult.finalEquity.toLocaleString("en-US", { maximumFractionDigits: 2 })}`}>
                       <EquityCurve result={backtestResult} />
                     </GlassCard>
 
