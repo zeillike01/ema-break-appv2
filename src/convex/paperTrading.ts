@@ -193,8 +193,9 @@ export const resetAccount = mutation({
 export const paperScan = action({
   args: {},
   handler: async (ctx) => {
-    const acc = await ctx.runQuery(api.paperTrading.getAccount);
-    if (!acc) throw new Error("Paper account not initialized");
+    // Auto-create the account so server-side cron ticks never fail
+    const acc = await ctx.runMutation(api.paperTrading.ensureAccount);
+    if (!acc) throw new Error("Paper account could not be created");
     if (!acc.enabled) return { status: "disabled" };
 
     const pairs = acc.pairs ?? ["BTC", "ETH", "HYPE", "SOL", "DOGE"];
