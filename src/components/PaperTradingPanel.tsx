@@ -324,6 +324,9 @@ export function PaperTradingPanel() {
 
       {/* Closed trades */}
       <GlassCard className="p-4">
+        {/* ── DEEP STATS ── */}
+        {closedTrades.length > 0 && <DeepStats trades={closedTrades} runMs={totalRunMs} balance={account.balance} startBalance={account.startBalance} />}
+
         <p className="text-xs font-medium text-slate-600 mb-2">Closed Paper Trades ({closedTrades.length})</p>
         {closedTrades.length === 0 ? (
           <p className="text-[11px] text-slate-400 py-4 text-center">No closed trades yet.</p>
@@ -369,6 +372,135 @@ export function PaperTradingPanel() {
           </div>
         )}
       </GlassCard>
+    </div>
+  );
+}
+
+/* ─── Deep Stats: full performance analytics from realized trades ─── */
+
+function DeepStats({
+  trades,
+  runMs,
+  balance,
+  startBalance,
+}: {
+  trades: any[];
+  runMs: number;
+  balance: number;
+  startBalance: number;
+}) {
+  const sorted = [...trades].sort((a, b) => (a.exitTime ?? 0) - (b.exitTime ?? 0));
+
+  const wins = sorted.filter((t) => (t.pnlUsd ?? 0) > 0);
+  const losses = sorted.filter((t) => (t.pnlUsd ?? 0) <= 0);
+  const grossWin = wins.reduce((s, t) => s + t.pnlUsd, 0);
+  const grossLoss = Math.abs(losses.reduce((s, t) => s + t.pnlUsd, 0));
+  const pf = grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0;
+  const expectancy = sorted.length ? sorted.reduce((s, t) => s + t.pnlUsd, 0) / sorted.length : 0;
+  const avgWin = wins.length ? grossWin / wins.length : 0;
+  const avgLoss = losses.length ? -grossLoss / losses.length : 0;
+
+  // R multiples: price move ÷ SL distance (exact per stored slPrice)
+  const rOf = (t: any) => {
+    const risk = Math.abs(t.entryPrice - t.slPrice);
+    if (!risk || t.exitPrice == null) return 0;
+    return ((t.exitPrice - t.entryPrice) * (t.type === "LONG" ? 1 : -1)) / risk;
+  };
+  const rs = sorted.map(rOf);
+  const totalR = rs.reduce((s, r) => s + r, 0);
+  const avgR = sorted.length ? totalR / sorted.length : 0;
+
+  // Streaks (chronological)
+  let maxWStreak = 0, maxLStreak = 0, w = 0, l = 0;
+  for (const t of sorted) {
+    if ((t.pnlUsd ?? 0) > 0) { w++; l = 0; maxWStreak = Math.max(maxWStreak, w); }
+    else { l++; w = 0; maxLStreak = Math.max(maxLStreak, l); }
+  }
+
+  // Max drawdown from the realized equity curve
+  let eq = startBalance, peak = startBalance, maxDDPct = 0;
+  for (const t of sorted) {
+    eq += t.pnlUsd ?? 0;
+    peak = Math.max(peak, eq);
+    if (peak > 0) maxDDPct = Math.max(maxDDPct, ((peak - eq) / peak) * 100);
+  }
+
+  // Sides
+  const longs = sorted.filter((t) => t.type === "LONG");
+  const shorts = sorted.filter((t) => t.type === "SHORT");
+  const sideStat = (arr: any[]) => ({
+    n: arr.length,
+    wr: arr.length ? (arr.filter((t) => (t.pnlUsd ?? 0) > 0).length / arr.length) * 100 : 0,
+    pnl: arr.reduce((s, t) => s + (t.pnlUsd ?? 0), 0),
+  });
+  const L = sideStat(longs), S = sideStat(shorts);
+
+  // Per-pair
+  const pairsMap = new Map<string, any[]>();
+  for (const t of sorted) pairsMap.set(t.coin, [...(pairsMap.get(t.coin) ?? []), t]);
+
+  // Activity & hold time
+  const days = runMs > 0 ? runMs / 86_400_000 : 0;
+  const tradesPerDay = days >= 1 ? sorted.length / days : sorted.length; // before day 1 show raw count
+  const avgHoldMin = sorted.length
+    ? sorted.reduce((s, t) => s + Math.max(0, (t.exitTime ?? 0) - t.entryTime), 0) / sorted.length / 60_000
+    : 0;
+  const fmtHold = (min: number) => (min >= 60 ? `${(min / 60).toFixed(1)}h` : `${min.toFixed(0)}m`);
+
+  const cell = "py-1 pr-4";
+  const val = "font-semibold text-slate-700";
+
+  return (
+    <div className="mt-3 pt-3 border-t border-white/40">
+      <p className="text-xs font-medium text-slate-600 mb-2">Performance Deep Stats</p>
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-x-6 gap-y-2 text-[11px]">
+        <div><span className="text-slate-400">Profit factor:</span> <span className={val}>{pf === Infinity ? "∞" : pf.toFixed(2)}</span></div>
+        <div><span className="text-slate-400">Expectancy:</span> <span className={cn(val, expectancy >= 0 ? "text-emerald-600" : "text-red-500")}>${expectancy >= 0 ? "+" : "−"}{Math.abs(expectancy).toFixed(2)}/trade</span></div>
+        <div><span className="text-slate-400">Total R:</span> <span className={cn(val, totalR >= 0 ? "text-emerald-600" : "text-red-500")}>{totalR >= 0 ? "+" : "−"}{Math.abs(totalR).toFixed(1)}R</span></div>
+        <div><span className="text-slate-400">Avg R/trade:</span> <span className={val}>{avgR >= 0 ? "+" : "−"}{Math.abs(avgR).toFixed(2)}R</span></div>
+        <div><span className="text-slate-400">Avg win:</span> <span className={cn(val, "text-emerald-600")}>+${avgWin.toFixed(2)}</span></div>
+        <div><span className="text-slate-400">Avg loss:</span> <span className={cn(val, "text-red-500")}>−${Math.abs(avgLoss).toFixed(2)}</span></div>
+        <div><span className="text-slate-400">Max win streak:</span> <span className={val}>{maxWStreak}</span></div>
+        <div><span className="text-slate-400">Max loss streak:</span> <span className={val}>{maxLStreak}</span></div>
+        <div><span className="text-slate-400">Max drawdown:</span> <span className={cn(val, "text-red-500")}>−{maxDDPct.toFixed(1)}%</span></div>
+        <div><span className="text-slate-400">Avg hold:</span> <span className={val}>{fmtHold(avgHoldMin)}</span></div>
+        <div><span className="text-slate-400">Trades/day:</span> <span className={val}>{days >= 1 ? tradesPerDay.toFixed(1) : `${sorted.length} in ${days > 0 ? days.toFixed(1) : "<0.1"}d`}</span></div>
+        <div><span className="text-slate-400">Return:</span> <span className={cn(val, balance >= startBalance ? "text-emerald-600" : "text-red-500")}>{(((balance - startBalance) / startBalance) * 100).toFixed(1)}%</span></div>
+        <div><span className="text-slate-400">LONG:</span> <span className={val}>{L.n} · {L.wr.toFixed(0)}% · {L.pnl >= 0 ? "+" : "−"}${Math.abs(L.pnl).toFixed(2)}</span></div>
+        <div><span className="text-slate-400">SHORT:</span> <span className={val}>{S.n} · {S.wr.toFixed(0)}% · {S.pnl >= 0 ? "+" : "−"}${Math.abs(S.pnl).toFixed(2)}</span></div>
+      </div>
+
+      {pairsMap.size > 1 && (
+        <div className="overflow-x-auto mt-3">
+          <table className="w-full text-[11px]">
+            <thead>
+              <tr className="text-slate-400 text-left">
+                <th className="pb-1 pr-3">Coin</th>
+                <th className="pb-1 pr-3">Trades</th>
+                <th className="pb-1 pr-3">Win %</th>
+                <th className="pb-1 pr-3">Avg R</th>
+                <th className="pb-1">PnL $</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...pairsMap.entries()].map(([coin, ts]) => {
+                const w = ts.filter((t) => (t.pnlUsd ?? 0) > 0).length;
+                const pnl = ts.reduce((s, t) => s + (t.pnlUsd ?? 0), 0);
+                const ar = ts.reduce((s, t) => s + rOf(t), 0) / ts.length;
+                return (
+                  <tr key={coin} className="border-t border-white/40">
+                    <td className="py-1 pr-3 font-semibold text-slate-700">{coin}</td>
+                    <td className="py-1 pr-3">{ts.length}</td>
+                    <td className="py-1 pr-3">{((w / ts.length) * 100).toFixed(0)}%</td>
+                    <td className={cn("py-1 pr-3 font-medium", ar >= 0 ? "text-emerald-600" : "text-red-500")}>{ar >= 0 ? "+" : "−"}{Math.abs(ar).toFixed(2)}R</td>
+                    <td className={cn("py-1 font-semibold", pnl >= 0 ? "text-emerald-600" : "text-red-500")}>{pnl >= 0 ? "+" : "−"}${Math.abs(pnl).toFixed(2)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
