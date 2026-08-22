@@ -9,7 +9,10 @@ import { OKXDemoPanel } from "@/components/OKXDemoPanel";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
 import type { Kline, StrategyState, Signal, BacktestResult } from "@/lib/types";
 import { POPULAR_SYMBOLS } from "@/lib/binance";
-import { fetchMexcLiveKlines } from "@/lib/mexc-klines";
+import { api } from "@/convex/_generated/api";
+import { useAction } from "convex/react";
+// MEXC blocks browser requests (no CORS) — klines come via a Convex action,
+// the same server-side source the paper trader uses.
 import { scanForSignals, getCurrentState, calculateEMA, checkEma3mFilter } from "@/lib/strategy";
 import { getPairConfig } from "@/lib/pair-config";
 import { runBacktest, type BacktestConfig } from "@/lib/backtest";
@@ -189,6 +192,7 @@ function EquityCurve({ result }: { result: BacktestResult }) {
 export default function Dashboard() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
+  const getKlines = useAction(api.paperTrading.getKlinesForPair);
 
   // State
   const [symbol, setSymbol] = useState("BTCUSDT");
@@ -229,18 +233,20 @@ export default function Dashboard() {
     try {
       // MEXC live futures data — same source as the paper trader,
       // so backtest results match paper-trading conditions exactly
-      const bars15m = await fetchMexcLiveKlines(coin, "15m", lookbackBars);
+      // MEXC live futures data (server-side proxy) — same source as the
+      // paper trader, so backtest results match paper-trading conditions
+      const bars15m = await getKlines({ coin, interval: "15m", bars: lookbackBars });
       setKlines15m(bars15m);
 
       setLoadingMsg("Loading 4H candles...");
       // 4h: need enough bars to cover same time period
       const bars4hCount = Math.ceil((lookbackBars * 15) / (4 * 60)) + 200;
-      const bars4h = await fetchMexcLiveKlines(coin, "4h", bars4hCount);
+      const bars4h = await getKlines({ coin, interval: "4h", bars: bars4hCount });
       setKlines4h(bars4h);
 
       setLoadingMsg(`Loading ${pairCfg.confirmTf} candles...`);
       const barsC = pairCfg.confirmTf
-        ? await fetchMexcLiveKlines(coin, pairCfg.confirmTf, 200)
+        ? await getKlines({ coin, interval: pairCfg.confirmTf, bars: 200 })
         : [];
       setKlines3m(barsC);
 
@@ -468,29 +474,27 @@ export default function Dashboard() {
           </GlassPanel>
         )}
 
-        {/* Main content when data is loaded */}
-        {klines15m.length > 0 && (
-          <>
-            {/* Tab navigation */}
-            <div className="flex gap-1 mb-4 bg-white/20 backdrop-blur-sm rounded-xl p-1 border border-white/30 w-fit">
-              {(["overview", "backtest", "signals", "paper", "okx"] as const).map((tab) => (
-                <button
-                  key={tab}
-                  onClick={() => setActiveTab(tab)}
-                  className={cn(
-                    "rounded-lg px-4 py-1.5 text-xs font-medium capitalize transition-all",
-                    activeTab === tab
-                      ? "bg-white/60 text-slate-800 shadow-sm"
-                      : "text-slate-500 hover:text-slate-700",
-                  )}
-                >
-                  {tab === "okx" ? "Demo Trading" : tab === "paper" ? "Paper Trade (MEXC)" : tab}
-                </button>
-              ))}
-            </div>
+        {/* Tab navigation — always visible so Paper Trade / Demo tabs work
+            even when market-data loading fails (e.g. exchange API blocked) */}
+        <div className="flex gap-1 mb-4 bg-white/20 backdrop-blur-sm rounded-xl p-1 border border-white/30 w-fit">
+          {(["overview", "backtest", "signals", "paper", "okx"] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setActiveTab(tab)}
+              className={cn(
+                "rounded-lg px-4 py-1.5 text-xs font-medium capitalize transition-all",
+                activeTab === tab
+                  ? "bg-white/60 text-slate-800 shadow-sm"
+                  : "text-slate-500 hover:text-slate-700",
+              )}
+            >
+              {tab === "okx" ? "Demo Trading" : tab === "paper" ? "Paper Trade (MEXC)" : tab}
+            </button>
+          ))}
+        </div>
 
-            {/* OVERVIEW TAB */}
-            {activeTab === "overview" && (
+        {/* Market-data tabs need loaded klines */}
+        {klines15m.length > 0 && activeTab === "overview" && (
               <div className="space-y-4">
                 {/* Key metrics row */}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -775,7 +779,7 @@ export default function Dashboard() {
             )}
 
             {/* BACKTEST TAB */}
-            {activeTab === "backtest" && (
+            {klines15m.length > 0 && activeTab === "backtest" && (
               <div className="space-y-4">
                 {/* Config panel */}
                 <GlassCard title="Backtest Configuration">
@@ -982,7 +986,7 @@ export default function Dashboard() {
             )}
 
             {/* SIGNALS TAB */}
-            {activeTab === "signals" && (
+            {klines15m.length > 0 && activeTab === "signals" && (
               <div className="space-y-4">
                 <GlassCard
                   title="Detected Signals"
@@ -1063,8 +1067,6 @@ export default function Dashboard() {
                 <OKXDemoPanel />
               </div>
             )}
-          </>
-        )}
       </div>
     </main>
   );

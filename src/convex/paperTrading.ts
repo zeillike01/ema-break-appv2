@@ -419,6 +419,22 @@ export const paperScan = action({
 });
 
 /**
+ * Server-side MEXC kline proxy for the dashboard/backtest.
+ * Browsers cannot call contract.mexc.com directly (no CORS headers), so the
+ * dashboard pulls candles through this action — same source as the paper trader.
+ */
+export const getKlinesForPair = action({
+  args: { coin: v.string(), interval: v.string(), bars: v.number() },
+  handler: async (ctx, args): Promise<Kline[]> => {
+    if (args.interval === "3m") {
+      const raw = await fetchMexcKlines(args.coin, "1m", args.bars * 3 + 3);
+      return aggregate1mTo3m(raw).slice(-args.bars);
+    }
+    return await fetchMexcKlines(args.coin, args.interval, args.bars);
+  },
+});
+
+/**
  * Live view of open trades: fetches the current MEXC price for each open
  * position and computes unrealized PnL (net of estimated round-trip fees).
  * The dashboard polls this every ~15s so you can see if a trade is winning.
