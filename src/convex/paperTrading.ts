@@ -418,6 +418,86 @@ export const paperScan = action({
   },
 });
 
+/**
+ * Live view of open trades: fetches the current MEXC price for each open
+ * position and computes unrealized PnL (net of estimated round-trip fees).
+ * The dashboard polls this every ~15s so you can see if a trade is winning.
+ */
+export const getOpenPnl = action({
+  args: {},
+  handler: async (ctx): Promise<{ positions: Array<{
+    id: string; coin: string; type: string;
+    entryPrice: number; currentPrice: number;
+    pnlUsd: number; pnlPct: number; winning: boolean;
+    progressPct: number; distToSlPct: number; distToTpPct: number;
+  }>; totalUnrealized: number; asOf: number }> => {
+    const all = (await ctx.runQuery(api.paperTrading.getTrades)) as any[];
+    const open = all.filter((t) => t.status === "open");
+    if (open.length === 0) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
+
+    const positions = await Promise.all(
+      open.map(async (t: any): Promise<{
+        id: string; coin: string; type: string;
+        entryPrice: number; currentPrice: number;
+        pnlUsd: number; pnlPct: number; winning: boolean;
+        progressPct: number; distToSlPct: number; distToTpPct: number;
+      }> => {
+        try {
+          const res = await fetch(
+            `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${t.coin}_USDT`,
+          );
+          const json = (await res.json()) as any;
+          const price = Number(json?.data?.lastPrice ?? 0);
+          if (!(price > 0)) throw new Error("no ticker price");
+          const side = t.type === "LONG" ? 1 : -1;
+          const notional = t.entryPrice * t.sizeCoin;
+          const grossUsd = (price - t.entryPrice) * t.sizeCoin * side;
+          // Estimate fees at worst case (taker round trip) for a conservative view
+          const estFees = notional * ((MEXC_TAKER_FEE_PCT * 2) / 100);
+          const pnlUsd = grossUsd - estFees;
+          const marginUsd = notional / t.leverage;
+          const distToSl = Math.abs((price - t.slPrice) / price) * 100;
+          const distToTp = Math.abs((t.tpPrice - price) / price) * 100;
+          return {
+            id: t._id as string,
+            coin: t.coin as string,
+            type: t.type as string,
+            entryPrice: t.entryPrice as number,
+            currentPrice: price,
+            pnlUsd,
+            pnlPct: (pnlUsd / marginUsd) * 100,
+            winning: pnlUsd > 0,
+            progressPct: Math.max(0, Math.min(100,
+              t.type === "LONG"
+                ? ((price - t.entryPrice) / (t.tpPrice - t.entryPrice)) * 100
+                : ((t.entryPrice - price) / (t.entryPrice - t.tpPrice)) * 100,
+            )),
+            distToSlPct: distToSl,
+            distToTpPct: distToTp,
+          };
+        } catch {
+          return {
+            id: t._id as string,
+            coin: t.coin as string,
+            type: t.type as string,
+            entryPrice: t.entryPrice as number,
+            currentPrice: 0,
+            pnlUsd: 0,
+            pnlPct: 0,
+            winning: false,
+            progressPct: 0,
+            distToSlPct: 0,
+            distToTpPct: 0,
+          };
+        }
+      }),
+    );
+
+    const totalUnrealized: number = positions.reduce((s: number, p) => s + p.pnlUsd, 0);
+    return { positions, totalUnrealized, asOf: Date.now() };
+  },
+});
+
 async function closePaperTrade(ctx: any, trade: any, exitPrice: number, exitTime: number, reason: string) {
   const side = trade.type === "LONG" ? 1 : -1;
   const notional = trade.entryPrice * trade.sizeCoin;

@@ -23,7 +23,25 @@ export function PaperTradingPanel() {
   const [scanning, setScanning] = useState(false);
   const [lastScanMsg, setLastScanMsg] = useState("");
   const [selectedPairs, setSelectedPairs] = useState<string[]>(PAIRS);
+  const [livePnl, setLivePnl] = useState<any>(null);
   const scanRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const getOpenPnl = useAction(api.paperTrading.getOpenPnl);
+
+  // Poll live prices every 15s so open trades show winning/losing in real time
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const res = await getOpenPnl({});
+        if (!cancelled) setLivePnl(res);
+      } catch {
+        /* keep last known values on transient errors */
+      }
+    };
+    void refresh();
+    const id = setInterval(refresh, 15_000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [getOpenPnl]);
 
   useEffect(() => {
     void ensureAccount({});
@@ -58,6 +76,9 @@ export function PaperTradingPanel() {
   const wins = closedTrades.filter((t: any) => (t.pnlUsd ?? 0) > 0).length;
   const winRate = closedTrades.length > 0 ? (wins / closedTrades.length) * 100 : 0;
   const totalPnl = closedTrades.reduce((s: number, t: any) => s + (t.pnlUsd ?? 0), 0);
+
+  const pnlFor = (id: string) =>
+    livePnl?.positions?.find((p: any) => p.id === id);
 
   const toggleBot = async () => {
     const next = !account.enabled;
@@ -184,7 +205,17 @@ export function PaperTradingPanel() {
 
       {/* Open trades */}
       <GlassCard className="p-4">
-        <p className="text-xs font-medium text-slate-600 mb-2">Open Paper Trades</p>
+        <div className="flex items-center justify-between mb-2">
+          <p className="text-xs font-medium text-slate-600">Open Paper Trades</p>
+          {livePnl?.positions?.length > 0 && (
+            <span className={cn(
+              "text-[11px] font-semibold",
+              livePnl.totalUnrealized >= 0 ? "text-emerald-600" : "text-red-500",
+            )}>
+              Unrealized: {livePnl.totalUnrealized >= 0 ? "+" : "−"}${Math.abs(livePnl.totalUnrealized).toFixed(2)}
+            </span>
+          )}
+        </div>
         {openTrades.length === 0 ? (
           <p className="text-[11px] text-slate-400 py-4 text-center">No open trades — waiting for signals…</p>
         ) : (
@@ -195,11 +226,11 @@ export function PaperTradingPanel() {
                   <th className="pb-1 pr-3">Coin</th>
                   <th className="pb-1 pr-3">Side</th>
                   <th className="pb-1 pr-3">Entry</th>
-                  <th className="pb-1 pr-3">Size</th>
-                  <th className="pb-1 pr-3">Lev</th>
+                  <th className="pb-1 pr-3">Now</th>
+                  <th className="pb-1 pr-3">Live PnL</th>
                   <th className="pb-1 pr-3">SL</th>
                   <th className="pb-1 pr-3">TP</th>
-                  <th className="pb-1">Opened</th>
+                  <th className="pb-1">Progress</th>
                 </tr>
               </thead>
               <tbody>
@@ -216,11 +247,35 @@ export function PaperTradingPanel() {
                       </span>
                     </td>
                     <td className="py-1.5 pr-3">${t.entryPrice.toLocaleString()}</td>
-                    <td className="py-1.5 pr-3">{t.sizeCoin}</td>
-                    <td className="py-1.5 pr-3">{t.leverage}x</td>
+                    <td className="py-1.5 pr-3 font-medium">
+                      {pnlFor(t._id)?.currentPrice
+                        ? `$${pnlFor(t._id).currentPrice.toLocaleString()}`
+                        : <span className="text-slate-300">…</span>}
+                    </td>
+                    <td className="py-1.5 pr-3">
+                      {(() => {
+                        const p = pnlFor(t._id);
+                        if (!p) return <span className="text-slate-300">…</span>;
+                        return (
+                          <span className={cn(
+                            "inline-flex items-center gap-1 font-semibold px-1.5 rounded",
+                            p.winning ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600",
+                          )}>
+                            {p.winning ? <TrendingUp className="size-2.5" /> : <TrendingDown className="size-2.5" />}
+                            {p.winning ? "WINNING" : "LOSING"} {p.pnlUsd >= 0 ? "+" : "−"}${Math.abs(p.pnlUsd).toFixed(2)}
+                          </span>
+                        );
+                      })()}
+                    </td>
                     <td className="py-1.5 pr-3 text-red-500">${t.slPrice.toLocaleString()}</td>
                     <td className="py-1.5 pr-3 text-emerald-600">${t.tpPrice.toLocaleString()}</td>
-                    <td className="py-1.5 text-slate-400">{new Date(t.entryTime).toLocaleTimeString()}</td>
+                    <td className="py-1.5">
+                      {(() => {
+                        const p = pnlFor(t._id);
+                        if (!p || !p.currentPrice) return <span className="text-slate-300 text-[10px]">…</span>;
+                        return <span className="text-[10px] text-slate-500 font-medium">{p.progressPct.toFixed(0)}% to TP</span>;
+                      })()}
+                    </td>
                   </tr>
                 ))}
               </tbody>
