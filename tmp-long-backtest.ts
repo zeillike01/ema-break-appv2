@@ -60,6 +60,13 @@ async function fetchOkx(coin: string, bar: string, days: number): Promise<Kline[
   const results = new Map<number, string[]>();
   let idx = 0, done = 0;
 
+  function flush() {
+    const fresh = rowsToKlines([...results.entries()].map(([ts, r]) => [ts, r] as [number, string[]]));
+    const mergedMap = new Map<number, Kline>();
+    for (const k of [...have, ...fresh]) mergedMap.set(k.openTime, k);
+    fs.writeFileSync(cp, JSON.stringify([...mergedMap.values()].sort((a, b) => a.openTime - b.openTime)));
+  }
+
   async function worker() {
     while (true) {
       const i = idx++;
@@ -68,17 +75,18 @@ async function fetchOkx(coin: string, bar: string, days: number): Promise<Kline[
       const data = await okxGet(`/api/v5/market/history-candles?instId=${okxInst(coin)}&bar=${bar}&after=${after}&limit=100`);
       if (data) for (const r of data) results.set(Number(r[0]), r as string[]);
       done++;
-      if (done % 200 === 0) process.stdout.write(`[${coin}/${bar} ${Math.round((done / targets.length) * 100)}%]`);
+      if (done % 200 === 0) { process.stdout.write(`[${coin}/${bar} ${Math.round((done / targets.length) * 100)}%]`); flush(); }
     }
   }
   await Promise.all(Array.from({ length: 3 }, worker));
 
-  const fresh = rowsToKlines([...results.entries()].map(([ts, r]) => [ts, r] as [number, string[]]));
-  const mergedMap = new Map<number, Kline>();
-  for (const k of [...have, ...fresh]) mergedMap.set(k.openTime, k);
-  have = [...mergedMap.values()].sort((a, b) => a.openTime - b.openTime);
-  fs.writeFileSync(cp, JSON.stringify(have));
-  return have;
+  flush();
+  const finalMap = new Map<number, Kline>();
+  for (const k of have) finalMap.set(k.openTime, k);
+  for (const [ts, r] of results.entries()) {
+    finalMap.set(ts, { openTime: ts, open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]), closeTime: ts + stepMs, quoteVolume: 0, trades: 0, isClosed: true });
+  }
+  return [...finalMap.values()].sort((a, b) => a.openTime - b.openTime);
 }
 
 // ── MEXC fetch (cache-first) for 15m/4h ──
@@ -119,7 +127,7 @@ interface TradeRow { coin: string; side: string; entryTime: number; exitTime: nu
 
 async function main() {
   console.log(`═══ ${DAYS}-day compound backtest — OKX data (session-only) ═══\n`);
-  const coins = ["SOL", "NEAR", "ONDO", "DOT", "PUMPFUN"];
+  const coins = (process.env.COINS ?? "SOL,NEAR,ONDO,DOT,PUMPFUN").split(",");
   const bars15 = DAYS * 96 + 300;
   const bars4h = DAYS * 6 + 50;
   const allTrades: TradeRow[] = [];
