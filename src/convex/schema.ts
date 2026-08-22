@@ -66,6 +66,7 @@ const schema = defineSchema(
       totalScans: v.optional(v.number()),
       fastScanUntil: v.optional(v.number()),   // scan every tick while a signal awaits confirmation
       pendingSignals: v.optional(v.record(v.string(), v.number())), // pair → signal time awaiting 3m EMA 31 break
+      scanLockUntil: v.optional(v.number()),   // prevents overlapping scans (cron tick + manual button)
     }).index("by_name", ["name"]),
 
     // Paper trades (simulated — no orders ever placed)

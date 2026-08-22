@@ -219,6 +219,12 @@ export const paperScan = action({
     if (!acc) throw new Error("Paper account could not be created");
     if (!acc.enabled) return { status: "disabled" };
 
+    // Scan lock: a full scan takes >60s (MEXC rate limits), so cron ticks can
+    // overlap. Only one scan may run at a time — overlapping scans double-read
+    // lastSignalTimes and open positions, causing duplicate entries.
+    const locked = await ctx.runMutation(api.paperTrading.acquireScanLock, {});
+    if (!locked) return { status: "busy", detail: "another scan in progress" };
+
     const pairs = acc.pairs ?? ["BTC", "ETH", "HYPE", "SOL", "DOGE"];
     const results: Array<{ pair: string; action: string; detail?: string }> = [];
     let balance = acc.balance;
@@ -373,7 +379,7 @@ export const paperScan = action({
           ? entryPrice * (1 + cfg.tpPct)
           : entryPrice * (1 - cfg.tpPct);
 
-        await ctx.runMutation(api.paperTrading.insertTrade, {
+        const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin: pair,
           type: latest.type,
           entryPrice,
@@ -383,6 +389,10 @@ export const paperScan = action({
           leverage: SCAN_LEVERAGE,
           entryTime: entryBar.closeTime,
         });
+        if (!inserted) {
+          results.push({ pair, action: "skip", detail: "duplicate open trade blocked" });
+          continue;
+        }
         lastSignalTimes[pair] = activeTime!;
         delete pendingSignals[pair];
         openCoins.add(pair);
@@ -398,6 +408,7 @@ export const paperScan = action({
       fastScanUntil,
       result: results.map((r) => `${r.pair}:${r.action}${r.detail ? `(${r.detail})` : ""}`).join(" | "),
     });
+    await ctx.runMutation(api.paperTrading.releaseScanLock, {});
 
     return { status: "ok", results };
   },
@@ -419,6 +430,66 @@ async function closePaperTrade(ctx: any, trade: any, exitPrice: number, exitTime
   });
 }
 
+/**
+ * Acquire the scan lock. Returns false if another scan is still running —
+ * this prevents the cron tick + manual button from racing and double-entering
+ * trades. The lock auto-expires after ttlMs as crash safety.
+ */
+export const acquireScanLock = mutation({
+  args: { ttlMs: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "main"))
+      .first();
+    if (!acc) return false;
+    const now = Date.now();
+    if ((acc.scanLockUntil ?? 0) > now) return false;
+    await ctx.db.patch(acc._id, { scanLockUntil: now + (args.ttlMs ?? 10 * 60_000) });
+    return true;
+  },
+});
+
+export const releaseScanLock = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "main"))
+      .first();
+    if (acc?.scanLockUntil) await ctx.db.patch(acc._id, { scanLockUntil: 0 });
+  },
+});
+
+/** Close duplicate open trades (same coin), keeping the earliest entry. */
+export const dedupeOpenTrades = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const open = await ctx.db
+      .query("paperTrades")
+      .filter((q) => q.eq(q.field("status"), "open"))
+      .collect();
+    const seen = new Set<string>();
+    let closed = 0;
+    for (const t of open) {
+      if (seen.has(t.coin)) {
+        await ctx.db.patch(t._id, {
+          status: "closed",
+          exitPrice: t.entryPrice,
+          exitTime: Date.now(),
+          reason: "duplicate removed (scan race fix)",
+          pnlUsd: 0,
+          pnlPercent: 0,
+        });
+        closed++;
+      } else {
+        seen.add(t.coin);
+      }
+    }
+    return closed;
+  },
+});
+
 export const insertTrade = mutation({
   args: {
     coin: v.string(),
@@ -431,7 +502,16 @@ export const insertTrade = mutation({
     entryTime: v.number(),
   },
   handler: async (ctx, args) => {
+    // Race guard (serializable transaction): never allow two open trades on
+    // the same coin, even if two scans overlap.
+    const dup = await ctx.db
+      .query("paperTrades")
+      .filter((q) => q.eq(q.field("coin"), args.coin))
+      .filter((q) => q.eq(q.field("status"), "open"))
+      .first();
+    if (dup) return false;
     await ctx.db.insert("paperTrades", { ...args, status: "open" });
+    return true;
   },
 });
 
