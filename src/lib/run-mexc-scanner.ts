@@ -23,7 +23,7 @@ const STEP_SEC: Record<string, number> = { Min15: 900, Hour4: 14400, Min1: 60 };
 const LEV = 20;
 const CAPITAL = 150;
 const DAYS = 90;
-const EXISTING = new Set(["BTC", "ETH", "HYPE", "SOL", "DOGE"]);
+const EXISTING = new Set(["BTC", "ETH", "HYPE", "SOL", "DOGE", "NEAR", "ONDO"]);
 const SCREEN_N = 40;
 const DEEP_N = 6;
 const MIN_TRADES = 15;
@@ -125,8 +125,8 @@ async function main() {
   const startSec = nowSec - DAYS * 86400;
 
   console.log("═══════════════════════════════════════════════════════════════════");
-  console.log("  MEXC LIVE PAIR SCANNER — looking for SOL-like performers");
-  console.log(`  Benchmark: SOL avg +1.12R, PF 2.69 (${DAYS}d)`);
+  console.log("  MEXC LIVE PAIR SCANNER — looking for NEAR/ONDO-like performers");
+  console.log(`  Benchmark: NEAR & ONDO avg +1.63R, R-lock exit (${DAYS}d)`);
   console.log("═══════════════════════════════════════════════════════════════════");
 
   // ── Universe: top USDT perps by 24h turnover ──
@@ -167,6 +167,9 @@ async function main() {
         ema15m: 50,
         leverage: LEV,
         startingCapital: CAPITAL,
+        tpMode: "rlock",
+        lockStartR: 3,
+        maxTargetR: 8,
       });
       const s = summarize(res);
       screened.push({ ...s, coin } as ScreenResult);
@@ -215,6 +218,9 @@ async function main() {
         startingCapital: CAPITAL,
         klinesConfirm: k3m.length > 40 ? k3m : undefined,
         confirmEma: 31,
+        tpMode: "rlock",
+        lockStartR: 3,
+        maxTargetR: 8,
       });
       const full = summarize(res);
       deepResults.push({ ...full, coin, equity: res.finalEquity });
