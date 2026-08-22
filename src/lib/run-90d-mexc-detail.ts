@@ -25,6 +25,8 @@ const capIdx = argList.indexOf("--cap");
 const LEV = levIdx >= 0 ? parseInt(argList[levIdx + 1]) : 20;
 const CAPITAL = capIdx >= 0 ? parseFloat(argList[capIdx + 1]) : 150;
 const COIN_ARGS = argList.filter((a, i) => !a.startsWith("--") && argList[i - 1] !== "--lev" && argList[i - 1] !== "--cap");
+// --rlock: trailing R-lock exit (lock = highest whole-R ≥3R, full exit at 8R)
+const TPMODE = argList.includes("--rlock") ? ("rlock" as const) : ("fixed" as const);
 
 async function fetchMexc(
   symbol: string,
@@ -201,6 +203,9 @@ async function main() {
         startingCapital: CAPITAL,
         klinesConfirm: k3m.length > 40 ? k3m : undefined,
         confirmEma: cfg.confirmEma || undefined,
+        tpMode: TPMODE,
+        lockStartR: 3,
+        maxTargetR: 8,
       });
 
       const rows = analyze(res.trades, coin);

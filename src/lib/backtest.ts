@@ -148,11 +148,12 @@ export function runBacktest(
             closePosition(maxPrice, bar.closeTime, "Max Target 8R");
             continue;
           }
-          // Update peak and step the lock up in 0.5R rungs once past lockStartR
+          // Update peak; lock jumps to each whole-R level once past lockStartR
+          // (generous ~1R room per bracket so retraces don't shake us out)
           const barPeakR = (bar.high - entryPrice) / riskDist;
           if (barPeakR > peakR) peakR = barPeakR;
           if (peakR >= (cfg.lockStartR ?? 3)) {
-            const lockR = Math.floor(peakR / 0.5) * 0.5;
+            const lockR = Math.floor(peakR);
             const newLock = entryPrice + riskDist * lockR;
             if (newLock > lockPrice) lockPrice = newLock;
           }
@@ -186,7 +187,7 @@ export function runBacktest(
           const barPeakR = (entryPrice - bar.low) / riskDist;
           if (barPeakR > peakR) peakR = barPeakR;
           if (peakR >= (cfg.lockStartR ?? 3)) {
-            const lockR = Math.floor(peakR / 0.5) * 0.5;
+            const lockR = Math.floor(peakR);
             const newLock = entryPrice - riskDist * lockR;
             if (lockPrice === 0 || newLock < lockPrice) lockPrice = newLock;
           }

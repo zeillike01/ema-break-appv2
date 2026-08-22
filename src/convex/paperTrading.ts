@@ -271,7 +271,8 @@ export const paperScan = action({
             const barPeakR = (bar.high - trade.entryPrice) / riskDist;
             if (barPeakR > peakR) peakR = barPeakR;
             if (peakR >= lockStartR) {
-              const lockR = Math.floor(peakR / 0.5) * 0.5;
+              // Lock = highest whole-R level reached (generous ~1R room per bracket)
+              const lockR = Math.floor(peakR);
               const newLock = trade.entryPrice + riskDist * lockR;
               if (newLock > lockPrice) lockPrice = newLock;
             }
@@ -292,7 +293,7 @@ export const paperScan = action({
             const barPeakR = (trade.entryPrice - bar.low) / riskDist;
             if (barPeakR > peakR) peakR = barPeakR;
             if (peakR >= lockStartR) {
-              const lockR = Math.floor(peakR / 0.5) * 0.5;
+              const lockR = Math.floor(peakR);
               const newLock = trade.entryPrice - riskDist * lockR;
               if (lockPrice === 0 || newLock < lockPrice) lockPrice = newLock;
             }
