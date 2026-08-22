@@ -27,6 +27,13 @@ export function PaperTradingPanel() {
   const scanRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const getOpenPnl = useAction(api.paperTrading.getOpenPnl);
 
+  // Re-render every 30s so the uptime timer ticks
+  const [, setClock] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setClock((c) => c + 1), 30_000);
+    return () => clearInterval(id);
+  }, []);
+
   // Poll live prices every 15s so open trades show winning/losing in real time
   useEffect(() => {
     let cancelled = false;
@@ -81,6 +88,17 @@ export function PaperTradingPanel() {
 
   const pnlFor = (id: string) =>
     livePnl?.positions?.find((p: any) => p.id === id);
+
+  const fmtDuration = (ms: number) => {
+    if (ms <= 0) return "—";
+    const s = Math.floor(ms / 1000);
+    const d = Math.floor(s / 86_400);
+    const h = Math.floor((s % 86_400) / 3_600);
+    const m = Math.floor((s % 3_600) / 60);
+    return d > 0 ? `${d}d ${h}h ${m}m` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+  };
+  const sessionMs = account?.enabled && account?.enabledSince ? Date.now() - account.enabledSince : 0;
+  const totalRunMs = (account?.totalEnabledMs ?? 0) + sessionMs;
 
   const toggleBot = async () => {
     const next = !account.enabled;
@@ -202,6 +220,15 @@ export function PaperTradingPanel() {
         <GlassCard className="p-4">
           <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">Open Trades</p>
           <p className="text-xl font-bold text-slate-700">{openTrades.length}</p>
+        </GlassCard>
+        <GlassCard className="p-4">
+          <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">Bot Uptime</p>
+          <p className="text-xl font-bold text-slate-700">
+            {account.enabled ? fmtDuration(sessionMs) : "Stopped"}
+          </p>
+          <p className="text-[10px] text-slate-400">
+            Total running: {fmtDuration(totalRunMs)}
+          </p>
         </GlassCard>
       </div>
 

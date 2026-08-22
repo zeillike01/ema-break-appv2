@@ -67,6 +67,9 @@ const schema = defineSchema(
       fastScanUntil: v.optional(v.number()),   // scan every tick while a signal awaits confirmation
       pendingSignals: v.optional(v.record(v.string(), v.number())), // pair → signal time awaiting 3m EMA 31 break
       scanLockUntil: v.optional(v.number()),   // prevents overlapping scans (cron tick + manual button)
+      enabledSince: v.optional(v.number()),    // when the current run started (ms epoch)
+      totalEnabledMs: v.optional(v.number()),  // accumulated bot runtime across all runs
+      firstEnabledAt: v.optional(v.number()),  // very first time the bot was started
     }).index("by_name", ["name"]),
 
     // Paper trades (simulated — no orders ever placed)

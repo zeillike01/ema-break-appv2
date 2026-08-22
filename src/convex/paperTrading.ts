@@ -166,10 +166,21 @@ export const setEnabled = mutation({
       .withIndex("by_name", (q) => q.eq("name", "main"))
       .first();
     if (!acc) throw new Error("Paper account not initialized");
-    await ctx.db.patch(acc._id, {
+    const now = Date.now();
+    const patch: Record<string, unknown> = {
       enabled: args.enabled,
       pairs: args.pairs ?? acc.pairs,
-    });
+    };
+    if (args.enabled) {
+      // Starting a run: stamp the session start (and the very first start ever)
+      patch.enabledSince = now;
+      if (!acc.firstEnabledAt) patch.firstEnabledAt = now;
+    } else if (acc.enabledSince) {
+      // Stopping: bank the session length into total runtime
+      patch.totalEnabledMs = (acc.totalEnabledMs ?? 0) + (now - acc.enabledSince);
+      patch.enabledSince = undefined;
+    }
+    await ctx.db.patch(acc._id, patch);
   },
 });
 
@@ -733,6 +744,13 @@ export const recordScan = mutation({
       .withIndex("by_name", (q) => q.eq("name", "main"))
       .first();
     if (!acc) return;
+    // Backfill uptime stamps for sessions started before these fields existed
+    let enabledSince = acc.enabledSince;
+    let firstEnabledAt = acc.firstEnabledAt;
+    if (acc.enabled && !enabledSince) {
+      enabledSince = Date.now();
+      if (!firstEnabledAt) firstEnabledAt = enabledSince;
+    }
     await ctx.db.patch(acc._id, {
       lastSignalTimes: args.lastSignalTimes,
       pendingSignals: args.pendingSignals,
@@ -740,6 +758,8 @@ export const recordScan = mutation({
       lastScanTime: Date.now(),
       lastScanResult: args.result,
       totalScans: (acc.totalScans ?? 0) + 1,
+      enabledSince,
+      firstEnabledAt,
     });
   },
 });
