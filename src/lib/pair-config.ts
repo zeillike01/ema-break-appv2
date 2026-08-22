@@ -65,12 +65,14 @@ export function calculatePositionSize(
   entryPrice: number,
   coin: string,
   leverageCap?: number,
+  /** Optional override for the pair's risk% — used by the concurrency ladder */
+  effectiveRiskPct?: number,
 ): number {
   const cfg = getPairConfig(coin);
   const maxLev = leverageCap ?? cfg.maxLev;
 
   // Risk amount in USDC
-  const riskAmount = accountBalance * cfg.riskPct;
+  const riskAmount = accountBalance * (effectiveRiskPct ?? cfg.riskPct);
 
   // Position size in coin units
   // Risk per 1x = entryPrice * slPct (the distance to SL)

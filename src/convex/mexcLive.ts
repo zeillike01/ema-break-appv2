@@ -515,7 +515,16 @@ export const liveScan = action({
 
       // 2) New entries — same signal pipeline as the paper trader
       const openCoins = new Set(openTrades.filter((t: any) => t.status === "open").map((t: any) => t.coin));
-      const maxConcurrent = 2;
+      // Fetch equity once for the ladder + sizing
+      const equityResp = await futuresRequest("GET", "/api/v1/private/account/assets");
+      const usdtRow = (equityResp as any[])?.find((a: any) => a.currency === "USDT");
+      const equity = Number(usdtRow?.equity ?? 0);
+      if (!(equity > 0)) throw new Error("no USDT equity visible");
+      const baseEquity = acc.baseEquity ?? equity; // first scan stamps the baseline
+      // Concurrency ladder: 2 slots at start; +1 per equity doubling; max 1/pair.
+      // When slots exceed the margin budget, per-trade risk scales down to fit.
+      const growth = Math.max(1, equity / baseEquity);
+      const maxConcurrent = Math.min(pairs.length, 2 + Math.floor(Math.log2(growth)));
       const lastSignalTimes: Record<string, number> = { ...(acc.lastSignalTimes ?? {}) };
       for (const pair of pairs) {
         try {
@@ -543,14 +552,13 @@ export const liveScan = action({
           }
 
           // Size the position from real equity and contract specs
-          const equityResp = await futuresRequest("GET", "/api/v1/private/account/assets");
-          const usdt = (equityResp as any[])?.find((a: any) => a.currency === "USDT");
-          const equity = Number(usdt?.equity ?? 0);
-          if (!(equity > 0)) throw new Error("no USDT equity visible");
+          const cfgMarginFracFull = riskPct / (cfg.slPct * leverage);
+          const riskScale = Math.min(1, 0.85 / maxConcurrent / cfgMarginFracFull);
+          const effRiskPct = riskPct * riskScale;
 
           const entryBar = k15[k15.length - 1];
           const entryPrice = entryBar.close;
-          const riskAmount = equity * riskPct;
+          const riskAmount = equity * effRiskPct;
           const sizeCoin = riskAmount / (entryPrice * cfg.slPct);
           const notional = sizeCoin * entryPrice;
           const { contSize, minVol } = await getContractDetail(pair);
@@ -587,6 +595,7 @@ export const liveScan = action({
       await ctx.runMutation(api.mexcLive.recordLiveScan, {
         result: results.join(" | ") || "quiet",
         lastSignalTimes,
+        baseEquity,
       });
       return { status: "ok", results };
     } finally {

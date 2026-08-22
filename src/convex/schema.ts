@@ -88,6 +88,7 @@ const schema = defineSchema(
       totalEnabledMs: v.optional(v.number()),
       firstEnabledAt: v.optional(v.number()),
       lastSignalTimes: v.optional(v.record(v.string(), v.number())),
+      baseEquity: v.optional(v.number()),          // equity at first live scan (ladder baseline)
     }).index("by_name", ["name"]),
 
     liveTrades: defineTable({
