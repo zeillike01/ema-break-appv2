@@ -54,12 +54,15 @@ async function main() {
 
   for (const coin of coins) {
     const cfg = getPairConfig(coin);
-    const [k15, k4h, k1m] = await Promise.all([
+    const [raw15, k4h, k1m] = await Promise.all([
       fetchK(`${coin}_USDT`, "Min15", 8700),
       fetchK(`${coin}_USDT`, "Hour4", 700),
       fetchK(`${coin}_USDT`, "Min1", 45000),
     ]);
     const k3m = agg(k1m, 3);
+    // Identical candle window for every EMA: trim max-EMA warmup once
+    const warm = Math.max(...EMAS) * 5;
+    const k15 = raw15.slice(warm);
     if (k15.length < 2000 || k4h.length < 100) {
       console.log(`${coin}: SKIP — insufficient data (15m=${k15.length}, 4h=${k4h.length})`);
       continue;
@@ -67,10 +70,6 @@ async function main() {
     process.stdout.write(`${coin}: 15m=${k15.length}, 4h=${k4h.length}, 3m=${k3m.length} | `);
 
     for (const ema of EMAS) {
-      // Extra warmup trim so every EMA gets identical candle windows
-      const warm = Math.max(...EMAS) * 5;
-      const k15 = k15.slice(warm);
-
       const res = runBacktest(k15, k4h, {
         stopLossPercent: cfg.slPct * 100,
         takeProfitPercent: cfg.tpPct * 100,
