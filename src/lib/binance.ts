@@ -125,17 +125,20 @@ export async function fetchPrice(symbol: string): Promise<number> {
  * Popular USDT perpetual futures pairs.
  */
 export const POPULAR_SYMBOLS = [
+  // Bot-traded pairs first (MEXC paper + live book)
+  { symbol: "SOLUSDT", base: "SOL" },
+  { symbol: "NEARUSDT", base: "NEAR" },
+  { symbol: "ONDOUSDT", base: "ONDO" },
+  { symbol: "DOTUSDT", base: "DOT" },
+  { symbol: "PUMPFUNUSDT", base: "PUMPFUN" },
+  // Reference pairs
   { symbol: "BTCUSDT", base: "BTC" },
   { symbol: "ETHUSDT", base: "ETH" },
   { symbol: "HYPEUSDT", base: "HYPE" },
-  { symbol: "SOLUSDT", base: "SOL" },
   { symbol: "BNBUSDT", base: "BNB" },
   { symbol: "XRPUSDT", base: "XRP" },
-  { symbol: "DOGEUSDT", base: "DOGE" },
   { symbol: "ADAUSDT", base: "ADA" },
   { symbol: "AVAXUSDT", base: "AVAX" },
   { symbol: "LINKUSDT", base: "LINK" },
-  { symbol: "DOTUSDT", base: "DOT" },
-  { symbol: "MATICUSDT", base: "MATIC" },
   { symbol: "UNIUSDT", base: "UNI" },
 ] as const;
