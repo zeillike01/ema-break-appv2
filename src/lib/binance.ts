@@ -128,7 +128,8 @@ export const POPULAR_SYMBOLS = [
   // Bot-traded pairs first (MEXC paper + live book)
   { symbol: "SOLUSDT", base: "SOL" },
   { symbol: "NEARUSDT", base: "NEAR" },
-  { symbol: "ONDOUSDT", base: "ONDO" },
+  { symbol: "INJUSDT", base: "INJ" },
+  { symbol: "ENAUSDT", base: "ENA" },
   { symbol: "DOTUSDT", base: "DOT" },
   { symbol: "PUMPFUNUSDT", base: "PUMPFUN" },
   // Reference pairs

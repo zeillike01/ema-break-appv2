@@ -13,7 +13,7 @@ import { api } from "@/convex/_generated/api";
 import { useAction } from "convex/react";
 // MEXC blocks browser requests (no CORS) — klines come via a Convex action,
 // the same server-side source the paper trader uses.
-import { scanForSignals, getCurrentState, calculateEMA, checkEma3mFilter } from "@/lib/strategy";
+import { scanForSignals, getCurrentState, calculateEMA } from "@/lib/strategy";
 import { getPairConfig } from "@/lib/pair-config";
 import { runBacktest, type BacktestConfig } from "@/lib/backtest";
 import {
@@ -202,14 +202,12 @@ export default function Dashboard() {
   const getKlines = useAction(api.paperTrading.getKlinesForPair);
 
   // State
-  const [symbol, setSymbol] = useState("BTCUSDT");
+  const [symbol, setSymbol] = useState("SOLUSDT");
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingMsg, setLoadingMsg] = useState("");
   const [klines15m, setKlines15m] = useState<Kline[]>([]);
   const [klines4h, setKlines4h] = useState<Kline[]>([]);
-  const [klines3m, setKlines3m] = useState<Kline[]>([]);
-
   const [state, setState] = useState<StrategyState | null>(null);
   const [signals, setSignals] = useState<Signal[]>([]);
   const [backtestResult, setBacktestResult] = useState<BacktestResult | null>(null);
@@ -251,18 +249,12 @@ export default function Dashboard() {
       const bars4h = await getKlines({ coin, interval: "4h", bars: bars4hCount });
       setKlines4h(bars4h);
 
-      setLoadingMsg(`Loading ${pairCfg.confirmTf} candles...`);
-      const barsC = pairCfg.confirmTf
-        ? await getKlines({ coin, interval: pairCfg.confirmTf, bars: 200 })
-        : [];
-      setKlines3m(barsC);
-
       setLoadingMsg("Analyzing strategy...");
-      const currentState = getCurrentState(bars15m, bars4h, 5, pairCfg.ema15m, "macd");
+      const currentState = getCurrentState(bars15m, bars4h, 4, pairCfg.ema15m, "macd");
       setState(currentState);
 
       setLoadingMsg("Scanning for signals...");
-      const foundSignals = scanForSignals(bars15m, bars4h, 5, "macd", pairCfg.ema15m);
+      const foundSignals = scanForSignals(bars15m, bars4h, 4, "macd", pairCfg.ema15m);
       setSignals(foundSignals);
 
       // Prefill backtest SL/TP from the pair config the bot actually uses
@@ -282,21 +274,23 @@ export default function Dashboard() {
   const runBacktestNow = useCallback(() => {
     if (klines15m.length === 0 || klines4h.length === 0) return;
     const result = runBacktest(klines15m, klines4h, {
+      // Match the live paper trader exactly: MACD filter + per-pair EMA,
+      // no confirmation gate (removed from bots), R-lock exits
+      pivotLookback: 4,
+      filterType: "macd",
+      ema15m: displayCfg.ema15m,
       stopLossPercent: stopLoss,
       takeProfitPercent: takeProfit,
-      // Match the live paper trader: ride to 8R with a stepped trailing lock from 3R
       tpMode: "rlock",
       lockStartR: 3,
       maxTargetR: 8,
       leverage: btLeverage,
       startingCapital: 150,
       riskPct: displayCfg.riskPct,
-      klinesConfirm: klines3m.length > 0 ? klines3m : undefined,
-      confirmEma: displayCfg.confirmEma,
     });
     setBacktestResult(result);
     setActiveTab("backtest");
-  }, [klines15m, klines4h, klines3m, symbol, lookbackBars, stopLoss, takeProfit, btLeverage]);
+  }, [klines15m, klines4h, symbol, lookbackBars, stopLoss, takeProfit, btLeverage]);
 
   const handleSignOut = async () => {
     await signOut();
@@ -330,20 +324,6 @@ export default function Dashboard() {
     : state?.lowerHighFormed
       ? state.lastSwingHigh?.price ?? null
       : null;
-
-  // Confirmation EMA filter for the currently loaded symbol
-  const confirmTf = displayCfg.confirmTf;
-  const confirmEma = displayCfg.confirmEma;
-  const emaConfirmResult = klines3m.length > 40 && state
-    ? (() => {
-        const direction = state.brokeAboveEma && state.higherLowFormed ? "LONG" as const
-          : state.brokeBelowEma && state.lowerHighFormed ? "SHORT" as const
-          : null;
-        if (!direction) return null;
-        const check = checkEma3mFilter(klines3m, direction, confirmEma);
-        return { direction, ...check };
-      })()
-    : null;
 
   return (
     <main className="min-h-screen relative">
@@ -629,65 +609,6 @@ export default function Dashboard() {
                           <div className="flex items-center gap-2 text-slate-500">
                             <AlertTriangle className="size-4" />
                             <span className="text-sm font-medium">No signal active — waiting for conditions</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </GlassCard>
-                )}
-
-                {/* Confirmation EMA Filter */}
-                {emaConfirmResult && (
-                  <GlassCard title={`${confirmTf.toUpperCase()} EMA ${confirmEma} Filter`} subtitle="Final entry gate — price must break confirmation EMA">
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      <div>
-                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
-                          Direction
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <SignalBadge type={emaConfirmResult.direction} size="sm" />
-                          <span className="text-sm font-medium text-slate-700">
-                            {emaConfirmResult.direction} signal
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
-                          {`${confirmTf.toUpperCase()} EMA ${confirmEma}`}
-                        </p>
-                        <p className="text-sm font-bold text-slate-700">
-                          {isNaN(emaConfirmResult.emaValue) ? "—" : `$${emaConfirmResult.emaValue.toFixed(2)}`}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
-                          3m Price
-                        </p>
-                        <p className={cn(
-                          "text-sm font-bold",
-                          emaConfirmResult.confirmed ? "text-emerald-700" : "text-amber-700",
-                        )}>
-                          {isNaN(emaConfirmResult.lastClose) ? "—" : `$${emaConfirmResult.lastClose.toFixed(2)}`}
-                        </p>
-                        <p className={cn(
-                          "text-[10px] mt-0.5 font-medium",
-                          emaConfirmResult.confirmed ? "text-emerald-600" : "text-amber-600",
-                        )}>
-                          {emaConfirmResult.confirmed ? "Price broke confirmation EMA" : "Price below confirmation EMA — wait"}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="mt-3 pt-3 border-t border-white/30">
-                      <div className="flex items-center gap-2">
-                        {emaConfirmResult.confirmed ? (
-                          <div className="flex items-center gap-2 text-emerald-700">
-                            <Zap className="size-4" />
-                            <span className="text-sm font-semibold">CONFIRMED — ready to enter {emaConfirmResult.direction}</span>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-2 text-amber-700">
-                            <AlertTriangle className="size-4" />
-                            <span className="text-sm font-medium">Waiting for price to break confirmation EMA…</span>
                           </div>
                         )}
                       </div>
