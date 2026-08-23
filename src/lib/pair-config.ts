@@ -31,6 +31,13 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
   INJ:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   // Candidate eval runner-up: ENA WR 55.0% PF 2.81 DD -18.1%, $133M daily volume
   ENA:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
+  // 10-pair book additions (90d MEXC friction backtests):
+  //   FARTCOIN $2,486 / PF 2.67 / DD -18.1% · AAVE $1,754 / 2.52 / -18.1%
+  //   HYPE best risk-adjusted of 33 tested (DD -13.4%, PF 2.73) — keeps its own tuned config below
+  //   ARB $1,242 / 2.43 / -24.4%
+  FARTCOIN: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
+  AAVE:     { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
+  ARB:      { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   PUMPFUN: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   DOT:   { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 }, // scanner 90d: +1.66R — replaces BTC
 };

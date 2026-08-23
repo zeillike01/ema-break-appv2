@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Play, Square, RotateCcw, Loader2, TrendingUp, TrendingDown, Wallet, Activity } from "lucide-react";
 
-const PAIRS = ["SOL", "NEAR", "INJ", "ENA", "DOT", "PUMPFUN"]; // ONDO → INJ+ENA per 90d friction backtest; 6-pair book
+const PAIRS = ["SOL", "NEAR", "INJ", "ENA", "DOT", "PUMPFUN", "FARTCOIN", "AAVE", "HYPE", "ARB"]; // 10-pair book per 90d friction backtests
 
 export function PaperTradingPanel() {
   const account = useQuery(api.paperTrading.getAccount);

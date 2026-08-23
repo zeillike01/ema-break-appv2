@@ -172,7 +172,7 @@ export const ensureAccount = mutation({
       balance: START_BALANCE,
       startBalance: START_BALANCE,
       enabled: false,
-      pairs: ["SOL", "NEAR", "INJ", "ENA", "DOT", "PUMPFUN"], // ONDO → INJ+ENA per 90d friction backtest; cron cost unchanged (pairs scan inside the same 1-min tick)
+      pairs: ["SOL", "NEAR", "INJ", "ENA", "DOT", "PUMPFUN", "FARTCOIN", "AAVE", "HYPE", "ARB"], // 10-pair book; cron invocations unchanged (all pairs scan inside the same 1-min tick)
       lastSignalTimes: {},
       totalScans: 0,
     });

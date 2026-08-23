@@ -132,6 +132,10 @@ export const POPULAR_SYMBOLS = [
   { symbol: "ENAUSDT", base: "ENA" },
   { symbol: "DOTUSDT", base: "DOT" },
   { symbol: "PUMPFUNUSDT", base: "PUMPFUN" },
+  { symbol: "FARTCOINUSDT", base: "FARTCOIN" },
+  { symbol: "AAVEUSDT", base: "AAVE" },
+  { symbol: "HYPEUSDT", base: "HYPE" },
+  { symbol: "ARBUSDT", base: "ARB" },
   // Reference pairs
   { symbol: "BTCUSDT", base: "BTC" },
   { symbol: "ETHUSDT", base: "ETH" },
