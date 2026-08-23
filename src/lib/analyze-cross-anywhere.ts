@@ -129,7 +129,7 @@ async function main() {
 
     const sl = slMap[coin] ?? 0.30;
     const tp = tpMap[coin] ?? 1.20;
-    const signals = scanForSignals(klines15m, klines4h, 5, "macd");
+    const signals = scanForSignals(klines15m, klines4h, 4, "macd");
 
     console.log(`\n─── ${coin}USDT (SL=${sl}% TP=${tp}%) ───`);
     console.log(`  15m bars: ${klines15m.length} | 5m bars: ${klines5m.length}`);
@@ -202,7 +202,7 @@ async function main() {
       fetchHLCandles(coin, "15m", now - days60, now),
       fetchHLCandles(coin, "4h", now - days90, now),
     ]);
-    const signals = scanForSignals(klines15m, klines4h, 5, "macd");
+    const signals = scanForSignals(klines15m, klines4h, 4, "macd");
     const sl = slMap[coin] ?? 0.30;
     const tp = tpMap[coin] ?? 1.20;
 

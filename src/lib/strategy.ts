@@ -202,7 +202,7 @@ function findCompleted4hBar(
 export function scanForSignals(
   klines15m: Kline[],
   klines4h: Kline[],
-  pivotLookback: number = 5,
+  pivotLookback: number = 4,
   filterType: FilterType = "ema",
   emaPeriod15m: number = 50,
 ): Signal[] {
@@ -498,12 +498,12 @@ export function checkEma3mFilter(
  * Get the current live strategy state from 15m and 4h kline data.
  *
  * Pass `filterType: "macd"` and the pair's EMA period to match the live bot
- * (bot.ts uses `scanForSignals(k15, k4h, 5, "macd", cfg.ema15m)`).
+ * (bot.ts uses `scanForSignals(k15, k4h, 4, "macd", cfg.ema15m)`).
  */
 export function getCurrentState(
   klines15m: Kline[],
   klines4h: Kline[],
-  pivotLookback: number = 5,
+  pivotLookback: number = 4,
   emaPeriod15m: number = 50,
   filterType: FilterType = "ema",
 ): StrategyState | null {

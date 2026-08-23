@@ -543,7 +543,7 @@ export const liveScan = action({
             fetchMexcKlines(pair, "4h", 200),
           ]);
           if (k15.length < 60 || k4h.length < 30) continue;
-          const signals = scanForSignals(k15, k4h, 5, "macd", cfg.ema15m);
+          const signals = scanForSignals(k15, k4h, 4, "macd", cfg.ema15m);
           const latest = signals[signals.length - 1];
           if (!latest) continue;
           // Persistent seen-guard: never re-enter an old signal (survives restarts)

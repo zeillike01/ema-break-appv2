@@ -106,7 +106,7 @@ async function main() {
       fetchHLCandles(coin, "5m", now - days20, now),
     ]);
 
-    const signals = scanForSignals(klines15m, klines4h, 5, "macd");
+    const signals = scanForSignals(klines15m, klines4h, 4, "macd");
     const closes5m = klines5m.map((k) => k.close);
     const macd5m = calcMACD(closes5m, 8, 17, 9);
 
