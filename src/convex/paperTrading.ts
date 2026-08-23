@@ -12,7 +12,6 @@ import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import {
   scanForSignals,
-  checkEma3mFilter,
   isCurrentFilterAllowed,
 } from "../lib/strategy";
 import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
@@ -394,28 +393,9 @@ export const paperScan = action({
         // pair has no open position (duplicate guard below is the only gate).
         // Paper sizing has no margin lock, so concurrent positions are fine.
 
-        // 3m confirmation filter (aggregated from live 1m candles)
-        if (cfg.confirmTf) {
-          const k1m = await fetchMexcKlines(pair, "1m", 600);
-          const k3m = aggregate1mTo3m(k1m);
-          const confirm = k3m.filter((k) => k.closeTime <= now);
-          if (confirm.length >= 40) {
-            const check = checkEma3mFilter(confirm, activeType!, cfg.confirmEma);
-            if (!check.confirmed) {
-              // WAIT for the break — keep signal alive, scan fast until it confirms or expires
-              if (now - activeTime > PENDING_TTL_MS) {
-                lastSignalTimes[pair] = activeTime!;
-                delete pendingSignals[pair];
-                results.push({ pair, action: "expire-pending", detail: `3m EMA ${cfg.confirmEma} never broke in ${PENDING_TTL_MS / 60_000}min` });
-              } else {
-                pendingSignals[pair] = activeTime!;
-                fastScanUntil = Math.max(fastScanUntil, now + PENDING_TTL_MS);
-                results.push({ pair, action: "wait-confirm", detail: `3m EMA ${cfg.confirmEma} not broken — watching every tick` });
-              }
-              continue;
-            }
-          }
-        }
+        // NOTE: 3m EMA31 confirmation gate removed — backtests (30d MEXC +
+        // 90d OKX) showed it acted as a pure delayer under pending mechanics:
+        // lower WR, higher drawdown, worse entries on all pairs.
 
         // ── Re-check 4H filter with CURRENT data ──────────────────
         // The signal was generated hours ago when the filter may have been

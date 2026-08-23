@@ -24,7 +24,7 @@ import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
-import { scanForSignals, checkEma3mFilter, isCurrentFilterAllowed } from "../lib/strategy";
+import { scanForSignals, isCurrentFilterAllowed } from "../lib/strategy";
 import { getPairConfig } from "../lib/pair-config";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
@@ -126,21 +126,6 @@ async function fetchMexcKlines(coin: string, interval: string, bars: number): Pr
   // closed candles only
   const nowMs = Date.now();
   return collected.filter((k) => k.closeTime <= nowMs).slice(-bars);
-}
-
-function aggregate1mTo3m(klines1m: Kline[]): Kline[] {
-  const out: Kline[] = [];
-  for (let i = 0; i < klines1m.length; i += 3) {
-    const chunk = klines1m.slice(i, i + 3);
-    if (chunk.length < 3) break;
-    out.push({
-      openTime: chunk[0].openTime, open: chunk[0].open,
-      high: Math.max(...chunk.map((k) => k.high)), low: Math.min(...chunk.map((k) => k.low)),
-      close: chunk[chunk.length - 1].close, volume: chunk.reduce((s, k) => s + k.volume, 0),
-      closeTime: chunk[chunk.length - 1].closeTime, quoteVolume: 0, trades: 0, isClosed: true,
-    });
-  }
-  return out;
 }
 
 /** Contract metadata (contract size, min vol) — public endpoint */
@@ -549,14 +534,8 @@ export const liveScan = action({
           // Persistent seen-guard: never re-enter an old signal (survives restarts)
           if (latest.time <= (lastSignalTimes[pair] ?? 0)) continue;
 
-          if (cfg.confirmTf) {
-            const k1m = await fetchMexcKlines(pair, "1m", 600);
-            const confirm = aggregate1mTo3m(k1m).filter((k) => k.closeTime <= now);
-            if (confirm.length >= 40) {
-              const check = checkEma3mFilter(confirm, latest.type, cfg.confirmEma);
-              if (!check.confirmed) continue; // cron re-checks next tick
-            }
-          }
+          // NOTE: 3m EMA31 confirmation gate removed — backtests (30d MEXC +
+          // 90d OKX) showed it delayed entries without improving results.
 
           // ── Re-check 4H filter with CURRENT data ──────────────────
           if (!isCurrentFilterAllowed(k4h, latest.type, "macd")) {
