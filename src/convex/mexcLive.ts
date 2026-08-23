@@ -401,14 +401,14 @@ export const closePositionMarket = action({
 
 // ── The live scan loop (cron every minute) ────────────────────
 
-const REGULAR_SCAN_MS = 4.5 * 60_000;
+const REGULAR_SCAN_MS = 1 * 60_000;  // match cron tick cadence
 
 export const liveTick = action({
   args: {},
   handler: async (ctx): Promise<{ status: string }> => {
     const acc = await ctx.runMutation(api.mexcLive.ensureLiveAccount);
     if (!acc || !acc.enabled || !acc.armed) return { status: "disabled" };
-    if (Date.now() - (acc.lastScanTime ?? 0) < REGULAR_SCAN_MS - 30_000) return { status: "idle" };
+    if (Date.now() - (acc.lastScanTime ?? 0) < REGULAR_SCAN_MS) return { status: "idle" };
     return await ctx.runAction(api.mexcLive.liveScan, {});
   },
 });
