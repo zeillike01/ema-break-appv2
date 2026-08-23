@@ -41,6 +41,11 @@ export interface BacktestConfig {
   /** Anchor the stop to the structure level (HL/LH price ± stopLossPercent) instead of entry price.
    *  Survives confirmation lag: a late entry isn't stopped by a routine retest of the pivot. */
   slAnchorStructure?: boolean;
+  /** "retest": after confirmation, rest a LIMIT order at the HL/LH level instead of market-chasing.
+   *  Fills only on a pullback to the structure; expires unfilled after retestWindowBars. */
+  entryStyle?: "market" | "retest";
+  /** retest: bars a resting limit order stays active before expiring (default 16 = 4h) */
+  retestWindowBars?: number;
 }
 
 const DEFAULT_CONFIG: BacktestConfig = {
@@ -137,6 +142,10 @@ export function runBacktest(
   // Early entries consume their own structure's later confirmed signal
   const suppressed = new Set<string>();
 
+  // ── Retest-limit state ──────────────────────────────────────────
+  // After confirmation delay, rest a limit at the structure level; fill on pullback.
+  let pending: { sig: Signal; expireIdx: number } | null = null;
+
   const trades: Trade[] = [];
   let positionOpen = false;
   // R-lock trailing state (tpMode "rlock"), reset on each close
@@ -145,10 +154,12 @@ export function runBacktest(
   // Per-position stop level / risk distance (differs from nominal when structure-anchored)
   let curSl = 0;
   let curRiskDist = 0;
+  // Retest-limit entries are maker fills
+  let curEntryMaker = false;
 
   function computeStop(sig: Signal): { sl: number; dist: number } {
     const nomDist = sig.price * (cfg.stopLossPercent / 100);
-    if (cfg.slAnchorStructure && sig.structurePrice && sig.structurePrice > 0) {
+    if ((cfg.slAnchorStructure || cfg.entryStyle === "retest") && sig.structurePrice && sig.structurePrice > 0) {
       const sl = sig.type === "LONG"
         ? sig.structurePrice * (1 - cfg.stopLossPercent / 100)
         : sig.structurePrice * (1 + cfg.stopLossPercent / 100);
@@ -187,7 +198,8 @@ export function runBacktest(
 
     // Subtract round-trip fees (exit fee depends on exit type) + funding, then apply leverage
     const exitFeePct = reason === "Take Profit" ? MAKER_FEE_PCT : TAKER_FEE_PCT;
-    const netPnlPct = rawPnl - (TAKER_FEE_PCT + exitFeePct) - fundingPct;
+    const entryFeePct = curEntryMaker ? MAKER_FEE_PCT : TAKER_FEE_PCT;
+    const netPnlPct = rawPnl - (entryFeePct + exitFeePct) - fundingPct;
     const pnlPercent = netPnlPct * cfg.leverage;
 
     trades.push({
@@ -210,6 +222,7 @@ export function runBacktest(
     lockPrice = 0;
     curSl = 0;
     curRiskDist = 0;
+    curEntryMaker = false;
   }
 
   for (let i = 1; i < klines15m.length; i++) {
@@ -218,8 +231,24 @@ export function runBacktest(
     // Check if a signal fired on the *previous* bar (i-1), delayed by confirm-lag
     const earlyHit = hybrid ? earlyTriggers.get(i - 1) : undefined;
     const sig = signals.find((s) => s.index === i - 1 - lag && !suppressed.has(`${s.index}|${s.type}`));
+    const retestMode = cfg.entryStyle === "retest";
 
-    if (!positionOpen && earlyHit) {
+    // Manage a resting retest limit: fill on pullback to structure, or expire
+    if (retestMode && !positionOpen && pending) {
+      const p = pending.sig;
+      const filled = p.type === "LONG" ? bar.low <= p.structurePrice! : bar.high >= p.structurePrice!;
+      if (filled) {
+        currentSignal = { ...p, price: p.structurePrice! }; // limit fills at price (maker)
+        positionOpen = true;
+        curEntryMaker = true;
+        ({ sl: curSl, dist: curRiskDist } = computeStop(currentSignal));
+        pending = null;
+      } else if (i > pending.expireIdx) {
+        pending = null;
+      }
+    }
+
+    if (!positionOpen && !retestMode && earlyHit) {
       // Enter at this bar's open (slipped adversely)
       const entryFill =
         earlyHit.type === "LONG"
@@ -229,7 +258,7 @@ export function runBacktest(
       positionOpen = true;
       ({ sl: curSl, dist: curRiskDist } = computeStop(currentSignal));
       suppressed.add(`${earlyHit.index}|${earlyHit.type}`); // this pivot's own LB5 signal is consumed
-    } else if (!positionOpen && sig) {
+    } else if (!positionOpen && !(retestMode && pending) && sig) {
       // ── Confirmation EMA filter ──────────────────
       if (cfg.klinesConfirm && cfg.klinesConfirm.length > 40) {
         const klinesConfirmUpTo = cfg.klinesConfirm.filter((k) => k.openTime <= sig.time);
@@ -239,6 +268,11 @@ export function runBacktest(
             continue; // EMA not broken yet — skip this signal
           }
         }
+      }
+      if (retestMode) {
+        if (!sig.structurePrice || sig.structurePrice <= 0) continue; // no structure level to rest at
+        pending = { sig, expireIdx: i + (cfg.retestWindowBars ?? 16) };
+        continue;
       }
       // Enter at this bar's open price (realistic execution), slipped adversely
       const entryFill =
