@@ -51,8 +51,8 @@ async function fetchMexc(symbol: string, interval: string, startSec: number, end
   return out;
 }
 
-const CANDIDATES = ["SUI", "AVAX", "LINK", "WLD", "ENA", "INJ", "SEI", "TIA"];
-const INCUMBENT = ["ONDO"]; // baseline for comparison
+const CANDIDATES = ["TAO"];;
+const INCUMBENT = [] as string[]; // baseline for comparison
 const ALL = [...INCUMBENT, ...CANDIDATES];
 const DAYS = 90;
 const START = 150;
