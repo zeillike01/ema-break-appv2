@@ -28,6 +28,28 @@ const SCAN_LEVERAGE = 50; // paper leverage — uniform x50 for all pairs
 const REGULAR_SCAN_MS = 1 * 60_000;  // full scan every ~1 min (matches cron tick)
 const PENDING_TTL_MS = 8 * 3_600_000;  // unconfirmed signals wait up to 8h for the 3m EMA break
 
+// ── Simulated frictions (PAPER BOT ONLY — live fills carry the real costs) ──
+// Market-order slippage, in basis points of price.
+//   Entry: taker market order → slips against direction.
+//   Exit: SL/trail/max-target are trigger/market orders → slip against us.
+//   Take Profit is a resting LIMIT order → no slippage (maker fill).
+const DEFAULT_SLIPPAGE_BPS = 3;            // 0.03% — typical MEXC perp fill at these sizes
+const SLIPPAGE_BPS_OVERRIDES: Record<string, number> = { PUMPFUN: 8 }; // thin book
+const EXIT_SLIP_EXTRA_BPS = 2;             // stops can gap through in fast moves
+// Funding: perps charge ~±1bp of notional every 8h. Charged as an adverse cost
+// per full 8h window a position is held.
+const FUNDING_COST_PER_8H = 0.0001;
+
+function slipBps(coin: string): number {
+  return SLIPPAGE_BPS_OVERRIDES[coin] ?? DEFAULT_SLIPPAGE_BPS;
+}
+
+/** Adverse entry fill for a taker market order */
+function applyEntrySlip(price: number, type: "LONG" | "SHORT", coin: string): number {
+  const s = slipBps(coin) / 10_000;
+  return type === "LONG" ? price * (1 + s) : price * (1 - s);
+}
+
 // ── MEXC live data helpers (public, key-free) ─────────────────
 
 const MEXC_INTERVALS: Record<string, string> = {
@@ -409,7 +431,8 @@ export const paperScan = action({
 
         // Risk-based sizing (same formula as the live bot)
         const entryBar = k15[k15.length - 1];
-        const entryPrice = entryBar.close;
+        // Simulated market-order slippage on the taker entry (paper realism)
+        const entryPrice = applyEntrySlip(entryBar.close, latest.type, pair);
         const sizeCoin = calculatePositionSize(
           balance,
           entryPrice,
@@ -555,14 +578,27 @@ export const getOpenPnl = action({
   },
 });
 
-async function closePaperTrade(ctx: any, trade: any, exitPrice: number, exitTime: number, reason: string) {
+async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitTime: number, reason: string) {
   const side = trade.type === "LONG" ? 1 : -1;
   const notional = trade.entryPrice * trade.sizeCoin;
   // Entry is always a market order (taker). Exit: SL fires as a trigger-market
   // order (taker); TP is a resting limit order (maker).
   const exitFeePct = reason === "Take Profit" ? MEXC_MAKER_FEE_PCT : MEXC_TAKER_FEE_PCT;
   const feesUsd = notional * ((MEXC_TAKER_FEE_PCT + exitFeePct) / 100);
-  const pnlUsd = ((exitPrice - trade.entryPrice) * trade.sizeCoin * side) - feesUsd;
+
+  // Simulated exit slippage — trigger/market exits slip against us; a resting
+  // limit TP fills at its price with no slippage.
+  let exitPrice = rawExitPrice;
+  if (reason !== "Take Profit") {
+    const s = (slipBps(trade.coin) + EXIT_SLIP_EXTRA_BPS) / 10_000;
+    exitPrice = trade.type === "LONG" ? rawExitPrice * (1 - s) : rawExitPrice * (1 + s);
+  }
+
+  // Simulated funding cost: ~1bp of notional per full 8h window held.
+  const held8hWindows = Math.floor((exitTime - trade.entryTime) / (8 * 3_600_000));
+  const fundingUsd = held8hWindows * FUNDING_COST_PER_8H * notional;
+
+  const pnlUsd = ((exitPrice - trade.entryPrice) * trade.sizeCoin * side) - feesUsd - fundingUsd;
   const marginUsd = notional / trade.leverage;
 
   await ctx.runMutation(api.paperTrading.closeTrade, {
