@@ -22,6 +22,12 @@ export interface BacktestConfig {
   lockStartR?: number;
   /** rlock: full-exit level in R (default 8) */
   maxTargetR?: number;
+  /** Market-order entry slippage, % of price, applied adversely (default 0) */
+  entrySlipPct?: number;
+  /** Market-order exit slippage, % of price, applied adversely on SL/trail/max exits; TP is a limit fill so no slip (default 0) */
+  exitSlipPct?: number;
+  /** Funding cost, % of notional per full 8h window held, always adverse (default 0) */
+  fundingPctPer8h?: number;
 }
 
 const DEFAULT_CONFIG: BacktestConfig = {
@@ -74,14 +80,25 @@ export function runBacktest(
     exitTime = time;
     exitReason = reason;
 
+    // Market-order exits slip adversely (TP is a resting limit → fills at price)
+    const slipped =
+      reason === "Take Profit"
+        ? price
+        : currentSignal.type === "LONG"
+          ? price * (1 - (cfg.exitSlipPct ?? 0) / 100)
+          : price * (1 + (cfg.exitSlipPct ?? 0) / 100);
+
     const rawPnl =
       currentSignal.type === "LONG"
-        ? ((price - currentSignal.price) / currentSignal.price) * 100
-        : ((currentSignal.price - price) / currentSignal.price) * 100;
+        ? ((slipped - currentSignal.price) / currentSignal.price) * 100
+        : ((currentSignal.price - slipped) / currentSignal.price) * 100;
 
-    // Subtract round-trip fees (exit fee depends on exit type), then apply leverage
+    // Funding: % of notional per full 8h window held
+    const fundingPct = Math.floor((time - currentSignal.time) / (8 * 3600_000)) * (cfg.fundingPctPer8h ?? 0);
+
+    // Subtract round-trip fees (exit fee depends on exit type) + funding, then apply leverage
     const exitFeePct = reason === "Take Profit" ? MAKER_FEE_PCT : TAKER_FEE_PCT;
-    const netPnlPct = rawPnl - (TAKER_FEE_PCT + exitFeePct);
+    const netPnlPct = rawPnl - (TAKER_FEE_PCT + exitFeePct) - fundingPct;
     const pnlPercent = netPnlPct * cfg.leverage;
 
     trades.push({
@@ -121,8 +138,12 @@ export function runBacktest(
           }
         }
       }
-      // Enter at this bar's open price (realistic execution)
-      currentSignal = { ...sig, price: bar.open };
+      // Enter at this bar's open price (realistic execution), slipped adversely
+      const entryFill =
+        sig.type === "LONG"
+          ? bar.open * (1 + (cfg.entrySlipPct ?? 0) / 100)
+          : bar.open * (1 - (cfg.entrySlipPct ?? 0) / 100);
+      currentSignal = { ...sig, price: entryFill };
       positionOpen = true;
     }
 

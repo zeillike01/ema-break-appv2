@@ -24,8 +24,9 @@ function load(coin: string): { k15: Kline[]; k4h: Kline[] } {
 }
 
 console.log("═".repeat(100));
-console.log(`  90-DAY COMPOUNDING BACKTEST — $150 start · risk 2.5%/trade · MEXC real data`);
-console.log(`  Strategy: 15m EMA break + HL/LH (LB4) + 4H MACD · SL 0.3% · trail-lock 3R · max 8R · NO confirm gate`);
+console.log(`  90-DAY COMPOUNDING BACKTEST — $150 start · risk 2.5%/trade · MEXC real data · WITH FRICTION`);
+console.log(`  Strategy: 15m EMA break + HL/LH (LB4) + 4H MACD · SL 0.3% · trail-lock 3R · max 8R · no confirm gate`);
+console.log(`  Friction: fees (taker/maker) + entry slip 3bps (8 PUMPFUN) + exit slip 5bps (10 PUMPFUN) + funding 1bp/8h`);
 console.log("═".repeat(100));
 
 const rows: Array<{ coin: string; r: ReturnType<typeof runBacktest> }> = [];
@@ -39,6 +40,7 @@ for (const coin of COINS) {
   const t15 = k15.filter((k) => k.closeTime >= startMs);
   const t4h = k4h.filter((k) => k.closeTime >= startMs - 30 * 86400_000); // warmup for EMA/MACD
 
+  const pump = coin === "PUMPFUN";
   const r = runBacktest(t15, t4h, {
     ...cfg,
     pivotLookback: 4,
@@ -52,6 +54,9 @@ for (const coin of COINS) {
     tpMode: "rlock",
     lockStartR: 3,
     maxTargetR: 8,
+    entrySlipPct: pump ? 0.08 : 0.03,
+    exitSlipPct: pump ? 0.10 : 0.05,
+    fundingPctPer8h: 0.01,
   });
   rows.push({ coin, r });
 
