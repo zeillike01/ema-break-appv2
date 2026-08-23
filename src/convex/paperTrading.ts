@@ -172,7 +172,7 @@ export const ensureAccount = mutation({
       balance: START_BALANCE,
       startBalance: START_BALANCE,
       enabled: false,
-      pairs: ["SOL", "NEAR", "INJ", "DOT", "PUMPFUN"], // ONDO out for INJ (90d friction backtest: 61.6% WR / PF 3.40 / -14.9% DD vs ONDO 52.4% / 2.31 / -30.2%)
+      pairs: ["SOL", "NEAR", "INJ", "ENA", "DOT", "PUMPFUN"], // ONDO → INJ+ENA per 90d friction backtest; cron cost unchanged (pairs scan inside the same 1-min tick)
       lastSignalTimes: {},
       totalScans: 0,
     });

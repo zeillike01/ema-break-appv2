@@ -29,6 +29,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
   ONDO: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   // Candidate eval (90d MEXC, friction-inclusive): INJ WR 61.6% PF 3.40 DD -14.9% — replaces ONDO (52.4% / 2.31 / -30.2%)
   INJ:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
+  // Candidate eval runner-up: ENA WR 55.0% PF 2.81 DD -18.1%, $133M daily volume
+  ENA:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   PUMPFUN: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   DOT:   { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 }, // scanner 90d: +1.66R — replaces BTC
 };
