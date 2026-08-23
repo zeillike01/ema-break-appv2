@@ -250,11 +250,11 @@ export default function Dashboard() {
       setKlines4h(bars4h);
 
       setLoadingMsg("Analyzing strategy...");
-      const currentState = getCurrentState(bars15m, bars4h, 4, pairCfg.ema15m, "macd");
+      const currentState = getCurrentState(bars15m, bars4h, pairCfg.pivotLookback, pairCfg.ema15m, "macd");
       setState(currentState);
 
       setLoadingMsg("Scanning for signals...");
-      const foundSignals = scanForSignals(bars15m, bars4h, 4, "macd", pairCfg.ema15m);
+      const foundSignals = scanForSignals(bars15m, bars4h, pairCfg.pivotLookback, "macd", pairCfg.ema15m);
       setSignals(foundSignals);
 
       // Prefill backtest SL/TP from the pair config the bot actually uses
@@ -276,7 +276,7 @@ export default function Dashboard() {
     const result = runBacktest(klines15m, klines4h, {
       // Match the live paper trader exactly: MACD filter + per-pair EMA,
       // no confirmation gate (removed from bots), R-lock exits
-      pivotLookback: 4,
+      pivotLookback: displayCfg.pivotLookback,
       filterType: "macd",
       ema15m: displayCfg.ema15m,
       stopLossPercent: stopLoss,

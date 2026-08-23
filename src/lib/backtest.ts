@@ -31,7 +31,7 @@ export interface BacktestConfig {
 }
 
 const DEFAULT_CONFIG: BacktestConfig = {
-  pivotLookback: 4,
+  pivotLookback: 5,
   stopLossPercent: 0.3,
   takeProfitPercent: 1.2,
   filterType: "ema",

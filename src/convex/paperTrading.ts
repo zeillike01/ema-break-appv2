@@ -371,7 +371,7 @@ export const paperScan = action({
           continue;
         }
 
-        const signals = scanForSignals(k15, k4h, 4, "macd", cfg.ema15m);
+        const signals = scanForSignals(k15, k4h, cfg.pivotLookback, "macd", cfg.ema15m);
         const latest = signals[signals.length - 1];
 
         // ── Determine which signal we're working on ──
