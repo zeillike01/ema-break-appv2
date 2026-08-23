@@ -150,3 +150,19 @@ run(
   `D · PROGRESSIVE SLOTS + risk capped at $100/trade (≈$33k notional)`,
   150, 100,
 );
+run(
+  (eq) => Math.min(COINS.length, 1 + Math.floor(Math.max(0, eq - START) / 150)),
+  `E · PROGRESSIVE SLOTS + risk capped at $2000/trade (≈$667k notional)`,
+  150, 2000,
+);
+// F) same but PUMPFUN excluded — $667k notional is too big for its thin book
+const NO_PUMP = all.filter((t) => t.coin !== "PUMPFUN");
+{
+  const saved = all.splice(0, all.length, ...NO_PUMP);
+  run(
+    (eq) => Math.min(COINS.length, 1 + Math.floor(Math.max(0, eq - START) / 150)),
+    `F · SAME AS E but PUMPFUN dropped (5 pairs)`,
+    150, 2000,
+  );
+  all.splice(0, all.length, ...saved);
+}
