@@ -27,7 +27,7 @@ const MAX_MARGIN_FRACTION = 0.85; // never commit more than 85% of balance as ma
 const START_BALANCE = 150;
 const SCAN_LEVERAGE = 50; // paper leverage — uniform x50 for all pairs
 const REGULAR_SCAN_MS = 1 * 60_000;  // full scan every ~1 min (matches cron tick)
-const PENDING_TTL_MS = 2 * 3_600_000;  // unconfirmed signals wait up to 2h for the 3m EMA break
+const PENDING_TTL_MS = 8 * 3_600_000;  // unconfirmed signals wait up to 8h for the 3m EMA break
 
 // ── MEXC live data helpers (public, key-free) ─────────────────
 
