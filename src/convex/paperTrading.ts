@@ -218,6 +218,7 @@ export const resetAccount = mutation({
  *   - Full scan EVERY tick while a signal awaits its 3m EMA 31 break (fast mode)
  *   - Otherwise idle (near-zero cost)
  */
+
 export const paperTick = action({
   args: {},
   handler: async (ctx): Promise<{ status: string }> => {
