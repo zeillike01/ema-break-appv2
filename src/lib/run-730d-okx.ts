@@ -172,7 +172,7 @@ async function fetchOkx(
 }
 
 /** Recompute the compounded equity curve at an arbitrary leverage. */
-function equityAt(trades: Array<{ pnlPercent?: number }>, lev: number, slPct: number, riskPct: number, capital: number) {
+function equityAt(trades: any[], lev: number, slPct: number, riskPct: number, capital: number) {
   const rPoints = Math.max(slPct * lev, 1e-9);
   let equity = capital;
   let peak = capital;
@@ -238,13 +238,13 @@ async function main() {
   console.log(`  Pairs: ${pairs.join(", ")}`);
   console.log("═══════════════════════════════════════════════════════════════════");
 
-  const all: Awaited<ReturnType<typeof backtestCoin>>[] = [];
+  const all: NonNullable<Awaited<ReturnType<typeof backtestCoin>>>[] = [];
   for (const coin of pairs) {
     const t0 = Date.now();
     try {
       const r = await backtestCoin(coin, startSec, nowSec);
       if (r) {
-        all.push(r);
+        all.push(r as NonNullable<typeof r>);
         console.log(`  ${coin}: ${r.n} trades | WR ${r.n ? ((r.wins / r.n) * 100).toFixed(1) : "0"}% | Total ${r.totalR >= 0 ? "+" : ""}${r.totalR.toFixed(1)}R | Avg ${r.avgR >= 0 ? "+" : ""}${r.avgR.toFixed(2)}R | Equity x20 $${r.eqA.final.toFixed(2)} | x50 $${r.eqB.final.toFixed(2)} | MaxDD -${r.eqA.maxDD.toFixed(0)}% | ${Math.round((Date.now() - t0) / 1000)}s`);
       }
     } catch (err: any) {
