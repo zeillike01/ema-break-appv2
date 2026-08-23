@@ -11,7 +11,7 @@ import { getPairConfig } from "./src/lib/pair-config";
 import type { Kline } from "./src/lib/types";
 import * as fs from "fs";
 
-const COINS = ["SOL", "NEAR", "ONDO", "DOT", "PUMPFUN"];
+const COINS = ["SOL", "NEAR", "INJ", "ENA", "DOT", "PUMPFUN"];
 const DAYS = 90;
 const START = 150;
 
@@ -23,8 +23,21 @@ function load(coin: string): { k15: Kline[]; k4h: Kline[] } {
   };
 }
 
+// INJ & ENA were cached by the candidate-eval fetcher under a different name
+function loadAny(coin: string): { k15: Kline[]; k4h: Kline[] } | null {
+  try {
+    return load(coin);
+  } catch {
+    const f15 = `/tmp/cand-${coin}-Min15.json`;
+    const f4h = `/tmp/cand-${coin}-Hour4.json`;
+    if (!fs.existsSync(f15) || !fs.existsSync(f4h)) return null;
+    const rd = (f: string) => JSON.parse(fs.readFileSync(f, "utf8")) as Kline[];
+    return { k15: rd(f15), k4h: rd(f4h) };
+  }
+}
+
 console.log("═".repeat(100));
-console.log(`  90-DAY COMPOUNDING BACKTEST — $150 start · risk 2.5%/trade · MEXC real data · WITH FRICTION`);
+console.log(`  6-PAIR BOOK · 90-DAY COMPOUNDING — $150 start · risk 2.5%/trade · MEXC real data · WITH FRICTION`);
 console.log(`  Strategy: 15m EMA break + HL/LH (LB4) + 4H MACD · SL 0.3% · trail-lock 3R · max 8R · no confirm gate`);
 console.log(`  Friction: fees (taker/maker) + entry slip 3bps (8 PUMPFUN) + exit slip 5bps (10 PUMPFUN) + funding 1bp/8h`);
 console.log("═".repeat(100));
@@ -33,7 +46,9 @@ const rows: Array<{ coin: string; r: ReturnType<typeof runBacktest> }> = [];
 
 for (const coin of COINS) {
   const cfg = getPairConfig(coin);
-  const { k15, k4h } = load(coin);
+  const data = loadAny(coin);
+  if (!data) { console.log(`\n${coin}: NO DATA — skipped`); continue; }
+  const { k15, k4h } = data;
 
   // trim to last `DAYS` days
   const startMs = Date.now() - DAYS * 86400_000;
@@ -72,7 +87,7 @@ const totalWins = rows.reduce((s, x) => s + Math.round((x.r.winRate / 100) * x.r
 const worstDD = Math.max(...rows.map((x) => x.r.maxDrawdown));
 
 console.log("\n" + "═".repeat(100));
-console.log(`COMBINED (5 pairs × $150 each = $750 deployed):`);
+console.log(`COMBINED (6 pairs × $150 each = $${6 * START} deployed):`);
 console.log(`  Total trades: ${totalTrades} | WR: ${(totalWins / totalTrades * 100).toFixed(1)}%`);
-console.log(`  Final equity: $${totalFinal.toFixed(2)} (from $${5 * START}) → ${((totalFinal / (5 * START) - 1) * 100).toFixed(0)}% total return in 90 days`);
+console.log(`  Final equity: $${totalFinal.toFixed(2)} (from $${6 * START}) → ${((totalFinal / (6 * START) - 1) * 100).toFixed(0)}% total return in 90 days`);
 console.log(`  Worst single-pair MaxDD: -${worstDD.toFixed(1)}%`);
