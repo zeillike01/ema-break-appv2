@@ -1,18 +1,13 @@
 /**
- * Audit all paper trades against historical 4H MACD filter.
- * For each trade, fetches 4H klines from MEXC at the time of entry and checks
- * whether the last CLOSED 4H bar's histogram allowed the trade direction.
- * Reports any trades that entered with a negative filter (the stale-filter bug).
+ * Analyze every stop-loss trade: fetch 15m klines around entry and show
+ * the price action, EMA50 position, and what happened after entry.
  */
-import { calculateMACD } from "./src/lib/strategy";
-
 const MEXC_BASE = "https://contract.mexc.com";
-const IV: Record<string, string> = { "4h": "Hour4" };
+const IV: Record<string, string> = { "15m": "Min15" };
 
 async function fetchKlines(symbol: string, interval: string, bars: number, endSec?: number): Promise<any[]> {
   const iv = IV[interval];
-  if (!iv) throw new Error(`Unsupported: ${interval}`);
-  const stepSec = 14400;
+  const stepSec = 900;
   const e = endSec ?? Math.floor(Date.now() / 1000);
   let collected: any[] = [];
   let cursor = e;
@@ -26,6 +21,9 @@ async function fetchKlines(symbol: string, interval: string, bars: number, endSe
     const batch = d.time.map((t: number, i: number) => ({
       openTime: t * 1000,
       closeTime: (t + stepSec) * 1000 - 1,
+      open: d.open[i],
+      high: d.high[i],
+      low: d.low[i],
       close: d.close[i],
     }));
     collected = [...batch, ...collected];
@@ -35,8 +33,22 @@ async function fetchKlines(symbol: string, interval: string, bars: number, endSe
   return collected.slice(-bars);
 }
 
-interface Trade {
-  _id: string;
+function calcEMA(closes: number[], period: number): number[] {
+  const ema: number[] = [];
+  const k = 2 / (period + 1);
+  for (let i = 0; i < closes.length; i++) {
+    if (i < period - 1) { ema.push(NaN); continue; }
+    if (i === period - 1) {
+      const sum = closes.slice(0, period).reduce((a, b) => a + b, 0);
+      ema.push(sum / period);
+      continue;
+    }
+    ema.push(closes[i] * k + ema[i - 1] * (1 - k));
+  }
+  return ema;
+}
+
+interface SLTrade {
   coin: string;
   type: "LONG" | "SHORT";
   entryPrice: number;
@@ -44,97 +56,93 @@ interface Trade {
   exitPrice: number;
   exitTime: number;
   pnlUsd: number;
-  reason: string;
+  slPrice: number;
 }
 
-async function auditTrade(trade: Trade): Promise<{
-  trade: Trade;
-  filterAllowed: boolean;
-  histogram: number;
-  filterBarTime: string;
-  verdict: string;
-}> {
+const slTrades: SLTrade[] = [
+  { coin: "NEAR", type: "SHORT", entryPrice: 1.88, entryTime: 1787444100000, exitPrice: 1.88564, exitTime: 1787445000000, pnlUsd: -5.93, slPrice: 1.88564 },
+  { coin: "PUMPFUN", type: "LONG", entryPrice: 0.004707, entryTime: 1787414400000, exitPrice: 0.004693, exitTime: 1787415300000, pnlUsd: -6.15, slPrice: 0.004693 },
+  { coin: "ONDO", type: "SHORT", entryPrice: 0.3697, entryTime: 1787406300000, exitPrice: 0.37081, exitTime: 1787407200000, pnlUsd: -6.37, slPrice: 0.37081 },
+  { coin: "PUMPFUN", type: "LONG", entryPrice: 0.004631, entryTime: 1787386500000, exitPrice: 0.004617, exitTime: 1787387400000, pnlUsd: -6.60, slPrice: 0.004617 },
+  { coin: "BTC", type: "LONG", entryPrice: 78570.1, entryTime: 1787369400000, exitPrice: 78334.39, exitTime: 1787372100000, pnlUsd: -5.94, slPrice: 78334.39 },
+];
+
+async function analyzeTrade(trade: SLTrade) {
   const entrySec = Math.floor(trade.entryTime / 1000);
-  // Fetch 200 4H bars ending at entry time (to have full MACD history)
-  const k4h = await fetchKlines(`${trade.coin}_USDT`, "4h", 200, entrySec);
-  const closes = k4h.map((k: any) => k.close);
-  const macd = calculateMACD(closes, 8, 17, 9);
+  // Fetch 15m bars: 50 before entry (for EMA50 warmup) + 20 after
+  const k15 = await fetchKlines(`${trade.coin}_USDT`, "15m", 100, entrySec + 20 * 900);
+  const closes = k15.map((k: any) => k.close);
+  const ema50 = calcEMA(closes, 50);
 
-  // Find the last 4H bar whose closeTime < entryTime
-  let bestIdx = -1;
-  for (let i = 0; i < k4h.length; i++) {
-    if (k4h[i].closeTime < trade.entryTime) {
-      bestIdx = i;
-    } else {
-      break;
-    }
+  // Find the entry bar
+  let entryIdx = -1;
+  for (let i = 0; i < k15.length; i++) {
+    if (k15[i].closeTime >= trade.entryTime) { entryIdx = i; break; }
+  }
+  if (entryIdx < 0) return;
+
+  // Show 5 bars before and 10 after entry
+  const start = Math.max(0, entryIdx - 5);
+  const end = Math.min(k15.length - 1, entryIdx + 10);
+
+  console.log(`\n${"=".repeat(60)}`);
+  console.log(`${trade.coin} ${trade.type} — Entry $${trade.entryPrice} → SL $${trade.exitPrice} ($${trade.pnlUsd.toFixed(2)})`);
+  console.log(`${"=".repeat(60)}`);
+
+  // Analyze what happened
+  const entryBar = k15[entryIdx];
+  const entryEma = ema50[entryIdx];
+  const priceVsEma = ((entryBar.close - entryEma) / entryEma * 100).toFixed(2);
+
+  console.log(`\nEntry bar: ${new Date(entryBar.openTime).toISOString().replace("T"," ").slice(0,16)} UTC`);
+  console.log(`Price vs EMA50 at entry: ${priceVsEma}% ${trade.type === "LONG" ? (Number(priceVsEma) > 0 ? "✅ above" : "⚠️ below") : (Number(priceVsEma) < 0 ? "✅ below" : "⚠️ above")}`);
+
+  // Price action after entry
+  console.log(`\nBar-by-bar after entry:`);
+  for (let i = start; i <= end; i++) {
+    const bar = k15[i];
+    const ema = ema50[i];
+    const isEntry = i === entryIdx;
+    const isSL = bar.closeTime >= trade.exitTime && !k15.slice(start, i).some((b: any) => b.closeTime >= trade.exitTime);
+    const marker = isEntry ? " ← ENTRY" : isSL ? " ← SL HIT" : "";
+    const trend = !isNaN(ema) ? (bar.close > ema ? "↑above" : "↓below") : "  ---";
+    console.log(
+      `  ${new Date(bar.openTime).toISOString().slice(11,16)} | O:${bar.open.toFixed(4)} H:${bar.high.toFixed(4)} L:${bar.low.toFixed(4)} C:${bar.close.toFixed(4)} | EMA50:${ema.toFixed(4)} | ${trend}${marker}`
+    );
   }
 
-  if (bestIdx < 0 || isNaN(macd.histogram[bestIdx])) {
-    return {
-      trade,
-      filterAllowed: true,
-      histogram: NaN,
-      filterBarTime: "N/A",
-      verdict: "SKIP (no valid 4H bar found)",
-    };
+  // Post-SL: did price reverse?
+  const slIdx = k15.findIndex((b: any) => b.closeTime >= trade.exitTime);
+  if (slIdx >= 0 && slIdx + 5 < k15.length) {
+    const postSlPrices = k15.slice(slIdx + 1, slIdx + 6).map((b: any) => b.close);
+    const maxFavorable = trade.type === "LONG"
+      ? Math.max(...postSlPrices)
+      : Math.min(...postSlPrices);
+    const wouldHavePnL = trade.type === "LONG"
+      ? ((maxFavorable - trade.entryPrice) / trade.entryPrice * 100)
+      : ((trade.entryPrice - maxFavorable) / trade.entryPrice * 100);
+    console.log(`\nPost-SL price action (5 bars):`);
+    console.log(`  Prices: ${postSlPrices.map((p: number) => "$" + p.toFixed(4)).join(" → ")}`);
+    console.log(`  Best move after SL: ${wouldHavePnL > 0 ? "+" : ""}${wouldHavePnL.toFixed(2)}% ${wouldHavePnL > 0 ? "← would have been profitable!" : ""}`);
   }
-
-  const hist = macd.histogram[bestIdx];
-  const filterAllowed = trade.type === "LONG" ? hist > 0 : hist < 0;
-  const barTime = new Date(k4h[bestIdx].openTime).toISOString();
-
-  let verdict: string;
-  if (filterAllowed) {
-    verdict = "✅ FILTER OK";
-  } else {
-    verdict = "🚨 STALE FILTER — entered against negative histogram!";
-  }
-
-  return { trade, filterAllowed, histogram: hist, filterBarTime: barTime, verdict };
 }
 
 async function main() {
-  // Trades from DB (hardcoded from getTrades output)
-  const trades: Trade[] = [
-    { _id: "k971r7qc53q09c4w38sba6y2e18d1rpz", coin: "NEAR", type: "SHORT", entryPrice: 1.88, entryTime: 1787444100000, exitPrice: 1.88564, exitTime: 1787445000000, pnlUsd: -5.93, reason: "Stop Loss" },
-    { _id: "k97b4wm91w9r7esqt4pjzdhc5x8cz2fa", coin: "PUMPFUN", type: "LONG", entryPrice: 0.004707, entryTime: 1787414400000, exitPrice: 0.004693, exitTime: 1787415300000, pnlUsd: -6.15, reason: "Stop Loss" },
-    { _id: "k973czwtzxrej1fgc03hjg575d8cydda", coin: "ONDO", type: "SHORT", entryPrice: 0.3697, entryTime: 1787406300000, exitPrice: 0.37081, exitTime: 1787407200000, pnlUsd: -6.37, reason: "Stop Loss" },
-    { _id: "k978txwdbre9nedcx9tmecmyqs8cyhe3", coin: "PUMPFUN", type: "LONG", entryPrice: 0.004631, entryTime: 1787386500000, exitPrice: 0.004617, exitTime: 1787387400000, pnlUsd: -6.60, reason: "Stop Loss" },
-    { _id: "k97d6spynjs5jrw0mh0ry0y0ad8cygjd", coin: "ONDO", type: "LONG", entryPrice: 0.4187, entryTime: 1787369400000, exitPrice: 0.42372, exitTime: 1787371200000, pnlUsd: 16.61, reason: "Take Profit" },
-    { _id: "k97c98771hr92mq00c2jcp6adx8cym1a", coin: "BTC", type: "LONG", entryPrice: 78570.1, entryTime: 1787369400000, exitPrice: 78334.39, exitTime: 1787372100000, pnlUsd: -5.94, reason: "Stop Loss" },
-    { _id: "k979tnzvz6s8aqv464gxmn14fh8cy29n", coin: "SOL", type: "LONG", entryPrice: 95.5, entryTime: 1787367600000, exitPrice: 96.646, exitTime: 1787369400000, pnlUsd: 14.00, reason: "Take Profit" },
-    { _id: "k97bbgjbc1e5v2ghhzppykz3gx8cy8cy", coin: "NEAR", type: "LONG", entryPrice: 2.068, entryTime: 1787367600000, exitPrice: 2.09282, exitTime: 1787369400000, pnlUsd: 14.00, reason: "Take Profit" },
-  ];
+  console.log("╔══════════════════════════════════════════════════════════╗");
+  console.log("║        STOP LOSS TRADE ANALYSIS — Root Cause Review     ║");
+  console.log("╚══════════════════════════════════════════════════════════╝");
 
-  console.log("=== 4H MACD Filter Audit ===\n");
-
-  let flagged = 0;
-  let clean = 0;
-
-  for (const trade of trades) {
-    const result = await auditTrade(trade);
-    const entryDate = new Date(trade.entryTime).toISOString().replace("T", " ").slice(0, 16);
-    const histStr = isNaN(result.histogram) ? "N/A" : result.histogram.toFixed(4);
-
-    console.log(`${result.verdict}`);
-    console.log(`  ${trade.coin} ${trade.type} @ $${trade.entryPrice} | ${entryDate} UTC`);
-    console.log(`  4H filter bar: ${result.filterBarTime} | histogram: ${histStr}`);
-    console.log(`  PnL: $${trade.pnlUsd.toFixed(2)} (${trade.reason})`);
-    console.log();
-
-    if (!result.filterAllowed) flagged++;
-    else clean++;
+  for (const trade of slTrades) {
+    await analyzeTrade(trade);
   }
 
-  console.log("=== Summary ===");
-  console.log(`Total trades: ${trades.length}`);
-  console.log(`✅ Clean (filter OK): ${clean}`);
-  console.log(`🚨 Stale filter: ${flagged}`);
-  if (flagged > 0) {
-    const lostPnl = trades.filter((_, i) => !false) // we need the results
-    console.log(`\nTrades with stale filter should be removed and balance restored.`);
-  }
+  // Summary
+  console.log(`\n${"=".repeat(60)}`);
+  console.log("SUMMARY");
+  console.log(`${"=".repeat(60)}`);
+  console.log(`Total SL trades: ${slTrades.length}`);
+  console.log(`Total SL losses: $${slTrades.reduce((s, t) => s + t.pnlUsd, 0).toFixed(2)}`);
+  console.log(`Avg SL loss: $${(slTrades.reduce((s, t) => s + t.pnlUsd, 0) / slTrades.length).toFixed(2)}`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
