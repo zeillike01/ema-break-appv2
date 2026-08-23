@@ -24,7 +24,7 @@ import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
-import { scanForSignals, checkEma3mFilter } from "../lib/strategy";
+import { scanForSignals, checkEma3mFilter, isCurrentFilterAllowed } from "../lib/strategy";
 import { getPairConfig } from "../lib/pair-config";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
@@ -556,6 +556,13 @@ export const liveScan = action({
               const check = checkEma3mFilter(confirm, latest.type, cfg.confirmEma);
               if (!check.confirmed) continue; // cron re-checks next tick
             }
+          }
+
+          // ── Re-check 4H filter with CURRENT data ──────────────────
+          if (!isCurrentFilterAllowed(k4h, latest.type, "macd")) {
+            lastSignalTimes[pair] = latest.time;
+            results.push(`${pair}:filter-blocked(${latest.type} blocked by current 4H)`);
+            continue;
           }
 
           // Size the position from real equity and contract specs.

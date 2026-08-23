@@ -6,6 +6,7 @@ import {
   hasBrokenAboveEma,
   hasBrokenBelowEma,
   scanForSignals,
+  isCurrentFilterAllowed,
 } from "../strategy";
 import type { Kline } from "../types";
 
@@ -321,5 +322,42 @@ describe("scanForSignals", () => {
     const signals = scanForSignals(k15m, k4h);
     const shorts = signals.filter((s) => s.type === "SHORT");
     expect(shorts.length).toBe(0);
+  });
+});
+
+describe("isCurrentFilterAllowed", () => {
+  it("allows LONG when last closed 4H histogram is positive (exponential rise)", () => {
+    // Exponential rise → accelerating momentum → MACD histogram positive (~3.6)
+    const prices = Array.from({ length: 100 }, (_, i) => 100 * Math.pow(1.02, i));
+    expect(isCurrentFilterAllowed(klines(prices), "LONG", "macd")).toBe(true);
+  });
+
+  it("blocks SHORT when histogram is positive", () => {
+    const prices = Array.from({ length: 100 }, (_, i) => 100 * Math.pow(1.02, i));
+    expect(isCurrentFilterAllowed(klines(prices), "SHORT", "macd")).toBe(false);
+  });
+
+  it("blocks both when histogram is zero (linear data)", () => {
+    // Linear rise → MACD histogram converges to exactly 0 (both EMAs track linearly)
+    const prices = Array.from({ length: 100 }, (_, i) => 100 + i * 0.5);
+    expect(isCurrentFilterAllowed(klines(prices), "LONG", "macd")).toBe(false);
+    expect(isCurrentFilterAllowed(klines(prices), "SHORT", "macd")).toBe(false);
+  });
+
+  it("returns true (fail-open) when data is too short", () => {
+    const short = klines([100, 101, 102]);
+    expect(isCurrentFilterAllowed(short, "LONG", "macd")).toBe(true);
+  });
+
+  it("works with EMA75 filter type", () => {
+    // Rising prices → price above EMA75
+    const rising = Array.from({ length: 100 }, (_, i) => 100 + i * 0.3);
+    expect(isCurrentFilterAllowed(klines(rising), "LONG", "ema")).toBe(true);
+    expect(isCurrentFilterAllowed(klines(rising), "SHORT", "ema")).toBe(false);
+
+    // Falling prices → price below EMA75
+    const falling = Array.from({ length: 100 }, (_, i) => 150 - i * 0.3);
+    expect(isCurrentFilterAllowed(klines(falling), "SHORT", "ema")).toBe(true);
+    expect(isCurrentFilterAllowed(klines(falling), "LONG", "ema")).toBe(false);
   });
 });

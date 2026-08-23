@@ -586,3 +586,34 @@ export function getCurrentState(
     macdHistogram4h,
   };
 }
+
+/**
+ * Re-check the 4H filter against the CURRENT market data at entry time.
+ * This prevents stale signals from entering when the 4H MACD has flipped
+ * since the signal was originally generated.
+ */
+export function isCurrentFilterAllowed(
+  klines4h: Kline[],
+  direction: "LONG" | "SHORT",
+  filterType: FilterType = "macd",
+): boolean {
+  if (klines4h.length < 30) return true; // not enough data — allow (fail-open)
+
+  const closes4h = klines4h.map((k) => k.close);
+
+  if (filterType === "macd") {
+    const macd4h = calculateMACD(closes4h, 8, 17, 9);
+    // Use the last CLOSED 4H bar (second-to-last element; last may be forming)
+    const lastIdx = macd4h.histogram.length - 2;
+    if (lastIdx < 0 || isNaN(macd4h.histogram[lastIdx])) return true;
+    const hist = macd4h.histogram[lastIdx];
+    return direction === "LONG" ? hist > 0 : hist < 0;
+  } else {
+    // EMA75 filter
+    const ema75 = calculateEMA(closes4h, 75);
+    const lastPrice = closes4h[closes4h.length - 2]; // last closed bar
+    const lastEma = ema75[ema75.length - 2];
+    if (isNaN(lastEma)) return true;
+    return direction === "LONG" ? lastPrice > lastEma : lastPrice < lastEma;
+  }
+}

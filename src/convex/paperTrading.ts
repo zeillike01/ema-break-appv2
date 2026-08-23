@@ -13,6 +13,7 @@ import type { Kline } from "../lib/types";
 import {
   scanForSignals,
   checkEma3mFilter,
+  isCurrentFilterAllowed,
 } from "../lib/strategy";
 import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
 
@@ -413,6 +414,16 @@ export const paperScan = action({
               continue;
             }
           }
+        }
+
+        // ── Re-check 4H filter with CURRENT data ──────────────────
+        // The signal was generated hours ago when the filter may have been
+        // positive. Re-validate now to prevent stale entries.
+        if (!isCurrentFilterAllowed(k4h, latest.type!, "macd")) {
+          lastSignalTimes[pair] = activeTime!;
+          delete pendingSignals[pair];
+          results.push({ pair, action: "filter-blocked", detail: `${latest.type} blocked by current 4H filter` });
+          continue;
         }
 
         // Risk-based sizing (same formula as the live bot)
