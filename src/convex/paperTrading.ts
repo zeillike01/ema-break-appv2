@@ -172,7 +172,7 @@ export const ensureAccount = mutation({
       balance: START_BALANCE,
       startBalance: START_BALANCE,
       enabled: false,
-      pairs: ["SOL", "NEAR", "ONDO", "DOT", "PUMPFUN"], // BTC out (+0.73R) for DOT (+1.66R); PUMPFUN added from R-lock scanner
+      pairs: ["SOL", "NEAR", "INJ", "DOT", "PUMPFUN"], // ONDO out for INJ (90d friction backtest: 61.6% WR / PF 3.40 / -14.9% DD vs ONDO 52.4% / 2.31 / -30.2%)
       lastSignalTimes: {},
       totalScans: 0,
     });

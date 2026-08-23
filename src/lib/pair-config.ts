@@ -27,6 +27,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
   // Scanner finds (90d MEXC): NEAR +1.56R, ONDO +1.47R, PUMPFUN +1.72R — beat SOL's +1.12R
   NEAR: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   ONDO: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
+  // Candidate eval (90d MEXC, friction-inclusive): INJ WR 61.6% PF 3.40 DD -14.9% — replaces ONDO (52.4% / 2.31 / -30.2%)
+  INJ:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   PUMPFUN: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 },
   DOT:   { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31 }, // scanner 90d: +1.66R — replaces BTC
 };

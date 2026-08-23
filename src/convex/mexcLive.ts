@@ -168,7 +168,7 @@ export const ensureLiveAccount = mutation({
       name: "main",
       enabled: false,
       armed: false,          // real orders OFF until you flip this yourself
-      pairs: ["SOL", "NEAR", "ONDO", "DOT", "PUMPFUN"],
+      pairs: ["SOL", "NEAR", "INJ", "DOT", "PUMPFUN"], // ONDO → INJ per 90d friction backtest
       riskPct: 0.01,         // conservative live default
       leverage: 50,
       totalScans: 0,
