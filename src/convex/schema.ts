@@ -49,6 +49,7 @@ const schema = defineSchema(
       enabledSince: v.optional(v.number()),    // when the current run started (ms epoch)
       totalEnabledMs: v.optional(v.number()),  // accumulated bot runtime across all runs
       firstEnabledAt: v.optional(v.number()),  // very first time the bot was started
+      strategyVersion: v.optional(v.string()),  // "reversal-v1" = new config active
     }).index("by_name", ["name"]),
 
     // ── LIVE TRADING (MEXC futures — real money) ──

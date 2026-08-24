@@ -1,12 +1,12 @@
 /**
- * Per-pair strategy configuration — tuned from 90-day backtests.
+ * Per-pair strategy configuration — reversal variant, EMA 41 trigger.
  *
- * BTC:  EMA 41, 79.8% WR, 2.991R avg, PF 15.82
- * ETH:  EMA 50, 72.9% WR, 2.644R avg, PF 10.75
- * HYPE: EMA 11, 37.3% WR, 0.866R avg, PF 2.38
+ * Reversal variant: failed LL/HH → 15m EMA break entry
+ * 4H MACD(8,17,9) filter · 3m EMA 31 confirm · ratchet TP (3R lock, 20R cap)
+ * structure-anchored SL · full friction.
  */
 export interface PairConfig {
-  ema15m: number;      // EMA period for 15m entry
+  ema15m: number;      // EMA period for 15m entry (reversal: 41)
   ema4h: number;       // (reserved for future per-pair 4H EMA filter)
   slPct: number;       // Stop loss as decimal (0.003 = 0.3%)
   tpPct: number;       // Take profit as decimal (0.012 = 1.2%)
@@ -16,33 +16,23 @@ export interface PairConfig {
   confirmTf: string;
   /** EMA period on the confirmation timeframe */
   confirmEma: number;
-  /** Pivot lookback for HL/LH detection (90d friction sweep: LB5 best quality; ENA kept at LB4) */
+  /** Pivot lookback for HL/LH detection (LB5 best quality; ENA kept at LB4) */
   pivotLookback: number;
 }
 
 export const PAIR_CONFIGS: Record<string, PairConfig> = {
-  BTC:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.025, confirmTf: "", confirmEma: 0, pivotLookback: 5 },
-  ETH:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 25, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  HYPE: { ema15m: 11, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 10, riskPct: 0.03, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  SOL:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  DOGE: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  // Scanner finds (90d MEXC): NEAR +1.56R, ONDO +1.47R, PUMPFUN +1.72R — beat SOL's +1.12R
-  NEAR: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  ONDO: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  // Candidate eval (90d MEXC, friction-inclusive): INJ WR 61.6% PF 3.40 DD -14.9% — replaces ONDO (52.4% / 2.31 / -30.2%)
-  INJ:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  // Candidate eval runner-up: ENA WR 55.0% PF 2.81 DD -18.1%, $133M daily volume
-  // (kept at LB4 — the LB sweep showed LB5 degrades it: PF 2.87 → 2.35)
-  ENA:  { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 4 },
-  // 10-pair book additions (90d MEXC friction backtests):
-  //   FARTCOIN $2,486 / PF 2.67 / DD -18.1% · AAVE $1,754 / 2.52 / -18.1%
-  //   HYPE best risk-adjusted of 33 tested (DD -13.4%, PF 2.73) — keeps its own tuned config below
-  //   ARB $1,242 / 2.43 / -24.4%
-  FARTCOIN: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  AAVE:     { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  ARB:      { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  PUMPFUN: { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  DOT:   { ema15m: 50, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 }, // scanner 90d: +1.66R — replaces BTC
+  // Reversal variant, EMA 41, 4H MACD, 3m EMA 31 confirm, ratchet 3R→20R
+  // Toxic pairs dropped: HYPE (0W/7L), AAVE (1W/7L, PF 0.15)
+  BTC:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  ETH:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 25, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  SOL:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  DOGE: { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  NEAR: { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  INJ:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  ENA:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  FARTCOIN: { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  ARB:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  DOT:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
 };
 
 /** Get config for a coin, falling back to defaults */

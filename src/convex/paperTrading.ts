@@ -11,7 +11,8 @@ import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import {
-  scanForSignals,
+  scanReversalSignals,
+  checkEma3mFilter,
   isCurrentFilterAllowed,
 } from "../lib/strategy";
 import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
@@ -27,6 +28,9 @@ const START_BALANCE = 150;
 const SCAN_LEVERAGE = 50; // paper leverage — uniform x50 for all pairs
 const REGULAR_SCAN_MS = 1 * 60_000;  // full scan every ~1 min (matches cron tick)
 const PENDING_TTL_MS = 8 * 3_600_000;  // unconfirmed signals wait up to 8h for the 3m EMA break
+// Reversal variant: 20R hard cap (ratchet TP)
+const MAX_TARGET_R = 20;
+const LOCK_START_R = 3;
 
 // ── Simulated frictions (PAPER BOT ONLY — live fills carry the real costs) ──
 // Market-order slippage, in basis points of price.
@@ -172,7 +176,9 @@ export const ensureAccount = mutation({
       balance: START_BALANCE,
       startBalance: START_BALANCE,
       enabled: false,
-      pairs: ["SOL", "NEAR", "INJ", "ENA", "DOT", "PUMPFUN", "FARTCOIN", "AAVE", "HYPE", "ARB"], // 10-pair book; cron invocations unchanged (all pairs scan inside the same 1-min tick)
+      pairs: ["SOL", "NEAR", "INJ", "ENA", "DOT", "FARTCOIN", "ARB"], // reversal book — HYPE & AAVE dropped (toxic)
+      // flag to persist the reversal config on the account record
+      strategyVersion: "reversal-v1",
       lastSignalTimes: {},
       totalScans: 0,
     });
@@ -285,8 +291,8 @@ export const paperScan = action({
         // candles that closed after entry
         const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
         const riskDist = Math.abs(trade.entryPrice - trade.slPrice); // 1R in price terms
-        const maxTargetR = 8;
-        const lockStartR = 3;
+        const maxTargetR = MAX_TARGET_R;
+        const lockStartR = LOCK_START_R;
         let peakR = trade.trailPeakR ?? 0;
         let lockPrice = trade.trailLockPrice ?? 0;
         let closed = false;
@@ -371,7 +377,7 @@ export const paperScan = action({
           continue;
         }
 
-        const signals = scanForSignals(k15, k4h, cfg.pivotLookback, "macd", cfg.ema15m);
+        const signals = scanReversalSignals(k15, k4h, cfg.pivotLookback, "macd", cfg.ema15m, 12);
         const latest = signals[signals.length - 1];
 
         // ── Determine which signal we're working on ──
@@ -415,9 +421,26 @@ export const paperScan = action({
         // pair has no open position (duplicate guard below is the only gate).
         // Paper sizing has no margin lock, so concurrent positions are fine.
 
-        // NOTE: 3m EMA31 confirmation gate removed — backtests (30d MEXC +
-        // 90d OKX) showed it acted as a pure delayer under pending mechanics:
-        // lower WR, higher drawdown, worse entries on all pairs.
+        // ── 3m EMA 31 confirmation gate (re-enabled for reversal variant) ──
+        if (cfg.confirmTf && cfg.confirmTf !== "") {
+          try {
+            const k1m = await fetchMexcKlines(pair, "1m", 500);
+            const k3m = aggregate1mTo3m(k1m);
+            if (k3m.length >= 40) {
+              const confirmCheck = checkEma3mFilter(k3m, latest.type as "LONG" | "SHORT", cfg.confirmEma);
+              if (!confirmCheck.confirmed) {
+                // Signal is valid but 3m EMA not broken yet — park it as pending
+                pendingSignals[pair] = latest.time;
+                fastScanUntil = now + 60_000; // re-check next tick
+                results.push({ pair, action: "pending-confirm", detail: confirmCheck.label });
+                continue;
+              }
+            }
+          } catch (e: any) {
+            results.push({ pair, action: "confirm-error", detail: e.message });
+            continue;
+          }
+        }
 
         // ── Re-check 4H filter with CURRENT data ──────────────────
         // The signal was generated hours ago when the filter may have been
@@ -439,13 +462,16 @@ export const paperScan = action({
           pair,
           SCAN_LEVERAGE,
         );
+        // Structure-anchored SL: stop sits below/above the HL/LH structure
+        // price ± slPct, not the entry price. Falls back to entry-based if
+        // structurePrice is missing.
         const slPrice = latest.type === "LONG"
-          ? entryPrice * (1 - cfg.slPct)
-          : entryPrice * (1 + cfg.slPct);
-        // tpPrice now stores the 8R max target (rlock exit mode)
+          ? ((latest.structurePrice ?? entryPrice) * (1 - cfg.slPct))
+          : ((latest.structurePrice ?? entryPrice) * (1 + cfg.slPct));
+        // tpPrice stores the MAX_TARGET_R max target (rlock exit mode)
         const tpPrice = latest.type === "LONG"
-          ? entryPrice + Math.abs(entryPrice - slPrice) * 8
-          : entryPrice - Math.abs(entryPrice - slPrice) * 8;
+          ? entryPrice + Math.abs(entryPrice - slPrice) * MAX_TARGET_R
+          : entryPrice - Math.abs(entryPrice - slPrice) * MAX_TARGET_R;
 
         const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin: pair,
