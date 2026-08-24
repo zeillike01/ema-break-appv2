@@ -206,6 +206,28 @@ function main() {
   console.log(`  Losers that reached +0.5R before dying: ${lGreenFirst}/${losers.length} (${pct(lGreenFirst, losers.length)}%)`);
   console.log(`  Losers that reached +1.0R before dying: ${lGreen1R}/${losers.length} (${pct(lGreen1R, losers.length)}%)`);
 
+  // Winner MFE distribution — how far do winners actually run?
+  const mfeBuckets = [0, 0, 0, 0, 0, 0]; // <1R, 1-2R, 2-3R, 3-4R, 4-6R, >=6R
+  for (const p of winners) {
+    if (p.mfeR < 1) mfeBuckets[0]++;
+    else if (p.mfeR < 2) mfeBuckets[1]++;
+    else if (p.mfeR < 3) mfeBuckets[2]++;
+    else if (p.mfeR < 4) mfeBuckets[3]++;
+    else if (p.mfeR < 6) mfeBuckets[4]++;
+    else mfeBuckets[5]++;
+  }
+  const maxMfe = Math.max(...winners.map((p) => p.mfeR), 0);
+  console.log(`\n  ── How far do winners actually run (MFE in R)? ──`);
+  console.log(`  < 1R     ${String(mfeBuckets[0]).padStart(3)}  (${pct(mfeBuckets[0], winners.length)}%)`);
+  console.log(`  1 – 2R   ${String(mfeBuckets[1]).padStart(3)}  (${pct(mfeBuckets[1], winners.length)}%)`);
+  console.log(`  2 – 3R   ${String(mfeBuckets[2]).padStart(3)}  (${pct(mfeBuckets[2], winners.length)}%)`);
+  console.log(`  3 – 4R   ${String(mfeBuckets[3]).padStart(3)}  (${pct(mfeBuckets[3], winners.length)}%)`);
+  console.log(`  4 – 6R   ${String(mfeBuckets[4]).padStart(3)}  (${pct(mfeBuckets[4], winners.length)}%)`);
+  console.log(`  >= 6R    ${String(mfeBuckets[5]).padStart(3)}  (${pct(mfeBuckets[5], winners.length)}%)`);
+  console.log(`  Highest MFE in the sample: ${maxMfe.toFixed(1)}R`);
+  const reach4 = winners.filter((p) => p.mfeR >= 4).length;
+  console.log(`  Winners reaching 4R: ${reach4}/${winners.length} (${pct(reach4, winners.length)}%)`);
+
   // Per-pair MAE flavor
   console.log(`\n  ── Per-pair: avg winner MAE / avg winner MFE ──`);
   const byPair = new Map<string, TradePath[]>();
