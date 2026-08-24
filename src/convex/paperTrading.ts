@@ -476,22 +476,27 @@ export const paperScan = action({
           continue;
         }
 
-        // Risk-based sizing (same formula as the live bot)
         const entryBar = k15[k15.length - 1];
         // Simulated market-order slippage on the taker entry (paper realism)
         const entryPrice = applyEntrySlip(entryBar.close, latest.type, pair);
-        const sizeCoin = calculatePositionSize(
-          balance,
-          entryPrice,
-          pair,
-          SCAN_LEVERAGE,
-        );
         // Structure-anchored SL: stop sits below/above the HL/LH structure
         // price ± slPct, not the entry price. Falls back to entry-based if
         // structurePrice is missing.
         const slPrice = latest.type === "LONG"
           ? ((latest.structurePrice ?? entryPrice) * (1 - cfg.slPct))
           : ((latest.structurePrice ?? entryPrice) * (1 + cfg.slPct));
+        // Risk-based sizing using the ACTUAL stop distance — sizing on the
+        // nominal slPct while the real structure stop is 3% away would risk
+        // ~10x the intended 2.5% per trade.
+        const actualStopPct = Math.abs(entryPrice - slPrice) / entryPrice;
+        const sizeCoin = calculatePositionSize(
+          balance,
+          entryPrice,
+          pair,
+          SCAN_LEVERAGE,
+          undefined,
+          actualStopPct,
+        );
         // tpPrice stores the MAX_TARGET_R max target (rlock exit mode)
         const tpPrice = latest.type === "LONG"
           ? entryPrice + Math.abs(entryPrice - slPrice) * MAX_TARGET_R

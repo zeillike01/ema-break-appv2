@@ -72,6 +72,10 @@ export function calculatePositionSize(
   leverageCap?: number,
   /** Optional override for the pair's risk% — used by the concurrency ladder */
   effectiveRiskPct?: number,
+  /** Optional override for the ACTUAL stop distance as a fraction of entry
+   *  (e.g. structure-anchored SL). Must be passed whenever the real stop is
+   *  not cfg.slPct, or the position is oversized by (actual/nominal). */
+  slDistancePct?: number,
 ): number {
   const cfg = getPairConfig(coin);
   const maxLev = leverageCap ?? cfg.maxLev;
@@ -80,9 +84,9 @@ export function calculatePositionSize(
   const riskAmount = accountBalance * (effectiveRiskPct ?? cfg.riskPct);
 
   // Position size in coin units
-  // Risk per 1x = entryPrice * slPct (the distance to SL)
+  // Risk per 1x = entryPrice * stop distance (the distance to SL)
   // With leverage, the notional can be larger, but risk stays the same
-  const sizeCoin = riskAmount / (entryPrice * cfg.slPct);
+  const sizeCoin = riskAmount / (entryPrice * (slDistancePct ?? cfg.slPct));
 
   // Round down to size step
   const step = SIZE_STEP[coin] ?? 0.001;
