@@ -31,6 +31,10 @@ export interface BacktestConfig {
   lockStartR?: number;
   /** rlock: full-exit level in R (default 8) */
   maxTargetR?: number;
+  /** rlock: lock-step size in R (default 1 = lock jumps each whole-R level).
+   *  Wider steps give winners more room; the lock trails at
+   *  lockStartR + floor((peakR - lockStartR) / stepR) * stepR. */
+  lockStepR?: number;
   /** Market-order entry slippage, % of price, applied adversely (default 0) */
   entrySlipPct?: number;
   /** Market-order exit slippage, % of price, applied adversely on SL/trail/max exits; TP is a limit fill so no slip (default 0) */
@@ -326,7 +330,9 @@ export function runBacktest(
           const barPeakR = (bar.high - entryPrice) / riskDist;
           if (barPeakR > peakR) peakR = barPeakR;
           if (peakR >= (cfg.lockStartR ?? 3)) {
-            const lockR = Math.floor(peakR);
+            const start = cfg.lockStartR ?? 3;
+            const step = cfg.lockStepR ?? 1;
+            const lockR = start + Math.floor((peakR - start) / step) * step;
             const newLock = entryPrice + riskDist * lockR;
             if (newLock > lockPrice) lockPrice = newLock;
           }
@@ -360,7 +366,9 @@ export function runBacktest(
           const barPeakR = (entryPrice - bar.low) / riskDist;
           if (barPeakR > peakR) peakR = barPeakR;
           if (peakR >= (cfg.lockStartR ?? 3)) {
-            const lockR = Math.floor(peakR);
+            const start = cfg.lockStartR ?? 3;
+            const step = cfg.lockStepR ?? 1;
+            const lockR = start + Math.floor((peakR - start) / step) * step;
             const newLock = entryPrice - riskDist * lockR;
             if (lockPrice === 0 || newLock < lockPrice) lockPrice = newLock;
           }
