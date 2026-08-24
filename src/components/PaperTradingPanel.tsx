@@ -14,7 +14,7 @@ import { Play, Square, RotateCcw, Loader2, TrendingUp, TrendingDown, Wallet, Act
 // Live book — derived straight from PAIR_CONFIGS so it can never drift from
 // what the backend actually scans (removed pairs like HYPE/AAVE/PENGU vanish).
 const BOOK = Object.keys(PAIR_CONFIGS);
-const PENDING_TTL_MS = 8 * 60 * 60 * 1000; // must match PENDING_TTL_MS in paperTrading.ts
+const PENDING_TTL_MS = 3 * 60 * 60 * 1000; // must match PENDING_TTL_MS in paperTrading.ts
 const LOCK_START_R = 3; // must match LOCK_START_R in paperTrading.ts
 
 // All wall-clock timestamps render in Philippine Standard Time (UTC+8).
@@ -474,7 +474,7 @@ function PendingSignals({ pending }: { pending?: Record<string, number> }) {
     <GlassCard className="p-4">
       <div className="flex items-center justify-between mb-2">
         <p className="text-xs font-medium text-slate-600">Pending Signals</p>
-        <span className="text-[10px] text-slate-400">awaiting 3m EMA 31 confirm · expires after 8h</span>
+        <span className="text-[10px] text-slate-400">awaiting 3m EMA 31 confirm · expires after 3h</span>
       </div>
       {entries.length === 0 ? (
         <p className="text-[11px] text-slate-400 py-3 text-center">No signals waiting — the scanner is watching all book pairs.</p>

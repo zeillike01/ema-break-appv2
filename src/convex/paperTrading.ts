@@ -31,7 +31,12 @@ const MAX_MARGIN_FRACTION = 0.85; // never commit more than 85% of balance as ma
 const START_BALANCE = 150;
 const SCAN_LEVERAGE = 50; // paper leverage — uniform x50 for all pairs
 const REGULAR_SCAN_MS = 1 * 60_000;  // full scan every ~1 min (matches cron tick)
-const PENDING_TTL_MS = 8 * 3_600_000;  // unconfirmed signals wait up to 8h for the 3m EMA break
+// A reversal signal decays in ~3h (12 × 15m bars = the freshness window
+// scanReversalSignals uses). If the 3m EMA gate doesn't confirm within
+// that window, the structure pattern is stale and the trade should be
+// rejected — not entered 5 hours later. Previously set to 8h, which let
+// NEAR and INJ enter at 21:45 PHT on signals that fired at 16:15 PHT.
+const PENDING_TTL_MS = 3 * 3_600_000;
 // Reversal variant: 20R hard cap (ratchet TP)
 // TP race result (run-tp-solutions.ts): lock @3R with 1.5R steps beat 1R steps
 // by +55% expectancy (0.18R → 0.28R/trade) — the avg pullback at 3R is 0.91R,
