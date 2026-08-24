@@ -15,6 +15,7 @@ import { Play, Square, RotateCcw, Loader2, TrendingUp, TrendingDown, Wallet, Act
 // what the backend actually scans (removed pairs like HYPE/AAVE/PENGU vanish).
 const BOOK = Object.keys(PAIR_CONFIGS);
 const PENDING_TTL_MS = 8 * 60 * 60 * 1000; // must match PENDING_TTL_MS in paperTrading.ts
+const LOCK_START_R = 3; // must match LOCK_START_R in paperTrading.ts
 
 // All wall-clock timestamps render in Philippine Standard Time (UTC+8).
 const phtOf = (ms: number) =>
@@ -308,8 +309,8 @@ export function PaperTradingPanel() {
                   <th className="pb-1 pr-3">Now</th>
                   <th className="pb-1 pr-3">Live PnL</th>
                   <th className="pb-1 pr-3">SL</th>
-                  <th className="pb-1 pr-3">TP</th>
-                  <th className="pb-1">Progress</th>
+                  <th className="pb-1 pr-3">Max TP</th>
+                  <th className="pb-1">R / Lock</th>
                 </tr>
               </thead>
               <tbody>
@@ -363,13 +364,26 @@ export function PaperTradingPanel() {
                         );
                       })()}
                     </td>
-                    <td className="py-1.5 pr-3 text-red-500">${t.slPrice.toLocaleString()}</td>
-                    <td className="py-1.5 pr-3 text-emerald-600">${t.tpPrice.toLocaleString()}</td>
+                    <td className="py-1.5 pr-3">
+                      <span className="text-red-500" title="Structure-anchored stop (1R)">${t.slPrice.toLocaleString()}</span>
+                      <span className="text-slate-300 text-[10px]"> ·1R</span>
+                    </td>
+                    <td className="py-1.5 pr-3 text-emerald-600" title="20R hard cap — actual exit is the ratchet trail">${t.tpPrice.toLocaleString()}</td>
                     <td className="py-1.5">
                       {(() => {
                         const p = pnlFor(t._id);
                         if (!p || !p.currentPrice) return <span className="text-slate-300 text-[10px]">…</span>;
-                        return <span className="text-[10px] text-slate-500 font-medium">{p.progressPct.toFixed(0)}% to TP</span>;
+                        const risk = Math.abs(t.entryPrice - t.slPrice);
+                        const r = ((p.currentPrice - t.entryPrice) * (t.type === "LONG" ? 1 : -1)) / risk;
+                        const trailing = r >= LOCK_START_R;
+                        return (
+                          <span className={cn(
+                            "text-[10px] font-semibold px-1.5 rounded",
+                            trailing ? "bg-emerald-100 text-emerald-700" : "bg-white/60 text-slate-600",
+                          )}>
+                            {r >= 0 ? "+" : "−"}{Math.abs(r).toFixed(1)}R {trailing ? "· trailing" : `· lock @${LOCK_START_R}R`}
+                          </span>
+                        );
                       })()}
                     </td>
                   </tr>
