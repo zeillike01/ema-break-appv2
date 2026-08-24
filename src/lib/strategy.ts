@@ -677,11 +677,16 @@ export function checkEma3mFilter(
   const confirmed = direction === "LONG" ? lastClose > emaVal : lastClose < emaVal;
   const dist = ((lastClose - emaVal) / emaVal * 100).toFixed(3);
 
+  // Adaptive decimals: micro-cap prices (<$0.01) need 6–8 places,
+  // otherwise toFixed(2) truncates to $0.00.
+  const dp = emaVal < 0.001 ? 8 : emaVal < 0.01 ? 6 : emaVal < 1 ? 4 : 2;
+  const fmt = (v: number) => `$${v.toFixed(dp)}`;
+
   return {
     confirmed,
     emaValue: emaVal,
     lastClose,
-    label: `EMA${emaPeriod} $${emaVal.toFixed(2)} | price $${lastClose.toFixed(2)} (${dist}%) — ${confirmed ? "confirmed" : "waiting"} for ${direction}`,
+    label: `EMA${emaPeriod} ${fmt(emaVal)} | price ${fmt(lastClose)} (${dist}%) — ${confirmed ? "confirmed" : "waiting"} for ${direction}`,
   };
 }
 
