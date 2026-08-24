@@ -106,13 +106,29 @@ interface TradeResult {
   balanceAtEntry: number;
 }
 
-function main() {
-  console.log("═══════════════════════════════════════════════════════════════════");
-  console.log("  SINGLE-ACCOUNT BACKTEST — $150 pool, 8 pairs, one position");
-  console.log("  Risk: 2.5% of current balance per trade");
-  console.log("  TP: Ratchet 3R lock → 1.5R steps → 20R cap");
-  console.log("  SL: Structure-anchored (actual stop distance for sizing)");
-  console.log("═══════════════════════════════════════════════════════════════════\n");
+export interface SingleAccountResult {
+  lb: number;
+  trades: number;
+  wins: number;
+  winRate: number;
+  pf: number;
+  avgR: number;
+  finalBalance: number;
+  returnPct: number;
+  maxDrawdown: number;
+  signalsProcessed: number;
+  signalsSkipped: number;
+}
+
+export function runSingleAccount(lbOverride?: number, quiet = false): SingleAccountResult {
+  const quietLog = (...args: unknown[]) => { if (!quiet) console.log(...args); };
+  const lbLabel = lbOverride != null ? ` (LB override: ${lbOverride})` : "";
+  quietLog("═══════════════════════════════════════════════════════════════════");
+  quietLog(`  SINGLE-ACCOUNT BACKTEST — $150 pool, 8 pairs, one position${lbLabel}`);
+  quietLog("  Risk: 2.5% of current balance per trade");
+  quietLog("  TP: Ratchet 3R lock → 1.5R steps → 20R cap");
+  quietLog("  SL: Structure-anchored (actual stop distance for sizing)");
+  quietLog("═══════════════════════════════════════════════════════════════════\n");
 
   // Step 1: Load data and generate signals for all pairs
   const allSignals: Signal[] = [];
@@ -124,7 +140,7 @@ function main() {
     const k3mraw = loadCache(coin, "3m");
 
     if (!k15raw || !k4hraw || !k3mraw) {
-      console.log(`  ${coin.padEnd(10)} — no data, skipping`);
+      quietLog(`  ${coin.padEnd(10)} — no data, skipping`);
       continue;
     }
 
@@ -133,7 +149,7 @@ function main() {
     const k3m = filterDays(k3mraw, DAYS);
 
     if (k15.length < 50) {
-      console.log(`  ${coin.padEnd(10)} — only ${k15.length} bars, skipping`);
+      quietLog(`  ${coin.padEnd(10)} — only ${k15.length} bars, skipping`);
       continue;
     }
 
@@ -141,7 +157,7 @@ function main() {
 
     // Generate signals
     const cfg = getPairConfig(coin);
-    const signals = scanReversalSignals(k15, k4h, cfg.pivotLookback, "macd", TRIGGER_EMA, 12);
+    const signals = scanReversalSignals(k15, k4h, lbOverride ?? cfg.pivotLookback, "macd", TRIGGER_EMA, 12);
 
     for (const sig of signals) {
       // Check 3m EMA 31 at signal time (backtest limitation — no park-and-wait)
@@ -172,12 +188,12 @@ function main() {
       });
     }
 
-    console.log(`  ${coin.padEnd(10)} — ${signals.length} signals generated`);
+    quietLog(`  ${coin.padEnd(10)} — ${signals.length} signals generated`);
   }
 
   // Sort all signals chronologically
   allSignals.sort((a, b) => a.time - b.time);
-  console.log(`\n  Total signals across all pairs: ${allSignals.length}\n`);
+  quietLog(`\n  Total signals across all pairs: ${allSignals.length}\n`);
 
   // Step 2: Walk through time with a single equity pool
   let balance = STARTING_CAPITAL;
@@ -466,26 +482,26 @@ function main() {
   const pf = grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0;
   const avgR = trades.length > 0 ? trades.reduce((s, t) => s + t.rMultiple, 0) / trades.length : 0;
 
-  console.log("═══════════════════════════════════════════════════════════════════");
-  console.log("  SINGLE-ACCOUNT RESULTS — $150 pool, 30 days");
-  console.log("═══════════════════════════════════════════════════════════════════");
-  console.log(`  Starting capital:  $${STARTING_CAPITAL}`);
-  console.log(`  Final balance:     $${balance.toFixed(2)}`);
-  console.log(`  Return:            ${((balance / STARTING_CAPITAL - 1) * 100).toFixed(1)}%`);
-  console.log(`  Total trades:      ${trades.length} (${wins.length}W / ${losses.length}L)`);
-  console.log(`  Win rate:          ${trades.length > 0 ? ((wins.length / trades.length) * 100).toFixed(1) : 0}%`);
-  console.log(`  Profit factor:     ${pf === Infinity ? "∞" : pf.toFixed(2)}`);
-  console.log(`  Avg R/trade:       ${avgR >= 0 ? "+" : ""}${avgR.toFixed(2)}R`);
-  console.log(`  Max drawdown:      -${maxDrawdown.toFixed(1)}%`);
-  console.log(`  Avg win:           +$${wins.length > 0 ? (grossWin / wins.length).toFixed(2) : "0.00"}`);
-  console.log(`  Avg loss:          -$${losses.length > 0 ? (grossLoss / losses.length).toFixed(2) : "0.00"}`);
-  console.log(`  Signals processed: ${signalsProcessed}`);
-  console.log(`  Signals skipped:   ${signalsSkipped} (position open or sizing failed)`);
-  console.log("═══════════════════════════════════════════════════════════════════");
+  quietLog("═══════════════════════════════════════════════════════════════════");
+  quietLog("  SINGLE-ACCOUNT RESULTS — $150 pool, 30 days");
+  quietLog("═══════════════════════════════════════════════════════════════════");
+  quietLog(`  Starting capital:  $${STARTING_CAPITAL}`);
+  quietLog(`  Final balance:     $${balance.toFixed(2)}`);
+  quietLog(`  Return:            ${((balance / STARTING_CAPITAL - 1) * 100).toFixed(1)}%`);
+  quietLog(`  Total trades:      ${trades.length} (${wins.length}W / ${losses.length}L)`);
+  quietLog(`  Win rate:          ${trades.length > 0 ? ((wins.length / trades.length) * 100).toFixed(1) : 0}%`);
+  quietLog(`  Profit factor:     ${pf === Infinity ? "∞" : pf.toFixed(2)}`);
+  quietLog(`  Avg R/trade:       ${avgR >= 0 ? "+" : ""}${avgR.toFixed(2)}R`);
+  quietLog(`  Max drawdown:      -${maxDrawdown.toFixed(1)}%`);
+  quietLog(`  Avg win:           +$${wins.length > 0 ? (grossWin / wins.length).toFixed(2) : "0.00"}`);
+  quietLog(`  Avg loss:          -$${losses.length > 0 ? (grossLoss / losses.length).toFixed(2) : "0.00"}`);
+  quietLog(`  Signals processed: ${signalsProcessed}`);
+  quietLog(`  Signals skipped:   ${signalsSkipped} (position open or sizing failed)`);
+  quietLog("═══════════════════════════════════════════════════════════════════");
 
   // Trade list
-  console.log("\n  TRADE LOG:");
-  console.log("  " + "-".repeat(95));
+  quietLog("\n  TRADE LOG:");
+  quietLog("  " + "-".repeat(95));
   let runningBalance = STARTING_CAPITAL;
   for (const t of trades) {
     const d = new Date(t.entryTime).toISOString().slice(5, 16).replace("T", " ");
@@ -493,22 +509,39 @@ function main() {
     const r = t.rMultiple >= 0 ? `+${t.rMultiple.toFixed(1)}R` : `${t.rMultiple.toFixed(1)}R`;
     runningBalance += t.pnlUsd;
     const status = t.pnlUsd > 0 ? "✅" : "❌";
-    console.log(`  ${status} ${t.coin.padEnd(8)} ${t.type.padEnd(5)} $${t.entryPrice.toFixed(4)} → $${t.exitPrice.toFixed(4)} ${pnl.padStart(10)} ${r.padStart(7)} ${t.reason.padEnd(15)} bal $${runningBalance.toFixed(0)}  ${d}`);
+    quietLog(`  ${status} ${t.coin.padEnd(8)} ${t.type.padEnd(5)} $${t.entryPrice.toFixed(4)} → $${t.exitPrice.toFixed(4)} ${pnl.padStart(10)} ${r.padStart(7)} ${t.reason.padEnd(15)} bal $${runningBalance.toFixed(0)}  ${d}`);
   }
-  console.log("  " + "-".repeat(95));
+  quietLog("  " + "-".repeat(95));
 
   // Per-pair breakdown
-  console.log("\n  PER-PAIR BREAKDOWN:");
+  quietLog("\n  PER-PAIR BREAKDOWN:");
   const byPair = new Map<string, TradeResult[]>();
   for (const t of trades) byPair.set(t.coin, [...(byPair.get(t.coin) ?? []), t]);
   for (const [coin, ts] of byPair) {
     const w = ts.filter(t => t.pnlUsd > 0).length;
     const pnl = ts.reduce((s, t) => s + t.pnlUsd, 0);
     const avgR = ts.reduce((s, t) => s + t.rMultiple, 0) / ts.length;
-    console.log(`  ${coin.padEnd(10)} ${ts.length}t  ${w}/${ts.length - w}  avg ${avgR >= 0 ? "+" : ""}${avgR.toFixed(2)}R  pnl ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}`);
+    quietLog(`  ${coin.padEnd(10)} ${ts.length}t  ${w}/${ts.length - w}  avg ${avgR >= 0 ? "+" : ""}${avgR.toFixed(2)}R  pnl ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}`);
   }
-  console.log("═══════════════════════════════════════════════════════════════════");
+  quietLog("═══════════════════════════════════════════════════════════════════");
+
+  return {
+    lb: lbOverride ?? 5,
+    trades: trades.length,
+    wins: wins.length,
+    winRate: trades.length > 0 ? (wins.length / trades.length) * 100 : 0,
+    pf,
+    avgR,
+    finalBalance: balance,
+    returnPct: (balance / STARTING_CAPITAL - 1) * 100,
+    maxDrawdown,
+    signalsProcessed,
+    signalsSkipped,
+  };
 }
+
+// CLI entry — run directly with `bun run src/lib/run-single-account-backtest.ts`
+if (import.meta.main) runSingleAccount();
 
 // MACD helper (same as strategy.ts)
 function calculateMACD(closes: number[], fast: number, slow: number, signal: number) {
@@ -519,5 +552,3 @@ function calculateMACD(closes: number[], fast: number, slow: number, signal: num
   const histogram = macd.map((v, i) => v - signalLine[i]);
   return { macd, signal: signalLine, histogram };
 }
-
-main();
