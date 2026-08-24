@@ -54,27 +54,10 @@ export function PaperTradingPanel() {
   const scanRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const getOpenPnl = useAction(api.paperTrading.getOpenPnl);
 
-  // Re-render every 30s so the uptime timer ticks
-  const [, setClock] = useState(0);
+  // Fetch live prices once on mount — no polling (reduces function calls,
+  // avoids annoying constant re-renders). Manual refresh via Scan button.
   useEffect(() => {
-    const id = setInterval(() => setClock((c) => c + 1), 30_000);
-    return () => clearInterval(id);
-  }, []);
-
-  // Poll live prices every 15s so open trades show winning/losing in real time
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const res = await getOpenPnl({});
-        if (!cancelled) setLivePnl(res);
-      } catch {
-        /* keep last known values on transient errors */
-      }
-    };
-    void refresh();
-    const id = setInterval(refresh, 15_000);
-    return () => { cancelled = true; clearInterval(id); };
+    void getOpenPnl({}).then(setLivePnl).catch(() => {});
   }, [getOpenPnl]);
 
   useEffect(() => {
