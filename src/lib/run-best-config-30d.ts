@@ -1,10 +1,14 @@
 /**
- * BEST CONFIG — 30-day clean run
+ * BEST CONFIG — 30-day clean run (latest iteration)
  *
  * Reversal variant, trigger EMA 41, 4H MACD(8,17,9) filter,
  * 3m EMA 31 confirmation, left-only LB5 pivots,
- * structure-anchored SL, ratchet TP (3R lock, 20R hard cap),
+ * structure-anchored SL, ratchet TP (3R lock, 1.5R steps, 20R hard cap),
  * full friction (0.05% slip each side, 0.01%/8h funding, MEXC fees).
+ *
+ * Live book: SOL, ADA, PEPE, AVAX, NEAR, INJ, FARTCOIN, ARB.
+ * Known limitation: backtest checks3m at signal time (no park-and-wait),
+ * so trade count is slightly lower than live and entries are optimistic.
  *
  * Usage: bun run src/lib/run-best-config-30d.ts
  */
@@ -19,7 +23,8 @@ type Kline = {
   volume: number; closeTime: number; quoteVolume: number; trades: number; isClosed: boolean;
 };
 
-const PAIRS = ["ETH", "SOL", "DOGE", "NEAR", "INJ", "ENA", "HYPE", "FARTCOIN", "AAVE", "ARB"];
+// Live book — only pairs that survived the MEXC screener (PF ≥ 1.1, positive PnL)
+const PAIRS = ["SOL", "ADA", "PEPE", "AVAX", "NEAR", "INJ", "FARTCOIN", "ARB"];
 const DAYS = 30;
 const TRIGGER_EMA = 41;
 const CACHE_TAG = new Date().toISOString().slice(0, 10);
@@ -87,6 +92,7 @@ function main() {
       slAnchorStructure: true,
       tpMode: "rlock",
       lockStartR: 3,
+      lockStepR: 1.5, // wider trail steps match the natural 0.4-0.9R pullback rhythm
       maxTargetR: 20,
       leverage: Math.min(50, cfg.maxLev),
       startingCapital: 150,
