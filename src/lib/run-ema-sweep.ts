@@ -11,7 +11,7 @@
 
 import { runSingleAccount } from "./run-single-account-backtest";
 
-const EMAS = [10, 15, 20, 21, 25, 30, 31, 35, 41, 50];
+const EMAS = [41, 50, 55, 60, 65, 70, 75, 80, 90, 100];
 
 console.log("═══════════════════════════════════════════════════════════════════");
 console.log("  TRIGGER EMA SWEEP — 15m break EMA 10 → 50");
