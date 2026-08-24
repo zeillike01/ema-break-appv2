@@ -3,6 +3,9 @@ import { scanForSignals, calculateEMA, calculateMACD, checkEma3mFilter, type Fil
 
 export interface BacktestConfig {
   pivotLookback: number;
+  /** Right-side pivot bars (default = pivotLookback). 0 = left-only pivots,
+   *  signal known at the pivot bar's own close — no confirmation delay. */
+  pivotRightLookback?: number;
   stopLossPercent: number;
   takeProfitPercent: number;
   filterType: FilterType;
@@ -80,7 +83,7 @@ export function runBacktest(
   const TAKER_FEE_PCT = 0.06;
   const MAKER_FEE_PCT = 0.02;
   // Find signals
-  const signals = scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m);
+  const signals = scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotRightLookback);
 
   // ── Hybrid early-entry pre-pass ─────────────────────────────────
   // Candidate pivot: extreme vs prior `pivotLookback` bars while a break leg is active.

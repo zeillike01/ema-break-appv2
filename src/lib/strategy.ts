@@ -33,18 +33,29 @@ export function calculateEMA(closes: number[], period: number): number[] {
 export function detectPivots(
   klines: Kline[],
   lookback: number = 5,
+  /** Bars required on the RIGHT side to confirm. 0 = left-only pivot,
+   *  known the moment the pivot bar itself closes (front-running mode). */
+  rightLookback: number = lookback,
 ): Pivot[] {
   const pivots: Pivot[] = [];
 
-  for (let i = lookback; i < klines.length - lookback; i++) {
+  for (let i = lookback; i < klines.length - rightLookback; i++) {
     const bar = klines[i];
 
     // Check pivot high
     let isPivotHigh = true;
     for (let j = 1; j <= lookback; j++) {
-      if (klines[i - j].high >= bar.high || klines[i + j].high >= bar.high) {
+      if (klines[i - j].high >= bar.high) {
         isPivotHigh = false;
         break;
+      }
+    }
+    if (isPivotHigh) {
+      for (let j = 1; j <= rightLookback; j++) {
+        if (klines[i + j].high >= bar.high) {
+          isPivotHigh = false;
+          break;
+        }
       }
     }
     if (isPivotHigh) {
@@ -54,9 +65,17 @@ export function detectPivots(
     // Check pivot low
     let isPivotLow = true;
     for (let j = 1; j <= lookback; j++) {
-      if (klines[i - j].low <= bar.low || klines[i + j].low <= bar.low) {
+      if (klines[i - j].low <= bar.low) {
         isPivotLow = false;
         break;
+      }
+    }
+    if (isPivotLow) {
+      for (let j = 1; j <= rightLookback; j++) {
+        if (klines[i + j].low <= bar.low) {
+          isPivotLow = false;
+          break;
+        }
       }
     }
     if (isPivotLow) {
@@ -205,6 +224,8 @@ export function scanForSignals(
   pivotLookback: number = 4,
   filterType: FilterType = "ema",
   emaPeriod15m: number = 50,
+  /** Right-side pivot bars (default = pivotLookback, i.e. full confirmation). */
+  pivotRightLookback?: number,
 ): Signal[] {
   const closes15m = klines15m.map((k) => k.close);
   const ema50_15m = calculateEMA(closes15m, emaPeriod15m);
@@ -259,7 +280,7 @@ export function scanForSignals(
   }
 
   // Detect pivots on 15m
-  const pivots = detectPivots(klines15m, pivotLookback);
+  const pivots = detectPivots(klines15m, pivotLookback, pivotRightLookback ?? pivotLookback);
   const { higherLows, lowerHighs } = detectSwings(pivots);
 
   const signals: Signal[] = [];
