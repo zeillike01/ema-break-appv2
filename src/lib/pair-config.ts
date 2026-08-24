@@ -22,17 +22,19 @@ export interface PairConfig {
 
 export const PAIR_CONFIGS: Record<string, PairConfig> = {
   // Reversal variant, EMA 41, 4H MACD, 3m EMA 31 confirm, ratchet 3R→20R
-  // Toxic pairs dropped: HYPE (0W/7L), AAVE (1W/7L, PF 0.15)
-  BTC:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 40, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  ETH:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 25, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  SOL:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  DOGE: { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  NEAR: { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  INJ:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  ENA:  { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  // Book rebuilt from the MEXC screener (run-mexc-screener.ts, 30d, best config):
+  // kept only pairs with PF >= 1.1 and positive PnL. Cut: BTC (-128%), ETH
+  // (one-trade profit, -49% DD), ENA (-129%, flipped sign between windows),
+  // DOGE (-146%), DOT (never screened), HYPE/AAVE (toxic, earlier audit).
+  SOL:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  ADA:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  PEPE:     { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  AVAX:     { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  PENGU:    { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  NEAR:     { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
+  INJ:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
   FARTCOIN: { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
   ARB:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  DOT:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
 };
 
 /** Get config for a coin, falling back to defaults */
