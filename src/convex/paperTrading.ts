@@ -760,6 +760,22 @@ export const purgeDuplicateTrades = mutation({
 });
 
 /** Close duplicate open trades (same coin), keeping the earliest entry. */
+export const resetSignalLock = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "main"))
+      .first();
+    if (!acc) throw new Error("Paper account not initialized");
+    await ctx.db.patch(acc._id, {
+      lastSignalTimes: {},
+      pendingSignals: {},
+    });
+    return true;
+  },
+});
+
 export const dedupeOpenTrades = mutation({
   args: {},
   handler: async (ctx) => {
