@@ -3,9 +3,13 @@
  *
  * MEXC paper trader — ADAPTIVE scanning, 24/7, no browser needed:
  *   - Cron ticks every minute (near-zero cost when idle)
- *   - Full scan every ~5 min (regular cadence)
+ *   - Full scan every ~1 min (regular cadence, gated by REGULAR_SCAN_MS)
  *   - Full scan EVERY tick while a signal awaits its 3m EMA 31 break
  *     (fast mode — catches the entry moment within ~1 min)
+ *
+ * Free tier supports 1-minute crons (8 concurrent, 1M calls/month).
+ * Actual cadence may be ~2 min due to scan lock contention (scans take
+ * 30-60s for 16 MEXC API calls).
  *
  * Respects the account's `enabled` flag, so Start/Stop on the
  * dashboard still controls it.
