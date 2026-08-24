@@ -439,10 +439,14 @@ export const paperScan = action({
         // pair has no open position (duplicate guard below is the only gate).
         // Paper sizing has no margin lock, so concurrent positions are fine.
 
-        // ── Staleness guard: a signal older than the pending TTL is dead ──
-        // MUST run BEFORE the 3m confirm gate — otherwise unconfirmed signals
-        // park via `continue` and the TTL check is never reached (PEPE sat
-        // pending for 42h because of this ordering bug).
+        // ── Gate order matters: each gate does `continue` on failure, so
+        // all pre-confirm checks MUST come before the 3m confirm gate.
+        // Bugs fixed:
+        //   1. Staleness guard was unreachable for unconfirmed signals (42h PEPE)
+        //   2. 4H filter re-check was unreachable — MACD could flip red while
+        //      pending and the signal would still enter when 3m finally confirms.
+
+        // 1. Staleness guard: signal older than the pending TTL is dead.
         if (now - activeTime! > PENDING_TTL_MS) {
           lastSignalTimes[pair] = activeTime!;
           delete pendingSignals[pair];
@@ -450,7 +454,18 @@ export const paperScan = action({
           continue;
         }
 
-        // ── 3m EMA 31 confirmation gate (re-enabled for reversal variant) ──
+        // 2. Re-check 4H filter with CURRENT data — the signal may have
+        //    fired when MACD was green, but the histogram can flip red
+        //    while the signal waits for 3m confirmation.
+        if (!isCurrentFilterAllowed(k4h, latest.type!, "macd")) {
+          lastSignalTimes[pair] = activeTime!;
+          delete pendingSignals[pair];
+          results.push({ pair, action: "filter-blocked", detail: `${latest.type} blocked by current 4H filter (MACD red)` });
+          continue;
+        }
+
+        // 3. 3m EMA 31 confirmation gate — only reached if the signal is
+        //    fresh AND the 4H filter is still green.
         if (cfg.confirmTf && cfg.confirmTf !== "") {
           try {
             const k1m = await fetchMexcKlines(pair, "1m", 500);
@@ -469,16 +484,6 @@ export const paperScan = action({
             results.push({ pair, action: "confirm-error", detail: e.message });
             continue;
           }
-        }
-
-        // ── Re-check 4H filter with CURRENT data ──────────────────
-        // The signal was generated hours ago when the filter may have been
-        // positive. Re-validate now to prevent stale entries.
-        if (!isCurrentFilterAllowed(k4h, latest.type!, "macd")) {
-          lastSignalTimes[pair] = activeTime!;
-          delete pendingSignals[pair];
-          results.push({ pair, action: "filter-blocked", detail: `${latest.type} blocked by current 4H filter` });
-          continue;
         }
 
         const entryBar = k15[k15.length - 1];
