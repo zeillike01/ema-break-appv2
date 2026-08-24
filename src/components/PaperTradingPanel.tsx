@@ -89,6 +89,16 @@ export function PaperTradingPanel() {
   const pnlFor = (id: string) =>
     livePnl?.positions?.find((p: any) => p.id === id);
 
+  // Signal→entry delay: how long the signal waited for the 3m EMA confirm.
+  // "0m" = entered on the first scan after the break bar closed (fresh).
+  const delayOf = (t: any) => {
+    if (t.signalTime == null) return null; // trades from before the audit stamp
+    const ms = (t.confirmedAt ?? t.entryTime) - t.signalTime;
+    if (ms <= 60_000) return "0m";
+    const m = Math.round(ms / 60_000);
+    return m < 60 ? `${m}m` : `${(m / 60).toFixed(1)}h`;
+  };
+
   const fmtDuration = (ms: number) => {
     if (ms <= 0) return "—";
     const s = Math.floor(ms / 1000);
@@ -264,6 +274,7 @@ export function PaperTradingPanel() {
                   <th className="pb-1 pr-3">Coin</th>
                   <th className="pb-1 pr-3">Side</th>
                   <th className="pb-1 pr-3">Entry</th>
+                  <th className="pb-1 pr-3">Delay</th>
                   <th className="pb-1 pr-3">Now</th>
                   <th className="pb-1 pr-3">Live PnL</th>
                   <th className="pb-1 pr-3">SL</th>
@@ -285,6 +296,20 @@ export function PaperTradingPanel() {
                       </span>
                     </td>
                     <td className="py-1.5 pr-3">${t.entryPrice.toLocaleString()}</td>
+                    <td className="py-1.5 pr-3">
+                      {(() => {
+                        const d = delayOf(t);
+                        if (d === null) return <span className="text-slate-300 text-[10px]">—</span>;
+                        return (
+                          <span className={cn(
+                            "px-1.5 rounded font-medium",
+                            d === "0m" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700",
+                          )}>
+                            {d}
+                          </span>
+                        );
+                      })()}
+                    </td>
                     <td className="py-1.5 pr-3 font-medium">
                       {pnlFor(t._id)?.currentPrice
                         ? `$${pnlFor(t._id).currentPrice.toLocaleString()}`
@@ -338,6 +363,7 @@ export function PaperTradingPanel() {
                   <th className="pb-1 pr-3">Coin</th>
                   <th className="pb-1 pr-3">Side</th>
                   <th className="pb-1 pr-3">Entry</th>
+                  <th className="pb-1 pr-3">Delay</th>
                   <th className="pb-1 pr-3">Exit</th>
                   <th className="pb-1 pr-3">Reason</th>
                   <th className="pb-1 pr-3">PnL %</th>
@@ -350,6 +376,7 @@ export function PaperTradingPanel() {
                     <td className="py-1.5 pr-3 font-semibold text-slate-700">{t.coin}</td>
                     <td className="py-1.5 pr-3 text-slate-500">{t.type}</td>
                     <td className="py-1.5 pr-3">${t.entryPrice.toLocaleString()}</td>
+                    <td className="py-1.5 pr-3 text-slate-500">{delayOf(t) ?? "—"}</td>
                     <td className="py-1.5 pr-3">${t.exitPrice?.toLocaleString()}</td>
                     <td className="py-1.5 pr-3">
                       <span className={cn(

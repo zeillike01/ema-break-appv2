@@ -107,6 +107,14 @@ const schema = defineSchema(
       trailLockPrice: v.optional(v.number()), // current locked exit price (0 = not locked yet)
       status: v.string(),          // "open" | "closed"
       entryTime: v.number(),
+      // Signal timeline (delay audit):
+      //   signalTime  = 15m break-bar close (when the reversal signal fired)
+      //   entryTime   = close of the 15m bar whose price we entered at
+      //   confirmedAt = wall-clock ms when the bot actually placed the trade
+      //   delay       = confirmedAt - signalTime (0 if confirmed on first scan)
+      signalTime: v.optional(v.number()),
+      confirmedAt: v.optional(v.number()),
+      variant: v.optional(v.string()),   // e.g. "reversal-v1"
       exitPrice: v.optional(v.number()),
       exitTime: v.optional(v.number()),
       pnlUsd: v.optional(v.number()),

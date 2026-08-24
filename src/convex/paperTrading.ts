@@ -491,6 +491,8 @@ export const paperScan = action({
           sizeCoin,
           leverage: SCAN_LEVERAGE,
           entryTime: entryBar.closeTime,
+          signalTime: activeTime!, // 15m break-bar close — when the signal fired
+          variant: "reversal-v1",
         });
         if (!inserted) {
           results.push({ pair, action: "skip", detail: "duplicate open trade blocked" });
@@ -750,6 +752,9 @@ export const insertTrade = mutation({
     sizeCoin: v.number(),
     leverage: v.number(),
     entryTime: v.number(),
+    // Signal timeline for delay auditing (see schema)
+    signalTime: v.optional(v.number()),
+    variant: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     // Race guard (serializable transaction): never allow two open trades on
@@ -760,7 +765,13 @@ export const insertTrade = mutation({
       .filter((q) => q.eq(q.field("status"), "open"))
       .first();
     if (dup) return false;
-    await ctx.db.insert("paperTrades", { ...args, status: "open", trailPeakR: 0, trailLockPrice: 0 });
+    await ctx.db.insert("paperTrades", {
+      ...args,
+      status: "open",
+      trailPeakR: 0,
+      trailLockPrice: 0,
+      confirmedAt: Date.now(), // wall-clock entry — server clock, for delay audit
+    });
     return true;
   },
 });
