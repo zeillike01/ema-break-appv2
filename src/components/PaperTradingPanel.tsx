@@ -16,6 +16,17 @@ import { Play, Square, RotateCcw, Loader2, TrendingUp, TrendingDown, Wallet, Act
 const BOOK = Object.keys(PAIR_CONFIGS);
 const PENDING_TTL_MS = 8 * 60 * 60 * 1000; // must match PENDING_TTL_MS in paperTrading.ts
 
+// All wall-clock timestamps render in Philippine Standard Time (UTC+8).
+const phtOf = (ms: number) =>
+  new Intl.DateTimeFormat("en-PH", {
+    timeZone: "Asia/Manila",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(new Date(ms));
+
 export function PaperTradingPanel() {
   const account = useQuery(api.paperTrading.getAccount);
   const trades = useQuery(api.paperTrading.getTrades);
@@ -292,6 +303,7 @@ export function PaperTradingPanel() {
                   <th className="pb-1 pr-3">Coin</th>
                   <th className="pb-1 pr-3">Side</th>
                   <th className="pb-1 pr-3">Entry</th>
+                  <th className="pb-1 pr-3">Fired (PHT)</th>
                   <th className="pb-1 pr-3">Delay</th>
                   <th className="pb-1 pr-3">Now</th>
                   <th className="pb-1 pr-3">Live PnL</th>
@@ -314,6 +326,9 @@ export function PaperTradingPanel() {
                       </span>
                     </td>
                     <td className="py-1.5 pr-3">${t.entryPrice.toLocaleString()}</td>
+                    <td className="py-1.5 pr-3 text-slate-500 text-[10px]">
+                      {t.signalTime != null ? phtOf(t.signalTime) : "—"}
+                    </td>
                     <td className="py-1.5 pr-3">
                       {(() => {
                         const d = delayOf(t);
@@ -381,6 +396,7 @@ export function PaperTradingPanel() {
                   <th className="pb-1 pr-3">Coin</th>
                   <th className="pb-1 pr-3">Side</th>
                   <th className="pb-1 pr-3">Entry</th>
+                  <th className="pb-1 pr-3">Fired (PHT)</th>
                   <th className="pb-1 pr-3">Delay</th>
                   <th className="pb-1 pr-3">Exit</th>
                   <th className="pb-1 pr-3">Reason</th>
@@ -394,6 +410,9 @@ export function PaperTradingPanel() {
                     <td className="py-1.5 pr-3 font-semibold text-slate-700">{t.coin}</td>
                     <td className="py-1.5 pr-3 text-slate-500">{t.type}</td>
                     <td className="py-1.5 pr-3">${t.entryPrice.toLocaleString()}</td>
+                    <td className="py-1.5 pr-3 text-slate-500 text-[10px]">
+                      {t.signalTime != null ? phtOf(t.signalTime) : "—"}
+                    </td>
                     <td className="py-1.5 pr-3 text-slate-500">{delayOf(t) ?? "—"}</td>
                     <td className="py-1.5 pr-3">${t.exitPrice?.toLocaleString()}</td>
                     <td className="py-1.5 pr-3">
@@ -436,8 +455,6 @@ function PendingSignals({ pending }: { pending?: Record<string, number> }) {
     const m = Math.round(ms / 60_000);
     return m < 60 ? `${m}m` : `${(m / 60).toFixed(1)}h`;
   };
-  const utcOf = (ms: number) =>
-    new Date(ms).toISOString().replace("T", " ").slice(5, 16);
 
   return (
     <GlassCard className="p-4">
@@ -462,7 +479,7 @@ function PendingSignals({ pending }: { pending?: Record<string, number> }) {
                   </span>
                 </div>
                 <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
-                  <span>signal fired {utcOf(signalTime)} UTC</span>
+                  <span>signal fired {phtOf(signalTime)} PHT</span>
                   <span>{fmtAge(Math.max(0, PENDING_TTL_MS - ageMs))} left in TTL</span>
                 </div>
                 <div className="mt-1.5 h-1 w-full rounded-full bg-white/60 overflow-hidden">
