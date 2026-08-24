@@ -439,6 +439,17 @@ export const paperScan = action({
         // pair has no open position (duplicate guard below is the only gate).
         // Paper sizing has no margin lock, so concurrent positions are fine.
 
+        // ── Staleness guard: a signal older than the pending TTL is dead ──
+        // MUST run BEFORE the 3m confirm gate — otherwise unconfirmed signals
+        // park via `continue` and the TTL check is never reached (PEPE sat
+        // pending for 42h because of this ordering bug).
+        if (now - activeTime! > PENDING_TTL_MS) {
+          lastSignalTimes[pair] = activeTime!;
+          delete pendingSignals[pair];
+          results.push({ pair, action: "expired", detail: `signal ${Math.round((now - activeTime!) / 3_600_000)}h old (> ${PENDING_TTL_MS / 3_600_000}h)` });
+          continue;
+        }
+
         // ── 3m EMA 31 confirmation gate (re-enabled for reversal variant) ──
         if (cfg.confirmTf && cfg.confirmTf !== "") {
           try {
@@ -458,17 +469,6 @@ export const paperScan = action({
             results.push({ pair, action: "confirm-error", detail: e.message });
             continue;
           }
-        }
-
-        // ── Staleness guard: a signal older than the pending TTL is dead ──
-        // The reversal thesis (fresh failed low/high + break) decays; entering
-        // hours later is trading a stale pattern. This was previously defined
-        // but never enforced — a PENGU signal entered 40h after firing.
-        if (now - activeTime! > PENDING_TTL_MS) {
-          lastSignalTimes[pair] = activeTime!;
-          delete pendingSignals[pair];
-          results.push({ pair, action: "expired", detail: `signal ${Math.round((now - activeTime!) / 3_600_000)}h old (> ${PENDING_TTL_MS / 3_600_000}h)` });
-          continue;
         }
 
         // ── Re-check 4H filter with CURRENT data ──────────────────
