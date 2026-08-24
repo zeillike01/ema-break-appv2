@@ -85,6 +85,7 @@ interface Position {
   slPrice: number;
   riskDist: number;    // 1R in price terms
   sizeCoin: number;
+  leverage: number;    // actual leverage used for this position
   entryTime: number;
   signalTime: number;
   peakR: number;
@@ -218,7 +219,7 @@ function main() {
             const held8h = Math.floor((bar.closeTime - position.entryTime) / (8 * 3_600_000));
             const funding = held8h * FUNDING_PER_8H * notional;
             const pnl = ((exitPrice - position.entryPrice) * position.sizeCoin) - feesUsd - funding;
-            const pnlPct = (pnl / (notional / 50)) * 100; // leveraged return
+            const pnlPct = (pnl / (notional / position!.leverage)) * 100;
             const rMult = (exitPrice - position.entryPrice) / riskDist;
 
             trades.push({
@@ -241,7 +242,7 @@ function main() {
             const held8h = Math.floor((bar.closeTime - position.entryTime) / (8 * 3_600_000));
             const funding = held8h * FUNDING_PER_8H * notional;
             const pnl = ((exitPrice - position.entryPrice) * position.sizeCoin) - feesUsd - funding;
-            const pnlPct = (pnl / (notional / 50)) * 100;
+            const pnlPct = (pnl / (notional / position!.leverage)) * 100;
             const rMult = (exitPrice - position.entryPrice) / riskDist;
 
             trades.push({
@@ -264,7 +265,7 @@ function main() {
             const held8h = Math.floor((bar.closeTime - position.entryTime) / (8 * 3_600_000));
             const funding = held8h * FUNDING_PER_8H * notional;
             const pnl = ((exitPrice - position.entryPrice) * position.sizeCoin) - feesUsd - funding;
-            const pnlPct = (pnl / (notional / 50)) * 100;
+            const pnlPct = (pnl / (notional / position!.leverage)) * 100;
             const rMult = (exitPrice - position.entryPrice) / riskDist;
 
             trades.push({
@@ -298,7 +299,7 @@ function main() {
             const held8h = Math.floor((bar.closeTime - position.entryTime) / (8 * 3_600_000));
             const funding = held8h * FUNDING_PER_8H * notional;
             const pnl = ((position.entryPrice - exitPrice) * position.sizeCoin) - feesUsd - funding;
-            const pnlPct = (pnl / (notional / 50)) * 100;
+            const pnlPct = (pnl / (notional / position!.leverage)) * 100;
             const rMult = (position.entryPrice - exitPrice) / riskDist;
 
             trades.push({
@@ -320,7 +321,7 @@ function main() {
             const held8h = Math.floor((bar.closeTime - position.entryTime) / (8 * 3_600_000));
             const funding = held8h * FUNDING_PER_8H * notional;
             const pnl = ((position.entryPrice - exitPrice) * position.sizeCoin) - feesUsd - funding;
-            const pnlPct = (pnl / (notional / 50)) * 100;
+            const pnlPct = (pnl / (notional / position!.leverage)) * 100;
             const rMult = (position.entryPrice - exitPrice) / riskDist;
 
             trades.push({
@@ -342,7 +343,7 @@ function main() {
             const held8h = Math.floor((bar.closeTime - position.entryTime) / (8 * 3_600_000));
             const funding = held8h * FUNDING_PER_8H * notional;
             const pnl = ((position.entryPrice - exitPrice) * position.sizeCoin) - feesUsd - funding;
-            const pnlPct = (pnl / (notional / 50)) * 100;
+            const pnlPct = (pnl / (notional / position!.leverage)) * 100;
             const rMult = (position.entryPrice - exitPrice) / riskDist;
 
             trades.push({
@@ -404,6 +405,8 @@ function main() {
       const margin = notional / Math.min(50, cfg.maxLev);
       if (margin > balance * 0.8) { signalsSkipped++; continue; } // margin too high
 
+      const actualLev = Math.min(50, cfg.maxLev);
+
       position = {
         coin: sig.coin,
         type: sig.type,
@@ -411,6 +414,7 @@ function main() {
         slPrice,
         riskDist,
         sizeCoin,
+        leverage: actualLev,
         entryTime: sig.time,
         signalTime: sig.time,
         peakR: 0,
@@ -437,7 +441,7 @@ function main() {
       const pnl = position.type === "LONG"
         ? ((exitPrice - position.entryPrice) * position.sizeCoin) - feesUsd - funding
         : ((position.entryPrice - exitPrice) * position.sizeCoin) - feesUsd - funding;
-      const pnlPct = (pnl / (notional / 50)) * 100;
+      const pnlPct = (pnl / (notional / position!.leverage)) * 100;
       const rMult = position.type === "LONG"
         ? (exitPrice - position.entryPrice) / position.riskDist
         : (position.entryPrice - exitPrice) / position.riskDist;
