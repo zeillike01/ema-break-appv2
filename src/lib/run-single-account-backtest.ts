@@ -120,7 +120,7 @@ export interface SingleAccountResult {
   signalsSkipped: number;
 }
 
-export function runSingleAccount(lbOverride?: number, quiet = false): SingleAccountResult {
+export function runSingleAccount(lbOverride?: number, quiet = false, emaOverride?: number): SingleAccountResult {
   const quietLog = (...args: unknown[]) => { if (!quiet) console.log(...args); };
   const lbLabel = lbOverride != null ? ` (LB override: ${lbOverride})` : "";
   quietLog("═══════════════════════════════════════════════════════════════════");
@@ -157,7 +157,7 @@ export function runSingleAccount(lbOverride?: number, quiet = false): SingleAcco
 
     // Generate signals
     const cfg = getPairConfig(coin);
-    const signals = scanReversalSignals(k15, k4h, lbOverride ?? cfg.pivotLookback, "macd", TRIGGER_EMA, 12);
+    const signals = scanReversalSignals(k15, k4h, lbOverride ?? cfg.pivotLookback, "macd", emaOverride ?? TRIGGER_EMA, 12);
 
     for (const sig of signals) {
       // Check 3m EMA 31 at signal time (backtest limitation — no park-and-wait)
