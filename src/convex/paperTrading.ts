@@ -15,7 +15,11 @@ import {
   checkEma3mFilter,
   isCurrentFilterAllowed,
 } from "../lib/strategy";
-import { getPairConfig, calculatePositionSize } from "../lib/pair-config";
+import {
+  PAIR_CONFIGS,
+  getPairConfig,
+  calculatePositionSize,
+} from "../lib/pair-config";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
 // Real MEXC futures fees (standard tier):
@@ -273,7 +277,12 @@ export const paperScan = action({
     const locked = await ctx.runMutation(api.paperTrading.acquireScanLock, {});
     if (!locked) return { status: "busy", detail: "another scan in progress" };
 
-    const pairs = acc.pairs ?? ["BTC", "ETH", "HYPE", "SOL", "DOGE"];
+    // Filter against the LIVE pair config: pairs removed from PAIR_CONFIGS
+    // (e.g. toxic performers) must stop scanning even if the account record
+    // still has them cached.
+    const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter(
+      (p) => p in PAIR_CONFIGS,
+    );
     const results: Array<{ pair: string; action: string; detail?: string }> = [];
     let balance = acc.balance;
     const lastSignalTimes: Record<string, number> = { ...(acc.lastSignalTimes ?? {}) };
