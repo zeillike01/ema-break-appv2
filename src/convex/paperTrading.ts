@@ -540,6 +540,32 @@ export const paperScan = action({
 });
 
 /**
+ * Manual close: market-out ALL open trades at the latest live price.
+ * Uses the same fee/slippage/funding math as engine exits — a manual close is
+ * a taker market order, so taker exit fee + exit slippage apply.
+ */
+export const manualCloseAll = action({
+  args: {},
+  handler: async (ctx) => {
+    const openTrades = await ctx.runQuery(api.paperTrading.getTrades);
+    const open = openTrades.filter((t: any) => t.status === "open");
+    const results: { pair: string; action: string; detail: string }[] = [];
+    for (const trade of open) {
+      try {
+        const k15 = await fetchMexcKlines(trade.coin, "15m", 2);
+        const last = k15[k15.length - 1];
+        if (!last) throw new Error("no live price data");
+        await closePaperTrade(ctx, trade, last.close, Date.now(), "Manual Close");
+        results.push({ pair: trade.coin, action: "closed", detail: `@ ${last.close}` });
+      } catch (e: any) {
+        results.push({ pair: trade.coin, action: "error", detail: e.message });
+      }
+    }
+    return { closed: results.filter((r) => r.action === "closed").length, results };
+  },
+});
+
+/**
  * Server-side MEXC kline proxy for the dashboard/backtest.
  * Browsers cannot call contract.mexc.com directly (no CORS headers), so the
  * dashboard pulls candles through this action — same source as the paper trader.
