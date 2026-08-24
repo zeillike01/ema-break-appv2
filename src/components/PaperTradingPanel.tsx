@@ -5,12 +5,16 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import { PAIR_CONFIGS } from "@/lib/pair-config";
 import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Play, Square, RotateCcw, Loader2, TrendingUp, TrendingDown, Wallet, Activity } from "lucide-react";
 
-const PAIRS = ["SOL", "NEAR", "INJ", "ENA", "DOT", "PUMPFUN", "FARTCOIN", "AAVE", "HYPE", "ARB"]; // 10-pair book per 90d friction backtests
+// Live book — derived straight from PAIR_CONFIGS so it can never drift from
+// what the backend actually scans (removed pairs like HYPE/AAVE/PENGU vanish).
+const BOOK = Object.keys(PAIR_CONFIGS);
+const PENDING_TTL_MS = 8 * 60 * 60 * 1000; // must match PENDING_TTL_MS in paperTrading.ts
 
 export function PaperTradingPanel() {
   const account = useQuery(api.paperTrading.getAccount);
@@ -22,7 +26,18 @@ export function PaperTradingPanel() {
 
   const [scanning, setScanning] = useState(false);
   const [lastScanMsg, setLastScanMsg] = useState("");
-  const [selectedPairs, setSelectedPairs] = useState<string[]>(PAIRS);
+  const [selectedPairs, setSelectedPairs] = useState<string[]>(BOOK);
+  const pairsSynced = useRef(false);
+
+  // One-time sync of the toggles with the stored book on the account record,
+  // filtered against the live config (stale DB entries like HYPE are dropped).
+  useEffect(() => {
+    if (!pairsSynced.current && account?.pairs) {
+      const valid = (account.pairs as string[]).filter((p) => BOOK.includes(p));
+      if (valid.length > 0) setSelectedPairs(valid);
+      pairsSynced.current = true;
+    }
+  }, [account]);
   const [livePnl, setLivePnl] = useState<any>(null);
   const scanRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const getOpenPnl = useAction(api.paperTrading.getOpenPnl);
@@ -136,7 +151,7 @@ export function PaperTradingPanel() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {PAIRS.map((pair) => (
+            {BOOK.map((pair) => (
               <button
                 key={pair}
                 disabled={account.enabled}
@@ -209,6 +224,9 @@ export function PaperTradingPanel() {
           </div>
         )}
       </GlassCard>
+
+      {/* Pending signals — reversal signals parked, awaiting 3m EMA 31 confirm */}
+      <PendingSignals pending={account.pendingSignals} />
 
       {/* Stats row */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
@@ -400,6 +418,65 @@ export function PaperTradingPanel() {
         )}
       </GlassCard>
     </div>
+  );
+}
+
+/* ─── Pending Signals: reversal signals parked while the 3m EMA 31 gate decides ─── */
+
+function PendingSignals({ pending }: { pending?: Record<string, number> }) {
+  const [, setClock] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setClock((c) => c + 1), 15_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const entries = Object.entries(pending ?? {});
+  const fmtAge = (ms: number) => {
+    if (ms <= 0) return "0m";
+    const m = Math.round(ms / 60_000);
+    return m < 60 ? `${m}m` : `${(m / 60).toFixed(1)}h`;
+  };
+  const utcOf = (ms: number) =>
+    new Date(ms).toISOString().replace("T", " ").slice(5, 16);
+
+  return (
+    <GlassCard className="p-4">
+      <div className="flex items-center justify-between mb-2">
+        <p className="text-xs font-medium text-slate-600">Pending Signals</p>
+        <span className="text-[10px] text-slate-400">awaiting 3m EMA 31 confirm · expires after 8h</span>
+      </div>
+      {entries.length === 0 ? (
+        <p className="text-[11px] text-slate-400 py-3 text-center">No signals waiting — the scanner is watching all book pairs.</p>
+      ) : (
+        <div className="space-y-2">
+          {entries.map(([pair, signalTime]) => {
+            const ageMs = Math.max(0, Date.now() - signalTime);
+            const pctLeft = Math.max(0, Math.min(100, ((PENDING_TTL_MS - ageMs) / PENDING_TTL_MS) * 100));
+            const stale = ageMs >= PENDING_TTL_MS * 0.75;
+            return (
+              <div key={pair} className="rounded-lg border border-white/50 bg-white/40 px-3 py-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-slate-700">{pair}</span>
+                  <span className={cn("font-medium", stale ? "text-red-500" : "text-amber-600")}>
+                    waiting {fmtAge(ageMs)}{stale ? " · near expiry" : ""}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
+                  <span>signal fired {utcOf(signalTime)} UTC</span>
+                  <span>{fmtAge(Math.max(0, PENDING_TTL_MS - ageMs))} left in TTL</span>
+                </div>
+                <div className="mt-1.5 h-1 w-full rounded-full bg-white/60 overflow-hidden">
+                  <div
+                    className={cn("h-full rounded-full transition-all", stale ? "bg-red-400" : "bg-amber-400")}
+                    style={{ width: `${pctLeft}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </GlassCard>
   );
 }
 
