@@ -1,8 +1,14 @@
 import type { Kline, Signal, Trade, BacktestResult } from "./types";
-import { scanForSignals, calculateEMA, calculateMACD, checkEma3mFilter, type FilterType } from "./strategy";
+import { scanForSignals, scanReversalSignals, calculateEMA, calculateMACD, checkEma3mFilter, type FilterType } from "./strategy";
 
 export interface BacktestConfig {
   pivotLookback: number;
+  /** "structure" (default) = EMA break first, then HL/LH confirms.
+   *  "reversal" = failed lower-low/higher-high first, then EMA break triggers
+   *  (the trendline-breakout reversal pattern, left-only pivots). */
+  variant?: "structure" | "reversal";
+  /** reversal: max bars between the failed pivot and the EMA break (default 12) */
+  pivotMaxAge?: number;
   /** Right-side pivot bars (default = pivotLookback). 0 = left-only pivots,
    *  signal known at the pivot bar's own close — no confirmation delay. */
   pivotRightLookback?: number;
@@ -83,7 +89,10 @@ export function runBacktest(
   const TAKER_FEE_PCT = 0.06;
   const MAKER_FEE_PCT = 0.02;
   // Find signals
-  const signals = scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotRightLookback);
+  const signals =
+    cfg.variant === "reversal"
+      ? scanReversalSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotMaxAge ?? 12)
+      : scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotRightLookback);
 
   // ── Hybrid early-entry pre-pass ─────────────────────────────────
   // Candidate pivot: extreme vs prior `pivotLookback` bars while a break leg is active.

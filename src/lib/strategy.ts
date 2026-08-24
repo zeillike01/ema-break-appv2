@@ -384,6 +384,176 @@ export function scanForSignals(
   return signals;
 }
 
+// ── Reversal variant: failed low/high + EMA-break entry ───────────────
+
+/**
+ * Reversal-variant signal scan (the "failed lower low → trendline break" pattern
+ * and its short mirror):
+ *
+ *   LONG:  downtrend context (series of lower lows), a left-only pivot low
+ *          prints HIGHER than the previous pivot low (price failed to make a
+ *          new lower low → Higher-Low raw material), then a 15m close breaks
+ *          above the EMA (trendline-break proxy) while the HL is fresh and
+ *          structure is intact (no close back below the HL).
+ *
+ *   SHORT: uptrend context (series of higher highs), a pivot high prints
+ *          LOWER than the previous pivot high (failed higher high → LH),
+ *          then a 15m close breaks below the EMA while the LH is fresh and
+ *          structure is intact (no close back above the LH).
+ *
+ * Uses LEFT-ONLY pivots: the EMA break itself is the confirmation — no
+ * right-side pivot wait. 4H filter (MACD histogram or EMA75) applied at
+ * signal time using only completed 4H bars.
+ */
+export function scanReversalSignals(
+  klines15m: Kline[],
+  klines4h: Kline[],
+  pivotLookback: number = 5,
+  filterType: FilterType = "macd",
+  emaPeriod15m: number = 50,
+  /** Max bars between the failed pivot and the EMA break (default 12 = 3h) */
+  pivotMaxAge: number = 12,
+): Signal[] {
+  const closes15m = klines15m.map((k) => k.close);
+  const ema15 = calculateEMA(closes15m, emaPeriod15m);
+  const closes4h = klines4h.map((k) => k.close);
+
+  // 4H filter data (same construction as scanForSignals)
+  const h4FilterData: Array<{
+    closeTime: number;
+    openTime: number;
+    allowedLong: boolean;
+    allowedShort: boolean;
+    label: string;
+  }> = [];
+  if (filterType === "macd") {
+    const macd4h = calculateMACD(closes4h, 8, 17, 9);
+    for (let i = 0; i < klines4h.length; i++) {
+      if (isNaN(macd4h.histogram[i])) continue;
+      h4FilterData.push({
+        closeTime: klines4h[i].closeTime,
+        openTime: klines4h[i].openTime,
+        allowedLong: macd4h.histogram[i] > 0,
+        allowedShort: macd4h.histogram[i] < 0,
+        label: `histogram=${macd4h.histogram[i].toFixed(2)}`,
+      });
+    }
+  } else {
+    const ema75_4h = calculateEMA(closes4h, 75);
+    for (let i = 0; i < klines4h.length; i++) {
+      if (isNaN(ema75_4h[i])) continue;
+      h4FilterData.push({
+        closeTime: klines4h[i].closeTime,
+        openTime: klines4h[i].openTime,
+        allowedLong: closes4h[i] > ema75_4h[i],
+        allowedShort: closes4h[i] < ema75_4h[i],
+        label: `price=$${closes4h[i].toFixed(0)} vs EMA75=$${ema75_4h[i].toFixed(0)}`,
+      });
+    }
+  }
+
+  // Left-only pivots: each pivot is known the moment its own bar closes
+  const pivots = detectPivots(klines15m, pivotLookback, 0);
+
+  const signals: Signal[] = [];
+  const h4OpenTimes = h4FilterData.map((b) => ({ closeTime: b.closeTime, openTime: b.openTime }));
+
+  // Rolling pivot history (most recent last, max 3 kept for trend context)
+  const lowHistory: Pivot[] = [];
+  const highHistory: Pivot[] = [];
+  let pivotIdx = 0;
+
+  // Structure-intact flags: no close beyond the failed pivot since it formed
+  let longStructureBroken = false;
+  let shortStructureBroken = false;
+  // Indices of pivots already consumed by a fired signal (no refire)
+  let lastFiredLowIndex = -1;
+  let lastFiredHighIndex = -1;
+
+  for (let i = 1; i < klines15m.length; i++) {
+    // Consume pivots known as of bar i's close
+    while (pivotIdx < pivots.length && pivots[pivotIdx].index <= i) {
+      const p = pivots[pivotIdx];
+      if (p.type === "low") {
+        lowHistory.push(p);
+        if (lowHistory.length > 3) lowHistory.shift();
+        longStructureBroken = false; // fresh pivot resets the long structure check
+      } else {
+        highHistory.push(p);
+        if (highHistory.length > 3) highHistory.shift();
+        shortStructureBroken = false;
+      }
+      pivotIdx++;
+    }
+
+    const close = closes15m[i];
+    const lastLow = lowHistory[lowHistory.length - 1] ?? null;
+    const lastHigh = highHistory[highHistory.length - 1] ?? null;
+
+    // Track structure against the most recent failed pivot
+    if (lastLow && close < lastLow.price) longStructureBroken = true;
+    if (lastHigh && close > lastHigh.price) shortStructureBroken = true;
+
+    // ── LONG: failed lower low + close above EMA ──
+    if (
+      lastLow &&
+      lastLow.index > lastFiredLowIndex &&
+      !longStructureBroken &&
+      i - lastLow.index <= pivotMaxAge &&
+      lowHistory.length >= 2 &&
+      lastLow.price > lowHistory[lowHistory.length - 2].price && // failed to make a new lower low
+      (lowHistory.length < 3 ||
+        lowHistory[lowHistory.length - 2].price < lowHistory[lowHistory.length - 3].price) && // downtrend context
+      hasBrokenAboveEma(closes15m, ema15, i)
+    ) {
+      const bestIdx = findCompleted4hBar(h4OpenTimes, klines15m[i].openTime);
+      if (bestIdx >= 0 && h4FilterData[bestIdx].allowedLong) {
+        signals.push({
+          type: "LONG",
+          time: klines15m[i].closeTime,
+          price: close,
+          index: i,
+          ema50: ema15[i],
+          ema75_4h: 0,
+          structurePrice: lastLow.price,
+          reason: `REVERSAL LONG: failed lower low (HL @ $${lastLow.price.toFixed(2)}, ${i - lastLow.index} bars prior) + 15m close above EMA${emaPeriod15m}, 4H filter (${filterType}): ${h4FilterData[bestIdx].label}`,
+        });
+        lastFiredLowIndex = lastLow.index;
+      }
+    }
+
+    // ── SHORT: failed higher high + close below EMA ──
+    if (
+      lastHigh &&
+      lastHigh.index > lastFiredHighIndex &&
+      !shortStructureBroken &&
+      i - lastHigh.index <= pivotMaxAge &&
+      highHistory.length >= 2 &&
+      lastHigh.price < highHistory[highHistory.length - 2].price && // failed to make a new higher high
+      (highHistory.length < 3 ||
+        highHistory[highHistory.length - 2].price > highHistory[highHistory.length - 3].price) && // uptrend context
+      hasBrokenBelowEma(closes15m, ema15, i)
+    ) {
+      const bestIdx = findCompleted4hBar(h4OpenTimes, klines15m[i].openTime);
+      if (bestIdx >= 0 && h4FilterData[bestIdx].allowedShort) {
+        signals.push({
+          type: "SHORT",
+          time: klines15m[i].closeTime,
+          price: close,
+          index: i,
+          ema50: ema15[i],
+          ema75_4h: 0,
+          structurePrice: lastHigh.price,
+          reason: `REVERSAL SHORT: failed higher high (LH @ $${lastHigh.price.toFixed(2)}, ${i - lastHigh.index} bars prior) + 15m close below EMA${emaPeriod15m}, 4H filter (${filterType}): ${h4FilterData[bestIdx].label}`,
+        });
+        lastFiredHighIndex = lastHigh.index;
+      }
+    }
+  }
+
+  return signals;
+}
+
 // ── 5m MACD entry-confirmation filter ─────────────────────────
 
 export interface MacdConfirmationResult {
