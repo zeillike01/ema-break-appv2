@@ -30,7 +30,6 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
   ADA:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
   PEPE:     { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
   AVAX:     { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
-  PENGU:    { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
   NEAR:     { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 20, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
   INJ:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },
   FARTCOIN: { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 5 },

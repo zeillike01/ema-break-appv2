@@ -455,6 +455,17 @@ export const paperScan = action({
           }
         }
 
+        // ── Staleness guard: a signal older than the pending TTL is dead ──
+        // The reversal thesis (fresh failed low/high + break) decays; entering
+        // hours later is trading a stale pattern. This was previously defined
+        // but never enforced — a PENGU signal entered 40h after firing.
+        if (now - activeTime! > PENDING_TTL_MS) {
+          lastSignalTimes[pair] = activeTime!;
+          delete pendingSignals[pair];
+          results.push({ pair, action: "expired", detail: `signal ${Math.round((now - activeTime!) / 3_600_000)}h old (> ${PENDING_TTL_MS / 3_600_000}h)` });
+          continue;
+        }
+
         // ── Re-check 4H filter with CURRENT data ──────────────────
         // The signal was generated hours ago when the filter may have been
         // positive. Re-validate now to prevent stale entries.
@@ -776,6 +787,14 @@ export const insertTrade = mutation({
       trailLockPrice: 0,
       confirmedAt: Date.now(), // wall-clock entry — server clock, for delay audit
     });
+    return true;
+  },
+});
+
+export const deleteTrade = mutation({
+  args: { id: v.id("paperTrades") },
+  handler: async (ctx, args) => {
+    await ctx.db.delete(args.id);
     return true;
   },
 });
