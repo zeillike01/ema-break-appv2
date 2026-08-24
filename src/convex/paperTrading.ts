@@ -33,8 +33,12 @@ const SCAN_LEVERAGE = 50; // paper leverage — uniform x50 for all pairs
 const REGULAR_SCAN_MS = 1 * 60_000;  // full scan every ~1 min (matches cron tick)
 const PENDING_TTL_MS = 8 * 3_600_000;  // unconfirmed signals wait up to 8h for the 3m EMA break
 // Reversal variant: 20R hard cap (ratchet TP)
+// TP race result (run-tp-solutions.ts): lock @3R with 1.5R steps beat 1R steps
+// by +55% expectancy (0.18R → 0.28R/trade) — the avg pullback at 3R is 0.91R,
+// so 1.5R steps stop normal retraces from shaking us out of runners.
 const MAX_TARGET_R = 20;
 const LOCK_START_R = 3;
+const LOCK_STEP_R = 1.5;
 
 // ── Simulated frictions (PAPER BOT ONLY — live fills carry the real costs) ──
 // Market-order slippage, in basis points of price.
@@ -324,8 +328,8 @@ export const paperScan = action({
             const barPeakR = (bar.high - trade.entryPrice) / riskDist;
             if (barPeakR > peakR) peakR = barPeakR;
             if (peakR >= lockStartR) {
-              // Lock = highest whole-R level reached (generous ~1R room per bracket)
-              const lockR = Math.floor(peakR);
+              // Lock trails at LOCK_START_R + whole LOCK_STEP_R brackets
+              const lockR = lockStartR + Math.floor((peakR - lockStartR) / LOCK_STEP_R) * LOCK_STEP_R;
               const newLock = trade.entryPrice + riskDist * lockR;
               if (newLock > lockPrice) lockPrice = newLock;
             }
@@ -346,7 +350,7 @@ export const paperScan = action({
             const barPeakR = (trade.entryPrice - bar.low) / riskDist;
             if (barPeakR > peakR) peakR = barPeakR;
             if (peakR >= lockStartR) {
-              const lockR = Math.floor(peakR);
+              const lockR = lockStartR + Math.floor((peakR - lockStartR) / LOCK_STEP_R) * LOCK_STEP_R;
               const newLock = trade.entryPrice - riskDist * lockR;
               if (lockPrice === 0 || newLock < lockPrice) lockPrice = newLock;
             }
