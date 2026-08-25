@@ -695,26 +695,26 @@ function VolumeSpikePanel() {
   const trades = useQuery(api.paperTrading.getVolumeSpikeTrades);
   const setEnabled = useMutation(api.paperTrading.setVolumeSpikeEnabled);
   const refillBalance = useMutation(api.paperTrading.refillVolumeSpikeBalance);
-  const vsPnl = useAction(api.paperTrading.getShadowOpenPnl);
+  const vsPnl = useAction(api.paperTrading.getVolumeSpikeOpenPnl);
   const [livePnl, setLivePnl] = useState<any>(null);
 
   const open = (trades ?? []).filter((t: any) => t.status === "open" && t.book === "volume-spike");
   const closed = (trades ?? []).filter((t: any) => t.status === "closed" && t.book === "volume-spike");
   const wins = closed.filter((t: any) => (t.pnlUsd ?? 0) > 0).length;
+  const winRate = closed.length > 0 ? (wins / closed.length) * 100 : 0;
   const totalPnl = closed.reduce((s: number, t: any) => s + (t.pnlUsd ?? 0), 0);
   const ret = acc ? ((acc.balance - acc.startBalance) / acc.startBalance) * 100 : 0;
+  const sessionMs = acc?.enabled && acc?.enabledSince ? Date.now() - acc.enabledSince : 0;
+  const totalRunMs = (acc?.totalEnabledMs ?? 0) + sessionMs;
 
-  // Poll live PnL every 10s for open positions
+  const pnlFor = (id: string) => livePnl?.positions?.find((p: any) => p.id === id);
+
+  // Poll live PnL every 10s
   useEffect(() => {
     const hasOpen = open.length > 0;
     if (!hasOpen) { setLivePnl(null); return; }
     let active = true;
-    const poll = async () => {
-      try {
-        const data = await vsPnl({});
-        if (active) setLivePnl(data);
-      } catch {}
-    };
+    const poll = async () => { try { const d = await vsPnl({}); if (active) setLivePnl(d); } catch {} };
     poll();
     const id = setInterval(poll, 10_000);
     return () => { active = false; clearInterval(id); };
@@ -722,6 +722,7 @@ function VolumeSpikePanel() {
 
   return (
     <GlassCard className="p-4">
+      {/* Header */}
       <div className="flex items-center justify-between mb-2">
         <div>
           <p className="text-xs font-medium text-slate-600">
@@ -744,80 +745,110 @@ function VolumeSpikePanel() {
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-2 mb-3">
-        <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
-          <p className="text-[9px] text-slate-400 uppercase">Balance</p>
-          <p className={cn("text-sm font-bold", (acc?.balance ?? 0) >= (acc?.startBalance ?? 1) ? "text-emerald-600" : "text-red-500")}>
+      {/* Stats row — matches main book */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-3">
+        <GlassCard className="p-3">
+          <div className="flex items-center gap-1.5 text-slate-400 mb-1">
+            <Wallet className="size-3" />
+            <p className="text-[10px] uppercase tracking-wider">Balance</p>
+          </div>
+          <p className={cn("text-xl font-bold", (acc?.balance ?? 0) >= (acc?.startBalance ?? 1) ? "text-emerald-600" : "text-red-500")}>
             ${acc?.balance?.toFixed(2) ?? "—"}
           </p>
-        </div>
-        <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
-          <p className="text-[9px] text-slate-400 uppercase">Return</p>
-          <p className={cn("text-sm font-bold", ret >= 0 ? "text-emerald-600" : "text-red-500")}>
-            {ret >= 0 ? "+" : ""}{ret.toFixed(1)}%
+        </GlassCard>
+        <GlassCard className="p-3">
+          <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">Start</p>
+          <p className="text-xl font-bold text-slate-600">${acc?.startBalance?.toFixed(2) ?? "—"}</p>
+        </GlassCard>
+        <GlassCard className="p-3">
+          <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">Total PnL</p>
+          <p className={cn("text-xl font-bold", totalPnl >= 0 ? "text-emerald-600" : "text-red-500")}>
+            {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)}
           </p>
-        </div>
-        <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
-          <p className="text-[9px] text-slate-400 uppercase">Open</p>
-          <p className="text-sm font-bold text-slate-700">{open.length}</p>
-        </div>
-        <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
-          <p className="text-[9px] text-slate-400 uppercase">W / L</p>
-          <p className="text-sm font-bold text-slate-700">{wins} / {closed.length - wins}</p>
-        </div>
+        </GlassCard>
+        <GlassCard className="p-3">
+          <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">Win Rate</p>
+          <p className="text-xl font-bold text-slate-700">{closed.length > 0 ? `${winRate.toFixed(1)}%` : "—"}</p>
+          <p className="text-[10px] text-slate-400">{wins}W / {closed.length - wins}L</p>
+        </GlassCard>
+        <GlassCard className="p-3">
+          <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-1">Bot Uptime</p>
+          <p className="text-xl font-bold text-slate-700">{acc?.enabled ? fmtDuration(sessionMs) : "Stopped"}</p>
+          <p className="text-[10px] text-slate-400">Total: {fmtDuration(totalRunMs)}</p>
+        </GlassCard>
       </div>
 
-      {closed.length > 0 && (
-        <p className="text-[10px] text-slate-400 mb-2">
-          Realized PnL: <span className={cn("font-semibold", totalPnl >= 0 ? "text-emerald-600" : "text-red-500")}>
-            {totalPnl >= 0 ? "+" : "−"}${Math.abs(totalPnl).toFixed(2)}
-          </span>
-          {acc?.lastScanResult ? <span className="ml-2">· last scan: {acc.lastScanResult}</span> : null}
-        </p>
-      )}
-
-      {/* Open Positions */}
-      {open.length > 0 && (
-        <>
-          <p className="text-xs font-medium text-slate-600 mb-1">Open Positions ({open.length})</p>
-          <div className="overflow-x-auto mb-3">
+      {/* Open trades — full detail like main book */}
+      <GlassCard className="p-4 mb-3">
+        <div className="flex items-center justify-between mb-2">
+          <p className="text-xs font-medium text-slate-600">Open Paper Trades</p>
+          {livePnl?.positions?.length > 0 && (
+            <span className={cn("text-[11px] font-semibold", livePnl.totalUnrealized >= 0 ? "text-emerald-600" : "text-red-500")}>
+              Unrealized: {livePnl.totalUnrealized >= 0 ? "+" : "−"}${Math.abs(livePnl.totalUnrealized).toFixed(2)}
+            </span>
+          )}
+        </div>
+        {open.length === 0 ? (
+          <p className="text-[11px] text-slate-400 py-4 text-center">No open trades — scanning for volume spikes…</p>
+        ) : (
+          <div className="overflow-x-auto">
             <table className="w-full text-[11px]">
               <thead>
                 <tr className="text-slate-400 text-left">
-                  <th className="pb-1 pr-2">Coin</th>
-                  <th className="pb-1 pr-2">Side</th>
-                  <th className="pb-1 pr-2">Entry</th>
-                  <th className="pb-1 pr-2">SL</th>
-                  <th className="pb-1 pr-2">TP (1.5R)</th>
-                  <th className="pb-1 pr-2">Fired (PHT)</th>
-                  <th className="pb-1 pr-2">Delay</th>
-                  <th className="pb-1 pr-2">Hold</th>
-                  <th className="pb-1">Status</th>
+                  <th className="pb-1 pr-3">Coin</th>
+                  <th className="pb-1 pr-3">Side</th>
+                  <th className="pb-1 pr-3">Entry</th>
+                  <th className="pb-1 pr-3">Fired (PHT)</th>
+                  <th className="pb-1 pr-3">Delay</th>
+                  <th className="pb-1 pr-3">Now</th>
+                  <th className="pb-1 pr-3">Live PnL</th>
+                  <th className="pb-1 pr-3">SL</th>
+                  <th className="pb-1 pr-3">TP (1.5R)</th>
+                  <th className="pb-1">R</th>
                 </tr>
               </thead>
               <tbody>
                 {open.map((t: any) => {
-                  const holdMs = Date.now() - t.entryTime;
-                  const live = livePnl?.positions?.find((p: any) => p.id === t._id);
-                  const pnlUsd = live?.pnlUsd ?? 0;
-                  const winning = live?.winning ?? false;
+                  const p = pnlFor(t._id);
+                  const risk = Math.abs(t.entryPrice - t.slPrice);
+                  const r = p?.currentPrice ? ((p.currentPrice - t.entryPrice) * (t.type === "LONG" ? 1 : -1)) / risk : 0;
                   return (
                     <tr key={t._id} className="border-t border-white/40">
-                      <td className="py-1.5 pr-2 font-semibold text-slate-700">{t.coin}
-                        <span className={cn("ml-1.5 px-1 py-0.5 rounded text-[9px] font-bold",
-                          winning ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600")}>
-                          {winning ? "WINNING" : "LOSING"} {pnlUsd >= 0 ? "+" : "−"}${Math.abs(pnlUsd).toFixed(2)}
+                      <td className="py-1.5 pr-3 font-semibold text-slate-700">{t.coin}</td>
+                      <td className="py-1.5 pr-3">
+                        <span className={cn("inline-flex items-center gap-0.5 font-medium px-1.5 rounded",
+                          t.type === "LONG" ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600")}>
+                          {t.type === "LONG" ? <TrendingUp className="size-2.5" /> : <TrendingDown className="size-2.5" />}
+                          {t.type}
                         </span>
                       </td>
-                      <td className={cn("py-1.5 pr-2 font-medium", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>{t.type}</td>
-                      <td className="py-1.5 pr-2">${t.entryPrice.toPrecision(6)}</td>
-                      <td className="py-1.5 pr-2 text-red-500">${t.slPrice.toPrecision(6)}</td>
-                      <td className="py-1.5 pr-2 text-emerald-600">${t.tpPrice.toPrecision(6)}</td>
-                      <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
-                      <td className="py-1.5 pr-2 text-[10px]">{delayOf(t) ?? "—"}</td>
-                      <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{fmtDuration(holdMs)}</td>
-                      <td className="py-1.5 text-[10px]">
-                        <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 animate-pulse">OPEN</span>
+                      <td className="py-1.5 pr-3">${t.entryPrice.toLocaleString()}</td>
+                      <td className="py-1.5 pr-3 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
+                      <td className="py-1.5 pr-3">
+                        {(() => {
+                          const d = delayOf(t);
+                          if (d === null) return <span className="text-slate-300 text-[10px]">—</span>;
+                          return (<span className={cn("px-1.5 rounded font-medium", d === "0m" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700")}>{d}</span>);
+                        })()}
+                      </td>
+                      <td className="py-1.5 pr-3 font-medium">
+                        {p?.currentPrice ? `$${p.currentPrice.toLocaleString()}` : <span className="text-slate-300">…</span>}
+                      </td>
+                      <td className="py-1.5 pr-3">
+                        {p ? (
+                          <span className={cn("inline-flex items-center gap-1 font-semibold px-1.5 rounded",
+                            p.winning ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600")}>
+                            {p.winning ? <TrendingUp className="size-2.5" /> : <TrendingDown className="size-2.5" />}
+                            {p.winning ? "WINNING" : "LOSING"} {p.pnlUsd >= 0 ? "+" : "−"}${Math.abs(p.pnlUsd).toFixed(2)}
+                          </span>
+                        ) : <span className="text-slate-300">…</span>}
+                      </td>
+                      <td className="py-1.5 pr-3"><span className="text-red-500">${t.slPrice.toLocaleString()}</span></td>
+                      <td className="py-1.5 pr-3 text-emerald-600">${t.tpPrice.toLocaleString()}</td>
+                      <td className="py-1.5">
+                        <span className={cn("text-[10px] font-semibold px-1.5 rounded", r >= 0 ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600")}>
+                          {r >= 0 ? "+" : "−"}{Math.abs(r).toFixed(1)}R
+                        </span>
                       </td>
                     </tr>
                   );
@@ -825,58 +856,55 @@ function VolumeSpikePanel() {
               </tbody>
             </table>
           </div>
-        </>
-      )}
+        )}
+      </GlassCard>
 
-      {open.length === 0 && (
-        <p className="text-[11px] text-slate-400 py-2 text-center">No volume-spike positions open — scanning for conviction bars.</p>
-      )}
-
-      {/* Closed Trades */}
-      {closed.length > 0 && (
-        <>
-          <p className="text-xs font-medium text-slate-600 mb-1">Closed Trades ({closed.length})</p>
-          <div className="overflow-x-auto max-h-60 overflow-y-auto">
+      {/* Closed trades — full detail like main book */}
+      <GlassCard className="p-4">
+        {closed.length > 0 && <DeepStats trades={closed} runMs={totalRunMs} balance={acc?.balance ?? 150} startBalance={acc?.startBalance ?? 150} />}
+        <p className="text-xs font-medium text-slate-600 mb-2">Closed Paper Trades ({closed.length})</p>
+        {closed.length === 0 ? (
+          <p className="text-[11px] text-slate-400 py-4 text-center">No closed trades yet.</p>
+        ) : (
+          <div className="overflow-x-auto max-h-72 overflow-y-auto">
             <table className="w-full text-[11px]">
               <thead>
                 <tr className="text-slate-400 text-left sticky top-0 bg-white/70 backdrop-blur">
-                  <th className="pb-1 pr-2">Coin</th>
-                  <th className="pb-1 pr-2">Side</th>
-                  <th className="pb-1 pr-2">Entry</th>
-                  <th className="pb-1 pr-2">Fired (PHT)</th>
-                  <th className="pb-1 pr-2">Delay</th>
-                  <th className="pb-1 pr-2">Exit</th>
-                  <th className="pb-1 pr-2">Reason</th>
-                  <th className="pb-1 pr-2">Hold</th>
-                  <th className="pb-1">PnL</th>
+                  <th className="pb-1 pr-3">Coin</th>
+                  <th className="pb-1 pr-3">Side</th>
+                  <th className="pb-1 pr-3">Entry</th>
+                  <th className="pb-1 pr-3">Fired (PHT)</th>
+                  <th className="pb-1 pr-3">Delay</th>
+                  <th className="pb-1 pr-3">Exit</th>
+                  <th className="pb-1 pr-3">Reason</th>
+                  <th className="pb-1 pr-3">Hold</th>
+                  <th className="pb-1 pr-3">PnL %</th>
+                  <th className="pb-1">PnL $</th>
                 </tr>
               </thead>
               <tbody>
                 {closed.map((t: any) => {
                   const holdMs = (t.exitTime ?? Date.now()) - t.entryTime;
                   return (
-                    <tr key={t._id} className={cn("border-t border-white/40", (t.pnlUsd ?? 0) >= 0 ? "bg-emerald-50/30" : "bg-red-50/30")}>
-                      <td className="py-1.5 pr-2">
-                        <span className="font-semibold text-slate-700">{t.coin}</span>
-                        <span className={cn("ml-1.5 px-1 py-0.5 rounded text-[9px] font-bold",
-                          (t.pnlUsd ?? 0) >= 0 ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600")}>
-                          {(t.pnlUsd ?? 0) >= 0 ? "WIN" : "LOSS"}
-                        </span>
-                      </td>
-                      <td className="py-1.5 pr-2 text-slate-500">{t.type}</td>
-                      <td className="py-1.5 pr-2">${t.entryPrice?.toPrecision(6)}</td>
-                      <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
-                      <td className="py-1.5 pr-2 text-slate-500">{delayOf(t) ?? "—"}</td>
-                      <td className="py-1.5 pr-2">${t.exitPrice?.toPrecision(6)}</td>
-                      <td className="py-1.5 pr-2">
-                        <span className={cn("px-1.5 rounded text-[10px]",
+                    <tr key={t._id} className="border-t border-white/40">
+                      <td className="py-1.5 pr-3 font-semibold text-slate-700">{t.coin}</td>
+                      <td className="py-1.5 pr-3 text-slate-500">{t.type}</td>
+                      <td className="py-1.5 pr-3">${t.entryPrice?.toLocaleString()}</td>
+                      <td className="py-1.5 pr-3 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
+                      <td className="py-1.5 pr-3 text-slate-500">{delayOf(t) ?? "—"}</td>
+                      <td className="py-1.5 pr-3">${t.exitPrice?.toLocaleString()}</td>
+                      <td className="py-1.5 pr-3">
+                        <span className={cn("px-1.5 rounded",
                           (t.reason ?? "").includes("Take Profit") ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600")}>
                           {t.reason}
                         </span>
                       </td>
-                      <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{fmtDuration(holdMs)}</td>
+                      <td className="py-1.5 pr-3 text-slate-500">{fmtDuration(holdMs)}</td>
+                      <td className={cn("py-1.5 pr-3 font-medium", (t.pnlPercent ?? 0) >= 0 ? "text-emerald-600" : "text-red-500")}>
+                        {(t.pnlPercent ?? 0) >= 0 ? "+" : ""}{(t.pnlPercent ?? 0).toFixed(1)}%
+                      </td>
                       <td className={cn("py-1.5 font-medium", (t.pnlUsd ?? 0) >= 0 ? "text-emerald-600" : "text-red-500")}>
-                        {(t.pnlUsd ?? 0) >= 0 ? "+" : "−"}${Math.abs(t.pnlUsd ?? 0).toFixed(2)}
+                        {(t.pnlUsd ?? 0) >= 0 ? "+" : ""}${(t.pnlUsd ?? 0).toFixed(2)}
                       </td>
                     </tr>
                   );
@@ -884,8 +912,8 @@ function VolumeSpikePanel() {
               </tbody>
             </table>
           </div>
-        </>
-      )}
+        )}
+      </GlassCard>
     </GlassCard>
   );
 }

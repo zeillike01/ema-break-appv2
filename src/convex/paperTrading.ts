@@ -1255,6 +1255,59 @@ export const refillVolumeSpikeBalance = mutation({
  * Volume spike book scan — runs inside the same 1-min cron as paperTick.
  * Reuses the same MEXC kline source; adds no new cron jobs.
  */
+/**
+ * Live PnL for volume-spike book open positions.
+ */
+export const getVolumeSpikeOpenPnl = action({
+  args: {},
+  handler: async (ctx): Promise<{ positions: Array<{
+    id: string; coin: string; type: string;
+    entryPrice: number; currentPrice: number;
+    pnlUsd: number; pnlPct: number; winning: boolean;
+    progressPct: number; distToSlPct: number; distToTpPct: number;
+  }>; totalUnrealized: number; asOf: number }> => {
+    const all = (await ctx.runQuery(api.paperTrading.getVolumeSpikeTrades)) as any[];
+    const open = all.filter((t) => t.status === "open");
+    if (open.length === 0) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
+
+    const positions = await Promise.all(
+      open.map(async (t: any) => {
+        try {
+          const res = await fetch(`${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${t.coin}_USDT`);
+          const json = (await res.json()) as any;
+          const price = Number(json?.data?.lastPrice ?? 0);
+          if (!(price > 0)) throw new Error("no ticker");
+          const side = t.type === "LONG" ? 1 : -1;
+          const notional = t.entryPrice * t.sizeCoin;
+          const grossUsd = (price - t.entryPrice) * t.sizeCoin * side;
+          const estFees = notional * ((MEXC_TAKER_FEE_PCT * 2) / 100);
+          const pnlUsd = grossUsd - estFees;
+          const marginUsd = notional / t.leverage;
+          return {
+            id: t._id as string, coin: t.coin as string, type: t.type as string,
+            entryPrice: t.entryPrice as number, currentPrice: price,
+            pnlUsd, pnlPct: (pnlUsd / marginUsd) * 100, winning: pnlUsd > 0,
+            progressPct: Math.max(0, Math.min(100,
+              t.type === "LONG" ? ((price - t.entryPrice) / (t.tpPrice - t.entryPrice)) * 100
+                : ((t.entryPrice - price) / (t.entryPrice - t.tpPrice)) * 100)),
+            distToSlPct: Math.abs((price - t.slPrice) / price) * 100,
+            distToTpPct: Math.abs((t.tpPrice - price) / price) * 100,
+          };
+        } catch {
+          return {
+            id: t._id as string, coin: t.coin as string, type: t.type as string,
+            entryPrice: t.entryPrice as number, currentPrice: 0,
+            pnlUsd: 0, pnlPct: 0, winning: false,
+            progressPct: 0, distToSlPct: 0, distToTpPct: 0,
+          };
+        }
+      }),
+    );
+    const totalUnrealized = positions.reduce((s, p) => s + p.pnlUsd, 0);
+    return { positions, totalUnrealized, asOf: Date.now() };
+  },
+});
+
 export const volumeSpikeScan = action({
   args: {},
   handler: async (ctx) => {
