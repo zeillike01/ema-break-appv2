@@ -445,6 +445,7 @@ function ShadowBookPanel() {
   const acc = useQuery(api.paperTrading.getShadowAccount);
   const trades = useQuery(api.paperTrading.getShadowTrades);
   const setShadowEnabled = useMutation(api.paperTrading.setShadowEnabled);
+  const [showDiagram, setShowDiagram] = useState(false);
 
   const open = (trades ?? []).filter((t: any) => t.status === "open");
   const closed = (trades ?? []).filter((t: any) => t.status === "closed");
@@ -534,6 +535,22 @@ function ShadowBookPanel() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      <button
+        className="mt-3 text-[11px] font-medium text-blue-600 hover:text-blue-700"
+        onClick={() => setShowDiagram((s) => !s)}
+      >
+        {showDiagram ? "▾ Hide entry diagram" : "▸ How it enters (diagram)"}
+      </button>
+      {showDiagram && (
+        <div className="mt-2 rounded-lg border border-white/50 bg-white/60 p-2">
+          <img
+            src="/sweep-strategy.svg"
+            alt="Sweep + reclaim entry diagram — long and short"
+            className="w-full rounded-md"
+          />
         </div>
       )}
     </GlassCard>
