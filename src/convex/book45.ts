@@ -477,6 +477,32 @@ export const meanRevScan = action({
   handler: async (ctx) => runScan(ctx, "meanrev"),
 });
 
+/** Remove a closed trade and refund its PnL to the book's account.
+ *  Used to audit-clean trades that were opened due to engine bugs
+ *  (e.g., double-entry race condition).
+ */
+export const removeClosedTrade = mutation({
+  args: { tradeId: v.id("paperTrades") },
+  handler: async (ctx, args) => {
+    const trade = await ctx.db.get(args.tradeId);
+    if (!trade) throw new Error("Trade not found");
+    if (trade.status !== "closed") throw new Error("Only closed trades can be removed");
+    const bookName = trade.book ?? "main";
+    // Refund PnL to the correct book account
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q: any) => q.eq("name", bookName))
+      .first();
+    if (acc) {
+      await ctx.db.patch(acc._id, {
+        balance: acc.balance - (trade.pnlUsd ?? 0),
+      });
+    }
+    await ctx.db.delete(args.tradeId);
+    return { removed: trade.coin, refundedPnl: trade.pnlUsd ?? 0, newBalance: acc ? acc.balance - (trade.pnlUsd ?? 0) : null };
+  },
+});
+
 // ── Live open PnL (dashboard polling) ──
 
 function openPnlFor(getTrades: any) {
