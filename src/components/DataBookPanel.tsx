@@ -42,6 +42,8 @@ export function DataBookPanel({
   pnlAction,
   setEnabledMutation,
   refillMutation,
+  diagramSrc,
+  diagramAlt,
 }: {
   title: string;
   subtitle: string;
@@ -52,6 +54,8 @@ export function DataBookPanel({
   pnlAction: any;
   setEnabledMutation: any;
   refillMutation: any;
+  diagramSrc?: string;
+  diagramAlt?: string;
 }) {
   const acc = useQuery(accountQuery);
   const trades = useQuery(tradesQuery);
@@ -59,6 +63,7 @@ export function DataBookPanel({
   const refill = useMutation(refillMutation);
   const pnlFn = useAction(pnlAction);
   const [live, setLive] = useState<any>(null);
+  const [showDiagram, setShowDiagram] = useState(false);
 
   useEffect(() => {
     const hasOpen = (trades ?? []).some((t: any) => t.status === "open");
@@ -109,6 +114,22 @@ export function DataBookPanel({
           </Button>
         </div>
       </div>
+
+      {diagramSrc && (
+        <>
+          <button
+            className="mb-2 text-[11px] font-medium text-blue-600 hover:text-blue-700"
+            onClick={() => setShowDiagram((s) => !s)}
+          >
+            {showDiagram ? "▾ Hide entry diagram" : "▸ How it enters (diagram)"}
+          </button>
+          {showDiagram && (
+            <div className="mb-2 rounded-lg border border-white/50 bg-white/60 p-2">
+              <img src={diagramSrc} alt={diagramAlt ?? "Entry diagram"} className="w-full rounded-md" />
+            </div>
+          )}
+        </>
+      )}
 
       <div className="grid grid-cols-4 gap-2 mb-3">
         <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
@@ -273,6 +294,8 @@ export function RetestBookPanel() {
       pnlAction={api.book45.getRetestOpenPnl}
       setEnabledMutation={api.book45.setRetestEnabled}
       refillMutation={api.book45.refillRetestBalance}
+      diagramSrc="/retest-strategy.svg"
+      diagramAlt="Retest entry diagram — long and short"
     />
   );
 }
@@ -290,6 +313,8 @@ export function MeanRevBookPanel() {
       pnlAction={api.book45.getMeanRevOpenPnl}
       setEnabledMutation={api.book45.setMeanRevEnabled}
       refillMutation={api.book45.refillMeanRevBalance}
+      diagramSrc="/meanrev-strategy.svg"
+      diagramAlt="Mean reversion entry diagram — long and short"
     />
   );
 }

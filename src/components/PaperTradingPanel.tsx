@@ -48,6 +48,7 @@ const fmtDuration = (ms: number) => {
 
 export function PaperTradingPanel() {
   const account = useQuery(api.paperTrading.getAccount);
+  const [showMainDiagram, setShowMainDiagram] = useState(false);
   const trades = useQuery(api.paperTrading.getTrades);
   const ensureAccount = useMutation(api.paperTrading.ensureAccount);
   const setEnabled = useMutation(api.paperTrading.setEnabled);
@@ -235,6 +236,19 @@ export function PaperTradingPanel() {
 
       {/* Pending signals — reversal signals parked, awaiting 3m EMA 31 confirm */}
       <PendingSignals pending={account.pendingSignals} directions={(account as any).pendingDirections} />
+
+      {/* Entry diagram */}
+      <button
+        className="text-[11px] font-medium text-blue-600 hover:text-blue-700"
+        onClick={() => setShowMainDiagram((s) => !s)}
+      >
+        {showMainDiagram ? "▾ Hide entry diagram" : "▸ How the main book enters (diagram)"}
+      </button>
+      {showMainDiagram && (
+        <div className="mt-2 rounded-lg border border-white/50 bg-white/60 p-2">
+          <img src="/reversal-strategy.svg" alt="Reversal entry diagram" className="w-full rounded-md" />
+        </div>
+      )}
 
       {/* Stats row */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
@@ -694,6 +708,7 @@ function ShadowBookPanel() {
 /* ─── Volume Spike Book: volume spike + direction (vol-spike-v1) ─── */
 
 function VolumeSpikePanel() {
+  const [showDiagram, setShowDiagram] = useState(false);
   const acc = useQuery(api.paperTrading.getVolumeSpikeAccount);
   const trades = useQuery(api.paperTrading.getVolumeSpikeTrades);
   const setEnabled = useMutation(api.paperTrading.setVolumeSpikeEnabled);
@@ -748,6 +763,18 @@ function VolumeSpikePanel() {
         </div>
       </div>
 
+      {/* Entry diagram */}
+      <button
+        className="mb-2 text-[11px] font-medium text-blue-600 hover:text-blue-700"
+        onClick={() => setShowDiagram((s) => !s)}
+      >
+        {showDiagram ? "▾ Hide entry diagram" : "▸ How it enters (diagram)"}
+      </button>
+      {showDiagram && (
+        <div className="mb-2 rounded-lg border border-white/50 bg-white/60 p-2">
+          <img src="/volume-spike-strategy.svg" alt="Volume spike entry diagram" className="w-full rounded-md" />
+        </div>
+      )}
       {/* Stats row — matches main book */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-3">
         <GlassCard className="p-3">
