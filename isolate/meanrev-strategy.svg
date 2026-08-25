@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="470" viewBox="0 0 900 470" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4f7f9"/>
+      <stop offset="0.5" stop-color="#ecf3f5"/>
+      <stop offset="1" stop-color="#f2f5f9"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="900" height="470" rx="16" fill="url(#bg)"/>
+  <rect width="900" height="470" rx="16" fill="none" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1.5"/>
+
+  <text x="24" y="30" font-size="15" font-weight="700" fill="#334155">Mean Reversion — entry anatomy</text>
+  <text x="24" y="46" font-size="10" fill="#94a3b8">meanrev-v1 · 15m · ≥2× ATR extension from EMA20 · RSI(2) fade · fixed TP 1.5R</text>
+
+  <!-- ══════════ LONG PANEL ══════════ -->
+  <text x="40" y="72" font-size="12" font-weight="700" fill="#059669">LONG — price oversold (deep below EMA20) → fade back to mean</text>
+
+  <g stroke="#e2e8f0" stroke-width="1">
+    <line x1="40" y1="90" x2="440" y2="90"/>
+    <line x1="40" y1="140" x2="440" y2="140"/>
+    <line x1="40" y1="190" x2="440" y2="190"/>
+    <line x1="40" y1="240" x2="440" y2="240"/>
+  </g>
+
+  <!-- EMA20 line (stable, mid area) -->
+  <path d="M40,155 C120,152 200,158 280,155 C360,152 400,150 440,148" fill="none" stroke="#3b82f6" stroke-width="2" stroke-dasharray="6,3"/>
+  <text x="444" y="151" font-size="9" fill="#3b82f6">EMA20</text>
+
+  <!-- 2× ATR lower band -->
+  <line x1="40" y1="210" x2="440" y2="210" stroke="#a855f7" stroke-width="1.5" stroke-dasharray="4,4" opacity="0.6"/>
+  <text x="44" y="208" font-size="8" fill="#a855f7">2× ATR below EMA20</text>
+
+  <g stroke-width="1.2">
+    <!-- chop around EMA -->
+    <line x1="55" y1="148" x2="55" y2="162" stroke="#22c55e"/><rect x="51" y="148" width="8" height="8" fill="#4ade80"/>
+    <line x1="75" y1="152" x2="75" y2="165" stroke="#f43f5e"/><rect x="71" y="155" width="8" height="6" fill="#fb7185"/>
+    <line x1="95" y1="150" x2="95" y2="162" stroke="#22c55e"/><rect x="91" y="150" width="8" height="7" fill="#4ade80"/>
+    <!-- sharp selloff below 2× ATR -->
+    <line x1="115" y1="155" x2="115" y2="195" stroke="#f43f5e"/><rect x="111" y="158" width="8" height="18" fill="#fb7185"/>
+    <line x1="135" y1="185" x2="135" y2="235" stroke="#f43f5e"/><rect x="131" y="190" width="8" height="28" fill="#fb7185"/>
+    <!-- the extension candle: wick below 2× ATR line, RSI(2) oversold -->
+    <line x1="155" y1="205" x2="155" y2="250" stroke="#f43f5e"/><rect x="151" y="210" width="8" height="20" fill="#fb7185"/>
+    <!-- reversal candle: green, entry -->
+    <line x1="175" y1="215" x2="175" y2="242" stroke="#22c55e"/><rect x="171" y="215" width="8" height="18" fill="#16a34a"/>
+    <!-- bounce continues -->
+    <line x1="195" y1="198" x2="195" y2="220" stroke="#22c55e"/><rect x="191" y="198" width="8" height="14" fill="#4ade80"/>
+    <line x1="215" y1="182" x2="215" y2="200" stroke="#22c55e"/><rect x="211" y="182" width="8" height="12" fill="#4ade80"/>
+    <line x1="235" y1="168" x2="235" y2="185" stroke="#22c55e"/><rect x="231" y="168" width="8" height="10" fill="#4ade80"/>
+  </g>
+
+  <!-- Annotations -->
+  <line x1="155" y1="252" x2="155" y2="260" stroke="#a855f7" stroke-width="1.5" marker-end="url(#arrowP)"/>
+  <text x="165" y="258" font-size="8" fill="#a855f7" font-weight="600">extension zone</text>
+  <text x="165" y="268" font-size="7" fill="#7c3aed">close below 2× ATR</text>
+
+  <text x="118" y="245" font-size="7" fill="#f59e0b" font-weight="600">RSI(2) &lt; 5</text>
+
+  <rect x="169" y="210" width="14" height="24" rx="3" fill="none" stroke="#16a34a" stroke-width="2" stroke-dasharray="3,2"/>
+  <text x="188" y="218" font-size="8" fill="#16a34a" font-weight="700">FADE</text>
+  <text x="188" y="228" font-size="7" fill="#15803d">reversal candle</text>
+
+  <line x1="185" y1="275" x2="179" y2="275" stroke="#16a34a" stroke-width="2" marker-end="url(#arrowG)"/>
+  <text x="195" y="278" font-size="9" fill="#16a34a" font-weight="600">ENTER LONG @ fade candle close</text>
+
+  <line x1="40" y1="252" x2="440" y2="252" stroke="#f43f5e" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="44" y="250" font-size="8" fill="#f43f5e">SL @ extension low</text>
+
+  <rect x="40" y="295" width="400" height="1" fill="#e2e8f0"/>
+  <text x="40" y="312" font-size="9" fill="#64748b">Rules: ① 15m close ≥2× ATR below EMA20 (oversold extension)  ② RSI(2) &lt; 5 confirms exhaustion  ③ Next candle closes green (fade candle)  ④ Enter on fade close  ⑤ Fixed TP 1.5R</text>
+
+  <!-- ══════════ SHORT PANEL ══════════ -->
+  <text x="480" y="72" font-size="12" font-weight="700" fill="#e11d48">SHORT — price overbought (high above EMA20) → fade back to mean</text>
+
+  <g stroke="#e2e8f0" stroke-width="1">
+    <line x1="480" y1="90" x2="880" y2="90"/>
+    <line x1="480" y1="140" x2="880" y2="140"/>
+    <line x1="480" y1="190" x2="880" y2="190"/>
+    <line x1="480" y1="240" x2="880" y2="240"/>
+  </g>
+
+  <path d="M480,175 C560,172 640,178 720,175 C800,172 840,170 880,168" fill="none" stroke="#3b82f6" stroke-width="2" stroke-dasharray="6,3"/>
+  <text x="884" y="171" font-size="9" fill="#3b82f6">EMA20</text>
+
+  <!-- 2× ATR upper band -->
+  <line x1="480" y1="115" x2="880" y2="115" stroke="#a855f7" stroke-width="1.5" stroke-dasharray="4,4" opacity="0.6"/>
+  <text x="484" y="113" font-size="8" fill="#a855f7">2× ATR above EMA20</text>
+
+  <g stroke-width="1.2">
+    <line x1="495" y1="170" x2="495" y2="182" stroke="#22c55e"/><rect x="491" y="170" width="8" height="7" fill="#4ade80"/>
+    <line x1="515" y1="168" x2="515" y2="178" stroke="#f43f5e"/><rect x="511" y="170" width="8" height="5" fill="#fb7185"/>
+    <line x1="535" y1="172" x2="535" y2="180" stroke="#22c55e"/><rect x="531" y="172" width="8" height="5" fill="#4ade80"/>
+    <!-- sharp rally above 2× ATR -->
+    <line x1="555" y1="155" x2="555" y2="175" stroke="#22c55e"/><rect x="551" y="155" width="8" height="12" fill="#4ade80"/>
+    <line x1="575" y1="128" x2="575" y2="158" stroke="#22c55e"/><rect x="571" y="128" width="8" height="20" fill="#4ade80"/>
+    <!-- extension candle: wick above 2× ATR, RSI(2) overbought -->
+    <line x1="595" y1="95" x2="595" y2="135" stroke="#22c55e"/><rect x="591" y="100" width="8" height="18" fill="#4ade80"/>
+    <!-- reversal candle: red, entry -->
+    <line x1="615" y1="105" x2="615" y2="135" stroke="#f43f5e"/><rect x="611" y="108" width="8" height="18" fill="#e11d48"/>
+    <!-- fade continues -->
+    <line x1="635" y1="118" x2="635" y2="142" stroke="#f43f5e"/><rect x="631" y="120" width="8" height="14" fill="#fb7185"/>
+    <line x1="655" y1="132" x2="655" y2="155" stroke="#f43f5e"/><rect x="651" y="135" width="8" height="12" fill="#fb7185"/>
+    <line x1="675" y1="148" x2="675" y2="168" stroke="#f43f5e"/><rect x="671" y="150" width="8" height="10" fill="#fb7185"/>
+  </g>
+
+  <line x1="595" y1="93" x2="595" y2="85" stroke="#a855f7" stroke-width="1.5" marker-end="url(#arrowP)"/>
+  <text x="605" y="88" font-size="8" fill="#a855f7" font-weight="600">extension zone</text>
+  <text x="605" y="98" font-size="7" fill="#7c3aed">close above 2× ATR</text>
+
+  <text x="560" y="98" font-size="7" fill="#f59e0b" font-weight="600">RSI(2) &gt; 95</text>
+
+  <rect x="609" y="103" width="14" height="26" rx="3" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="3,2"/>
+  <text x="628" y="111" font-size="8" fill="#e11d48" font-weight="700">FADE</text>
+  <text x="628" y="121" font-size="7" fill="#be123c">reversal candle</text>
+
+  <line x1="625" y1="155" x2="619" y2="155" stroke="#e11d48" stroke-width="2" marker-end="url(#arrowR)"/>
+  <text x="635" y="158" font-size="9" fill="#e11d48" font-weight="600">ENTER SHORT @ fade candle close</text>
+
+  <line x1="480" y1="93" x2="880" y2="93" stroke="#f43f5e" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="484" y="91" font-size="8" fill="#f43f5e">SL @ extension high</text>
+
+  <rect x="480" y="180" width="400" height="1" fill="#e2e8f0"/>
+  <text x="480" y="197" font-size="9" fill="#64748b">Rules: ① 15m close ≥2× ATR above EMA20 (overbought extension)  ② RSI(2) &gt; 95 confirms exhaustion  ③ Next candle closes red (fade candle)  ④ Enter on fade close  ⑤ Fixed TP 1.5R</text>
+
+  <defs>
+    <marker id="arrowG" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6" fill="#16a34a"/></marker>
+    <marker id="arrowR" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6" fill="#e11d48"/></marker>
+    <marker id="arrowP" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6" fill="#a855f7"/></marker>
+  </defs>
+</svg>
