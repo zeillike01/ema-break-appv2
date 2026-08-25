@@ -28,6 +28,23 @@ const phtOf = (ms: number) =>
     hour12: false,
   }).format(new Date(ms));
 
+const delayOf = (t: any) => {
+  if (t.signalTime == null) return null;
+  const ms = (t.confirmedAt ?? t.entryTime) - t.signalTime;
+  if (ms <= 60_000) return "0m";
+  const m = Math.round(ms / 60_000);
+  return m < 60 ? `${m}m` : `${(m / 60).toFixed(1)}h`;
+};
+
+const fmtDuration = (ms: number) => {
+  if (ms <= 0) return "—";
+  const s = Math.floor(ms / 1000);
+  const d = Math.floor(s / 86_400);
+  const h = Math.floor((s % 86_400) / 3_600);
+  const m = Math.floor((s % 3_600) / 60);
+  return d > 0 ? `${d}d ${h}h ${m}m` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+};
+
 export function PaperTradingPanel() {
   const account = useQuery(api.paperTrading.getAccount);
   const trades = useQuery(api.paperTrading.getTrades);
@@ -102,22 +119,6 @@ export function PaperTradingPanel() {
 
   // Signal→entry delay: how long the signal waited for the 3m EMA confirm.
   // "0m" = entered on the first scan after the break bar closed (fresh).
-  const delayOf = (t: any) => {
-    if (t.signalTime == null) return null; // trades from before the audit stamp
-    const ms = (t.confirmedAt ?? t.entryTime) - t.signalTime;
-    if (ms <= 60_000) return "0m";
-    const m = Math.round(ms / 60_000);
-    return m < 60 ? `${m}m` : `${(m / 60).toFixed(1)}h`;
-  };
-
-  const fmtDuration = (ms: number) => {
-    if (ms <= 0) return "—";
-    const s = Math.floor(ms / 1000);
-    const d = Math.floor(s / 86_400);
-    const h = Math.floor((s % 86_400) / 3_600);
-    const m = Math.floor((s % 3_600) / 60);
-    return d > 0 ? `${d}d ${h}h ${m}m` : h > 0 ? `${h}h ${m}m` : `${m}m`;
-  };
   const sessionMs = account?.enabled && account?.enabledSince ? Date.now() - account.enabledSince : 0;
   const totalRunMs = (account?.totalEnabledMs ?? 0) + sessionMs;
 
@@ -530,35 +531,108 @@ function ShadowBookPanel() {
         </p>
       )}
 
-      {open.length === 0 ? (
-        <p className="text-[11px] text-slate-400 py-2 text-center">No shadow positions open — scanning for sweeps.</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
-            <thead>
-              <tr className="text-slate-400 text-left">
-                <th className="pb-1 pr-3">Coin</th>
-                <th className="pb-1 pr-3">Side</th>
-                <th className="pb-1 pr-3">Entry</th>
-                <th className="pb-1 pr-3">SL</th>
-                <th className="pb-1 pr-3">TP (4R)</th>
-                <th className="pb-1">Fired (PHT)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {open.map((t: any) => (
-                <tr key={t._id} className="border-t border-white/40">
-                  <td className="py-1.5 pr-3 font-semibold text-slate-700">{t.coin}</td>
-                  <td className={cn("py-1.5 pr-3 font-medium", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>{t.type}</td>
-                  <td className="py-1.5 pr-3">${t.entryPrice.toPrecision(6)}</td>
-                  <td className="py-1.5 pr-3 text-red-500">${t.slPrice.toPrecision(6)}</td>
-                  <td className="py-1.5 pr-3 text-emerald-600">${t.tpPrice.toPrecision(6)}</td>
-                  <td className="py-1.5 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
+      {/* ── Open Positions ── */}
+      {open.length > 0 && (
+        <>
+          <p className="text-xs font-medium text-slate-600 mb-1">Open Positions ({open.length})</p>
+          <div className="overflow-x-auto mb-3">
+            <table className="w-full text-[11px]">
+              <thead>
+                <tr className="text-slate-400 text-left">
+                  <th className="pb-1 pr-2">Coin</th>
+                  <th className="pb-1 pr-2">Side</th>
+                  <th className="pb-1 pr-2">Entry</th>
+                  <th className="pb-1 pr-2">SL</th>
+                  <th className="pb-1 pr-2">TP (4R)</th>
+                  <th className="pb-1 pr-2">Fired (PHT)</th>
+                  <th className="pb-1 pr-2">Delay</th>
+                  <th className="pb-1 pr-2">Hold</th>
+                  <th className="pb-1">Status</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {open.map((t: any) => {
+                  const holdMs = Date.now() - t.entryTime;
+                  const side = t.type === "LONG" ? 1 : -1;
+                  const riskDist = Math.abs(t.entryPrice - t.slPrice);
+                  const curR = riskDist > 0 ? ((t.entryPrice - (t.entryPrice + side * riskDist * 0)) * side) / riskDist : 0;
+                  return (
+                    <tr key={t._id} className="border-t border-white/40">
+                      <td className="py-1.5 pr-2 font-semibold text-slate-700">{t.coin}</td>
+                      <td className={cn("py-1.5 pr-2 font-medium", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>{t.type}</td>
+                      <td className="py-1.5 pr-2">${t.entryPrice.toPrecision(6)}</td>
+                      <td className="py-1.5 pr-2 text-red-500">${t.slPrice.toPrecision(6)}</td>
+                      <td className="py-1.5 pr-2 text-emerald-600">${t.tpPrice.toPrecision(6)}</td>
+                      <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
+                      <td className="py-1.5 pr-2 text-[10px]">{delayOf(t) ?? "—"}</td>
+                      <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{fmtDuration(holdMs)}</td>
+                      <td className="py-1.5 text-[10px]">
+                        <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 animate-pulse">OPEN</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {open.length === 0 && (
+        <p className="text-[11px] text-slate-400 py-2 text-center">No shadow positions open — scanning for sweeps.</p>
+      )}
+
+      {/* ── Closed Trades ── */}
+      {closed.length > 0 && (
+        <>
+          <p className="text-xs font-medium text-slate-600 mb-1">Closed Trades ({closed.length})</p>
+          <div className="overflow-x-auto max-h-60 overflow-y-auto">
+            <table className="w-full text-[11px]">
+              <thead>
+                <tr className="text-slate-400 text-left sticky top-0 bg-white/70 backdrop-blur">
+                  <th className="pb-1 pr-2">Coin</th>
+                  <th className="pb-1 pr-2">Side</th>
+                  <th className="pb-1 pr-2">Entry</th>
+                  <th className="pb-1 pr-2">Fired (PHT)</th>
+                  <th className="pb-1 pr-2">Delay</th>
+                  <th className="pb-1 pr-2">Exit</th>
+                  <th className="pb-1 pr-2">Reason</th>
+                  <th className="pb-1 pr-2">Hold</th>
+                  <th className="pb-1">PnL</th>
+                </tr>
+              </thead>
+              <tbody>
+                {closed.map((t: any) => {
+                  const holdMs = (t.exitTime ?? Date.now()) - t.entryTime;
+                  return (
+                    <tr key={t._id} className="border-t border-white/40">
+                      <td className="py-1.5 pr-2 font-semibold text-slate-700">{t.coin}</td>
+                      <td className="py-1.5 pr-2 text-slate-500">{t.type}</td>
+                      <td className="py-1.5 pr-2">${t.entryPrice?.toPrecision(6)}</td>
+                      <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
+                      <td className="py-1.5 pr-2 text-slate-500">{delayOf(t) ?? "—"}</td>
+                      <td className="py-1.5 pr-2">${t.exitPrice?.toPrecision(6)}</td>
+                      <td className="py-1.5 pr-2">
+                        <span className={cn(
+                          "px-1.5 rounded text-[10px]",
+                          (t.reason ?? "").includes("Take Profit") || (t.reason ?? "").includes("Max Target")
+                            ? "bg-emerald-100 text-emerald-700"
+                            : "bg-red-100 text-red-600",
+                        )}>
+                          {t.reason}
+                        </span>
+                      </td>
+                      <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{fmtDuration(holdMs)}</td>
+                      <td className={cn("py-1.5 font-medium", (t.pnlUsd ?? 0) >= 0 ? "text-emerald-600" : "text-red-500")}>
+                        {(t.pnlUsd ?? 0) >= 0 ? "+" : "−"}${Math.abs(t.pnlUsd ?? 0).toFixed(2)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       <button
