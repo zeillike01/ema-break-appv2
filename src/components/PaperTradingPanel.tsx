@@ -9,7 +9,7 @@ import { PAIR_CONFIGS } from "@/lib/pair-config";
 import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Play, Square, RotateCcw, Loader2, TrendingUp, TrendingDown, Wallet, Activity } from "lucide-react";
+import { Play, Square, RotateCcw, Loader2, TrendingUp, TrendingDown, Wallet, Activity, DollarSign } from "lucide-react";
 
 // Live book — derived straight from PAIR_CONFIGS so it can never drift from
 // what the backend actually scans (removed pairs like HYPE/AAVE/PENGU vanish).
@@ -34,6 +34,7 @@ export function PaperTradingPanel() {
   const ensureAccount = useMutation(api.paperTrading.ensureAccount);
   const setEnabled = useMutation(api.paperTrading.setEnabled);
   const resetAccount = useMutation(api.paperTrading.resetAccount);
+  const refillBalance = useMutation(api.paperTrading.refillBalance);
   const paperScan = useAction(api.paperTrading.paperScan);
 
   const [scanning, setScanning] = useState(false);
@@ -194,10 +195,20 @@ export function PaperTradingPanel() {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => resetAccount({})}
+              onClick={() => refillBalance({})}
               className="text-xs"
+              title="Reset balance to $150, keep trade history"
             >
-              <RotateCcw className="size-3 mr-1" /> Reset $150
+              <DollarSign className="size-3 mr-1" /> Refill
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => resetAccount({})}
+              className="text-xs text-red-500 border-red-200"
+              title="Delete ALL main book trades and reset"
+            >
+              <RotateCcw className="size-3 mr-1" /> Reset
             </Button>
           </div>
         </div>
@@ -445,6 +456,7 @@ function ShadowBookPanel() {
   const acc = useQuery(api.paperTrading.getShadowAccount);
   const trades = useQuery(api.paperTrading.getShadowTrades);
   const setShadowEnabled = useMutation(api.paperTrading.setShadowEnabled);
+  const refillShadowBalance = useMutation(api.paperTrading.refillShadowBalance);
   const [showDiagram, setShowDiagram] = useState(false);
 
   const open = (trades ?? []).filter((t: any) => t.status === "open");
@@ -464,15 +476,26 @@ function ShadowBookPanel() {
             SL beyond sweep wick · fixed 4R TP · no confirm gate · entry ~1–2 min
           </p>
         </div>
-        <Button
-          size="sm"
-          variant={acc?.enabled ? "destructive" : "default"}
-          className="h-7 text-[11px]"
-          onClick={() => setShadowEnabled({ enabled: !acc?.enabled })}
-        >
-          {acc?.enabled ? <Square className="w-3 h-3 mr-1" /> : <Play className="w-3 h-3 mr-1" />}
-          {acc?.enabled ? "Pause" : "Run"}
-        </Button>
+        <div className="flex gap-1">
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-[11px]"
+            onClick={() => refillShadowBalance({})}
+            title="Reset shadow balance to $150, keep trade history"
+          >
+            <DollarSign className="w-3 h-3 mr-1" /> Refill
+          </Button>
+          <Button
+            size="sm"
+            variant={acc?.enabled ? "destructive" : "default"}
+            className="h-7 text-[11px]"
+            onClick={() => setShadowEnabled({ enabled: !acc?.enabled })}
+          >
+            {acc?.enabled ? <Square className="w-3 h-3 mr-1" /> : <Play className="w-3 h-3 mr-1" />}
+            {acc?.enabled ? "Pause" : "Run"}
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-4 gap-2 mb-3">

@@ -320,7 +320,11 @@ export const resetAccount = mutation({
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", "main"))
       .first();
-    const trades = await ctx.db.query("paperTrades").collect();
+    // Only delete MAIN book trades — never touch shadow book data
+    const trades = await ctx.db
+      .query("paperTrades")
+      .filter((q) => q.neq(q.field("book"), "shadow"))
+      .collect();
     for (const t of trades) await ctx.db.delete(t._id);
     if (acc) {
       await ctx.db.patch(acc._id, {
@@ -328,9 +332,55 @@ export const resetAccount = mutation({
         startBalance: START_BALANCE,
         enabled: false,
         lastSignalTimes: {},
-        lastScanResult: "Account reset to $300",
+        pendingSignals: {},
+        lastScanResult: `Account reset to $${START_BALANCE}`,
       });
     }
+  },
+});
+
+/**
+ * Refill: reset the main book's balance to $150 while keeping all trade
+ * history. Use this when the account is drained — you want a fresh balance
+ * for data collection but need the old trades preserved for audit.
+ */
+export const refillBalance = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "main"))
+      .first();
+    if (!acc) throw new Error("Paper account not found");
+    await ctx.db.patch(acc._id, {
+      balance: START_BALANCE,
+      startBalance: START_BALANCE,
+      lastSignalTimes: {},
+      pendingSignals: {},
+      lastScanResult: `Refilled to $${START_BALANCE} — trade history preserved`,
+    });
+    return { balance: START_BALANCE };
+  },
+});
+
+/**
+ * Refill the shadow book balance to $150, preserving trade history.
+ */
+export const refillShadowBalance = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .first();
+    if (!acc) throw new Error("Shadow account not found");
+    await ctx.db.patch(acc._id, {
+      balance: START_BALANCE,
+      startBalance: START_BALANCE,
+      lastSignalTimes: {},
+      lastScanResult: `Refilled to $${START_BALANCE} — trade history preserved`,
+    });
+    return { balance: START_BALANCE };
   },
 });
 
