@@ -558,7 +558,14 @@ function ShadowBookPanel() {
                   const curR = riskDist > 0 ? ((t.entryPrice - (t.entryPrice + side * riskDist * 0)) * side) / riskDist : 0;
                   return (
                     <tr key={t._id} className="border-t border-white/40">
-                      <td className="py-1.5 pr-2 font-semibold text-slate-700">{t.coin}</td>
+                      <td className="py-1.5 pr-2 font-semibold text-slate-700">{t.coin}
+                        <span className={cn(
+                          "ml-1.5 px-1 py-0.5 rounded text-[9px] font-bold",
+                          curR >= 0 ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600",
+                        )}>
+                          {curR >= 0 ? "WINNING" : "LOSING"} {curR >= 0 ? "+" : ""}{curR.toFixed(2)}R
+                        </span>
+                      </td>
                       <td className={cn("py-1.5 pr-2 font-medium", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>{t.type}</td>
                       <td className="py-1.5 pr-2">${t.entryPrice.toPrecision(6)}</td>
                       <td className="py-1.5 pr-2 text-red-500">${t.slPrice.toPrecision(6)}</td>
@@ -605,8 +612,16 @@ function ShadowBookPanel() {
                 {closed.map((t: any) => {
                   const holdMs = (t.exitTime ?? Date.now()) - t.entryTime;
                   return (
-                    <tr key={t._id} className="border-t border-white/40">
-                      <td className="py-1.5 pr-2 font-semibold text-slate-700">{t.coin}</td>
+                    <tr key={t._id} className={cn("border-t border-white/40", (t.pnlUsd ?? 0) >= 0 ? "bg-emerald-50/30" : "bg-red-50/30")}>
+                      <td className="py-1.5 pr-2">
+                        <span className="font-semibold text-slate-700">{t.coin}</span>
+                        <span className={cn(
+                          "ml-1.5 px-1 py-0.5 rounded text-[9px] font-bold",
+                          (t.pnlUsd ?? 0) >= 0 ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600",
+                        )}>
+                          {(t.pnlUsd ?? 0) >= 0 ? "WIN" : "LOSS"}
+                        </span>
+                      </td>
                       <td className="py-1.5 pr-2 text-slate-500">{t.type}</td>
                       <td className="py-1.5 pr-2">${t.entryPrice?.toPrecision(6)}</td>
                       <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
