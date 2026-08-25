@@ -359,73 +359,79 @@ type ExitFn = (trade: Trade, bars: Kline[], riskDist: number) => { exitPrice: nu
 function runSweepBook(exitFn: ExitFn, label: string): { trades: ClosedTrade[]; finalBalance: number } {
   const cutoff = Date.now() - DAYS * 86_400_000;
   let balance = 150;
-  const allTrades: ClosedTrade[] = [];
-  const occupiedCoins = new Set<string>();
 
+  // 1. Collect ALL signals across ALL pairs, sorted chronologically
+  type Sig = { coin: string; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; stopDist: number; time: number; k15: Kline[]; barIdx: number };
+  const allSignals: Sig[] = [];
   for (const coin of PAIRS) {
     const k15 = loadCache(coin, "15m");
     if (k15.length < 80) continue;
-
-    // Precompute all signals (includes built-in 3h cooldown)
-    const signals = detectAllSweepSignals(k15);
-
-    for (const sig of signals) {
+    for (const sig of detectAllSweepSignals(k15)) {
       const bar = k15[sig.barIdx];
       if (bar.closeTime < cutoff) continue;
-      if (occupiedCoins.has(coin)) continue;
-
-      const entryPrice = applyEntrySlip(sig.entryPrice, sig.type, coin);
-      const riskDist = Math.abs(entryPrice - sig.slPrice);
-      if (riskDist <= 0) continue;
-
-      // Sizing
-      let sizeCoin = (balance * RISK_PCT) / riskDist;
-      const maxNotional = balance * MAX_MARGIN_FRACTION * SCAN_LEVERAGE;
-      if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
-
-      const trade: Trade = {
-        coin,
-        type: sig.type,
-        entryPrice,
-        slPrice: sig.slPrice,
-        entryTime: bar.closeTime,
-        sizeCoin,
-        leverage: SCAN_LEVERAGE,
-      };
-
-      // Exit: use bars from signal bar+1 onward
-      const futureBars = k15.slice(sig.barIdx + 1, sig.barIdx + 1 + 200);
-      if (futureBars.length === 0) continue;
-
-      const exit = exitFn(trade, futureBars, riskDist);
-
-      // Build proper exit price with slippage for non-TP exits
-      let finalExit = exit.exitPrice;
-      if (exit.reason !== "Take Profit 4R" && !exit.reason.includes("Max Target") && !exit.reason.includes("Trail Lock")) {
-        const slip = (SLIPPAGE_BPS + EXIT_SLIP_EXTRA_BPS) / 10_000;
-        finalExit = trade.type === "LONG"
-          ? exit.exitPrice * (1 - slip)
-          : exit.exitPrice * (1 + slip);
-      }
-
-      const notional = trade.entryPrice * trade.sizeCoin;
-      const heldMs = exit.exitTime - trade.entryTime;
-      const isMakerExit = exit.reason === "Take Profit 4R" || exit.reason.includes("Trail Lock") || exit.reason.includes("Max Target");
-      const pnlUsd = calcPnlUsd(trade.entryPrice, finalExit, trade.sizeCoin, trade.type, notional, isMakerExit, heldMs);
-      const rMultiple = exit.rMultiple;
-
-      allTrades.push({
-        ...trade,
-        exitPrice: finalExit,
-        exitTime: exit.exitTime,
-        pnlUsd,
-        rMultiple,
-        reason: exit.reason,
-      });
-
-      balance += pnlUsd;
-      if (balance <= 0) break;
+      allSignals.push({ coin, ...sig, time: bar.closeTime, k15, barIdx: sig.barIdx });
     }
+  }
+  allSignals.sort((a, b) => a.time - b.time);
+
+  // 2. Walk chronologically — ONE POSITION AT A TIME (same as fresh-lab)
+  let busyUntil = 0;
+  const allTrades: ClosedTrade[] = [];
+
+  for (const sig of allSignals) {
+    if (sig.time < busyUntil) continue;
+
+    const entryPrice = applyEntrySlip(sig.entryPrice, sig.type, sig.coin);
+    const riskDist = Math.abs(entryPrice - sig.slPrice);
+    if (riskDist <= 0) continue;
+
+    // Sizing
+    let sizeCoin = (balance * RISK_PCT) / riskDist;
+    const maxNotional = balance * MAX_MARGIN_FRACTION * SCAN_LEVERAGE;
+    if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
+
+    const trade: Trade = {
+      coin: sig.coin,
+      type: sig.type,
+      entryPrice,
+      slPrice: sig.slPrice,
+      entryTime: sig.time,
+      sizeCoin,
+      leverage: SCAN_LEVERAGE,
+    };
+
+    // Exit: bars after the signal bar, UNLIMITED horizon (same as fresh-lab)
+    const futureBars = sig.k15.slice(sig.barIdx + 1);
+    if (futureBars.length === 0) continue;
+
+    const exit = exitFn(trade, futureBars, riskDist);
+
+    // Build proper exit price with slippage for non-TP exits
+    let finalExit = exit.exitPrice;
+    if (exit.reason !== "Take Profit 4R" && !exit.reason.includes("Max Target") && !exit.reason.includes("Trail Lock")) {
+      const slip = (SLIPPAGE_BPS + EXIT_SLIP_EXTRA_BPS) / 10_000;
+      finalExit = trade.type === "LONG"
+        ? exit.exitPrice * (1 - slip)
+        : exit.exitPrice * (1 + slip);
+    }
+
+    const notional = trade.entryPrice * trade.sizeCoin;
+    const heldMs = exit.exitTime - trade.entryTime;
+    const isMakerExit = exit.reason === "Take Profit 4R" || exit.reason.includes("Trail Lock") || exit.reason.includes("Max Target");
+    const pnlUsd = calcPnlUsd(trade.entryPrice, finalExit, trade.sizeCoin, trade.type, notional, isMakerExit, heldMs);
+    const rMultiple = exit.rMultiple;
+
+    allTrades.push({
+      ...trade,
+      exitPrice: finalExit,
+      exitTime: exit.exitTime,
+      pnlUsd,
+      rMultiple,
+      reason: exit.reason,
+    });
+
+    balance += pnlUsd;
+    busyUntil = exit.exitTime;
     if (balance <= 0) break;
   }
 
