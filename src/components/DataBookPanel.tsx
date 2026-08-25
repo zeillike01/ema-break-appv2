@@ -124,7 +124,7 @@ export function DataBookPanel({
             {showDiagram ? "▾ Hide entry diagram" : "▸ How it enters (diagram)"}
           </button>
           {showDiagram && (
-            <div className="mb-2 rounded-lg border border-white/50 bg-white/60 p-2">
+            <div className="mb-2 mx-auto max-w-xl rounded-lg border border-white/50 bg-white/60 p-2">
               <img src={diagramSrc} alt={diagramAlt ?? "Entry diagram"} className="w-full rounded-md" />
             </div>
           )}

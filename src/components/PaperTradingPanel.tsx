@@ -245,7 +245,7 @@ export function PaperTradingPanel() {
         {showMainDiagram ? "▾ Hide entry diagram" : "▸ How the main book enters (diagram)"}
       </button>
       {showMainDiagram && (
-        <div className="mt-2 rounded-lg border border-white/50 bg-white/60 p-2">
+        <div className="mt-2 mx-auto max-w-xl rounded-lg border border-white/50 bg-white/60 p-2">
           <img src="/reversal-strategy.svg" alt="Reversal entry diagram" className="w-full rounded-md" />
         </div>
       )}
@@ -693,7 +693,7 @@ function ShadowBookPanel() {
         {showDiagram ? "▾ Hide entry diagram" : "▸ How it enters (diagram)"}
       </button>
       {showDiagram && (
-        <div className="mt-2 rounded-lg border border-white/50 bg-white/60 p-2">
+        <div className="mt-2 mx-auto max-w-xl rounded-lg border border-white/50 bg-white/60 p-2">
           <img
             src="/sweep-strategy.svg"
             alt="Sweep + reclaim entry diagram — long and short"
@@ -771,7 +771,7 @@ function VolumeSpikePanel() {
         {showDiagram ? "▾ Hide entry diagram" : "▸ How it enters (diagram)"}
       </button>
       {showDiagram && (
-        <div className="mb-2 rounded-lg border border-white/50 bg-white/60 p-2">
+        <div className="mb-2 mx-auto max-w-xl rounded-lg border border-white/50 bg-white/60 p-2">
           <img src="/volume-spike-strategy.svg" alt="Volume spike entry diagram" className="w-full rounded-md" />
         </div>
       )}
