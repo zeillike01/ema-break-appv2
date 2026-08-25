@@ -735,6 +735,9 @@ export const paperScan = action({
           ? entryPrice + Math.abs(entryPrice - slPrice) * MAX_TARGET_R
           : entryPrice - Math.abs(entryPrice - slPrice) * MAX_TARGET_R;
 
+        // Regime/context tags for live-data tuning (best-effort, never blocks)
+        const enrich = await buildTradeEnrichment(pair, k15, activeTime!);
+
         const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin: pair,
           type: latest.type,
@@ -746,6 +749,7 @@ export const paperScan = action({
           entryTime: entryBar.closeTime,
           signalTime: activeTime!, // 15m break-bar close — when the signal fired
           variant: "reversal-v1",
+          ...enrich,
         });
         if (!inserted) {
           results.push({ pair, action: "skip", detail: "duplicate open trade blocked" });
@@ -934,6 +938,9 @@ export const shadowScan = action({
         const maxNotional = balance * MAX_MARGIN_FRACTION * SCAN_LEVERAGE;
         if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
 
+        // Regime/context tags for live-data tuning (best-effort, never blocks)
+        const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
+
         const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin: pair,
           type: sig.type,
@@ -946,6 +953,7 @@ export const shadowScan = action({
           signalTime: sig.signalTime,
           variant: "sweep-v1",
           book: "shadow",
+          ...enrich,
         });
         if (ok) {
           lastSignalTimes[pair] = sig.signalTime;
@@ -1494,6 +1502,9 @@ export const volumeSpikeScan = action({
         const maxNotional = balance * MAX_MARGIN_FRACTION * SCAN_LEVERAGE;
         if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
 
+        // Regime/context tags for live-data tuning (best-effort, never blocks)
+        const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
+
         const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin: pair,
           type: sig.type,
@@ -1506,6 +1517,7 @@ export const volumeSpikeScan = action({
           signalTime: sig.signalTime,
           variant: "vol-spike-v1",
           book: "volume-spike",
+          ...enrich,
         });
         if (ok) {
           lastSignalTimes[pair] = sig.signalTime;
@@ -1653,6 +1665,11 @@ export const insertTrade = mutation({
     signalTime: v.optional(v.number()),
     variant: v.optional(v.string()),
     book: v.optional(v.string()),
+    // Regime/context tags (see schema) — captured at entry by the scanners
+    session: v.optional(v.string()),
+    regime: v.optional(v.string()),
+    volPct: v.optional(v.number()),
+    spreadPct: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     // Race guard (serializable transaction): never allow two open trades on
