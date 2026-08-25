@@ -590,10 +590,16 @@ export const paperScan = action({
     for (const pair of pairs) {
       try {
         const cfg = getPairConfig(pair);
-        const [k15, k4h] = await Promise.all([
+        const [k15raw, k4hraw] = await Promise.all([
           fetchMexcKlines(pair, "15m", 400),
           fetchMexcKlines(pair, "4h", 200),
         ]);
+        // AUDIT FIX: only act on CLOSED candles. The raw feed includes the
+        // forming bar; trading on it meant entering up to 15 min BEFORE the
+        // signal bar closed (audit caught a −14m "delay" on NEAR). Every
+        // other book's detector already filters to closed bars — main now does too.
+        const k15 = k15raw.filter((k) => k.closeTime <= now);
+        const k4h = k4hraw.filter((k) => k.closeTime <= now);
         if (k15.length < 60 || k4h.length < 30) {
           results.push({ pair, action: "skip", detail: "insufficient data" });
           continue;
