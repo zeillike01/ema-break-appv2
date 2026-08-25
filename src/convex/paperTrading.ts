@@ -537,20 +537,32 @@ export const paperScan = action({
         let peakR = trade.trailPeakR ?? 0;
         let lockPrice = trade.trailLockPrice ?? 0;
         let closed = false;
+        // Excursion tracking (recorded at close — retrace profile for tuning)
+        let mfeR = 0, maeR = 0;
         for (const bar of relevant) {
           // conservative within-bar ordering: adverse exits before favorable ones
+          if (riskDist > 0) {
+            const fav = trade.type === "LONG"
+              ? (bar.high - trade.entryPrice) / riskDist
+              : (trade.entryPrice - bar.low) / riskDist;
+            const adv = trade.type === "LONG"
+              ? (trade.entryPrice - bar.low) / riskDist
+              : (bar.high - trade.entryPrice) / riskDist;
+            if (fav > mfeR) mfeR = fav;
+            if (adv > maeR) maeR = adv;
+          }
           if (trade.type === "LONG") {
             const maxPrice = trade.entryPrice + riskDist * maxTargetR;
             if (bar.low <= trade.slPrice) {
-              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss");
+              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", Math.max(0, mfeR), Math.max(0, maeR));
               closed = true; break;
             }
             if (lockPrice > 0 && bar.low <= lockPrice) {
-              await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Trail Lock");
+              await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Trail Lock", Math.max(0, mfeR), Math.max(0, maeR));
               closed = true; break;
             }
             if (bar.high >= maxPrice) {
-              await closePaperTrade(ctx, trade, maxPrice, bar.closeTime, "Max Target 8R");
+              await closePaperTrade(ctx, trade, maxPrice, bar.closeTime, "Max Target 8R", Math.max(0, mfeR), Math.max(0, maeR));
               closed = true; break;
             }
             const barPeakR = (bar.high - trade.entryPrice) / riskDist;
@@ -564,15 +576,15 @@ export const paperScan = action({
           } else {
             const maxPrice = trade.entryPrice - riskDist * maxTargetR;
             if (bar.high >= trade.slPrice) {
-              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss");
+              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", Math.max(0, mfeR), Math.max(0, maeR));
               closed = true; break;
             }
             if (lockPrice > 0 && bar.high >= lockPrice) {
-              await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Trail Lock");
+              await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Trail Lock", Math.max(0, mfeR), Math.max(0, maeR));
               closed = true; break;
             }
             if (bar.low <= maxPrice) {
-              await closePaperTrade(ctx, trade, maxPrice, bar.closeTime, "Max Target 8R");
+              await closePaperTrade(ctx, trade, maxPrice, bar.closeTime, "Max Target 8R", Math.max(0, mfeR), Math.max(0, maeR));
               closed = true; break;
             }
             const barPeakR = (trade.entryPrice - bar.low) / riskDist;
@@ -789,10 +801,12 @@ export const manualCloseAll = action({
     const results: { pair: string; action: string; detail: string }[] = [];
     for (const trade of open) {
       try {
-        const k15 = await fetchMexcKlines(trade.coin, "15m", 2);
+        const k15 = await fetchMexcKlines(trade.coin, "15m", 30);
         const last = k15[k15.length - 1];
         if (!last) throw new Error("no live price data");
-        await closePaperTrade(ctx, trade, last.close, Date.now(), "Manual Close");
+        const held = k15.filter((k) => k.closeTime > trade.entryTime);
+        const exc = excursionR(trade.type as "LONG" | "SHORT", trade.entryPrice, trade.slPrice, held);
+        await closePaperTrade(ctx, trade, last.close, Date.now(), "Manual Close", exc.mfeR, exc.maeR);
         results.push({ pair: trade.coin, action: "closed", detail: `@ ${last.close}` });
       } catch (e: any) {
         results.push({ pair: trade.coin, action: "error", detail: e.message });
@@ -886,14 +900,27 @@ export const shadowScan = action({
       try {
         const k15 = await fetchMexcKlines(trade.coin, "15m", 30);
         const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
+        const riskDist = Math.abs(trade.entryPrice - trade.slPrice);
+        let mfeR = 0, maeR = 0;
         for (const bar of relevant) {
+          // excursion tracking (recorded at close)
+          if (riskDist > 0) {
+            const fav = trade.type === "LONG"
+              ? (bar.high - trade.entryPrice) / riskDist
+              : (trade.entryPrice - bar.low) / riskDist;
+            const adv = trade.type === "LONG"
+              ? (trade.entryPrice - bar.low) / riskDist
+              : (bar.high - trade.entryPrice) / riskDist;
+            if (fav > mfeR) mfeR = fav;
+            if (adv > maeR) maeR = adv;
+          }
           // adverse before favorable (conservative)
           if (trade.type === "LONG") {
-            if (bar.low <= trade.slPrice) { await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss"); break; }
-            if (bar.high >= trade.tpPrice) { await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit"); break; }
+            if (bar.low <= trade.slPrice) { await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR); break; }
+            if (bar.high >= trade.tpPrice) { await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
           } else {
-            if (bar.high >= trade.slPrice) { await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss"); break; }
-            if (bar.low <= trade.tpPrice) { await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit"); break; }
+            if (bar.high >= trade.slPrice) { await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR); break; }
+            if (bar.low <= trade.tpPrice) { await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
           }
         }
       } catch (e: any) {
@@ -1148,7 +1175,33 @@ export const getShadowOpenPnl = action({
   },
 });
 
-async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitTime: number, reason: string) {
+/**
+ * Max favorable / adverse excursion in R across a trade's life.
+ * This is the retrace-profile data used for ratchet tuning:
+ * "at which R did price pull back before continuing?"
+ */
+function excursionR(
+  type: "LONG" | "SHORT",
+  entryPrice: number,
+  slPrice: number,
+  bars: Kline[],
+): { mfeR: number; maeR: number } {
+  const riskDist = Math.abs(entryPrice - slPrice);
+  if (!(riskDist > 0)) return { mfeR: 0, maeR: 0 };
+  let mfe = 0, mae = 0;
+  for (const bar of bars) {
+    if (type === "LONG") {
+      mfe = Math.max(mfe, (bar.high - entryPrice) / riskDist);
+      mae = Math.max(mae, (entryPrice - bar.low) / riskDist);
+    } else {
+      mfe = Math.max(mfe, (entryPrice - bar.low) / riskDist);
+      mae = Math.max(mae, (bar.high - entryPrice) / riskDist);
+    }
+  }
+  return { mfeR: Math.max(0, mfe), maeR: Math.max(0, mae) };
+}
+
+async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitTime: number, reason: string, mfeR?: number, maeR?: number) {
   const side = trade.type === "LONG" ? 1 : -1;
   const notional = trade.entryPrice * trade.sizeCoin;
   // Entry is always a market order (taker). Exit: SL fires as a trigger-market
@@ -1178,6 +1231,8 @@ async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitT
     reason,
     pnlUsd,
     pnlPercent: (pnlUsd / marginUsd) * 100,
+    mfeR,
+    maeR,
   });
 }
 
@@ -1426,23 +1481,36 @@ export const volumeSpikeScan = action({
       try {
         const k15 = await fetchMexcKlines(trade.coin, "15m", 30);
         const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
+        const riskDist = Math.abs(trade.entryPrice - trade.slPrice);
+        let mfeR = 0, maeR = 0;
         for (const bar of relevant) {
+          // excursion tracking (recorded at close)
+          if (riskDist > 0) {
+            const fav = trade.type === "LONG"
+              ? (bar.high - trade.entryPrice) / riskDist
+              : (trade.entryPrice - bar.low) / riskDist;
+            const adv = trade.type === "LONG"
+              ? (trade.entryPrice - bar.low) / riskDist
+              : (bar.high - trade.entryPrice) / riskDist;
+            if (fav > mfeR) mfeR = fav;
+            if (adv > maeR) maeR = adv;
+          }
           if (trade.type === "LONG") {
             if (bar.low <= trade.slPrice) {
-              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss");
+              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR);
               break;
             }
             if (bar.high >= trade.tpPrice) {
-              await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit");
+              await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR);
               break;
             }
           } else {
             if (bar.high >= trade.slPrice) {
-              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss");
+              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR);
               break;
             }
             if (bar.low <= trade.tpPrice) {
-              await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit");
+              await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR);
               break;
             }
           }
@@ -1710,6 +1778,9 @@ export const closeTrade = mutation({
     reason: v.string(),
     pnlUsd: v.number(),
     pnlPercent: v.number(),
+    // Excursion profile at close: max favorable / adverse R reached (see schema)
+    mfeR: v.optional(v.number()),
+    maeR: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     await ctx.db.patch(args.id, {
@@ -1719,6 +1790,8 @@ export const closeTrade = mutation({
       reason: args.reason,
       pnlUsd: args.pnlUsd,
       pnlPercent: args.pnlPercent,
+      mfeR: args.mfeR,
+      maeR: args.maeR,
     });
     const acc = await ctx.db
       .query("paperAccount")

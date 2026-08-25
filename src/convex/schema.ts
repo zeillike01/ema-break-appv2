@@ -126,6 +126,9 @@ const schema = defineSchema(
       regime: v.optional(v.string()),    // "trend-up" | "trend-down" | "chop" (4H EMA50 slope)
       volPct: v.optional(v.number()),    // 15m ATR(14) as % of price at signal
       spreadPct: v.optional(v.number()), // MEXC bid/ask spread % at entry fill
+      // Excursion profile at close (retrace tuning data):
+      mfeR: v.optional(v.number()),      // max favorable excursion in R (best R reached)
+      maeR: v.optional(v.number()),      // max adverse excursion in R (worst pullback)
     }).index("by_status", ["status"]),
   },
   {
