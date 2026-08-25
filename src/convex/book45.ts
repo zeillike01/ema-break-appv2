@@ -503,6 +503,21 @@ export const removeClosedTrade = mutation({
   },
 });
 
+/** Remove an open (not yet exited) trade — no balance adjustment needed
+ *  since unrealized PnL was never booked. Used to clean up race-condition
+ *  duplicates opened before the one-position fix.
+ */
+export const removeOpenTrade = mutation({
+  args: { tradeId: v.id("paperTrades") },
+  handler: async (ctx, args) => {
+    const trade = await ctx.db.get(args.tradeId);
+    if (!trade) throw new Error("Trade not found");
+    if (trade.status !== "open") throw new Error("Use removeClosedTrade for closed trades");
+    await ctx.db.delete(args.tradeId);
+    return { removed: trade.coin, book: trade.book ?? "main" };
+  },
+});
+
 // ── Live open PnL (dashboard polling) ──
 
 function openPnlFor(getTrades: any) {
