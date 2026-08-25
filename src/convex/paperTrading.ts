@@ -1084,6 +1084,309 @@ async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitT
   });
 }
 
+// ── VOLUME SPIKE BOOK — volume spike + direction strategy ──────────────
+
+const VS_RISK_PCT = 0.025;
+const VS_TP_R = 1.5;              // fixed take-profit multiple
+const VS_STOP_BUFFER = 0.001;     // 0.1% beyond the bar high/low
+const VS_COOLDOWN_MS = 12 * 900_000; // 3h cooldown per pair
+const VS_STALE_MS = 2 * 900_000;      // 30 min max signal age
+
+/**
+ * Detect volume spike signals on closed 15m candles.
+ * Volume ≥ 2× 20-bar SMA + directional close = conviction entry.
+ */
+function detectVolumeSpike(k15: Kline[]): {
+  type: "LONG" | "SHORT"; entryPrice: number; slPrice: number;
+  tpPrice: number; signalTime: number; stopDist: number;
+} | null {
+  if (k15.length < 30) return null;
+  const now = Date.now();
+  const closed = k15.filter((k) => k.isClosed !== false && k.closeTime <= now);
+  if (closed.length < 25) return null;
+
+  // Compute 20-bar SMA of volume
+  const vols = closed.map((k) => k.volume);
+  const i = closed.length - 1;
+  if (i < 20) return null;
+  let volSum = 0;
+  for (let j = i - 19; j <= i; j++) volSum += vols[j];
+  const volSma = volSum / 20;
+  if (volSma <= 0) return null;
+
+  const bar = closed[i];
+  const volRatio = bar.volume / volSma;
+  if (volRatio < 2) return null; // need ≥ 2× volume
+
+  const range = bar.high - bar.low;
+  if (range <= 0) return null;
+  const body = Math.abs(bar.close - bar.open);
+  if (body / range > 0.7) return null; // filter marubozu (already moved too much)
+
+  const midpoint = (bar.high + bar.low) / 2;
+
+  // LONG: bullish close in upper half of range
+  if (bar.close > bar.open && bar.close > midpoint) {
+    const wick = bar.low;
+    const slPrice = wick * (1 - VS_STOP_BUFFER);
+    const entryPrice = bar.close;
+    const stopDist = entryPrice - slPrice;
+    const rp = stopDist / entryPrice;
+    if (rp > 0.001 && rp < 0.03) {
+      return {
+        type: "LONG", entryPrice, slPrice,
+        tpPrice: entryPrice + VS_TP_R * stopDist,
+        signalTime: bar.closeTime, stopDist,
+      };
+    }
+  }
+
+  // SHORT: bearish close in lower half of range
+  if (bar.close < bar.open && bar.close < midpoint) {
+    const wick = bar.high;
+    const slPrice = wick * (1 + VS_STOP_BUFFER);
+    const entryPrice = bar.close;
+    const stopDist = slPrice - entryPrice;
+    const rp = stopDist / entryPrice;
+    if (rp > 0.001 && rp < 0.03) {
+      return {
+        type: "SHORT", entryPrice, slPrice,
+        tpPrice: entryPrice - VS_TP_R * stopDist,
+        signalTime: bar.closeTime, stopDist,
+      };
+    }
+  }
+  return null;
+}
+
+export const getVolumeSpikeAccount = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "volume-spike"))
+      .first();
+  },
+});
+
+export const getVolumeSpikeTrades = query({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    return all
+      .filter((t) => t.book === "volume-spike")
+      .sort((a, b) => b.entryTime - a.entryTime);
+  },
+});
+
+export const ensureVolumeSpikeAccount = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const existing = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "volume-spike"))
+      .first();
+    if (existing) return existing;
+    const id = await ctx.db.insert("paperAccount", {
+      name: "volume-spike",
+      balance: START_BALANCE,
+      startBalance: START_BALANCE,
+      enabled: true,
+      pairs: Object.keys(PAIR_CONFIGS),
+      strategyVersion: "vol-spike-v1",
+      lastSignalTimes: {},
+      totalScans: 0,
+    });
+    return await ctx.db.get(id);
+  },
+});
+
+export const setVolumeSpikeEnabled = mutation({
+  args: { enabled: v.boolean() },
+  handler: async (ctx, args) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "volume-spike"))
+      .first();
+    if (acc) await ctx.db.patch(acc._id, { enabled: args.enabled });
+  },
+});
+
+export const updateVolumeSpikeSignals = mutation({
+  args: {
+    lastSignalTimes: v.record(v.string(), v.number()),
+    lastScanTime: v.number(),
+    lastScanResult: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "volume-spike"))
+      .first();
+    if (!acc) return;
+    await ctx.db.patch(acc._id, {
+      lastSignalTimes: args.lastSignalTimes,
+      lastScanTime: args.lastScanTime,
+      lastScanResult: args.lastScanResult,
+      totalScans: (acc.totalScans ?? 0) + 1,
+    });
+  },
+});
+
+export const refillVolumeSpikeBalance = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "volume-spike"))
+      .first();
+    if (!acc) throw new Error("Volume-spike account not found");
+    await ctx.db.patch(acc._id, {
+      balance: START_BALANCE,
+      startBalance: START_BALANCE,
+      lastSignalTimes: {},
+      lastScanResult: `Refilled to $${START_BALANCE} — trade history preserved`,
+    });
+    return { balance: START_BALANCE };
+  },
+});
+
+/**
+ * Volume spike book scan — runs inside the same 1-min cron as paperTick.
+ * Reuses the same MEXC kline source; adds no new cron jobs.
+ */
+export const volumeSpikeScan = action({
+  args: {},
+  handler: async (ctx) => {
+    const acc = await ctx.runMutation(api.paperTrading.ensureVolumeSpikeAccount);
+    if (!acc?.enabled) return { status: "disabled" };
+
+    const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter(
+      (p) => p in PAIR_CONFIGS,
+    );
+    const results: Array<{ pair: string; action: string; detail?: string }> = [];
+    const lastSignalTimes: Record<string, number> = {
+      ...(acc.lastSignalTimes ?? {}),
+    };
+
+    // 1. Resolve open volume-spike trades: fixed SL / fixed TP, adverse first
+    const allTrades = await ctx.runQuery(api.paperTrading.getVolumeSpikeTrades);
+    const open = allTrades.filter((t: any) => t.status === "open");
+    for (const trade of open) {
+      try {
+        const k15 = await fetchMexcKlines(trade.coin, "15m", 30);
+        const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
+        for (const bar of relevant) {
+          if (trade.type === "LONG") {
+            if (bar.low <= trade.slPrice) {
+              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss");
+              break;
+            }
+            if (bar.high >= trade.tpPrice) {
+              await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit");
+              break;
+            }
+          } else {
+            if (bar.high >= trade.slPrice) {
+              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss");
+              break;
+            }
+            if (bar.low <= trade.tpPrice) {
+              await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit");
+              break;
+            }
+          }
+        }
+      } catch (e: any) {
+        results.push({ pair: trade.coin, action: "resolve-error", detail: e.message });
+      }
+    }
+
+    // 2. One position at a time
+    const openAfter = (
+      await ctx.runQuery(api.paperTrading.getVolumeSpikeTrades)
+    ).filter((t: any) => t.status === "open");
+    if (openAfter.length > 0) {
+      await ctx.runMutation(api.paperTrading.updateVolumeSpikeSignals, {
+        lastSignalTimes,
+        lastScanTime: Date.now(),
+        lastScanResult: `holding ${openAfter.length} position(s)`,
+      });
+      return { status: "holding", results };
+    }
+
+    // 3. Fresh balance
+    const accAfter = await ctx.runQuery(api.paperTrading.getVolumeSpikeAccount);
+    const balance = accAfter?.balance ?? acc.balance;
+
+    // 4. Scan for fresh volume spike signals
+    for (const pair of pairs) {
+      try {
+        const k15 = await fetchMexcKlines(pair, "15m", 100);
+        if (k15.length < 30) {
+          results.push({ pair, action: "skip", detail: "insufficient data" });
+          continue;
+        }
+
+        const sig = detectVolumeSpike(k15);
+        if (!sig) {
+          results.push({ pair, action: "no-signal" });
+          continue;
+        }
+
+        // Cooldown + freshness
+        const last = lastSignalTimes[pair];
+        if (last && sig.signalTime - last < VS_COOLDOWN_MS) {
+          results.push({ pair, action: "cooldown" });
+          continue;
+        }
+        if (Date.now() - sig.signalTime > VS_STALE_MS) {
+          results.push({ pair, action: "stale" });
+          continue;
+        }
+
+        const entryPrice = applyEntrySlip(sig.entryPrice, sig.type, pair);
+        const riskDist = Math.abs(entryPrice - sig.slPrice);
+        if (riskDist <= 0) continue;
+        let sizeCoin = (balance * VS_RISK_PCT) / riskDist;
+        const maxNotional = balance * MAX_MARGIN_FRACTION * SCAN_LEVERAGE;
+        if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
+
+        const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
+          coin: pair,
+          type: sig.type,
+          entryPrice,
+          slPrice: sig.slPrice,
+          tpPrice: sig.tpPrice,
+          sizeCoin,
+          leverage: SCAN_LEVERAGE,
+          entryTime: sig.signalTime,
+          signalTime: sig.signalTime,
+          variant: "vol-spike-v1",
+          book: "volume-spike",
+        });
+        if (ok) {
+          lastSignalTimes[pair] = sig.signalTime;
+          results.push({
+            pair, action: "entered",
+            detail: `${sig.type} @ ${entryPrice.toPrecision(6)} tp ${sig.tpPrice.toPrecision(6)}`,
+          });
+        }
+      } catch (e: any) {
+        results.push({ pair, action: "error", detail: e.message });
+      }
+    }
+
+    const entered = results.filter((r) => r.action === "entered").length;
+    await ctx.runMutation(api.paperTrading.updateVolumeSpikeSignals, {
+      lastSignalTimes,
+      lastScanTime: Date.now(),
+      lastScanResult: `${entered} entered · ${results.filter((r) => r.action === "no-signal").length} no-signal`,
+    });
+    return { status: "ok", results };
+  },
+});
+
 /**
  * Acquire the scan lock. Returns false if another scan is still running —
  * this prevents the cron tick + manual button from racing and double-entering

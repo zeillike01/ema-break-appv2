@@ -35,6 +35,14 @@ crons.interval(
   {},
 );
 
+// VOLUME SPIKE BOOK — volume spike + direction strategy. Same 1-min schedule.
+crons.interval(
+  "mexc-volume-spike-tick",
+  { minutes: 1 },
+  api.paperTrading.volumeSpikeScan,
+  {},
+);
+
 // LIVE trading tick — inert until the live account is enabled AND armed
 crons.interval(
   "mexc-live-trader-tick",
