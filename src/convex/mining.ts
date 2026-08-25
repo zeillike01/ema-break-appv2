@@ -16,7 +16,7 @@
  * on week 4, forward-test before believing anything.
  */
 import { v } from "convex/values";
-import { action } from "./_generated/server";
+import { action, mutation } from "./_generated/server";
 import { api } from "./_generated/api";
 
 type Trade = {
@@ -70,6 +70,47 @@ function groupBy(trades: Trade[], key: (t: Trade) => string | null | undefined) 
   for (const [k, arr] of Object.entries(out)) summarized[k] = summarize(arr);
   return summarized;
 }
+
+/**
+ * One-time reconciliation: the old closeTrade bug leaked every book's P&L
+ * into the MAIN balance. This resets each book's balance to
+ * startBalance + (its OWN closed PnL) and zeroes trail state on open trades
+ * of fixed-TP books (the main engine used to touch them via the getTrades
+ * leak). Idempotent — safe to run repeatedly.
+ */
+export const reconcileBalances = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    const accounts = await ctx.db.query("paperAccount").collect();
+    const books = ["main", "shadow", "volume-spike", "retest", "meanrev"];
+    const results: Record<string, { before: number; after: number; closedPnl: number }> = {};
+
+    for (const book of books) {
+      const acc = accounts.find((a: any) => a.name === book);
+      if (!acc) continue;
+      const closedPnl = all
+        .filter((t: any) => (t.book ?? "main") === book && t.status === "closed")
+        .reduce((s: number, t: any) => s + (t.pnlUsd ?? 0), 0);
+      const correct = acc.startBalance + closedPnl;
+      results[book] = { before: +(acc.balance ?? 0).toFixed(2), after: +correct.toFixed(2), closedPnl: +closedPnl.toFixed(2) };
+      if (Math.abs((acc.balance ?? 0) - correct) > 0.005) {
+        await ctx.db.patch(acc._id, { balance: correct });
+      }
+    }
+
+    // Zero stale trail state on fixed-TP books' open trades
+    let zeroed = 0;
+    for (const t of all) {
+      const b = t.book ?? "main";
+      if (b !== "main" && t.status === "open" && ((t.trailPeakR ?? 0) !== 0 || (t.trailLockPrice ?? 0) !== 0)) {
+        await ctx.db.patch(t._id, { trailPeakR: 0, trailLockPrice: 0 });
+        zeroed++;
+      }
+    }
+    return { results, zeroed };
+  },
+});
 
 export const exportTrades = action({
   args: {},
