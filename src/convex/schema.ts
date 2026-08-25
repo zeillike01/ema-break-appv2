@@ -45,6 +45,7 @@ const schema = defineSchema(
       totalScans: v.optional(v.number()),
       fastScanUntil: v.optional(v.number()),   // scan every tick while a signal awaits confirmation
       pendingSignals: v.optional(v.record(v.string(), v.number())), // pair → signal time awaiting 3m EMA 31 break
+      pendingDirections: v.optional(v.record(v.string(), v.string())), // pair → LONG/SHORT direction of pending signal
       scanLockUntil: v.optional(v.number()),   // prevents overlapping scans (cron tick + manual button)
       enabledSince: v.optional(v.number()),    // when the current run started (ms epoch)
       totalEnabledMs: v.optional(v.number()),  // accumulated bot runtime across all runs

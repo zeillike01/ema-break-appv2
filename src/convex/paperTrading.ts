@@ -1712,6 +1712,7 @@ export const recordScan = mutation({
   args: {
     lastSignalTimes: v.record(v.string(), v.number()),
     pendingSignals: v.record(v.string(), v.number()),
+    pendingDirections: v.record(v.string(), v.string()),
     fastScanUntil: v.number(),
     result: v.string(),
   },
@@ -1730,6 +1731,7 @@ export const recordScan = mutation({
     await ctx.db.patch(acc._id, {
       lastSignalTimes: args.lastSignalTimes,
       pendingSignals: args.pendingSignals,
+      pendingDirections: args.pendingDirections,
       fastScanUntil: args.fastScanUntil,
       lastScanTime: Date.now(),
       lastScanResult: args.result,

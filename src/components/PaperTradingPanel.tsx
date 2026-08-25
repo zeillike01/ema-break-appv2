@@ -15,7 +15,7 @@ import { RetestBookPanel, MeanRevBookPanel } from "@/components/DataBookPanel";
 // Live book — derived straight from PAIR_CONFIGS so it can never drift from
 // what the backend actually scans (removed pairs like HYPE/AAVE/PENGU vanish).
 const BOOK = Object.keys(PAIR_CONFIGS);
-const PENDING_TTL_MS = 3 * 60 * 60 * 1000; // must match PENDING_TTL_MS in paperTrading.ts
+const PENDING_TTL_MS = 4 * 60 * 60 * 1000; // must match PENDING_TTL_MS in paperTrading.ts (4h)
 const LOCK_START_R = 3; // must match LOCK_START_R in paperTrading.ts
 
 // All wall-clock timestamps render in Philippine Standard Time (UTC+8).
@@ -234,7 +234,7 @@ export function PaperTradingPanel() {
       </GlassCard>
 
       {/* Pending signals — reversal signals parked, awaiting 3m EMA 31 confirm */}
-      <PendingSignals pending={account.pendingSignals} />
+      <PendingSignals pending={account.pendingSignals} directions={(account as any).pendingDirections} />
 
       {/* Stats row */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
@@ -923,7 +923,7 @@ function VolumeSpikePanel() {
 
 /* ─── Pending Signals: reversal signals parked while the 3m EMA 31 gate decides ─── */
 
-function PendingSignals({ pending }: { pending?: Record<string, number> }) {
+function PendingSignals({ pending, directions }: { pending?: Record<string, number>; directions?: Record<string, string> }) {
   const [, setClock] = useState(0);
   useEffect(() => {
     const id = setInterval(() => setClock((c) => c + 1), 15_000);
@@ -941,7 +941,7 @@ function PendingSignals({ pending }: { pending?: Record<string, number> }) {
     <GlassCard className="p-4">
       <div className="flex items-center justify-between mb-2">
         <p className="text-xs font-medium text-slate-600">Pending Signals</p>
-        <span className="text-[10px] text-slate-400">awaiting 3m EMA 31 confirm · expires after 3h</span>
+        <span className="text-[10px] text-slate-400">awaiting 3m EMA 31 confirm · expires after 4h</span>
       </div>
       {entries.length === 0 ? (
         <p className="text-[11px] text-slate-400 py-3 text-center">No signals waiting — the scanner is watching all book pairs.</p>
@@ -955,6 +955,9 @@ function PendingSignals({ pending }: { pending?: Record<string, number> }) {
               <div key={pair} className="rounded-lg border border-white/50 bg-white/40 px-3 py-2">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-slate-700">{pair}</span>
+                  <span className={cn("text-[10px] font-bold px-1.5 py-0.5 rounded", directions?.[pair]==="LONG" ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700")}>
+                    {directions?.[pair] ?? "?"}
+                  </span>
                   <span className={cn("font-medium", stale ? "text-red-500" : "text-amber-600")}>
                     waiting {fmtAge(ageMs)}{stale ? " · near expiry" : ""}
                   </span>
