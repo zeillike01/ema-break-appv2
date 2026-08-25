@@ -660,6 +660,20 @@ export const paperScan = action({
           continue;
         }
 
+        // 2b. Structure-break guard: if price has moved through the structure level, the setup is dead.
+        const currentPrice = k15[k15.length - 1]?.close ?? 0;
+        if (latest.structurePrice && currentPrice > 0) {
+          const structBroken = (latest.type === "LONG" && currentPrice < latest.structurePrice) ||
+                               (latest.type === "SHORT" && currentPrice > latest.structurePrice);
+          if (structBroken) {
+            lastSignalTimes[pair] = activeTime!;
+            delete pendingSignals[pair];
+            delete pendingDirections[pair];
+            results.push({ pair, action: "struct-broken", detail: `${latest.type} structure ${latest.structurePrice.toFixed(6)} breached by price ${currentPrice.toFixed(6)}` });
+            continue;
+          }
+        }
+
         // 3. 3m EMA 31 confirmation gate.
         if (cfg.confirmTf && cfg.confirmTf !== "") {
           try {
