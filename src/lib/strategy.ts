@@ -530,8 +530,6 @@ export function scanReversalSignals(
       i - lastHigh.index <= pivotMaxAge &&
       highHistory.length >= 2 &&
       lastHigh.price < highHistory[highHistory.length - 2].price && // failed to make a new higher high
-      (highHistory.length < 3 ||
-        highHistory[highHistory.length - 2].price > highHistory[highHistory.length - 3].price) && // uptrend context
       hasBrokenBelowEma(closes15m, ema15, i)
     ) {
       const bestIdx = findCompleted4hBar(h4OpenTimes, klines15m[i].openTime);
