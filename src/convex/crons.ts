@@ -26,6 +26,15 @@ crons.interval(
   {},
 );
 
+// SHADOW BOOK — sweep + reclaim A/B test. Same 1-min schedule (no extra cron
+// job beyond this registration); controlled by the shadow account's `enabled`.
+crons.interval(
+  "mexc-shadow-sweep-tick",
+  { minutes: 1 },
+  api.paperTrading.shadowScan,
+  {},
+);
+
 // LIVE trading tick — inert until the live account is enabled AND armed
 crons.interval(
   "mexc-live-trader-tick",

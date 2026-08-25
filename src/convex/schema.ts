@@ -114,7 +114,8 @@ const schema = defineSchema(
       //   delay       = confirmedAt - signalTime (0 if confirmed on first scan)
       signalTime: v.optional(v.number()),
       confirmedAt: v.optional(v.number()),
-      variant: v.optional(v.string()),   // e.g. "reversal-v1"
+      variant: v.optional(v.string()),   // e.g. "reversal-v1" | "sweep-v1"
+      book: v.optional(v.string()),      // "main" (default) | "shadow" — shadow = sweep+reclaim A/B test
       exitPrice: v.optional(v.number()),
       exitTime: v.optional(v.number()),
       pnlUsd: v.optional(v.number()),

@@ -433,7 +433,110 @@ export function PaperTradingPanel() {
           </div>
         )}
       </GlassCard>
+
+      <ShadowBookPanel />
     </div>
+  );
+}
+
+/* ─── Shadow Book: sweep+reclaim A/B test (sweep-v1) ─── */
+
+function ShadowBookPanel() {
+  const acc = useQuery(api.paperTrading.getShadowAccount);
+  const trades = useQuery(api.paperTrading.getShadowTrades);
+  const setShadowEnabled = useMutation(api.paperTrading.setShadowEnabled);
+
+  const open = (trades ?? []).filter((t: any) => t.status === "open");
+  const closed = (trades ?? []).filter((t: any) => t.status === "closed");
+  const wins = closed.filter((t: any) => (t.pnlUsd ?? 0) > 0).length;
+  const totalPnl = closed.reduce((s: number, t: any) => s + (t.pnlUsd ?? 0), 0);
+  const ret = acc ? ((acc.balance - acc.startBalance) / acc.startBalance) * 100 : 0;
+
+  return (
+    <GlassCard className="p-4">
+      <div className="flex items-center justify-between mb-2">
+        <div>
+          <p className="text-xs font-medium text-slate-600">
+            Shadow Book — sweep + reclaim <span className="text-slate-400">(sweep-v1 · A/B test)</span>
+          </p>
+          <p className="text-[10px] text-slate-400">
+            SL beyond sweep wick · fixed 4R TP · no confirm gate · entry ~1–2 min
+          </p>
+        </div>
+        <Button
+          size="sm"
+          variant={acc?.enabled ? "destructive" : "default"}
+          className="h-7 text-[11px]"
+          onClick={() => setShadowEnabled({ enabled: !acc?.enabled })}
+        >
+          {acc?.enabled ? <Square className="w-3 h-3 mr-1" /> : <Play className="w-3 h-3 mr-1" />}
+          {acc?.enabled ? "Pause" : "Run"}
+        </Button>
+      </div>
+
+      <div className="grid grid-cols-4 gap-2 mb-3">
+        <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
+          <p className="text-[9px] text-slate-400 uppercase">Balance</p>
+          <p className={cn("text-sm font-bold", (acc?.balance ?? 0) >= (acc?.startBalance ?? 1) ? "text-emerald-600" : "text-red-500")}>
+            ${acc?.balance?.toFixed(2) ?? "—"}
+          </p>
+        </div>
+        <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
+          <p className="text-[9px] text-slate-400 uppercase">Return</p>
+          <p className={cn("text-sm font-bold", ret >= 0 ? "text-emerald-600" : "text-red-500")}>
+            {ret >= 0 ? "+" : ""}{ret.toFixed(1)}%
+          </p>
+        </div>
+        <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
+          <p className="text-[9px] text-slate-400 uppercase">Open</p>
+          <p className="text-sm font-bold text-slate-700">{open.length}</p>
+        </div>
+        <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
+          <p className="text-[9px] text-slate-400 uppercase">W / L</p>
+          <p className="text-sm font-bold text-slate-700">{wins} / {closed.length - wins}</p>
+        </div>
+      </div>
+
+      {closed.length > 0 && (
+        <p className="text-[10px] text-slate-400 mb-2">
+          Realized PnL: <span className={cn("font-semibold", totalPnl >= 0 ? "text-emerald-600" : "text-red-500")}>
+            {totalPnl >= 0 ? "+" : "−"}${Math.abs(totalPnl).toFixed(2)}
+          </span>
+          {acc?.lastScanResult ? <span className="ml-2">· last scan: {acc.lastScanResult}</span> : null}
+        </p>
+      )}
+
+      {open.length === 0 ? (
+        <p className="text-[11px] text-slate-400 py-2 text-center">No shadow positions open — scanning for sweeps.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-[11px]">
+            <thead>
+              <tr className="text-slate-400 text-left">
+                <th className="pb-1 pr-3">Coin</th>
+                <th className="pb-1 pr-3">Side</th>
+                <th className="pb-1 pr-3">Entry</th>
+                <th className="pb-1 pr-3">SL</th>
+                <th className="pb-1 pr-3">TP (4R)</th>
+                <th className="pb-1">Fired (PHT)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {open.map((t: any) => (
+                <tr key={t._id} className="border-t border-white/40">
+                  <td className="py-1.5 pr-3 font-semibold text-slate-700">{t.coin}</td>
+                  <td className={cn("py-1.5 pr-3 font-medium", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>{t.type}</td>
+                  <td className="py-1.5 pr-3">${t.entryPrice.toPrecision(6)}</td>
+                  <td className="py-1.5 pr-3 text-red-500">${t.slPrice.toPrecision(6)}</td>
+                  <td className="py-1.5 pr-3 text-emerald-600">${t.tpPrice.toPrecision(6)}</td>
+                  <td className="py-1.5 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </GlassCard>
   );
 }
 

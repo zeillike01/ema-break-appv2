@@ -45,6 +45,16 @@ const MAX_TARGET_R = 20;
 const LOCK_START_R = 3;
 const LOCK_STEP_R = 1.5;
 
+// ── SHADOW BOOK — sweep + reclaim A/B test (run-fresh-lab.ts winner) ──
+// 15m bar sweeps a significant swing low/high and CLOSES back inside →
+// enter the reclaim. SL 0.05% beyond the sweep wick, fixed TP 4R.
+// No 3m gate, no pending room — entry is always next scan (~1-2 min).
+const SHADOW_TP_R = 4;              // fixed take-profit multiple
+const SHADOW_STOP_BUFFER = 0.0005;  // 0.05% beyond the sweep wick
+const SHADOW_COOLDOWN_MS = 12 * 900_000; // one sweep signal per pair per 3h
+const SHADOW_STALE_MS = 2 * 900_000;     // signal must be ≤30 min old
+const SHADOW_RISK_PCT = 0.025;
+
 // ── Simulated frictions (PAPER BOT ONLY — live fills carry the real costs) ──
 // Market-order slippage, in basis points of price.
 //   Entry: taker market order → slips against direction.
@@ -172,7 +182,81 @@ export const getTrades = query({
   args: {},
   handler: async (ctx) => {
     const all = await ctx.db.query("paperTrades").collect();
-    return all.sort((a, b) => b.entryTime - a.entryTime);
+    // Shadow-book trades live in the same table but are managed by their own
+    // engine — never leak them into the main book's dashboard or scan logic.
+    return all.filter((t) => t.book !== "shadow").sort((a, b) => b.entryTime - a.entryTime);
+  },
+});
+
+export const getShadowTrades = query({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    return all.filter((t) => t.book === "shadow").sort((a, b) => b.entryTime - a.entryTime);
+  },
+});
+
+export const getShadowAccount = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .first();
+  },
+});
+
+export const ensureShadowAccount = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const existing = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .first();
+    if (existing) return existing;
+    const id = await ctx.db.insert("paperAccount", {
+      name: "shadow",
+      balance: START_BALANCE,
+      startBalance: START_BALANCE,
+      enabled: true, // shadow book runs alongside the main bot by default
+      pairs: Object.keys(PAIR_CONFIGS),
+      strategyVersion: "sweep-v1",
+      lastSignalTimes: {},
+      totalScans: 0,
+    });
+    return await ctx.db.get(id);
+  },
+});
+
+export const setShadowEnabled = mutation({
+  args: { enabled: v.boolean() },
+  handler: async (ctx, args) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .first();
+    if (acc) await ctx.db.patch(acc._id, { enabled: args.enabled });
+  },
+});
+
+export const updateShadowSignals = mutation({
+  args: {
+    lastSignalTimes: v.record(v.string(), v.number()),
+    lastScanTime: v.number(),
+    lastScanResult: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .first();
+    if (!acc) return;
+    await ctx.db.patch(acc._id, {
+      lastSignalTimes: args.lastSignalTimes,
+      lastScanTime: args.lastScanTime,
+      lastScanResult: args.lastScanResult,
+      totalScans: (acc.totalScans ?? 0) + 1,
+    });
   },
 });
 
@@ -575,6 +659,174 @@ export const manualCloseAll = action({
   },
 });
 
+// ── SHADOW BOOK: sweep + reclaim engine (sweep-v1) ──────────────────
+
+/**
+ * Detect the latest sweep-and-reclaim signal on closed 15m candles.
+ * A SIGNIFICANT swing low (lowest of the last 4 pivots, 3-bar each side)
+ * gets swept but the bar closes back above it → LONG. Mirror for SHORT.
+ * Returns null if no fresh signal. Port of run-fresh-lab.ts (90d-validated).
+ */
+function detectSweepSignal(
+  k15: Kline[],
+): { type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number; signalTime: number; stopDist: number } | null {
+  const now = Date.now();
+  const closed = k15.filter((k) => k.isClosed !== false && k.closeTime <= now);
+  const LB = 3, RIGHT = 3, MAX_AGE_BARS = 24;
+  if (closed.length < LB + RIGHT + 10) return null;
+
+  const lows: { idx: number; price: number }[] = [];
+  const highs: { idx: number; price: number }[] = [];
+  for (let i = LB; i < closed.length - RIGHT; i++) {
+    let isL = true, isH = true;
+    for (let j = i - LB; j <= i + RIGHT; j++) {
+      if (j === i) continue;
+      if (closed[j].low <= closed[i].low) isL = false;
+      if (closed[j].high >= closed[i].high) isH = false;
+    }
+    if (isL) lows.push({ idx: i, price: closed[i].low });
+    if (isH) highs.push({ idx: i, price: closed[i].high });
+  }
+
+  // Only the most recent closed bar can fire a fresh signal
+  const i = closed.length - 1;
+  const bar = closed[i];
+
+  const recentLows = lows.filter((s) => s.idx < i && s.idx >= i - MAX_AGE_BARS - RIGHT);
+  const l4 = recentLows.slice(-4);
+  const sigLow = l4.length ? l4.reduce((m, s) => (s.price < m.price ? s : m), l4[0]) : null;
+  if (sigLow && bar.low < sigLow.price && bar.close > sigLow.price) {
+    const wick = Math.min(bar.low, sigLow.price);
+    const slPrice = wick * (1 - SHADOW_STOP_BUFFER);
+    const entryPrice = bar.close;
+    const stopDist = entryPrice - slPrice;
+    const rp = stopDist / entryPrice;
+    if (rp > 0.0015 && rp < 0.03) {
+      return { type: "LONG", entryPrice, slPrice, tpPrice: entryPrice + SHADOW_TP_R * stopDist, signalTime: bar.closeTime, stopDist };
+    }
+  }
+
+  const recentHighs = highs.filter((s) => s.idx < i && s.idx >= i - MAX_AGE_BARS - RIGHT);
+  const h4 = recentHighs.slice(-4);
+  const sigHigh = h4.length ? h4.reduce((m, s) => (s.price > m.price ? s : m), h4[0]) : null;
+  if (sigHigh && bar.high > sigHigh.price && bar.close < sigHigh.price) {
+    const wick = Math.max(bar.high, sigHigh.price);
+    const slPrice = wick * (1 + SHADOW_STOP_BUFFER);
+    const entryPrice = bar.close;
+    const stopDist = slPrice - entryPrice;
+    const rp = stopDist / entryPrice;
+    if (rp > 0.0015 && rp < 0.03) {
+      return { type: "SHORT", entryPrice, slPrice, tpPrice: entryPrice - SHADOW_TP_R * stopDist, signalTime: bar.closeTime, stopDist };
+    }
+  }
+  return null;
+}
+
+/**
+ * Shadow book scan — runs inside the same 1-min cron as paperTick.
+ * Reuses the same MEXC kline source; adds no new cron jobs.
+ */
+export const shadowScan = action({
+  args: {},
+  handler: async (ctx) => {
+    const acc = await ctx.runMutation(api.paperTrading.ensureShadowAccount);
+    if (!acc?.enabled) return { status: "disabled" };
+
+    const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter((p) => p in PAIR_CONFIGS);
+    const results: Array<{ pair: string; action: string; detail?: string }> = [];
+    const lastSignalTimes: Record<string, number> = { ...(acc.lastSignalTimes ?? {}) };
+
+    // 1. Resolve open shadow trades: fixed SL / fixed TP, adverse first
+    const allShadow = await ctx.runQuery(api.paperTrading.getShadowTrades);
+    const open = allShadow.filter((t: any) => t.status === "open");
+    for (const trade of open) {
+      try {
+        const k15 = await fetchMexcKlines(trade.coin, "15m", 30);
+        const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
+        for (const bar of relevant) {
+          // adverse before favorable (conservative)
+          if (trade.type === "LONG") {
+            if (bar.low <= trade.slPrice) { await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss"); break; }
+            if (bar.high >= trade.tpPrice) { await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit"); break; }
+          } else {
+            if (bar.high >= trade.slPrice) { await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss"); break; }
+            if (bar.low <= trade.tpPrice) { await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit"); break; }
+          }
+        }
+      } catch (e: any) {
+        results.push({ pair: trade.coin, action: "resolve-error", detail: e.message });
+      }
+    }
+
+    // 2. One shadow position at a time
+    const openAfter = (await ctx.runQuery(api.paperTrading.getShadowTrades)).filter((t: any) => t.status === "open");
+    if (openAfter.length > 0) {
+      await ctx.runMutation(api.paperTrading.updateShadowSignals, {
+        lastSignalTimes,
+        lastScanTime: Date.now(),
+        lastScanResult: `holding ${openAfter.length} position(s)`,
+      });
+      return { status: "holding", results };
+    }
+
+    // 3. Fresh balance after any closes
+    const accAfter = await ctx.runQuery(api.paperTrading.getShadowAccount);
+    const balance = accAfter?.balance ?? acc.balance;
+
+    // 4. Scan for fresh sweep signals
+    for (const pair of pairs) {
+      try {
+        const k15 = await fetchMexcKlines(pair, "15m", 300);
+        if (k15.length < 60) { results.push({ pair, action: "skip", detail: "insufficient data" }); continue; }
+
+        const sig = detectSweepSignal(k15);
+        if (!sig) { results.push({ pair, action: "no-signal" }); continue; }
+
+        // Cooldown + freshness
+        const last = lastSignalTimes[pair];
+        if (last && sig.signalTime - last < SHADOW_COOLDOWN_MS) { results.push({ pair, action: "cooldown" }); continue; }
+        if (Date.now() - sig.signalTime > SHADOW_STALE_MS) { results.push({ pair, action: "stale" }); continue; }
+
+        const entryPrice = applyEntrySlip(sig.entryPrice, sig.type, pair);
+        const riskDist = Math.abs(entryPrice - sig.slPrice);
+        if (riskDist <= 0) continue;
+        let sizeCoin = (balance * SHADOW_RISK_PCT) / riskDist;
+        // Margin safety: never commit more than 85% of balance at 50x
+        const maxNotional = balance * MAX_MARGIN_FRACTION * SCAN_LEVERAGE;
+        if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
+
+        const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
+          coin: pair,
+          type: sig.type,
+          entryPrice,
+          slPrice: sig.slPrice,
+          tpPrice: sig.tpPrice,
+          sizeCoin,
+          leverage: SCAN_LEVERAGE,
+          entryTime: sig.signalTime,
+          signalTime: sig.signalTime,
+          variant: "sweep-v1",
+          book: "shadow",
+        });
+        if (ok) {
+          lastSignalTimes[pair] = sig.signalTime;
+          results.push({ pair, action: "entered", detail: `${sig.type} @ ${entryPrice.toPrecision(6)} tp ${sig.tpPrice.toPrecision(6)}` });
+        }
+      } catch (e: any) {
+        results.push({ pair, action: "error", detail: e.message });
+      }
+    }
+
+    const entered = results.filter((r) => r.action === "entered").length;
+    await ctx.runMutation(api.paperTrading.updateShadowSignals, {
+      lastSignalTimes,
+      lastScanTime: Date.now(),
+      lastScanResult: `${entered} entered · ${results.filter((r) => r.action === "no-signal").length} no-signal`,
+    });
+    return { status: "ok", results };
+  },
+});
+
 /**
  * Server-side MEXC kline proxy for the dashboard/backtest.
  * Browsers cannot call contract.mexc.com directly (no CORS headers), so the
@@ -827,18 +1079,22 @@ export const insertTrade = mutation({
     // Signal timeline for delay auditing (see schema)
     signalTime: v.optional(v.number()),
     variant: v.optional(v.string()),
+    book: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     // Race guard (serializable transaction): never allow two open trades on
-    // the same coin, even if two scans overlap.
+    // the same coin WITHIN THE SAME BOOK, even if two scans overlap.
+    const book = args.book ?? "main";
     const dup = await ctx.db
       .query("paperTrades")
       .filter((q) => q.eq(q.field("coin"), args.coin))
       .filter((q) => q.eq(q.field("status"), "open"))
+      .filter((q) => q.eq(q.field("book"), book))
       .first();
     if (dup) return false;
     await ctx.db.insert("paperTrades", {
       ...args,
+      book,
       status: "open",
       trailPeakR: 0,
       trailLockPrice: 0,
