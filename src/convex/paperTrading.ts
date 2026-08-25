@@ -255,9 +255,18 @@ export const getTrades = query({
   args: {},
   handler: async (ctx) => {
     const all = await ctx.db.query("paperTrades").collect();
-    // Shadow-book trades live in the same table but are managed by their own
-    // engine — never leak them into the main book's dashboard or scan logic.
-    return all.filter((t) => t.book !== "shadow").sort((a, b) => b.entryTime - a.entryTime);
+    // Other books' trades (shadow/retest/meanrev/volume-spike) live in the same
+    // table but are managed by their own engines — never leak them into the
+    // main book's dashboard, exit resolution, or scan logic.
+    return all.filter((t) => t.book === "main" || t.book === undefined).sort((a, b) => b.entryTime - a.entryTime);
+  },
+});
+
+/** Mining export: ALL trades across all books, unfiltered. */
+export const getAllTradesRaw = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("paperTrades").collect();
   },
 });
 
@@ -391,7 +400,7 @@ export const resetAccount = mutation({
     // Only delete MAIN book trades — never touch other books' data
     const trades = await ctx.db
       .query("paperTrades")
-      .filter((q) => q.neq(q.field("book"), "shadow"))
+      .filter((q) => q.eq(q.field("book"), "main"))
       .collect();
     for (const t of trades) await ctx.db.delete(t._id);
     if (acc) {

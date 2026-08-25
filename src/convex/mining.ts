@@ -1,0 +1,126 @@
+/**
+ * MINING EXPORT — one-call dump of all 5 books' live trade data.
+ *
+ * Run anytime with:
+ *   bun convex run mining:exportTrades > /tmp/live-trades.json
+ *
+ * Returns:
+ *   - per-book summary (trades, WR, PnL, avg MAE/MFE)
+ *   - session × book breakdown (does each book only work in some sessions?)
+ *   - regime × book breakdown (trend-up / trend-down / chop)
+ *   - winner retrace profile (how deep do winners pull back, in R?)
+ *   - delay stats (signal → fill, per book)
+ *   - the full tagged trade dump for offline analysis
+ *
+ * This feeds the month-end tuning protocol: mine on weeks 1–3, validate
+ * on week 4, forward-test before believing anything.
+ */
+import { v } from "convex/values";
+import { action } from "./_generated/server";
+import { api } from "./_generated/api";
+
+type Trade = {
+  book?: string; variant?: string; coin: string; type: string;
+  entryPrice: number; slPrice: number; tpPrice: number;
+  status: string; entryTime: number; signalTime?: number; confirmedAt?: number;
+  exitPrice?: number; exitTime?: number; pnlUsd?: number; pnlPercent?: number;
+  reason?: string; session?: string; regime?: string; volPct?: number;
+  spreadPct?: number; mfeR?: number; maeR?: number;
+};
+
+function summarize(trades: Trade[]) {
+  const closed = trades.filter((t) => t.status === "closed");
+  const wins = closed.filter((t) => (t.pnlUsd ?? 0) > 0);
+  const totalPnl = closed.reduce((s, t) => s + (t.pnlUsd ?? 0), 0);
+  const grossWin = wins.reduce((s, t) => s + (t.pnlUsd ?? 0), 0);
+  const grossLoss = Math.abs(closed.filter((t) => (t.pnlUsd ?? 0) <= 0).reduce((s, t) => s + (t.pnlUsd ?? 0), 0));
+  const maeOf = (arr: Trade[]) => {
+    const v = arr.map((t) => t.maeR).filter((x): x is number => typeof x === "number");
+    return v.length ? +(v.reduce((s, x) => s + x, 0) / v.length).toFixed(2) : null;
+  };
+  const mfeOf = (arr: Trade[]) => {
+    const v = arr.map((t) => t.mfeR).filter((x): x is number => typeof x === "number");
+    return v.length ? +(v.reduce((s, x) => s + x, 0) / v.length).toFixed(2) : null;
+  };
+  const delays = trades
+    .map((t) => (t.signalTime && t.confirmedAt ? (t.confirmedAt - t.signalTime) / 60_000 : null))
+    .filter((x): x is number => x !== null);
+  return {
+    trades: trades.length,
+    closed: closed.length,
+    open: trades.length - closed.length,
+    winRate: closed.length ? +((wins.length / closed.length) * 100).toFixed(1) : null,
+    totalPnl: +totalPnl.toFixed(2),
+    profitFactor: grossLoss > 0 ? +(grossWin / grossLoss).toFixed(2) : null,
+    avgMaeR: maeOf(closed),
+    avgMfeR: mfeOf(closed),
+    avgDelayMin: delays.length ? +(delays.reduce((s, x) => s + x, 0) / delays.length).toFixed(1) : null,
+    maxDelayMin: delays.length ? Math.max(...delays) : null,
+  };
+}
+
+function groupBy(trades: Trade[], key: (t: Trade) => string | null | undefined) {
+  const out: Record<string, Trade[]> = {};
+  for (const t of trades) {
+    const k = key(t);
+    if (!k) continue;
+    (out[k] ??= []).push(t);
+  }
+  const summarized: Record<string, ReturnType<typeof summarize>> = {};
+  for (const [k, arr] of Object.entries(out)) summarized[k] = summarize(arr);
+  return summarized;
+}
+
+export const exportTrades = action({
+  args: {},
+  handler: async (ctx) => {
+    const all = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as Trade[];
+    const books = ["main", "shadow", "volume-spike", "retest", "meanrev"];
+
+    const perBook: Record<string, any> = {};
+    for (const b of books) {
+      const bt = all.filter((t) => (t.book ?? "main") === b);
+      if (bt.length === 0) continue;
+      perBook[b] = {
+        summary: summarize(bt),
+        bySession: groupBy(bt, (t) => t.session),
+        byRegime: groupBy(bt, (t) => t.regime),
+        byCoin: groupBy(bt, (t) => t.coin),
+      };
+    }
+
+    // Winner retrace profile: for closed WINNERS, how deep did they pull
+    // back (maeR) relative to how far they ran (mfeR)? This tunes the ratchet.
+    const winnerProfiles = all
+      .filter((t) => t.status === "closed" && (t.pnlUsd ?? 0) > 0 && typeof t.maeR === "number")
+      .map((t) => ({
+        book: t.book ?? "main", coin: t.coin, type: t.type,
+        mfeR: t.mfeR, maeR: t.maeR, pnlUsd: +(t.pnlUsd ?? 0).toFixed(2),
+        reason: t.reason,
+      }))
+      .sort((a, b) => (b.mfeR ?? 0) - (a.mfeR ?? 0));
+
+    // Volatility buckets: does high volPct help or hurt each book?
+    const volBucket = (v?: number) =>
+      v === undefined ? null : v < 0.4 ? "low<0.4" : v < 0.8 ? "mid0.4-0.8" : "high>0.8";
+    const byVol: Record<string, any> = {};
+    for (const t of all) {
+      const b = volBucket(t.volPct);
+      if (!b) continue;
+      const k = `${t.book ?? "main"}|${b}`;
+      (byVol[k] ??= { trades: 0, pnl: 0, wins: 0 });
+      byVol[k].trades++;
+      byVol[k].pnl = +(byVol[k].pnl + (t.pnlUsd ?? 0)).toFixed(2);
+      if ((t.pnlUsd ?? 0) > 0) byVol[k].wins++;
+    }
+
+    return {
+      exportedAt: Date.now(),
+      totalTrades: all.length,
+      perBook,
+      winnerProfiles,
+      byVolatility: byVol,
+      trades: all, // full dump — every tag, every trade
+    };
+  },
+});

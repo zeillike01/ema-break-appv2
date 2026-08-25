@@ -6,7 +6,7 @@
  */
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useAction } from "convex/react";
-import { api } from "../../convex/_generated/api";
+import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { GlassCard } from "@/components/GlassPanel";
 import { DollarSign, Play, Square } from "lucide-react";
