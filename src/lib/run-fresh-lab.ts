@@ -35,6 +35,7 @@ type Kline = {
 
 const PAIRS = ["SOL", "ADA", "PEPE", "AVAX", "NEAR", "INJ", "FARTCOIN", "ARB"];
 const CACHE_TAG = "2026-08-24";
+const DAYS = Number(process.argv[2] ?? 30); // bun run run-fresh-lab.ts 90
 const STARTING_CAPITAL = 150;
 const RISK_PCT = 0.025;
 const SLIP_PCT = 0.05;
@@ -75,7 +76,7 @@ interface Signal1 {
 }
 
 function sweepSignals(coin: string): Signal1[] {
-  const cutoff = Date.now() - 30 * 86_400_000;
+  const cutoff = Date.now() - DAYS * 86_400_000;
   const k = loadTf(coin, "15m").filter((x) => x.closeTime >= cutoff - 5 * 900_000);
   const k4h = loadTf(coin, "4h");
   const h4 = calculateMACD(k4h.map((x) => x.close), 8, 17, 9).histogram;
@@ -187,7 +188,7 @@ function exitTrade(
 // ── S2: DONCHIAN BREAKOUT ───────────────────────────────────────────
 
 function donchianSignals(coin: string): Signal1[] {
-  const cutoff = Date.now() - 30 * 86_400_000;
+  const cutoff = Date.now() - DAYS * 86_400_000;
   const k = loadTf(coin, "15m").filter((x) => x.closeTime >= cutoff - 200 * 900_000);
   const out: Signal1[] = [];
   const BREAK = 96, EXIT_REF = 48, ATR_P = 96;
@@ -217,7 +218,7 @@ function donchianSignals(coin: string): Signal1[] {
 // ── S3: TREND PULLBACK ──────────────────────────────────────────────
 
 function pullbackSignals(coin: string): Signal1[] {
-  const cutoff = Date.now() - 30 * 86_400_000;
+  const cutoff = Date.now() - DAYS * 86_400_000;
   const k = loadTf(coin, "15m").filter((x) => x.closeTime >= cutoff - 250 * 900_000);
   const k4h = loadTf(coin, "4h");
   const e4h = calculateEMA(k4h.map((x) => x.close), 75);
@@ -308,8 +309,8 @@ function finalPct(v: number) { return (v / STARTING_CAPITAL - 1) * 100; }
 
 function main() {
   console.log("═══════════════════════════════════════════════════════════════════");
-  console.log("  FRESH STRATEGY LAB — new architectures, target avg R ≥ +1.2R");
-  console.log("  8 pairs · 30d · $150 · 2.5% risk · friction-inclusive");
+  console.log(`  FRESH STRATEGY LAB — new architectures, target avg R ≥ +1.2R`);
+  console.log(`  8 pairs · ${DAYS}d · $150 · 2.5% risk · friction-inclusive`);
   console.log("═══════════════════════════════════════════════════════════════════");
 
   const sweep = PAIRS.flatMap(sweepSignals);
@@ -323,6 +324,8 @@ function main() {
   const sweepHists = sweep.map((s) => Math.abs(s.hist)).filter((v) => !isNaN(v)).sort((a, b) => a - b);
   const sweepMedian = sweepHists[Math.floor(sweepHists.length / 2)] ?? 0;
   runBook("S1 sweep · TP 3R", sweep, "tp3");
+  runBook("S1 sweep · TP 3.5R", sweep, "tp35");
+  runBook("S1 sweep · TP 4R", sweep, "tp4");
   runBook("S1 sweep · TP 2R", sweep, "tp2");
   runBook("S1 sweep · ratchet 3R", sweep, "ratchet");
   const withTrend = sweep.filter((s) => (s.type === "LONG" ? s.hist > 0 : s.hist < 0));
