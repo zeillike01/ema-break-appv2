@@ -383,7 +383,8 @@ async function runScan(ctx: any, book: BookName) {
   for (const trade of open) {
     try {
       const k15 = await fetchKlines(trade.coin, "15m", 30);
-      const relevant = k15.filter((k: Kline) => k.closeTime > trade.entryTime);
+      // Closed candles only: drop any still-forming bar (closeTime in future)
+      const relevant = k15.filter((k: Kline) => k.closeTime > trade.entryTime && k.closeTime <= Date.now());
       const rd = Math.abs(trade.entryPrice - trade.slPrice);
       let mfeR = 0, maeR = 0;
       for (const bar of relevant) {
@@ -452,6 +453,7 @@ async function runScan(ctx: any, book: BookName) {
       if (ok) {
         lastSignalTimes[pair] = sig.signalTime;
         results.push({ pair, action: "entered", detail: `${sig.type} @ ${entryPrice.toPrecision(6)}` });
+        break; // one position at a time — even within a single scan
       }
     } catch (e: any) {
       results.push({ pair, action: "error", detail: e.message });
