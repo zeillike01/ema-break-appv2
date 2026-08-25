@@ -35,6 +35,22 @@ crons.interval(
   {},
 );
 
+// BOOK 4 — retest-v1 data-collection book. Same 1-min schedule.
+crons.interval(
+  "mexc-retest-tick",
+  { minutes: 1 },
+  api.book45.retestScan,
+  {},
+);
+
+// BOOK 5 — meanrev-v1 data-collection book. Same 1-min schedule.
+crons.interval(
+  "mexc-meanrev-tick",
+  { minutes: 1 },
+  api.book45.meanRevScan,
+  {},
+);
+
 // VOLUME SPIKE BOOK — volume spike + direction strategy. Same 1-min schedule.
 crons.interval(
   "mexc-volume-spike-tick",

@@ -1,0 +1,516 @@
+/**
+ * BOOK 4 (retest-v1) + BOOK 5 (meanrev-v1) — data-collection books.
+ *
+ * Backtest verdict (run-retest-meanrev-lab.ts, honest walker): BOTH bleed —
+ * retest 30d −78%, meanrev 30d −46%. They are wired as LIVE DATA COLLECTORS
+ * per owner instruction: every trade is tagged (session/regime/vol/spread +
+ * mfeR/maeR at close) to feed the month-end mining pipeline. Not expected
+ * to be profitable; capital is tuition.
+ *
+ *   RETEST:  break of the 20-bar extreme → ≤12 bars later the price touches
+ *            the broken level and closes back in break direction → enter.
+ *            SL beyond the retest extreme, fixed TP 2R.
+ *   MEANREV: close ≥ 2×ATR(14) beyond EMA20 + RSI(2) extreme → fade.
+ *            SL 1×ATR beyond the signal extreme, TP = EMA20 at entry.
+ *
+ * Both reuse paperTrading's insertTrade/closeTrade (book-tagged rows) and
+ * follow the shadow-book pattern: one position at a time, 3h cooldown,
+ * 30-min staleness, enrichment at entry, excursion at close.
+ */
+import { v } from "convex/values";
+import { action, mutation, query } from "./_generated/server";
+import { api } from "./_generated/api";
+import type { Kline } from "../lib/types";
+import { PAIR_CONFIGS } from "../lib/pair-config";
+
+const MEXC_BASE = "https://contract.mexc.com";
+const MAKER = 0.02, TAKER = 0.06;
+const LEV = 50, RISK = 0.025, MAXM = 0.85, START = 150;
+const SLIP_BPS = 3, EXIT_SLIP_BPS = 5, FUND_8H = 0.0001;
+const COOLDOWN_MS = 12 * 900_000;
+const STALE_MS = 2 * 900_000;
+
+// ── Shared helpers (mirrored from paperTrading.ts) ──
+
+const IV: Record<string, string> = {
+  "1m": "Min1", "5m": "Min5", "15m": "Min15", "30m": "Min30",
+  "1h": "Min60", "4h": "Hour4", "1d": "Day1",
+};
+const IV_SEC: Record<string, number> = {
+  "1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400,
+};
+
+async function fetchKlines(coin: string, interval: string, bars: number): Promise<Kline[]> {
+  const iv = IV[interval];
+  if (!iv) throw new Error(`Unsupported interval: ${interval}`);
+  const step = IV_SEC[interval];
+  const collected: Kline[] = [];
+  let end = Math.floor(Date.now() / 1000);
+  while (collected.length < bars) {
+    const start = end - 999 * step;
+    const res = await fetch(`${MEXC_BASE}/api/v1/contract/kline/${coin}_USDT?interval=${iv}&start=${start}&end=${end}`);
+    if (!res.ok) throw new Error(`MEXC HTTP ${res.status}`);
+    const json = (await res.json()) as any;
+    if (!json.success) throw new Error(`MEXC: ${json.message}`);
+    const d = json.data as any;
+    const n = d.time?.length ?? 0;
+    if (n === 0) break;
+    for (let i = 0; i < n; i++) {
+      collected.push({
+        openTime: d.time[i] * 1000, open: d.open[i], high: d.high[i],
+        low: d.low[i], close: d.close[i], volume: d.vol[i],
+        closeTime: d.time[i] * 1000 + step * 1000,
+        quoteVolume: d.amount?.[i] ?? 0, trades: 0, isClosed: true,
+      });
+    }
+    end = start - 1;
+    if (n < 900) break;
+  }
+  collected.sort((a, b) => a.openTime - b.openTime);
+  return collected.slice(-bars);
+}
+
+function applySlip(price: number, type: "LONG" | "SHORT"): number {
+  const s = SLIP_BPS / 10_000;
+  return type === "LONG" ? price * (1 + s) : price * (1 - s);
+}
+
+function sessionOf(ms: number): string {
+  const h = new Date(ms).getUTCHours();
+  if (h < 7) return "asia";
+  if (h < 13) return "london";
+  if (h < 17) return "ldn-ny";
+  if (h < 22) return "ny";
+  return "late";
+}
+
+function atrPct(k15: Kline[]): number | undefined {
+  if (k15.length < 15) return undefined;
+  let sum = 0;
+  for (let i = k15.length - 14; i < k15.length; i++) {
+    sum += Math.max(k15[i].high - k15[i].low, Math.abs(k15[i].high - k15[i - 1].close), Math.abs(k15[i].low - k15[i - 1].close));
+  }
+  const last = k15[k15.length - 1].close;
+  return last > 0 ? (sum / 14 / last) * 100 : undefined;
+}
+
+function classifyRegime4h(k4h: Kline[]): string {
+  if (k4h.length < 60) return "unknown";
+  const k = 2 / 51;
+  let ema = k4h[0].close;
+  const emas: number[] = [];
+  for (let i = 1; i < k4h.length; i++) { ema = k4h[i].close * k + ema * (1 - k); emas.push(ema); }
+  const now = emas[emas.length - 1], ago = emas[emas.length - 7];
+  const slope = ((now - ago) / ago) * 100;
+  if (slope > 0.3) return "trend-up";
+  if (slope < -0.3) return "trend-down";
+  return "chop";
+}
+
+async function spreadPct(coin: string): Promise<number | undefined> {
+  try {
+    const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${coin}_USDT`);
+    if (!res.ok) return undefined;
+    const json = (await res.json()) as any;
+    if (!json.success) return undefined;
+    const bid = json.data?.bid1, ask = json.data?.ask1;
+    if (!bid || !ask) return undefined;
+    const mid = (bid + ask) / 2;
+    return mid > 0 ? ((ask - bid) / mid) * 100 : undefined;
+  } catch { return undefined; }
+}
+
+async function enrichment(coin: string, k15: Kline[], signalTime: number) {
+  const session = sessionOf(signalTime);
+  const volPct = atrPct(k15);
+  let regime: string | undefined, spreadP: number | undefined;
+  await Promise.all([
+    fetchKlines(coin, "4h", 80).then((k4h) => { regime = classifyRegime4h(k4h); }).catch(() => {}),
+    spreadPct(coin).then((s) => { spreadP = s; }),
+  ]);
+  return { session, regime, volPct, spreadPct: spreadP };
+}
+
+async function closeTrade45(
+  ctx: any, trade: any, rawExit: number, exitTime: number, reason: string, mfeR: number, maeR: number,
+) {
+  const side = trade.type === "LONG" ? 1 : -1;
+  const notional = trade.entryPrice * trade.sizeCoin;
+  const exitFee = reason === "Take Profit" ? MAKER : TAKER;
+  const fees = notional * ((TAKER + exitFee) / 100);
+  let exitPrice = rawExit;
+  if (reason !== "Take Profit") {
+    const s = EXIT_SLIP_BPS / 10_000;
+    exitPrice = trade.type === "LONG" ? rawExit * (1 - s) : rawExit * (1 + s);
+  }
+  const windows = Math.floor((exitTime - trade.entryTime) / (8 * 3_600_000));
+  const funding = windows * FUND_8H * notional;
+  const pnl = (exitPrice - trade.entryPrice) * trade.sizeCoin * side - fees - funding;
+  const margin = notional / trade.leverage;
+  await ctx.runMutation(api.paperTrading.closeTrade, {
+    id: trade._id, exitPrice, exitTime, reason,
+    pnlUsd: pnl, pnlPercent: (pnl / margin) * 100, mfeR, maeR,
+  });
+}
+
+// ── Detectors (exact ports of run-retest-meanrev-lab.ts) ──
+
+type Sig = { type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number; signalTime: number };
+
+function detectRetestBatch(k: Kline[], lookback = 20, maxWait = 12, tpR = 2): { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] {
+  const out: { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] = [];
+  let pending: { dir: 1 | -1; level: number; breakIdx: number } | null = null;
+  let lastSig = -Infinity;
+  for (let i = lookback; i < k.length; i++) {
+    const bar = k[i];
+    if (pending && i - pending.breakIdx > maxWait) pending = null;
+    if (pending) {
+      const entry = bar.close;
+      if (pending.dir === 1 && bar.low <= pending.level && bar.close > pending.level) {
+        const sl = bar.low * 0.9995;
+        const rd = entry - sl;
+        const rp = rd / entry;
+        if (rp > 0.001 && rp < 0.03 && i - lastSig >= 12) {
+          out.push({ idx: i, type: "LONG", entryPrice: entry, slPrice: sl, tpPrice: entry + tpR * rd });
+          lastSig = i; pending = null;
+          continue;
+        }
+      } else if (pending.dir === -1 && bar.high >= pending.level && bar.close < pending.level) {
+        const sl = bar.high * 1.0005;
+        const rd = sl - entry;
+        const rp = rd / entry;
+        if (rp > 0.001 && rp < 0.03 && i - lastSig >= 12) {
+          out.push({ idx: i, type: "SHORT", entryPrice: entry, slPrice: sl, tpPrice: entry - tpR * rd });
+          lastSig = i; pending = null;
+          continue;
+        }
+      }
+      if (pending && pending.dir === 1 && bar.close > pending.level * 1.02) pending = null;
+      else if (pending && pending.dir === -1 && bar.close < pending.level * 0.98) pending = null;
+    }
+    let hh = -Infinity, ll = Infinity;
+    for (let j = i - lookback; j < i; j++) {
+      if (k[j].high > hh) hh = k[j].high;
+      if (k[j].low < ll) ll = k[j].low;
+    }
+    if (bar.close > hh && (!pending || pending.dir !== 1)) pending = { dir: 1, level: hh, breakIdx: i };
+    else if (bar.close < ll && (!pending || pending.dir !== -1)) pending = { dir: -1, level: ll, breakIdx: i };
+  }
+  return out;
+}
+
+function detectMeanRevBatch(k: Kline[], extMult = 2.0): { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] {
+  const out: { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] = [];
+  const kE = 2 / 21;
+  let ema = k[0].close;
+  const emas: number[] = [ema];
+  for (let i = 1; i < k.length; i++) { ema = k[i].close * kE + ema * (1 - kE); emas.push(ema); }
+  const atrs: number[] = [];
+  for (let i = 0; i < k.length; i++) {
+    if (i < 14) { atrs.push(NaN); continue; }
+    let s = 0;
+    for (let j = i - 13; j <= i; j++) {
+      s += Math.max(k[j].high - k[j].low, Math.abs(k[j].high - k[j - 1].close), Math.abs(k[j].low - k[j - 1].close));
+    }
+    atrs.push(s / 14);
+  }
+  const rsi2: number[] = [];
+  let ag = 0, al = 0;
+  for (let i = 0; i < k.length; i++) {
+    if (i === 0) { rsi2.push(50); continue; }
+    const ch = k[i].close - k[i - 1].close;
+    ag = (ag + Math.max(0, ch)) / 2; al = (al + Math.max(0, -ch)) / 2;
+    rsi2.push(al === 0 ? 100 : 100 - 100 / (1 + ag / al));
+  }
+  let lastSig = -Infinity;
+  for (let i = 30; i < k.length; i++) {
+    if (i - lastSig < 12) continue;
+    const bar = k[i];
+    const atr = atrs[i], mid = emas[i - 1];
+    if (!isFinite(atr) || !(mid > 0)) continue;
+    if (Math.abs(bar.close - mid) / atr < extMult) continue;
+    const rp = atr / bar.close;
+    if (rp < 0.001 || rp > 0.03) continue;
+    if (bar.close < mid && rsi2[i] < 10) {
+      out.push({ idx: i, type: "LONG", entryPrice: bar.close, slPrice: bar.low - atr, tpPrice: mid });
+      lastSig = i;
+    } else if (bar.close > mid && rsi2[i] > 90) {
+      out.push({ idx: i, type: "SHORT", entryPrice: bar.close, slPrice: bar.high + atr, tpPrice: mid });
+      lastSig = i;
+    }
+  }
+  return out;
+}
+
+/** Live signal = batch detector's LAST signal must be on the LAST closed bar. */
+function latestSignal(
+  k15: Kline[],
+  batch: { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[],
+): Sig | null {
+  const now = Date.now();
+  const closed = k15.filter((b) => b.isClosed !== false && b.closeTime <= now);
+  if (!closed.length) return null;
+  const lastIdx = closed.length - 1;
+  const lastBar = closed[lastIdx];
+  const sig = batch[batch.length - 1];
+  if (!sig) return null;
+  // batch was computed on the same array — match by closeTime
+  if (k15[sig.idx]?.closeTime !== lastBar.closeTime) return null;
+  return { type: sig.type, entryPrice: sig.entryPrice, slPrice: sig.slPrice, tpPrice: sig.tpPrice, signalTime: lastBar.closeTime };
+}
+
+// ── Generic book machinery ──
+
+const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | null }> = {
+  retest: {
+    variant: "retest-v1",
+    detect: (k: Kline[]) => latestSignal(k, detectRetestBatch(k)),
+  },
+  meanrev: {
+    variant: "meanrev-v1",
+    detect: (k: Kline[]) => latestSignal(k, detectMeanRevBatch(k)),
+  },
+} as const;
+
+type BookName = keyof typeof BOOKS;
+
+// ── Accounts / queries / mutations (per book) ──
+
+export const getRetestAccount = query({
+  args: {},
+  handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "retest")).first(),
+});
+export const getMeanRevAccount = query({
+  args: {},
+  handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "meanrev")).first(),
+});
+
+function tradesFor(book: string) {
+  return async (ctx: any) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    return all.filter((t: any) => t.book === book).sort((a: any, b: any) => b.entryTime - a.entryTime);
+  };
+}
+// (typed as any — dynamic per-book helpers)
+export const getRetestTrades = query({ args: {}, handler: tradesFor("retest") });
+export const getMeanRevTrades = query({ args: {}, handler: tradesFor("meanrev") });
+
+function ensureFor(book: BookName, version: string) {
+  return async (ctx: any) => {
+    const existing = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", book)).first();
+    if (existing) return existing;
+    const id = await ctx.db.insert("paperAccount", {
+      name: book,
+      balance: START,
+      startBalance: START,
+      enabled: true,
+      pairs: Object.keys(PAIR_CONFIGS),
+      strategyVersion: version,
+      lastSignalTimes: {},
+      totalScans: 0,
+    });
+    return await ctx.db.get(id);
+  };
+}
+export const ensureRetestAccount = mutation({ args: {}, handler: ensureFor("retest", "retest-v1") });
+export const ensureMeanRevAccount = mutation({ args: {}, handler: ensureFor("meanrev", "meanrev-v1") });
+
+function setEnabledFor(book: BookName) {
+  return async (ctx: any, args: { enabled: boolean }) => {
+    const acc = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", book)).first();
+    if (acc) await ctx.db.patch(acc._id, { enabled: args.enabled });
+  };
+}
+export const setRetestEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("retest") });
+export const setMeanRevEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("meanrev") });
+
+function signalsFor(book: BookName) {
+  return async (ctx: any, args: { lastSignalTimes: Record<string, number>; lastScanTime: number; lastScanResult: string }) => {
+    const acc = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", book)).first();
+    if (!acc) return;
+    await ctx.db.patch(acc._id, {
+      lastSignalTimes: args.lastSignalTimes,
+      lastScanTime: args.lastScanTime,
+      lastScanResult: args.lastScanResult,
+      totalScans: (acc.totalScans ?? 0) + 1,
+    });
+  };
+}
+export const updateRetestSignals = mutation({
+  args: { lastSignalTimes: v.record(v.string(), v.number()), lastScanTime: v.number(), lastScanResult: v.string() },
+  handler: signalsFor("retest"),
+});
+export const updateMeanRevSignals = mutation({
+  args: { lastSignalTimes: v.record(v.string(), v.number()), lastScanTime: v.number(), lastScanResult: v.string() },
+  handler: signalsFor("meanrev"),
+});
+
+function refillFor(book: BookName) {
+  return async (ctx: any) => {
+    const acc = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", book)).first();
+    if (!acc) throw new Error(`${book} account not found`);
+    await ctx.db.patch(acc._id, {
+      balance: START,
+      startBalance: START,
+      lastSignalTimes: {},
+      lastScanResult: `Refilled to $${START} — trade history preserved`,
+    });
+    return { balance: START };
+  };
+}
+export const refillRetestBalance = mutation({ args: {}, handler: refillFor("retest") });
+export const refillMeanRevBalance = mutation({ args: {}, handler: refillFor("meanrev") });
+
+// ── Scans ──
+
+async function runScan(ctx: any, book: BookName) {
+  const cfg = BOOKS[book];
+  const getAcc = book === "retest" ? api.book45.getRetestAccount : api.book45.getMeanRevAccount;
+  const ensureAcc = book === "retest" ? api.book45.ensureRetestAccount : api.book45.ensureMeanRevAccount;
+  const getTrades = book === "retest" ? api.book45.getRetestTrades : api.book45.getMeanRevTrades;
+  const updateSigs = book === "retest" ? api.book45.updateRetestSignals : api.book45.updateMeanRevSignals;
+
+  const acc = await ctx.runMutation(ensureAcc, {});
+  if (!acc?.enabled) return { status: "disabled" };
+
+  const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter((p: string) => p in PAIR_CONFIGS);
+  const results: Array<{ pair: string; action: string; detail?: string }> = [];
+  const lastSignalTimes: Record<string, number> = { ...(acc.lastSignalTimes ?? {}) };
+
+  // 1. Resolve open trades: fixed SL / TP, adverse first, excursion tracked
+  const all = await ctx.runQuery(getTrades, {});
+  const open = all.filter((t: any) => t.status === "open");
+  for (const trade of open) {
+    try {
+      const k15 = await fetchKlines(trade.coin, "15m", 30);
+      const relevant = k15.filter((k: Kline) => k.closeTime > trade.entryTime);
+      const rd = Math.abs(trade.entryPrice - trade.slPrice);
+      let mfeR = 0, maeR = 0;
+      for (const bar of relevant) {
+        if (rd > 0) {
+          const fav = trade.type === "LONG" ? (bar.high - trade.entryPrice) / rd : (trade.entryPrice - bar.low) / rd;
+          const adv = trade.type === "LONG" ? (trade.entryPrice - bar.low) / rd : (bar.high - trade.entryPrice) / rd;
+          if (fav > mfeR) mfeR = fav;
+          if (adv > maeR) maeR = adv;
+        }
+        if (trade.type === "LONG") {
+          if (bar.low <= trade.slPrice) { await closeTrade45(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR); break; }
+          if (bar.high >= trade.tpPrice) { await closeTrade45(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
+        } else {
+          if (bar.high >= trade.slPrice) { await closeTrade45(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR); break; }
+          if (bar.low <= trade.tpPrice) { await closeTrade45(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
+        }
+      }
+    } catch (e: any) {
+      results.push({ pair: trade.coin, action: "resolve-error", detail: e.message });
+    }
+  }
+
+  // 2. One position at a time
+  const openAfter = (await ctx.runQuery(getTrades, {})).filter((t: any) => t.status === "open");
+  if (openAfter.length > 0) {
+    await ctx.runMutation(updateSigs, {
+      lastSignalTimes, lastScanTime: Date.now(),
+      lastScanResult: `holding ${openAfter.length} position(s)`,
+    });
+    return { status: "holding", results };
+  }
+
+  // 3. Fresh balance
+  const accAfter = await ctx.runQuery(getAcc, {});
+  const balance = accAfter?.balance ?? acc.balance;
+
+  // 4. Hunt signals
+  for (const pair of pairs) {
+    try {
+      const k15 = await fetchKlines(pair, "15m", 120);
+      if (k15.length < 60) { results.push({ pair, action: "skip", detail: "insufficient data" }); continue; }
+      const sig = cfg.detect(k15);
+      if (!sig) { results.push({ pair, action: "no-signal" }); continue; }
+
+      const last = lastSignalTimes[pair];
+      if (last && sig.signalTime - last < COOLDOWN_MS) { results.push({ pair, action: "cooldown" }); continue; }
+      if (Date.now() - sig.signalTime > STALE_MS) { results.push({ pair, action: "stale" }); continue; }
+
+      const entryPrice = applySlip(sig.entryPrice, sig.type);
+      const rd = Math.abs(entryPrice - sig.slPrice);
+      if (rd <= 0) continue;
+      let sizeCoin = (balance * RISK) / rd;
+      const maxNotional = balance * MAXM * LEV;
+      if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
+
+      const enrich = await enrichment(pair, k15, sig.signalTime);
+
+      const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
+        coin: pair, type: sig.type,
+        entryPrice, slPrice: sig.slPrice, tpPrice: sig.tpPrice,
+        sizeCoin, leverage: LEV,
+        entryTime: sig.signalTime, signalTime: sig.signalTime,
+        variant: cfg.variant, book,
+        ...enrich,
+      });
+      if (ok) {
+        lastSignalTimes[pair] = sig.signalTime;
+        results.push({ pair, action: "entered", detail: `${sig.type} @ ${entryPrice.toPrecision(6)}` });
+      }
+    } catch (e: any) {
+      results.push({ pair, action: "error", detail: e.message });
+    }
+  }
+
+  const entered = results.filter((r) => r.action === "entered").length;
+  await ctx.runMutation(updateSigs, {
+    lastSignalTimes, lastScanTime: Date.now(),
+    lastScanResult: `${entered} entered · ${results.filter((r) => r.action === "no-signal").length} no-signal`,
+  });
+  return { status: "ok", results };
+}
+
+export const retestScan = action({
+  args: {},
+  handler: async (ctx) => runScan(ctx, "retest"),
+});
+export const meanRevScan = action({
+  args: {},
+  handler: async (ctx) => runScan(ctx, "meanrev"),
+});
+
+// ── Live open PnL (dashboard polling) ──
+
+function openPnlFor(getTrades: any) {
+  return async (ctx: any): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> => {
+    const all = (await ctx.runQuery(getTrades, {})) as any[];
+    const open = all.filter((t: any) => t.status === "open");
+    if (!open.length) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
+    const positions = await Promise.all(open.map(async (t: any) => {
+      try {
+        const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${t.coin}_USDT`);
+        const json = (await res.json()) as any;
+        const price = Number(json?.data?.lastPrice ?? 0);
+        if (!(price > 0)) throw new Error("no ticker");
+        const side = t.type === "LONG" ? 1 : -1;
+        const notional = t.entryPrice * t.sizeCoin;
+        const pnlUsd = (price - t.entryPrice) * t.sizeCoin * side - notional * ((TAKER * 2) / 100);
+        const margin = notional / t.leverage;
+        return {
+          id: t._id as string, coin: t.coin as string, type: t.type as string,
+          entryPrice: t.entryPrice as number, currentPrice: price,
+          pnlUsd, pnlPct: (pnlUsd / margin) * 100, winning: pnlUsd > 0,
+        };
+      } catch {
+        return { id: t._id as string, coin: t.coin as string, type: t.type as string, entryPrice: t.entryPrice as number, currentPrice: 0, pnlUsd: 0, pnlPct: 0, winning: false };
+      }
+    }));
+    return { positions, totalUnrealized: positions.reduce((s, p) => s + p.pnlUsd, 0), asOf: Date.now() };
+  };
+}
+export const getRetestOpenPnl = action({
+  args: {},
+  handler: async (ctx): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> =>
+    openPnlFor(api.book45.getRetestTrades)(ctx),
+});
+export const getMeanRevOpenPnl = action({
+  args: {},
+  handler: async (ctx): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> =>
+    openPnlFor(api.book45.getMeanRevTrades)(ctx),
+});

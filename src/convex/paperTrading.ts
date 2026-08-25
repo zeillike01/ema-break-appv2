@@ -38,17 +38,11 @@ const REGULAR_SCAN_MS = 1 * 60_000;  // full scan every ~1 min (matches cron tic
 // NEAR and INJ enter at 21:45 PHT on signals that fired at 16:15 PHT.
 const PENDING_TTL_MS = 3 * 3_600_000;
 // Reversal variant: 20R hard cap (ratchet TP)
-// TP race result (run-tp-solutions.ts): lock @3R with 1.5R steps beat 1R steps
-// by +55% expectancy (0.18R → 0.28R/trade) — the avg pullback at 3R is 0.91R,
-// so 1.5R steps stop normal retraces from shaking us out of runners.
 const MAX_TARGET_R = 20;
 const LOCK_START_R = 3;
 const LOCK_STEP_R = 1.5;
 
-// ── SHADOW BOOK — sweep + reclaim A/B test (run-fresh-lab.ts winner) ──
-// 15m bar sweeps a significant swing low/high and CLOSES back inside →
-// enter the reclaim. SL 0.05% beyond the sweep wick, fixed TP 4R.
-// No 3m gate, no pending room — entry is always next scan (~1-2 min).
+// ── SHADOW BOOK — sweep + reclaim A/B test ──
 const SHADOW_TP_R = 4;              // fixed take-profit multiple
 const SHADOW_STOP_BUFFER = 0.0005;  // 0.05% beyond the sweep wick
 const SHADOW_COOLDOWN_MS = 12 * 900_000; // one sweep signal per pair per 3h
@@ -56,15 +50,9 @@ const SHADOW_STALE_MS = 2 * 900_000;     // signal must be ≤30 min old
 const SHADOW_RISK_PCT = 0.025;
 
 // ── Simulated frictions (PAPER BOT ONLY — live fills carry the real costs) ──
-// Market-order slippage, in basis points of price.
-//   Entry: taker market order → slips against direction.
-//   Exit: SL/trail/max-target are trigger/market orders → slip against us.
-//   Take Profit is a resting LIMIT order → no slippage (maker fill).
 const DEFAULT_SLIPPAGE_BPS = 3;            // 0.03% — typical MEXC perp fill at these sizes
 const SLIPPAGE_BPS_OVERRIDES: Record<string, number> = { PUMPFUN: 8 }; // thin book
 const EXIT_SLIP_EXTRA_BPS = 2;             // stops can gap through in fast moves
-// Funding: perps charge ~±1bp of notional every 8h. Charged as an adverse cost
-// per full 8h window a position is held.
 const FUNDING_COST_PER_8H = 0.0001;
 
 function slipBps(coin: string): number {
@@ -145,18 +133,15 @@ function intervalSec(interval: string): number {
 }
 
 // ── Trade enrichment: regime/session context for live-data tuning ──
-// Captured ONCE at entry (not per scan) so the month of live trades is a
-// complete tuning dataset: which session, which regime, how volatile, how
-// wide the book was when we filled.
 
 /** Trading session from UTC hour (PHT = UTC+8). */
 function sessionOf(ms: number): string {
   const h = new Date(ms).getUTCHours();
-  if (h < 7) return "asia";          // 00–07 UTC → 8AM–3PM PHT thin hours
-  if (h < 13) return "london";       // London open
-  if (h < 17) return "ldn-ny";       // London/NY overlap — most liquid
-  if (h < 22) return "ny";           // NY session
-  return "late";                     // 22–24 UTC
+  if (h < 7) return "asia";
+  if (h < 13) return "london";
+  if (h < 17) return "ldn-ny";
+  if (h < 22) return "ny";
+  return "late";
 }
 
 /** ATR(14) as a % of the latest close — volatility at signal time. */
@@ -213,7 +198,6 @@ async function fetchSpreadPct(coin: string): Promise<number | undefined> {
 /**
  * Build the enrichment record for a new trade. Best-effort: any failure
  * returns undefined fields — enrichment must NEVER block an entry.
- * Costs 2 extra API calls per ENTRY only (never per scan).
  */
 async function buildTradeEnrichment(
   coin: string,
@@ -307,7 +291,7 @@ export const ensureShadowAccount = mutation({
       name: "shadow",
       balance: START_BALANCE,
       startBalance: START_BALANCE,
-      enabled: true, // shadow book runs alongside the main bot by default
+      enabled: true,
       pairs: Object.keys(PAIR_CONFIGS),
       strategyVersion: "sweep-v1",
       lastSignalTimes: {},
@@ -362,8 +346,7 @@ export const ensureAccount = mutation({
       balance: START_BALANCE,
       startBalance: START_BALANCE,
       enabled: false,
-      pairs: ["SOL", "NEAR", "INJ", "ENA", "DOT", "FARTCOIN", "ARB"], // reversal book — HYPE & AAVE dropped (toxic)
-      // flag to persist the reversal config on the account record
+      pairs: ["SOL", "NEAR", "INJ", "ENA", "DOT", "FARTCOIN", "ARB"],
       strategyVersion: "reversal-v1",
       lastSignalTimes: {},
       totalScans: 0,
@@ -386,15 +369,11 @@ export const setEnabled = mutation({
       pairs: args.pairs ?? acc.pairs,
     };
     if (args.enabled) {
-      // Idempotent start: if the bot is ALREADY running, do nothing — redundant
-      // Start clicks must not reset the uptime session or re-trigger anything.
-      // Only a genuine off→on transition stamps a new session.
       if (!acc.enabled) {
         patch.enabledSince = now;
         if (!acc.firstEnabledAt) patch.firstEnabledAt = now;
       }
     } else if (acc.enabledSince) {
-      // Stopping: bank the session length into total runtime
       patch.totalEnabledMs = (acc.totalEnabledMs ?? 0) + (now - acc.enabledSince);
       patch.enabledSince = undefined;
     }
@@ -409,7 +388,7 @@ export const resetAccount = mutation({
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", "main"))
       .first();
-    // Only delete MAIN book trades — never touch shadow book data
+    // Only delete MAIN book trades — never touch other books' data
     const trades = await ctx.db
       .query("paperTrades")
       .filter((q) => q.neq(q.field("book"), "shadow"))
@@ -430,8 +409,7 @@ export const resetAccount = mutation({
 
 /**
  * Refill: reset the main book's balance to $150 while keeping all trade
- * history. Use this when the account is drained — you want a fresh balance
- * for data collection but need the old trades preserved for audit.
+ * history for audit.
  */
 export const refillBalance = mutation({
   args: {},
@@ -475,13 +453,6 @@ export const refillShadowBalance = mutation({
 
 // ── Adaptive scan: tick gating + full scan ───────────────────
 
-/**
- * Cron entry point — fires every minute, decides whether a full scan is worth it:
- *   - Full scan every ~5 min (regular cadence)
- *   - Full scan EVERY tick while a signal awaits its 3m EMA 31 break (fast mode)
- *   - Otherwise idle (near-zero cost)
- */
-
 export const paperTick = action({
   args: {},
   handler: async (ctx): Promise<{ status: string }> => {
@@ -498,22 +469,15 @@ export const paperTick = action({
 export const paperScan = action({
   args: {},
   handler: async (ctx) => {
-    // Auto-create the account so server-side cron ticks never fail
     const acc = await ctx.runMutation(api.paperTrading.ensureAccount);
     if (!acc) throw new Error("Paper account could not be created");
     if (!acc.enabled) return { status: "disabled" };
 
-    // Scan lock: a full scan takes >60s (MEXC rate limits), so cron ticks can
-    // overlap. Only one scan may run at a time — overlapping scans double-read
-    // lastSignalTimes and open positions, causing duplicate entries.
     const locked = await ctx.runMutation(api.paperTrading.acquireScanLock, {});
     if (!locked) return { status: "busy", detail: "another scan in progress" };
 
-    // Filter against the LIVE pair config: pairs removed from PAIR_CONFIGS
-    // (e.g. toxic performers) must stop scanning even if the account record
-    // still has them cached.
     const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter(
-      (p) => p in PAIR_CONFIGS,
+      (p: string) => p in PAIR_CONFIGS,
     );
     const results: Array<{ pair: string; action: string; detail?: string }> = [];
     let balance = acc.balance;
@@ -529,9 +493,8 @@ export const paperScan = action({
     for (const trade of open) {
       try {
         const k15 = await fetchMexcKlines(trade.coin, "15m", 30);
-        // candles that closed after entry
         const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
-        const riskDist = Math.abs(trade.entryPrice - trade.slPrice); // 1R in price terms
+        const riskDist = Math.abs(trade.entryPrice - trade.slPrice);
         const maxTargetR = MAX_TARGET_R;
         const lockStartR = LOCK_START_R;
         let peakR = trade.trailPeakR ?? 0;
@@ -540,7 +503,6 @@ export const paperScan = action({
         // Excursion tracking (recorded at close — retrace profile for tuning)
         let mfeR = 0, maeR = 0;
         for (const bar of relevant) {
-          // conservative within-bar ordering: adverse exits before favorable ones
           if (riskDist > 0) {
             const fav = trade.type === "LONG"
               ? (bar.high - trade.entryPrice) / riskDist
@@ -568,7 +530,6 @@ export const paperScan = action({
             const barPeakR = (bar.high - trade.entryPrice) / riskDist;
             if (barPeakR > peakR) peakR = barPeakR;
             if (peakR >= lockStartR) {
-              // Lock trails at LOCK_START_R + whole LOCK_STEP_R brackets
               const lockR = lockStartR + Math.floor((peakR - lockStartR) / LOCK_STEP_R) * LOCK_STEP_R;
               const newLock = trade.entryPrice + riskDist * lockR;
               if (newLock > lockPrice) lockPrice = newLock;
@@ -599,7 +560,6 @@ export const paperScan = action({
         if (closed) {
           results.push({ pair: trade.coin, action: "closed", detail: trade.reason ?? "" });
         } else if (peakR !== (trade.trailPeakR ?? 0) || lockPrice !== (trade.trailLockPrice ?? 0)) {
-          // persist trailing state so the next scan continues from here
           await ctx.runMutation(api.paperTrading.updateTradeTrail, {
             id: trade._id,
             trailPeakR: peakR,
@@ -633,16 +593,12 @@ export const paperScan = action({
         const signals = scanReversalSignals(k15, k4h, cfg.pivotLookback, "macd", cfg.ema15m, 12);
         const latest = signals[signals.length - 1];
 
-        // ── Determine which signal we're working on ──
-        // A pending signal stays alive (waiting for its 3m EMA break) until it
-        // confirms or expires. A NEWER signal supersedes a pending one.
         const pendingTime = pendingSignals[pair];
         const seenUpTo = lastSignalTimes[pair] ?? 0;
         let activeTime: number | null = null;
         let activeType: "LONG" | "SHORT" | null = null;
 
         if (pendingTime && (!latest || latest.time !== pendingTime)) {
-          // pending signal no longer present in the signal list — expire it
           delete pendingSignals[pair];
           lastSignalTimes[pair] = pendingTime;
           results.push({ pair, action: "expire-pending" });
@@ -650,11 +606,9 @@ export const paperScan = action({
 
         if (latest) {
           if (latest.time === (pendingSignals[pair] ?? -1)) {
-            // still waiting on this one
             activeTime = latest.time;
             activeType = latest.type;
           } else if (latest.time > seenUpTo) {
-            // brand-new signal
             activeTime = latest.time;
             activeType = latest.type;
           } else {
@@ -670,16 +624,6 @@ export const paperScan = action({
           results.push({ pair, action: "skip", detail: "position open" });
           continue;
         }
-        // No artificial concurrency limit: every signal trades as long as the
-        // pair has no open position (duplicate guard below is the only gate).
-        // Paper sizing has no margin lock, so concurrent positions are fine.
-
-        // ── Gate order matters: each gate does `continue` on failure, so
-        // all pre-confirm checks MUST come before the 3m confirm gate.
-        // Bugs fixed:
-        //   1. Staleness guard was unreachable for unconfirmed signals (42h PEPE)
-        //   2. 4H filter re-check was unreachable — MACD could flip red while
-        //      pending and the signal would still enter when 3m finally confirms.
 
         // 1. Staleness guard: signal older than the pending TTL is dead.
         if (now - activeTime! > PENDING_TTL_MS) {
@@ -689,9 +633,7 @@ export const paperScan = action({
           continue;
         }
 
-        // 2. Re-check 4H filter with CURRENT data — the signal may have
-        //    fired when MACD was green, but the histogram can flip red
-        //    while the signal waits for 3m confirmation.
+        // 2. Re-check 4H filter with CURRENT data.
         if (!isCurrentFilterAllowed(k4h, latest.type!, "macd")) {
           lastSignalTimes[pair] = activeTime!;
           delete pendingSignals[pair];
@@ -699,8 +641,7 @@ export const paperScan = action({
           continue;
         }
 
-        // 3. 3m EMA 31 confirmation gate — only reached if the signal is
-        //    fresh AND the 4H filter is still green.
+        // 3. 3m EMA 31 confirmation gate.
         if (cfg.confirmTf && cfg.confirmTf !== "") {
           try {
             const k1m = await fetchMexcKlines(pair, "1m", 500);
@@ -708,9 +649,8 @@ export const paperScan = action({
             if (k3m.length >= 40) {
               const confirmCheck = checkEma3mFilter(k3m, latest.type as "LONG" | "SHORT", cfg.confirmEma);
               if (!confirmCheck.confirmed) {
-                // Signal is valid but 3m EMA not broken yet — park it as pending
                 pendingSignals[pair] = latest.time;
-                fastScanUntil = now + 60_000; // re-check next tick
+                fastScanUntil = now + 60_000;
                 results.push({ pair, action: "pending-confirm", detail: confirmCheck.label });
                 continue;
               }
@@ -722,17 +662,10 @@ export const paperScan = action({
         }
 
         const entryBar = k15[k15.length - 1];
-        // Simulated market-order slippage on the taker entry (paper realism)
         const entryPrice = applyEntrySlip(entryBar.close, latest.type, pair);
-        // Structure-anchored SL: stop sits below/above the HL/LH structure
-        // price ± slPct, not the entry price. Falls back to entry-based if
-        // structurePrice is missing.
         const slPrice = latest.type === "LONG"
           ? ((latest.structurePrice ?? entryPrice) * (1 - cfg.slPct))
           : ((latest.structurePrice ?? entryPrice) * (1 + cfg.slPct));
-        // Risk-based sizing using the ACTUAL stop distance — sizing on the
-        // nominal slPct while the real structure stop is 3% away would risk
-        // ~10x the intended 2.5% per trade.
         const actualStopPct = Math.abs(entryPrice - slPrice) / entryPrice;
         const sizeCoin = calculatePositionSize(
           balance,
@@ -742,7 +675,6 @@ export const paperScan = action({
           undefined,
           actualStopPct,
         );
-        // tpPrice stores the MAX_TARGET_R max target (rlock exit mode)
         const tpPrice = latest.type === "LONG"
           ? entryPrice + Math.abs(entryPrice - slPrice) * MAX_TARGET_R
           : entryPrice - Math.abs(entryPrice - slPrice) * MAX_TARGET_R;
@@ -759,7 +691,7 @@ export const paperScan = action({
           sizeCoin,
           leverage: SCAN_LEVERAGE,
           entryTime: entryBar.closeTime,
-          signalTime: activeTime!, // 15m break-bar close — when the signal fired
+          signalTime: activeTime!,
           variant: "reversal-v1",
           ...enrich,
         });
@@ -790,8 +722,6 @@ export const paperScan = action({
 
 /**
  * Manual close: market-out ALL open trades at the latest live price.
- * Uses the same fee/slippage/funding math as engine exits — a manual close is
- * a taker market order, so taker exit fee + exit slippage apply.
  */
 export const manualCloseAll = action({
   args: {},
@@ -818,12 +748,6 @@ export const manualCloseAll = action({
 
 // ── SHADOW BOOK: sweep + reclaim engine (sweep-v1) ──────────────────
 
-/**
- * Detect the latest sweep-and-reclaim signal on closed 15m candles.
- * A SIGNIFICANT swing low (lowest of the last 4 pivots, 3-bar each side)
- * gets swept but the bar closes back above it → LONG. Mirror for SHORT.
- * Returns null if no fresh signal. Port of run-fresh-lab.ts (90d-validated).
- */
 function detectSweepSignal(
   k15: Kline[],
 ): { type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number; signalTime: number; stopDist: number } | null {
@@ -845,7 +769,6 @@ function detectSweepSignal(
     if (isH) highs.push({ idx: i, price: closed[i].high });
   }
 
-  // Only the most recent closed bar can fire a fresh signal
   const i = closed.length - 1;
   const bar = closed[i];
 
@@ -879,17 +802,13 @@ function detectSweepSignal(
   return null;
 }
 
-/**
- * Shadow book scan — runs inside the same 1-min cron as paperTick.
- * Reuses the same MEXC kline source; adds no new cron jobs.
- */
 export const shadowScan = action({
   args: {},
   handler: async (ctx) => {
     const acc = await ctx.runMutation(api.paperTrading.ensureShadowAccount);
     if (!acc?.enabled) return { status: "disabled" };
 
-    const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter((p) => p in PAIR_CONFIGS);
+    const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter((p: string) => p in PAIR_CONFIGS);
     const results: Array<{ pair: string; action: string; detail?: string }> = [];
     const lastSignalTimes: Record<string, number> = { ...(acc.lastSignalTimes ?? {}) };
 
@@ -903,18 +822,12 @@ export const shadowScan = action({
         const riskDist = Math.abs(trade.entryPrice - trade.slPrice);
         let mfeR = 0, maeR = 0;
         for (const bar of relevant) {
-          // excursion tracking (recorded at close)
           if (riskDist > 0) {
-            const fav = trade.type === "LONG"
-              ? (bar.high - trade.entryPrice) / riskDist
-              : (trade.entryPrice - bar.low) / riskDist;
-            const adv = trade.type === "LONG"
-              ? (trade.entryPrice - bar.low) / riskDist
-              : (bar.high - trade.entryPrice) / riskDist;
+            const fav = trade.type === "LONG" ? (bar.high - trade.entryPrice) / riskDist : (trade.entryPrice - bar.low) / riskDist;
+            const adv = trade.type === "LONG" ? (trade.entryPrice - bar.low) / riskDist : (bar.high - trade.entryPrice) / riskDist;
             if (fav > mfeR) mfeR = fav;
             if (adv > maeR) maeR = adv;
           }
-          // adverse before favorable (conservative)
           if (trade.type === "LONG") {
             if (bar.low <= trade.slPrice) { await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR); break; }
             if (bar.high >= trade.tpPrice) { await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
@@ -952,7 +865,6 @@ export const shadowScan = action({
         const sig = detectSweepSignal(k15);
         if (!sig) { results.push({ pair, action: "no-signal" }); continue; }
 
-        // Cooldown + freshness
         const last = lastSignalTimes[pair];
         if (last && sig.signalTime - last < SHADOW_COOLDOWN_MS) { results.push({ pair, action: "cooldown" }); continue; }
         if (Date.now() - sig.signalTime > SHADOW_STALE_MS) { results.push({ pair, action: "stale" }); continue; }
@@ -961,11 +873,9 @@ export const shadowScan = action({
         const riskDist = Math.abs(entryPrice - sig.slPrice);
         if (riskDist <= 0) continue;
         let sizeCoin = (balance * SHADOW_RISK_PCT) / riskDist;
-        // Margin safety: never commit more than 85% of balance at 50x
         const maxNotional = balance * MAX_MARGIN_FRACTION * SCAN_LEVERAGE;
         if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
 
-        // Regime/context tags for live-data tuning (best-effort, never blocks)
         const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
 
         const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
@@ -1003,8 +913,6 @@ export const shadowScan = action({
 
 /**
  * Server-side MEXC kline proxy for the dashboard/backtest.
- * Browsers cannot call contract.mexc.com directly (no CORS headers), so the
- * dashboard pulls candles through this action — same source as the paper trader.
  */
 export const getKlinesForPair = action({
   args: { coin: v.string(), interval: v.string(), bars: v.number() },
@@ -1018,9 +926,7 @@ export const getKlinesForPair = action({
 });
 
 /**
- * Live view of open trades: fetches the current MEXC price for each open
- * position and computes unrealized PnL (net of estimated round-trip fees).
- * The dashboard polls this every ~15s so you can see if a trade is winning.
+ * Live view of open trades: unrealized PnL for the main book.
  */
 export const getOpenPnl = action({
   args: {},
@@ -1051,7 +957,6 @@ export const getOpenPnl = action({
           const side = t.type === "LONG" ? 1 : -1;
           const notional = t.entryPrice * t.sizeCoin;
           const grossUsd = (price - t.entryPrice) * t.sizeCoin * side;
-          // Estimate fees at worst case (taker round trip) for a conservative view
           const estFees = notional * ((MEXC_TAKER_FEE_PCT * 2) / 100);
           const pnlUsd = grossUsd - estFees;
           const marginUsd = notional / t.leverage;
@@ -1098,8 +1003,7 @@ export const getOpenPnl = action({
 });
 
 /**
- * Live PnL for shadow book open positions — same logic as getOpenPnl
- * but reads from the shadow book's trade list.
+ * Live PnL for shadow book open positions.
  */
 export const getShadowOpenPnl = action({
   args: {},
@@ -1204,20 +1108,15 @@ function excursionR(
 async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitTime: number, reason: string, mfeR?: number, maeR?: number) {
   const side = trade.type === "LONG" ? 1 : -1;
   const notional = trade.entryPrice * trade.sizeCoin;
-  // Entry is always a market order (taker). Exit: SL fires as a trigger-market
-  // order (taker); TP is a resting limit order (maker).
   const exitFeePct = reason === "Take Profit" ? MEXC_MAKER_FEE_PCT : MEXC_TAKER_FEE_PCT;
   const feesUsd = notional * ((MEXC_TAKER_FEE_PCT + exitFeePct) / 100);
 
-  // Simulated exit slippage — trigger/market exits slip against us; a resting
-  // limit TP fills at its price with no slippage.
   let exitPrice = rawExitPrice;
   if (reason !== "Take Profit") {
     const s = (slipBps(trade.coin) + EXIT_SLIP_EXTRA_BPS) / 10_000;
     exitPrice = trade.type === "LONG" ? rawExitPrice * (1 - s) : rawExitPrice * (1 + s);
   }
 
-  // Simulated funding cost: ~1bp of notional per full 8h window held.
   const held8hWindows = Math.floor((exitTime - trade.entryTime) / (8 * 3_600_000));
   const fundingUsd = held8hWindows * FUNDING_COST_PER_8H * notional;
 
@@ -1244,10 +1143,6 @@ const VS_STOP_BUFFER = 0.001;     // 0.1% beyond the bar high/low
 const VS_COOLDOWN_MS = 12 * 900_000; // 3h cooldown per pair
 const VS_STALE_MS = 2 * 900_000;      // 30 min max signal age
 
-/**
- * Detect volume spike signals on closed 15m candles.
- * Volume ≥ 2× 20-bar SMA + directional close = conviction entry.
- */
 function detectVolumeSpike(k15: Kline[]): {
   type: "LONG" | "SHORT"; entryPrice: number; slPrice: number;
   tpPrice: number; signalTime: number; stopDist: number;
@@ -1257,7 +1152,6 @@ function detectVolumeSpike(k15: Kline[]): {
   const closed = k15.filter((k) => k.isClosed !== false && k.closeTime <= now);
   if (closed.length < 25) return null;
 
-  // Compute 20-bar SMA of volume
   const vols = closed.map((k) => k.volume);
   const i = closed.length - 1;
   if (i < 20) return null;
@@ -1277,7 +1171,6 @@ function detectVolumeSpike(k15: Kline[]): {
 
   const midpoint = (bar.high + bar.low) / 2;
 
-  // LONG: bullish close in upper half of range
   if (bar.close > bar.open && bar.close > midpoint) {
     const wick = bar.low;
     const slPrice = wick * (1 - VS_STOP_BUFFER);
@@ -1293,7 +1186,6 @@ function detectVolumeSpike(k15: Kline[]): {
     }
   }
 
-  // SHORT: bearish close in lower half of range
   if (bar.close < bar.open && bar.close < midpoint) {
     const wick = bar.high;
     const slPrice = wick * (1 + VS_STOP_BUFFER);
@@ -1404,10 +1296,6 @@ export const refillVolumeSpikeBalance = mutation({
 });
 
 /**
- * Volume spike book scan — runs inside the same 1-min cron as paperTick.
- * Reuses the same MEXC kline source; adds no new cron jobs.
- */
-/**
  * Live PnL for volume-spike book open positions.
  */
 export const getVolumeSpikeOpenPnl = action({
@@ -1423,7 +1311,12 @@ export const getVolumeSpikeOpenPnl = action({
     if (open.length === 0) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
 
     const positions = await Promise.all(
-      open.map(async (t: any) => {
+      open.map(async (t: any): Promise<{
+        id: string; coin: string; type: string;
+        entryPrice: number; currentPrice: number;
+        pnlUsd: number; pnlPct: number; winning: boolean;
+        progressPct: number; distToSlPct: number; distToTpPct: number;
+      }> => {
         try {
           const res = await fetch(`${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${t.coin}_USDT`);
           const json = (await res.json()) as any;
@@ -1455,7 +1348,7 @@ export const getVolumeSpikeOpenPnl = action({
         }
       }),
     );
-    const totalUnrealized = positions.reduce((s, p) => s + p.pnlUsd, 0);
+    const totalUnrealized: number = positions.reduce((s: number, p) => s + p.pnlUsd, 0);
     return { positions, totalUnrealized, asOf: Date.now() };
   },
 });
@@ -1467,7 +1360,7 @@ export const volumeSpikeScan = action({
     if (!acc?.enabled) return { status: "disabled" };
 
     const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter(
-      (p) => p in PAIR_CONFIGS,
+      (p: string) => p in PAIR_CONFIGS,
     );
     const results: Array<{ pair: string; action: string; detail?: string }> = [];
     const lastSignalTimes: Record<string, number> = {
@@ -1484,14 +1377,9 @@ export const volumeSpikeScan = action({
         const riskDist = Math.abs(trade.entryPrice - trade.slPrice);
         let mfeR = 0, maeR = 0;
         for (const bar of relevant) {
-          // excursion tracking (recorded at close)
           if (riskDist > 0) {
-            const fav = trade.type === "LONG"
-              ? (bar.high - trade.entryPrice) / riskDist
-              : (trade.entryPrice - bar.low) / riskDist;
-            const adv = trade.type === "LONG"
-              ? (trade.entryPrice - bar.low) / riskDist
-              : (bar.high - trade.entryPrice) / riskDist;
+            const fav = trade.type === "LONG" ? (bar.high - trade.entryPrice) / riskDist : (trade.entryPrice - bar.low) / riskDist;
+            const adv = trade.type === "LONG" ? (trade.entryPrice - bar.low) / riskDist : (bar.high - trade.entryPrice) / riskDist;
             if (fav > mfeR) mfeR = fav;
             if (adv > maeR) maeR = adv;
           }
@@ -1552,7 +1440,6 @@ export const volumeSpikeScan = action({
           continue;
         }
 
-        // Cooldown + freshness
         const last = lastSignalTimes[pair];
         if (last && sig.signalTime - last < VS_COOLDOWN_MS) {
           results.push({ pair, action: "cooldown" });
@@ -1570,7 +1457,6 @@ export const volumeSpikeScan = action({
         const maxNotional = balance * MAX_MARGIN_FRACTION * SCAN_LEVERAGE;
         if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
 
-        // Regime/context tags for live-data tuning (best-effort, never blocks)
         const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
 
         const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
@@ -1610,9 +1496,7 @@ export const volumeSpikeScan = action({
 });
 
 /**
- * Acquire the scan lock. Returns false if another scan is still running —
- * this prevents the cron tick + manual button from racing and double-entering
- * trades. The lock auto-expires after ttlMs as crash safety.
+ * Acquire the scan lock. Returns false if another scan is still running.
  */
 export const acquireScanLock = mutation({
   args: { ttlMs: v.optional(v.number()) },
@@ -1674,7 +1558,6 @@ export const purgeDuplicateTrades = mutation({
   },
 });
 
-/** Close duplicate open trades (same coin), keeping the earliest entry. */
 export const resetSignalLock = mutation({
   args: {},
   handler: async (ctx) => {
@@ -1729,19 +1612,15 @@ export const insertTrade = mutation({
     sizeCoin: v.number(),
     leverage: v.number(),
     entryTime: v.number(),
-    // Signal timeline for delay auditing (see schema)
     signalTime: v.optional(v.number()),
     variant: v.optional(v.string()),
     book: v.optional(v.string()),
-    // Regime/context tags (see schema) — captured at entry by the scanners
     session: v.optional(v.string()),
     regime: v.optional(v.string()),
     volPct: v.optional(v.number()),
     spreadPct: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    // Race guard (serializable transaction): never allow two open trades on
-    // the same coin WITHIN THE SAME BOOK, even if two scans overlap.
     const book = args.book ?? "main";
     const dup = await ctx.db
       .query("paperTrades")
@@ -1756,7 +1635,7 @@ export const insertTrade = mutation({
       status: "open",
       trailPeakR: 0,
       trailLockPrice: 0,
-      confirmedAt: Date.now(), // wall-clock entry — server clock, for delay audit
+      confirmedAt: Date.now(),
     });
     return true;
   },
@@ -1778,11 +1657,11 @@ export const closeTrade = mutation({
     reason: v.string(),
     pnlUsd: v.number(),
     pnlPercent: v.number(),
-    // Excursion profile at close: max favorable / adverse R reached (see schema)
     mfeR: v.optional(v.number()),
     maeR: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    const trade = await ctx.db.get(args.id);
     await ctx.db.patch(args.id, {
       status: "closed",
       exitPrice: args.exitPrice,
@@ -1793,9 +1672,13 @@ export const closeTrade = mutation({
       mfeR: args.mfeR,
       maeR: args.maeR,
     });
+    // BUGFIX: patch the trade's OWN book's balance — previously every close
+    // (shadow/volume-spike included) patched the MAIN account, leaking all
+    // books' P&L into the main balance.
+    const bookName = trade?.book ?? "main";
     const acc = await ctx.db
       .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "main"))
+      .withIndex("by_name", (q) => q.eq("name", bookName))
       .first();
     if (acc) {
       await ctx.db.patch(acc._id, { balance: acc.balance + args.pnlUsd });
@@ -1816,7 +1699,6 @@ export const recordScan = mutation({
       .withIndex("by_name", (q) => q.eq("name", "main"))
       .first();
     if (!acc) return;
-    // Backfill uptime stamps for sessions started before these fields existed
     let enabledSince = acc.enabledSince;
     let firstEnabledAt = acc.firstEnabledAt;
     if (acc.enabled && !enabledSince) {
