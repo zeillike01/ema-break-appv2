@@ -36,7 +36,7 @@ const REGULAR_SCAN_MS = 1 * 60_000;  // full scan every ~1 min (matches cron tic
 // that window, the structure pattern is stale and the trade should be
 // rejected — not entered 5 hours later. Previously set to 8h, which let
 // NEAR and INJ enter at 21:45 PHT on signals that fired at 16:15 PHT.
-const PENDING_TTL_MS = 3 * 3_600_000;
+const PENDING_TTL_MS = 4 * 3_600_000; // 4h — covers one full 4H bar cycle; the 3m EMA 31 gate still enforces entry freshness
 // Reversal variant: 20R hard cap (ratchet TP)
 const MAX_TARGET_R = 20;
 const LOCK_START_R = 3;
@@ -492,6 +492,7 @@ export const paperScan = action({
     let balance = acc.balance;
     const lastSignalTimes: Record<string, number> = { ...(acc.lastSignalTimes ?? {}) };
     const pendingSignals: Record<string, number> = { ...(acc.pendingSignals ?? {}) };
+    const pendingDirections: Record<string, string> = { ...((acc as any).pendingDirections ?? {}) };
     let fastScanUntil = acc.fastScanUntil ?? 0;
     const now = Date.now();
 
@@ -615,6 +616,7 @@ export const paperScan = action({
 
         if (pendingTime && (!latest || latest.time !== pendingTime)) {
           delete pendingSignals[pair];
+          delete pendingDirections[pair];
           lastSignalTimes[pair] = pendingTime;
           results.push({ pair, action: "expire-pending" });
         }
@@ -644,6 +646,7 @@ export const paperScan = action({
         if (now - activeTime! > PENDING_TTL_MS) {
           lastSignalTimes[pair] = activeTime!;
           delete pendingSignals[pair];
+          delete pendingDirections[pair];
           results.push({ pair, action: "expired", detail: `signal ${Math.round((now - activeTime!) / 3_600_000)}h old (> ${PENDING_TTL_MS / 3_600_000}h)` });
           continue;
         }
@@ -652,6 +655,7 @@ export const paperScan = action({
         if (!isCurrentFilterAllowed(k4h, latest.type!, "macd")) {
           lastSignalTimes[pair] = activeTime!;
           delete pendingSignals[pair];
+          delete pendingDirections[pair];
           results.push({ pair, action: "filter-blocked", detail: `${latest.type} blocked by current 4H filter (MACD red)` });
           continue;
         }
@@ -665,6 +669,7 @@ export const paperScan = action({
               const confirmCheck = checkEma3mFilter(k3m, latest.type as "LONG" | "SHORT", cfg.confirmEma);
               if (!confirmCheck.confirmed) {
                 pendingSignals[pair] = latest.time;
+                pendingDirections[pair] = latest.type;
                 fastScanUntil = now + 60_000;
                 results.push({ pair, action: "pending-confirm", detail: confirmCheck.label });
                 continue;
@@ -716,6 +721,7 @@ export const paperScan = action({
         }
         lastSignalTimes[pair] = activeTime!;
         delete pendingSignals[pair];
+        delete pendingDirections[pair];
         openCoins.add(pair);
         results.push({ pair, action: "paper-trade", detail: `${activeType} @ ${entryPrice}` });
       } catch (e: any) {
@@ -726,6 +732,7 @@ export const paperScan = action({
     await ctx.runMutation(api.paperTrading.recordScan, {
       lastSignalTimes,
       pendingSignals,
+      pendingDirections,
       fastScanUntil,
       result: results.map((r) => `${r.pair}:${r.action}${r.detail ? `(${r.detail})` : ""}`).join(" | "),
     });
