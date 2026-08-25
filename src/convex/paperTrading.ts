@@ -144,6 +144,95 @@ function intervalSec(interval: string): number {
   return map[interval] ?? 900;
 }
 
+// ── Trade enrichment: regime/session context for live-data tuning ──
+// Captured ONCE at entry (not per scan) so the month of live trades is a
+// complete tuning dataset: which session, which regime, how volatile, how
+// wide the book was when we filled.
+
+/** Trading session from UTC hour (PHT = UTC+8). */
+function sessionOf(ms: number): string {
+  const h = new Date(ms).getUTCHours();
+  if (h < 7) return "asia";          // 00–07 UTC → 8AM–3PM PHT thin hours
+  if (h < 13) return "london";       // London open
+  if (h < 17) return "ldn-ny";       // London/NY overlap — most liquid
+  if (h < 22) return "ny";           // NY session
+  return "late";                     // 22–24 UTC
+}
+
+/** ATR(14) as a % of the latest close — volatility at signal time. */
+function atrPct(k15: Kline[]): number | undefined {
+  if (k15.length < 15) return undefined;
+  let sum = 0;
+  for (let i = k15.length - 14; i < k15.length; i++) {
+    sum += Math.max(
+      k15[i].high - k15[i].low,
+      Math.abs(k15[i].high - k15[i - 1].close),
+      Math.abs(k15[i].low - k15[i - 1].close),
+    );
+  }
+  const atr = sum / 14;
+  const last = k15[k15.length - 1].close;
+  return last > 0 ? (atr / last) * 100 : undefined;
+}
+
+/** 4H EMA50 slope regime: trend-up / trend-down / chop over the last 24h. */
+function classifyRegime4h(k4h: Kline[]): string {
+  if (k4h.length < 60) return "unknown";
+  const period = 50;
+  const k = 2 / (period + 1);
+  let ema = k4h[0].close;
+  const emas: number[] = [];
+  for (let i = 1; i < k4h.length; i++) {
+    ema = k4h[i].close * k + ema * (1 - k);
+    emas.push(ema);
+  }
+  const now = emas[emas.length - 1];
+  const ago = emas[emas.length - 7]; // 6 × 4h bars = 24h ago
+  const slopePct = ((now - ago) / ago) * 100;
+  if (slopePct > 0.3) return "trend-up";
+  if (slopePct < -0.3) return "trend-down";
+  return "chop";
+}
+
+/** MEXC futures bid/ask spread % from the ticker endpoint. */
+async function fetchSpreadPct(coin: string): Promise<number | undefined> {
+  try {
+    const res = await fetch(`${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${coin}_USDT`);
+    if (!res.ok) return undefined;
+    const json = (await res.json()) as any;
+    if (!json.success) return undefined;
+    const bid = json.data?.bid1, ask = json.data?.ask1;
+    if (!bid || !ask) return undefined;
+    const mid = (bid + ask) / 2;
+    return mid > 0 ? ((ask - bid) / mid) * 100 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Build the enrichment record for a new trade. Best-effort: any failure
+ * returns undefined fields — enrichment must NEVER block an entry.
+ * Costs 2 extra API calls per ENTRY only (never per scan).
+ */
+async function buildTradeEnrichment(
+  coin: string,
+  k15: Kline[],
+  signalTime: number,
+): Promise<{ session?: string; regime?: string; volPct?: number; spreadPct?: number }> {
+  const session = sessionOf(signalTime);
+  const volPct = atrPct(k15);
+  let regime: string | undefined;
+  let spreadPct: number | undefined;
+  await Promise.all([
+    fetchMexcKlines(coin, "4h", 80)
+      .then((k4h) => { regime = classifyRegime4h(k4h); })
+      .catch(() => {}),
+    fetchSpreadPct(coin).then((s) => { spreadPct = s; }),
+  ]);
+  return { session, regime, volPct, spreadPct };
+}
+
 /** MEXC has no native 3m interval — aggregate 1m candles into 3m */
 function aggregate1mTo3m(klines1m: Kline[]): Kline[] {
   const out: Kline[] = [];

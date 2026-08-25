@@ -121,6 +121,11 @@ const schema = defineSchema(
       pnlUsd: v.optional(v.number()),
       pnlPercent: v.optional(v.number()),
       reason: v.optional(v.string()), // "Take Profit" | "Stop Loss"
+      // ── Regime/context tags for live-data tuning (captured at entry) ──
+      session: v.optional(v.string()),   // "asia" | "london" | "ldn-ny" | "ny" | "late"
+      regime: v.optional(v.string()),    // "trend-up" | "trend-down" | "chop" (4H EMA50 slope)
+      volPct: v.optional(v.number()),    // 15m ATR(14) as % of price at signal
+      spreadPct: v.optional(v.number()), // MEXC bid/ask spread % at entry fill
     }).index("by_status", ["status"]),
   },
   {
