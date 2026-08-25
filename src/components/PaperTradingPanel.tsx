@@ -458,7 +458,25 @@ function ShadowBookPanel() {
   const trades = useQuery(api.paperTrading.getShadowTrades);
   const setShadowEnabled = useMutation(api.paperTrading.setShadowEnabled);
   const refillShadowBalance = useMutation(api.paperTrading.refillShadowBalance);
+  const shadowPnl = useAction(api.paperTrading.getShadowOpenPnl);
+  const [shadowLive, setShadowLive] = useState<any>(null);
   const [showDiagram, setShowDiagram] = useState(false);
+
+  // Poll shadow live PnL every 10s when there are open positions
+  useEffect(() => {
+    const hasOpen = (trades ?? []).some((t: any) => t.status === "open");
+    if (!hasOpen) { setShadowLive(null); return; }
+    let active = true;
+    const poll = async () => {
+      try {
+        const data = await shadowPnl({});
+        if (active) setShadowLive(data);
+      } catch {}
+    };
+    poll();
+    const id = setInterval(poll, 10_000);
+    return () => { active = false; clearInterval(id); };
+  }, [trades, shadowPnl]);
 
   const open = (trades ?? []).filter((t: any) => t.status === "open");
   const closed = (trades ?? []).filter((t: any) => t.status === "closed");
@@ -553,17 +571,17 @@ function ShadowBookPanel() {
               <tbody>
                 {open.map((t: any) => {
                   const holdMs = Date.now() - t.entryTime;
-                  const side = t.type === "LONG" ? 1 : -1;
-                  const riskDist = Math.abs(t.entryPrice - t.slPrice);
-                  const curR = riskDist > 0 ? ((t.entryPrice - (t.entryPrice + side * riskDist * 0)) * side) / riskDist : 0;
+                  const live = shadowLive?.positions?.find((p: any) => p.id === t._id);
+                  const pnlUsd = live?.pnlUsd ?? 0;
+                  const winning = live?.winning ?? false;
                   return (
                     <tr key={t._id} className="border-t border-white/40">
                       <td className="py-1.5 pr-2 font-semibold text-slate-700">{t.coin}
                         <span className={cn(
                           "ml-1.5 px-1 py-0.5 rounded text-[9px] font-bold",
-                          curR >= 0 ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600",
+                          winning ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600",
                         )}>
-                          {curR >= 0 ? "WINNING" : "LOSING"} {curR >= 0 ? "+" : ""}{curR.toFixed(2)}R
+                          {winning ? "WINNING" : "LOSING"} {pnlUsd >= 0 ? "+" : "−"}${Math.abs(pnlUsd).toFixed(2)}
                         </span>
                       </td>
                       <td className={cn("py-1.5 pr-2 font-medium", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>{t.type}</td>
