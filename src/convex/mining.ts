@@ -16,7 +16,7 @@
  * on week 4, forward-test before believing anything.
  */
 import { v } from "convex/values";
-import { action, mutation } from "./_generated/server";
+import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 
 type Trade = {
@@ -163,5 +163,36 @@ export const exportTrades = action({
       byVolatility: byVol,
       trades: all, // full dump — every tag, every trade
     };
+  },
+});
+
+/** Lightweight query: return all paper trades (no enrichment). Used by verifyTrades action. */
+export const getAllTrades = query({
+  args: {},
+  handler: async (ctx) => {
+    const rows = await ctx.db.query("paperTrades").collect();
+    return rows.map((r) => ({
+      _id: r._id,
+      book: r.book ?? "main",
+      coin: r.coin,
+      side: r.type,
+      status: r.status,
+      entryPrice: r.entryPrice,
+      exitPrice: r.exitPrice,
+      sl: r.slPrice,
+      tp: r.tpPrice,
+      leverage: r.leverage,
+      pnlUsd: r.pnlUsd,
+      pnlPercent: r.pnlPercent,
+      maeR: r.maeR,
+      mfeR: r.mfeR,
+      trailPeakR: r.trailPeakR,
+      entryTime: r.entryTime,
+      exitTime: r.exitTime,
+      signalTime: r.signalTime,
+      confirmedAt: r.confirmedAt,
+      reason: r.reason,
+      tags: { session: r.session, regime: r.regime, volPct: r.volPct, spreadPct: r.spreadPct },
+    }));
   },
 });
