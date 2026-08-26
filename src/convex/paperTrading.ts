@@ -54,7 +54,18 @@ const SHADOW_RISK_PCT = 0.025;
 
 // ── Simulated frictions (PAPER BOT ONLY — live fills carry the real costs) ──
 const DEFAULT_SLIPPAGE_BPS = 3;            // 0.03% — typical MEXC perp fill at these sizes
-const SLIPPAGE_BPS_OVERRIDES: Record<string, number> = { PUMPFUN: 8 }; // thin book
+const SLIPPAGE_BPS_OVERRIDES: Record<string, number> = {
+  PUMPFUN: 8,     // thin book
+  PEPE: 50,       // micro-cap, wide spread
+  FARTCOIN: 80,   // micro-cap, very thin book
+  NEAR: 30,       // mid-cap, moderate spread
+  INJ: 15,        // mid-cap
+  ARB: 10,        // mid-cap
+  ADA: 8,         // large-cap
+  SOL: 5,         // large-cap, tightest spread
+  AVAX: 10,       // large-cap
+  DOT: 10,        // large-cap
+};
 const EXIT_SLIP_EXTRA_BPS = 2;             // stops can gap through in fast moves
 const FUNDING_COST_PER_8H = 0.0001;
 
@@ -1250,6 +1261,7 @@ function detectVolumeSpike(k15: Kline[]): {
   if (range <= 0) return null;
   const body = Math.abs(bar.close - bar.open);
   if (body / range > 0.7) return null; // filter marubozu (already moved too much)
+  if (body / range < 0.3) return null; // FIXED: filter indecisive bars (tiny body = ambiguous direction)
 
   const midpoint = (bar.high + bar.low) / 2;
 

@@ -173,7 +173,7 @@ function detectRetestBatch(k: Kline[], lookback = 20, maxWait = 12, tpR = 2): { 
         const sl = bar.low * 0.9995;
         const rd = entry - sl;
         const rp = rd / entry;
-        if (rp > 0.001 && rp < 0.03 && i - lastSig >= 12) {
+        if (rp > 0.002 && rp < 0.03 && i - lastSig >= 12) {
           out.push({ idx: i, type: "LONG", entryPrice: entry, slPrice: sl, tpPrice: entry + tpR * rd });
           lastSig = i; pending = null;
           continue;
@@ -182,7 +182,7 @@ function detectRetestBatch(k: Kline[], lookback = 20, maxWait = 12, tpR = 2): { 
         const sl = bar.high * 1.0005;
         const rd = sl - entry;
         const rp = rd / entry;
-        if (rp > 0.001 && rp < 0.03 && i - lastSig >= 12) {
+        if (rp > 0.002 && rp < 0.03 && i - lastSig >= 12) {
           out.push({ idx: i, type: "SHORT", entryPrice: entry, slPrice: sl, tpPrice: entry - tpR * rd });
           lastSig = i; pending = null;
           continue;
@@ -205,9 +205,17 @@ function detectRetestBatch(k: Kline[], lookback = 20, maxWait = 12, tpR = 2): { 
 function detectMeanRevBatch(k: Kline[], extMult = 2.0): { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] {
   const out: { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] = [];
   const kE = 2 / 21;
-  let ema = k[0].close;
-  const emas: number[] = [ema];
-  for (let i = 1; i < k.length; i++) { ema = k[i].close * kE + ema * (1 - kE); emas.push(ema); }
+  // FIXED: seed EMA20 with SMA of first 20 bars (standard approach, matches verifier)
+  const emas: number[] = [];
+  let seed = 0;
+  for (let i = 0; i < Math.min(20, k.length); i++) seed += k[i].close;
+  seed /= Math.min(20, k.length);
+  for (let i = 0; i < k.length; i++) {
+    if (i < 19) { emas.push(seed); continue; }
+    if (i === 19) { emas.push(seed); continue; }
+    seed = k[i].close * kE + seed * (1 - kE);
+    emas.push(seed);
+  }
   const atrs: number[] = [];
   for (let i = 0; i < k.length; i++) {
     if (i < 14) { atrs.push(NaN); continue; }
@@ -229,7 +237,7 @@ function detectMeanRevBatch(k: Kline[], extMult = 2.0): { idx: number; type: "LO
   for (let i = 30; i < k.length; i++) {
     if (i - lastSig < 12) continue;
     const bar = k[i];
-    const atr = atrs[i], mid = emas[i - 1];
+    const atr = atrs[i], mid = emas[i];  // FIXED: use current bar's EMA (was i-1, causing 0×ATR mismatch with verifier)
     if (!isFinite(atr) || !(mid > 0)) continue;
     if (Math.abs(bar.close - mid) / atr < extMult) continue;
     const rp = atr / bar.close;
