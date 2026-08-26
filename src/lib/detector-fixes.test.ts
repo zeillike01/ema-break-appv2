@@ -342,7 +342,7 @@ describe("verifyTrades MEXC response parsing", () => {
     // Verify the response has the expected structure
     expect(mockResponse.success).toBe(true);
     expect(mockResponse.data.time.length).toBe(2);
-    expect(mockResponse.data.klines).toBeUndefined(); // old format should NOT exist
+    expect((mockResponse.data as any).klines).toBeUndefined(); // old format should NOT exist
     expect(mockResponse.data.time[0]).toBe(1787742900);
     expect(mockResponse.data.open[0]).toBe(97.49);
   });
