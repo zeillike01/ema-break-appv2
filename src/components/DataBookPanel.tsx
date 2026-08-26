@@ -75,8 +75,8 @@ export function DataBookPanel({
         if (active) setLive(data);
       } catch {}
     };
-    poll();
-    const id = setInterval(poll, 60_000);
+    if (!document.hidden) void poll();
+    const id = setInterval(() => { if (!document.hidden) void poll(); }, 120_000);
     return () => { active = false; clearInterval(id); };
   }, [trades, pnlFn]);
 

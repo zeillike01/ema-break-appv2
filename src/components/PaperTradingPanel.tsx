@@ -225,7 +225,7 @@ export function PaperTradingPanel() {
               ) : (
                 <span className="inline-flex items-center gap-1.5">
                   <span className="inline-block size-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  Live 24/7 (server cron) · ~5 min cadence, every minute while a signal awaits confirmation · {account.totalScans ?? 0} scans done
+                  Live 24/7 (server cron) · full scan on each 15m bar close, every minute while a signal awaits confirmation · {account.totalScans ?? 0} scans done · {account.scansToday ?? 0} today
                 </span>
               )}
             </span>
@@ -480,7 +480,7 @@ function ShadowBookPanel() {
   const [shadowLive, setShadowLive] = useState<any>(null);
   const [showDiagram, setShowDiagram] = useState(false);
 
-  // Poll shadow live PnL every 10s when there are open positions
+  // Poll shadow live PnL every 2 min when there are open positions (skips hidden tabs)
   useEffect(() => {
     const hasOpen = (trades ?? []).some((t: any) => t.status === "open");
     if (!hasOpen) { setShadowLive(null); return; }
@@ -491,8 +491,8 @@ function ShadowBookPanel() {
         if (active) setShadowLive(data);
       } catch {}
     };
-    poll();
-    const id = setInterval(poll, 60_000);
+    if (!document.hidden) void poll();
+    const id = setInterval(() => { if (!document.hidden) void poll(); }, 120_000);
     return () => { active = false; clearInterval(id); };
   }, [trades, shadowPnl]);
 
@@ -733,8 +733,8 @@ function VolumeSpikePanel() {
     if (!hasOpen) { setLivePnl(null); return; }
     let active = true;
     const poll = async () => { try { const d = await vsPnl({}); if (active) setLivePnl(d); } catch {} };
-    poll();
-    const id = setInterval(poll, 60_000);
+    if (!document.hidden) void poll();
+    const id = setInterval(() => { if (!document.hidden) void poll(); }, 120_000);
     return () => { active = false; clearInterval(id); };
   }, [open.length, vsPnl]);
 

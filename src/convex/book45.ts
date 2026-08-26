@@ -510,6 +510,21 @@ export const meanRevScan = action({
   handler: async (ctx) => runScan(ctx, "meanrev"),
 });
 
+/**
+ * BUDGET: retest + meanrev are pure data collectors acting on closed 15m
+ * bars. One cron tick at :01/:16/:31/:46 UTC runs BOTH via direct function
+ * calls (no extra invocations) — catches every signal bar with ≤1 min
+ * delay at 1/3 the ticks of the old separate 5-min crons.
+ */
+export const dataBooksSlowTick = action({
+  args: {},
+  handler: async (ctx) => {
+    const retest = await runScan(ctx, "retest");
+    const meanrev = await runScan(ctx, "meanrev");
+    return { retest, meanrev };
+  },
+});
+
 /** Remove a closed trade and refund its PnL to the book's account.
  *  Used to audit-clean trades that were opened due to engine bugs
  *  (e.g., double-entry race condition).

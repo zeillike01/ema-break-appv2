@@ -43,6 +43,9 @@ const schema = defineSchema(
       lastScanTime: v.optional(v.number()),
       lastScanResult: v.optional(v.string()),
       totalScans: v.optional(v.number()),
+      lastScanBarClose: v.optional(v.number()), // closeTime of newest 15m bar the main scan has processed (bar-gated scanning)
+      scansToday: v.optional(v.number()),       // usage meter: scans since scansDate (UTC day)
+      scansDate: v.optional(v.string()),        // usage meter: "2026-08-26" style day key
       fastScanUntil: v.optional(v.number()),   // scan every tick while a signal awaits confirmation
       pendingSignals: v.optional(v.record(v.string(), v.number())), // pair → signal time awaiting 3m EMA 31 break
       pendingDirections: v.optional(v.record(v.string(), v.string())), // pair → LONG/SHORT direction of pending signal

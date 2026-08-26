@@ -26,38 +26,23 @@ crons.interval(
   {},
 );
 
-// SHADOW BOOK — sweep + reclaim. 5-min cadence: it acts on closed 15m bars,
-// so a 5-min poll catches every signal bar with ≤5 min entry delay. Cut from
-// 1-min after the shared-plan function-call limit was hit (43.2k → 8.6k/mo).
+// SHADOW (sweep) + VOLUME SPIKE — ONE 5-min action runs both books inside a
+// single invocation (dataBooksFastTick). Acts on closed 15m bars, so a 5-min
+// poll catches every signal bar with ≤5 min entry delay.
 crons.interval(
-  "mexc-shadow-sweep-tick",
+  "mexc-data-books-fast-tick",
   { minutes: 5 },
-  api.paperTrading.shadowScan,
+  api.paperTrading.dataBooksFastTick,
   {},
 );
 
-// BOOK 4 — retest-v1 data-collection book. 5-min cadence (same reasoning).
-crons.interval(
-  "mexc-retest-tick",
-  { minutes: 5 },
-  api.book45.retestScan,
-  {},
-);
-
-// BOOK 5 — meanrev-v2 data-collection book. 5-min cadence (same reasoning).
-crons.interval(
-  "mexc-meanrev-tick",
-  { minutes: 5 },
-  api.book45.meanRevScan,
-  {},
-);
-
-// VOLUME SPIKE BOOK — 5-min cadence (same reasoning). Note: this is the
-// budget-driven cadence, not a strategy choice — it was 1-min when it won.
-crons.interval(
-  "mexc-volume-spike-tick",
-  { minutes: 5 },
-  api.paperTrading.volumeSpikeScan,
+// RETEST + MEANREV — ONE 15-min schedule aligned to 15m bar closes
+// (:01/:16/:31/:46 UTC). Both are pure data collectors acting on closed 15m
+// bars, so this catches every signal bar with ≤1 min delay at 1/3 the ticks.
+crons.cron(
+  "mexc-data-books-slow-tick",
+  "1,16,31,46 * * * *",
+  api.book45.dataBooksSlowTick,
   {},
 );
 

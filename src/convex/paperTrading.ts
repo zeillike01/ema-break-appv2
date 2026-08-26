@@ -30,7 +30,10 @@ const MEXC_TAKER_FEE_PCT = 0.06;
 const MAX_MARGIN_FRACTION = 0.85; // never commit more than 85% of balance as margin
 const START_BALANCE = 150;
 const SCAN_LEVERAGE = 50; // paper leverage — uniform x50 for all pairs
-const REGULAR_SCAN_MS = 1 * 60_000;  // full scan every ~1 min (matches cron tick)
+// BUDGET: the main cron ticks every minute, but full scans only run when a
+// fresh 15m bar has closed (see paperTick) — between closes a tick is a
+// 2-call no-op. `staleDue` below recovers from a missed cron tick.
+const STALE_FALLBACK_MS = 10 * 60_000;
 // A reversal signal decays in ~3h (12 × 15m bars = the freshness window
 // scanReversalSignals uses). If the 3m EMA gate doesn't confirm within
 // that window, the structure pattern is stale and the trade should be
@@ -333,11 +336,14 @@ export const updateShadowSignals = mutation({
       .withIndex("by_name", (q) => q.eq("name", "shadow"))
       .first();
     if (!acc) return;
+    const dayKey = new Date().toISOString().slice(0, 10);
     await ctx.db.patch(acc._id, {
       lastSignalTimes: args.lastSignalTimes,
       lastScanTime: args.lastScanTime,
       lastScanResult: args.lastScanResult,
       totalScans: (acc.totalScans ?? 0) + 1,
+      scansToday: acc.scansDate === dayKey ? (acc.scansToday ?? 0) + 1 : 1,
+      scansDate: dayKey,
     });
   },
 });
@@ -469,8 +475,13 @@ export const paperTick = action({
     if (!acc || !acc.enabled) return { status: "disabled" };
     const now = Date.now();
     const fastDue = (acc.fastScanUntil ?? 0) > now;
-    const regularDue = now - (acc.lastScanTime ?? 0) >= REGULAR_SCAN_MS;
-    if (!fastDue && !regularDue) return { status: "idle" };
+    // BUDGET: signals and trade resolution are 15m-bar-based, so a full scan
+    // between bar closes is wasted work. Scan only when a fresh 15m bar has
+    // closed (or fast-confirm is active, or the last scan is stale).
+    const barClose = Math.floor(now / 900_000) * 900_000; // closeTime of the newest closed 15m bar
+    const newBarClosed = barClose > (acc.lastScanBarClose ?? 0);
+    const staleDue = now - (acc.lastScanTime ?? 0) >= STALE_FALLBACK_MS;
+    if (!fastDue && !newBarClosed && !staleDue) return { status: "idle" };
     return await ctx.runAction(api.paperTrading.paperScan, {});
   },
 });
@@ -838,10 +849,8 @@ function detectSweepSignal(
   return null;
 }
 
-export const shadowScan = action({
-  args: {},
-  handler: async (ctx) => {
-    const acc = await ctx.runMutation(api.paperTrading.ensureShadowAccount);
+async function runShadowScan(ctx: any) {
+  const acc = await ctx.runMutation(api.paperTrading.ensureShadowAccount);
     if (!acc?.enabled) return { status: "disabled" };
 
     const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter((p: string) => p in PAIR_CONFIGS);
@@ -943,8 +952,12 @@ export const shadowScan = action({
       lastScanTime: Date.now(),
       lastScanResult: `${entered} entered · ${results.filter((r) => r.action === "no-signal").length} no-signal`,
     });
-    return { status: "ok", results };
-  },
+  return { status: "ok", results };
+}
+
+export const shadowScan = action({
+  args: {},
+  handler: async (ctx) => runShadowScan(ctx),
 });
 
 /**
@@ -1304,11 +1317,14 @@ export const updateVolumeSpikeSignals = mutation({
       .withIndex("by_name", (q) => q.eq("name", "volume-spike"))
       .first();
     if (!acc) return;
+    const dayKey = new Date().toISOString().slice(0, 10);
     await ctx.db.patch(acc._id, {
       lastSignalTimes: args.lastSignalTimes,
       lastScanTime: args.lastScanTime,
       lastScanResult: args.lastScanResult,
       totalScans: (acc.totalScans ?? 0) + 1,
+      scansToday: acc.scansDate === dayKey ? (acc.scansToday ?? 0) + 1 : 1,
+      scansDate: dayKey,
     });
   },
 });
@@ -1389,10 +1405,8 @@ export const getVolumeSpikeOpenPnl = action({
   },
 });
 
-export const volumeSpikeScan = action({
-  args: {},
-  handler: async (ctx) => {
-    const acc = await ctx.runMutation(api.paperTrading.ensureVolumeSpikeAccount);
+async function runVolumeSpikeScan(ctx: any) {
+  const acc = await ctx.runMutation(api.paperTrading.ensureVolumeSpikeAccount);
     if (!acc?.enabled) return { status: "disabled" };
 
     const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter(
@@ -1527,7 +1541,25 @@ export const volumeSpikeScan = action({
       lastScanTime: Date.now(),
       lastScanResult: `${entered} entered · ${results.filter((r) => r.action === "no-signal").length} no-signal`,
     });
-    return { status: "ok", results };
+  return { status: "ok", results };
+}
+
+export const volumeSpikeScan = action({
+  args: {},
+  handler: async (ctx) => runVolumeSpikeScan(ctx),
+});
+
+/**
+ * BUDGET: one cron tick runs BOTH 5-min data books (shadow sweep +
+ * volume spike) inside a single action invocation — halves per-tick
+ * overhead without touching either detector.
+ */
+export const dataBooksFastTick = action({
+  args: {},
+  handler: async (ctx) => {
+    const shadow = await runShadowScan(ctx);
+    const volumeSpike = await runVolumeSpikeScan(ctx);
+    return { shadow, volumeSpike };
   },
 });
 
@@ -1742,6 +1774,7 @@ export const recordScan = mutation({
       enabledSince = Date.now();
       if (!firstEnabledAt) firstEnabledAt = enabledSince;
     }
+    const dayKey = new Date().toISOString().slice(0, 10);
     await ctx.db.patch(acc._id, {
       lastSignalTimes: args.lastSignalTimes,
       pendingSignals: args.pendingSignals,
@@ -1750,6 +1783,9 @@ export const recordScan = mutation({
       lastScanTime: Date.now(),
       lastScanResult: args.result,
       totalScans: (acc.totalScans ?? 0) + 1,
+      lastScanBarClose: Math.floor(Date.now() / 900_000) * 900_000,
+      scansToday: acc.scansDate === dayKey ? (acc.scansToday ?? 0) + 1 : 1,
+      scansDate: dayKey,
       enabledSince,
       firstEnabledAt,
     });
