@@ -10,8 +10,10 @@
  *   RETEST:  break of the 20-bar extreme → ≤12 bars later the price touches
  *            the broken level and closes back in break direction → enter.
  *            SL beyond the retest extreme, fixed TP 2R.
- *   MEANREV: close ≥ 2×ATR(14) beyond EMA20 + RSI(2) extreme → fade.
- *            SL 1×ATR beyond the signal extreme, TP = EMA20 at entry.
+ *   MEANREV (v2): same fade pattern, but gated by the 4H MACD(8,17,9)
+ *            trend filter — green histogram → LONG fades only (buy dips
+ *            in uptrends), red → SHORT fades only (sell rips in downtrends).
+ *            All 6 v1 losses faded against the 4H trend; this blocks them.
  *
  * Both reuse paperTrading's insertTrade/closeTrade (book-tagged rows) and
  * follow the shadow-book pattern: one position at a time, 3h cooldown,
@@ -22,6 +24,7 @@ import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
+import { calculateMACD } from "../lib/strategy";
 
 const MEXC_BASE = "https://contract.mexc.com";
 const MAKER = 0.02, TAKER = 0.06;
@@ -259,6 +262,27 @@ function latestSignal(
   return { type: sig.type, entryPrice: sig.entryPrice, slPrice: sig.slPrice, tpPrice: sig.tpPrice, signalTime: lastBar.closeTime };
 }
 
+/**
+ * MEANREV v2 4H trend gate — same filter the main book uses.
+ * Green histogram (uptrend) → only LONG fades (buy dips in an uptrend).
+ * Red histogram (downtrend) → only SHORT fades (sell rips in a downtrend).
+ * Uses the LAST CLOSED 4h bar, never the forming one.
+ */
+async function meanRev4hAllows(coin: string, type: "LONG" | "SHORT"): Promise<boolean> {
+  try {
+    const k4h = await fetchKlines(coin, "4h", 80);
+    const now = Date.now();
+    const closed = k4h.filter((b) => b.isClosed !== false && b.closeTime <= now);
+    if (closed.length < 30) return true; // not enough data → don't block
+    const { histogram } = calculateMACD(closed.map((b) => b.close), 8, 17, 9);
+    const hist = histogram[histogram.length - 1];
+    if (isNaN(hist)) return true;
+    return type === "LONG" ? hist > 0 : hist < 0;
+  } catch {
+    return true; // fetch failure → don't block on infrastructure
+  }
+}
+
 // ── Generic book machinery ──
 
 const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | null }> = {
@@ -267,7 +291,7 @@ const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | nul
     detect: (k: Kline[]) => latestSignal(k, detectRetestBatch(k)),
   },
   meanrev: {
-    variant: "meanrev-v1",
+    variant: "meanrev-v2-macd",
     detect: (k: Kline[]) => latestSignal(k, detectMeanRevBatch(k)),
   },
 } as const;
@@ -428,6 +452,15 @@ async function runScan(ctx: any, book: BookName) {
       if (k15.length < 60) { results.push({ pair, action: "skip", detail: "insufficient data" }); continue; }
       const sig = cfg.detect(k15);
       if (!sig) { results.push({ pair, action: "no-signal" }); continue; }
+
+      // Meanrev v2: 4H MACD trend gate — refuse to fade against the higher-TF trend
+      if (book === "meanrev") {
+        const allowed = await meanRev4hAllows(pair, sig.type);
+        if (!allowed) {
+          results.push({ pair, action: "filter-blocked", detail: `${sig.type} fade blocked — 4H MACD histogram against it` });
+          continue;
+        }
+      }
 
       const last = lastSignalTimes[pair];
       if (last && sig.signalTime - last < COOLDOWN_MS) { results.push({ pair, action: "cooldown" }); continue; }
