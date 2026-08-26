@@ -37,6 +37,11 @@ services:
     stop_grace_period: 10s
     stop_signal: SIGINT
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     expose:
       - "3210"
       - "3211"
@@ -60,6 +65,11 @@ services:
     stop_grace_period: 10s
     stop_signal: SIGINT
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     expose:
       - "6791"
     environment:
@@ -71,6 +81,11 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "80:80"
       - "443:443"
