@@ -492,7 +492,7 @@ function ShadowBookPanel() {
       } catch {}
     };
     poll();
-    const id = setInterval(poll, 10_000);
+    const id = setInterval(poll, 60_000);
     return () => { active = false; clearInterval(id); };
   }, [trades, shadowPnl]);
 
@@ -734,7 +734,7 @@ function VolumeSpikePanel() {
     let active = true;
     const poll = async () => { try { const d = await vsPnl({}); if (active) setLivePnl(d); } catch {} };
     poll();
-    const id = setInterval(poll, 10_000);
+    const id = setInterval(poll, 60_000);
     return () => { active = false; clearInterval(id); };
   }, [open.length, vsPnl]);
 
