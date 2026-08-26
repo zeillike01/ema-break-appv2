@@ -28,19 +28,23 @@ async function fetchKlines(
     closeTime: number;
   }>
 > {
-  const url = `${MEXC_BASE}/api/v1/contract/kline/${symbol}?interval=${interval}&start=${start}&end=${end}`;
+  const url = `${MEXC_BASE}/api/v1/contract/kline/${symbol}?interval=${interval}&start=${Math.floor(start/1000)}&end=${Math.floor(end/1000)}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`MEXC ${res.status}`);
   const json = await res.json();
-  if (!json.data?.success) return [];
-  return json.data.klines.map((k: any[]) => ({
-    openTime: k[0],
-    open: k[5],
-    high: k[3],
-    low: k[4],
-    close: k[2],
-    volume: k[6],
-    closeTime: k[1] - 1,
+  if (!json.success) return [];
+  const d = json.data as any;
+  const n = d.time?.length ?? 0;
+  if (n === 0) return [];
+  const stepSec = interval === 'Min15' ? 900 : interval === 'Hour4' ? 14400 : 900;
+  return Array.from({ length: n }, (_, i) => ({
+    openTime: d.time[i] * 1000,
+    open: d.open[i],
+    high: d.high[i],
+    low: d.low[i],
+    close: d.close[i],
+    volume: d.vol[i],
+    closeTime: d.time[i] * 1000 + stepSec * 1000,
   }));
 }
 

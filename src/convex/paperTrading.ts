@@ -872,6 +872,8 @@ function detectSweepSignal(
 async function runShadowScan(ctx: any) {
   const acc = await ctx.runMutation(api.paperTrading.ensureShadowAccount);
     if (!acc?.enabled) return { status: "disabled" };
+  // RACE FIX: skip if another scan ran within 90s — prevents duplicate entries
+  if ((acc.lastScanTime ?? 0) > Date.now() - 90_000) return { status: "skip", detail: "cooldown" };
 
     const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter((p: string) => p in PAIR_CONFIGS);
     const results: Array<{ pair: string; action: string; detail?: string }> = [];
@@ -1439,6 +1441,8 @@ export const getVolumeSpikeOpenPnl = action({
 async function runVolumeSpikeScan(ctx: any) {
   const acc = await ctx.runMutation(api.paperTrading.ensureVolumeSpikeAccount);
     if (!acc?.enabled) return { status: "disabled" };
+  // RACE FIX: same cooldown as shadow
+  if ((acc.lastScanTime ?? 0) > Date.now() - 90_000) return { status: "skip", detail: "cooldown" };
 
     const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter(
       (p: string) => p in PAIR_CONFIGS,
