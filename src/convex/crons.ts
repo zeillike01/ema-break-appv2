@@ -26,45 +26,49 @@ crons.interval(
   {},
 );
 
-// SHADOW BOOK — sweep + reclaim A/B test. Same 1-min schedule (no extra cron
-// job beyond this registration); controlled by the shadow account's `enabled`.
+// SHADOW BOOK — sweep + reclaim. 5-min cadence: it acts on closed 15m bars,
+// so a 5-min poll catches every signal bar with ≤5 min entry delay. Cut from
+// 1-min after the shared-plan function-call limit was hit (43.2k → 8.6k/mo).
 crons.interval(
   "mexc-shadow-sweep-tick",
-  { minutes: 1 },
+  { minutes: 5 },
   api.paperTrading.shadowScan,
   {},
 );
 
-// BOOK 4 — retest-v1 data-collection book. Same 1-min schedule.
+// BOOK 4 — retest-v1 data-collection book. 5-min cadence (same reasoning).
 crons.interval(
   "mexc-retest-tick",
-  { minutes: 1 },
+  { minutes: 5 },
   api.book45.retestScan,
   {},
 );
 
-// BOOK 5 — meanrev-v1 data-collection book. Same 1-min schedule.
+// BOOK 5 — meanrev-v2 data-collection book. 5-min cadence (same reasoning).
 crons.interval(
   "mexc-meanrev-tick",
-  { minutes: 1 },
+  { minutes: 5 },
   api.book45.meanRevScan,
   {},
 );
 
-// VOLUME SPIKE BOOK — volume spike + direction strategy. Same 1-min schedule.
+// VOLUME SPIKE BOOK — 5-min cadence (same reasoning). Note: this is the
+// budget-driven cadence, not a strategy choice — it was 1-min when it won.
 crons.interval(
   "mexc-volume-spike-tick",
-  { minutes: 1 },
+  { minutes: 5 },
   api.paperTrading.volumeSpikeScan,
   {},
 );
 
-// LIVE trading tick — inert until the live account is enabled AND armed
-crons.interval(
-  "mexc-live-trader-tick",
-  { minutes: 1 },
-  api.mexcLive.liveTick,
-  {},
-);
+// LIVE trading tick — DISABLED to save ~43k calls/month. Each tick costs a
+// function call even when the live account is disabled. Re-enable (1-min)
+// only when the live account is armed for real trading.
+// crons.interval(
+//   "mexc-live-trader-tick",
+//   { minutes: 1 },
+//   api.mexcLive.liveTick,
+//   {},
+// );
 
 export default crons;
