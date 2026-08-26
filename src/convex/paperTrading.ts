@@ -511,9 +511,16 @@ export const paperScan = action({
     const openTrades = await ctx.runQuery(api.paperTrading.getTrades);
     const open = openTrades.filter((t: any) => t.status === "open");
 
+    // ACTION COMPUTE: prefetch all open-trade klines in ONE parallel batch.
+    // The resolver below stays sequential — only the network wait overlaps.
+    const resolveK = new Map<string, Kline[]>();
+    await Promise.all(open.map(async (t: any) => {
+      try { resolveK.set(t.coin, await fetchMexcKlines(t.coin, "15m", 30)); } catch { /* handled in loop */ }
+    }));
     for (const trade of open) {
       try {
-        const k15 = await fetchMexcKlines(trade.coin, "15m", 30);
+        const k15 = resolveK.get(trade.coin);
+        if (!k15) throw new Error("kline fetch failed");
         const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
         const riskDist = Math.abs(trade.entryPrice - trade.slPrice);
         const maxTargetR = MAX_TARGET_R;
@@ -599,13 +606,26 @@ export const paperScan = action({
 
     // 3. Look for new signals on each pair
     const openCoins = new Set(open.map((t: any) => t.coin));
-    for (const pair of pairs) {
+    // ACTION COMPUTE: prefetch every pair's 15m + 4h klines in one parallel
+    // batch (16 concurrent fetches ≈ 1–2s) instead of sequential per-pair
+    // fetches. Cuts scan wall-time (and billed GB-hours) ~5–8x. Processing
+    // order and all entry logic below are unchanged.
+    const klineCache = new Map<string, { k15raw: Kline[]; k4hraw: Kline[] }>();
+    await Promise.all(pairs.map(async (pair: string) => {
       try {
-        const cfg = getPairConfig(pair);
         const [k15raw, k4hraw] = await Promise.all([
           fetchMexcKlines(pair, "15m", 400),
           fetchMexcKlines(pair, "4h", 200),
         ]);
+        klineCache.set(pair, { k15raw, k4hraw });
+      } catch { /* handled in loop */ }
+    }));
+    for (const pair of pairs) {
+      try {
+        const cfg = getPairConfig(pair);
+        const cached = klineCache.get(pair);
+        if (!cached) throw new Error("kline fetch failed");
+        const { k15raw, k4hraw } = cached;
         // AUDIT FIX: only act on CLOSED candles. The raw feed includes the
         // forming bar; trading on it meant entering up to 15 min BEFORE the
         // signal bar closed (audit caught a −14m "delay" on NEAR). Every
@@ -860,9 +880,14 @@ async function runShadowScan(ctx: any) {
     // 1. Resolve open shadow trades: fixed SL / fixed TP, adverse first
     const allShadow = await ctx.runQuery(api.paperTrading.getShadowTrades);
     const open = allShadow.filter((t: any) => t.status === "open");
+    const resolveK = new Map<string, Kline[]>();
+    await Promise.all(open.map(async (t: any) => {
+      try { resolveK.set(t.coin, await fetchMexcKlines(t.coin, "15m", 30)); } catch { /* handled in loop */ }
+    }));
     for (const trade of open) {
       try {
-        const k15 = await fetchMexcKlines(trade.coin, "15m", 30);
+        const k15 = resolveK.get(trade.coin);
+        if (!k15) throw new Error("kline fetch failed");
         const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
         const riskDist = Math.abs(trade.entryPrice - trade.slPrice);
         let mfeR = 0, maeR = 0;
@@ -902,9 +927,15 @@ async function runShadowScan(ctx: any) {
     const balance = accAfter?.balance ?? acc.balance;
 
     // 4. Scan for fresh sweep signals
+    // ACTION COMPUTE: parallel prefetch of all pairs (see paperScan).
+    const klineCache = new Map<string, Kline[]>();
+    await Promise.all(pairs.map(async (pair: string) => {
+      try { klineCache.set(pair, await fetchMexcKlines(pair, "15m", 300)); } catch { /* handled in loop */ }
+    }));
     for (const pair of pairs) {
       try {
-        const k15 = await fetchMexcKlines(pair, "15m", 300);
+        const k15 = klineCache.get(pair);
+        if (!k15) throw new Error("kline fetch failed");
         if (k15.length < 60) { results.push({ pair, action: "skip", detail: "insufficient data" }); continue; }
 
         const sig = detectSweepSignal(k15);
@@ -1420,9 +1451,14 @@ async function runVolumeSpikeScan(ctx: any) {
     // 1. Resolve open volume-spike trades: fixed SL / fixed TP, adverse first
     const allTrades = await ctx.runQuery(api.paperTrading.getVolumeSpikeTrades);
     const open = allTrades.filter((t: any) => t.status === "open");
+    const resolveK = new Map<string, Kline[]>();
+    await Promise.all(open.map(async (t: any) => {
+      try { resolveK.set(t.coin, await fetchMexcKlines(t.coin, "15m", 30)); } catch { /* handled in loop */ }
+    }));
     for (const trade of open) {
       try {
-        const k15 = await fetchMexcKlines(trade.coin, "15m", 30);
+        const k15 = resolveK.get(trade.coin);
+        if (!k15) throw new Error("kline fetch failed");
         const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
         const riskDist = Math.abs(trade.entryPrice - trade.slPrice);
         let mfeR = 0, maeR = 0;
@@ -1476,9 +1512,15 @@ async function runVolumeSpikeScan(ctx: any) {
     const balance = accAfter?.balance ?? acc.balance;
 
     // 4. Scan for fresh volume spike signals
+    // ACTION COMPUTE: parallel prefetch of all pairs (see paperScan).
+    const klineCache = new Map<string, Kline[]>();
+    await Promise.all(pairs.map(async (pair: string) => {
+      try { klineCache.set(pair, await fetchMexcKlines(pair, "15m", 100)); } catch { /* handled in loop */ }
+    }));
     for (const pair of pairs) {
       try {
-        const k15 = await fetchMexcKlines(pair, "15m", 100);
+        const k15 = klineCache.get(pair);
+        if (!k15) throw new Error("kline fetch failed");
         if (k15.length < 30) {
           results.push({ pair, action: "skip", detail: "insufficient data" });
           continue;

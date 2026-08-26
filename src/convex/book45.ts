@@ -404,9 +404,15 @@ async function runScan(ctx: any, book: BookName) {
   // 1. Resolve open trades: fixed SL / TP, adverse first, excursion tracked
   const all = await ctx.runQuery(getTrades, {});
   const open = all.filter((t: any) => t.status === "open");
+  // ACTION COMPUTE: parallel prefetch (see paperTrading.paperScan).
+  const resolveK = new Map<string, Kline[]>();
+  await Promise.all(open.map(async (t: any) => {
+    try { resolveK.set(t.coin, await fetchKlines(t.coin, "15m", 30)); } catch { /* handled in loop */ }
+  }));
   for (const trade of open) {
     try {
-      const k15 = await fetchKlines(trade.coin, "15m", 30);
+      const k15 = resolveK.get(trade.coin);
+      if (!k15) throw new Error("kline fetch failed");
       // Closed candles only: drop any still-forming bar (closeTime in future)
       const relevant = k15.filter((k: Kline) => k.closeTime > trade.entryTime && k.closeTime <= Date.now());
       const rd = Math.abs(trade.entryPrice - trade.slPrice);
@@ -446,9 +452,15 @@ async function runScan(ctx: any, book: BookName) {
   const balance = accAfter?.balance ?? acc.balance;
 
   // 4. Hunt signals
+  // ACTION COMPUTE: parallel prefetch of all pairs (see paperTrading.paperScan).
+  const klineCache = new Map<string, Kline[]>();
+  await Promise.all(pairs.map(async (pair: string) => {
+    try { klineCache.set(pair, await fetchKlines(pair, "15m", 120)); } catch { /* handled in loop */ }
+  }));
   for (const pair of pairs) {
     try {
-      const k15 = await fetchKlines(pair, "15m", 120);
+      const k15 = klineCache.get(pair);
+      if (!k15) throw new Error("kline fetch failed");
       if (k15.length < 60) { results.push({ pair, action: "skip", detail: "insufficient data" }); continue; }
       const sig = cfg.detect(k15);
       if (!sig) { results.push({ pair, action: "no-signal" }); continue; }
