@@ -26,7 +26,14 @@ const PAIRS = ["SOL", "ADA", "PEPE", "AVAX", "NEAR", "INJ", "FARTCOIN", "ARB"];
 const LEV = 50, RISK = 0.025, MAXM = 0.85, START = 150;
 const MAKER = 0.02, TAKER = 0.06;
 const SLIP = 3 / 10_000, EXIT_SLIP = 5 / 10_000, FUND = 0.0001;
-const DAYS = parseInt(process.argv[2] || "30");
+const arg = process.argv[2] || "30";
+const SWEEP = arg === "sweep";
+const DAYS = SWEEP ? 30 : parseInt(arg);
+
+// Sweep config: extMult grid × filter mode × TP style
+const SWEEP_EXTS = [1.2, 1.4, 1.6, 2.0, 2.5, 3.0];
+let SWEEP_TP_MODE: "mean" | "fixed" = "mean";
+let SWEEP_TP_R = 1;
 
 // ── cache loaders (/tmp/revsweep-<coin>-<tf>-<date>.json) ──
 
@@ -118,7 +125,7 @@ function detectMeanRev(k: Kline[], extMult = 2.0): RSig[] {
 
 // ── Honest walker (same as retest/meanrev lab) ──
 
-function runBook(sigsByPair: Map<string, RSig[]>, ksByPair: Map<string, Kline[]>): { trades: { r: number; pnl: number }[]; final: number } {
+function runBook(sigsByPair: Map<string, RSig[]>, ksByPair: Map<string, Kline[]>, tpMode: "mean" | "fixed" = "mean", tpR = 1): { trades: { r: number; pnl: number }[]; final: number } {
   const cutoff = Date.now() - DAYS * 86_400_000;
   type S = RSig & { coin: string; time: number; k: Kline[] };
   const all: S[] = [];
@@ -146,12 +153,17 @@ function runBook(sigsByPair: Map<string, RSig[]>, ksByPair: Map<string, Kline[]>
     const maxN = bal * MAXM * LEV;
     if (size * entry > maxN) size = maxN / entry;
 
-    // TP = EMA20 mean at signal bar (meanrev target)
-    const kE = 2 / 21;
-    let e = sig.k[0].close;
-    for (let i = 1; i <= sig.barIdx; i++) e = sig.k[i].close * kE + e * (1 - kE);
-    const tp = e;
-    if ((tp - entry) * side <= 0) continue;
+    // TP: EMA20 mean at signal bar (meanrev), or a fixed R multiple
+    let tp: number;
+    if (tpMode === "mean") {
+      const kE = 2 / 21;
+      let e = sig.k[0].close;
+      for (let i = 1; i <= sig.barIdx; i++) e = sig.k[i].close * kE + e * (1 - kE);
+      tp = e;
+      if ((tp - entry) * side <= 0) continue;
+    } else {
+      tp = entry + side * tpR * rd;
+    }
 
     const future = sig.k.slice(sig.barIdx + 1);
     let r = 0, exitP = entry, exitT = sig.time, maker = false, reason = "";
@@ -194,6 +206,60 @@ function stats(trades: { r: number; pnl: number }[]) {
 }
 
 // ── Main ──
+
+if (SWEEP) {
+  console.log(`╔════════════════════════════════════════════════════╗`);
+  console.log(`║  MEANREV EXTENSION SWEEP — extMult × filter × TP   ║`);
+  console.log(`╚════════════════════════════════════════════════════╝`);
+  const ks15 = new Map<string, Kline[]>();
+  const ks4h = new Map<string, Kline[]>();
+  for (const c of PAIRS) {
+    const k = loadCache(c, "15m");
+    const k4 = loadCache(c, "4h");
+    if (k.length > 100 && k4.length > 30) { ks15.set(c, k); ks4h.set(c, k4); }
+  }
+  if (!ks15.size) { console.error("No cached data in /tmp — refresh caches first."); process.exit(1); }
+  console.log(`pairs loaded: ${[...ks15.keys()].join(", ")}`);
+
+  // Pre-detect at every extMult
+  const rawByExt = new Map<number, Map<string, RSig[]>>();
+  for (const ext of SWEEP_EXTS) {
+    const m = new Map<string, RSig[]>();
+    for (const [c, k] of ks15) m.set(c, detectMeanRev(k, ext));
+    rawByExt.set(ext, m);
+  }
+
+  function filtered(mode: "baseline" | "aligned", sigsByPair: Map<string, RSig[]>): Map<string, RSig[]> {
+    const out = new Map<string, RSig[]>();
+    for (const [c, sigs] of sigsByPair) {
+      const k4 = ks4h.get(c)!;
+      out.set(c, mode === "baseline" ? sigs : sigs.filter((s) => {
+        const h = histAt(k4, ks15.get(c)![s.barIdx].closeTime);
+        if (h === undefined || Math.abs(h) < 1e-9) return false;
+        return s.type === "LONG" ? h > 0 : h < 0;
+      }));
+    }
+    return out;
+  }
+
+  const header = `ext  | filter   | tp     | ${stats([])}`;
+  console.log(`\n${"ext".padEnd(5)}| ${"filter".padEnd(9)}| ${"tp".padEnd(7)}| result`);
+  console.log("-".repeat(105));
+
+  for (const ext of SWEEP_EXTS) {
+    for (const fmode of ["baseline", "aligned"] as const) {
+      for (const [tpModeLabel, tpMode, tpR] of [["mean", "mean", 0], ["fixed1R", "fixed", 1], ["fixed2R", "fixed", 2]] as const) {
+        const res = runBook(filtered(fmode, rawByExt.get(ext)!), ks15, tpMode as "mean" | "fixed", tpR);
+        const ret = res.trades.length
+          ? `${res.trades.length}t ${((res.trades.filter((t) => t.pnl > 0).length / res.trades.length) * 100).toFixed(0).padStart(3)}% WR PF ${(res.trades.reduce((a, t) => a + Math.max(0, t.pnl), 0) / Math.max(0.01, res.trades.reduce((a, t) => a + Math.max(0, -t.pnl), 0))).toFixed(2)} avgR ${(res.trades.reduce((a, t) => a + t.r, 0) / res.trades.length).toFixed(2)} ${(((res.final - START) / START) * 100).toFixed(1).padStart(7)}% → $${res.final.toFixed(0)}`
+          : "no trades";
+        console.log(`${String(ext).padEnd(5)}| ${fmode.padEnd(9)}| ${tpModeLabel.padEnd(7)}| ${ret}`);
+      }
+    }
+    console.log("-".repeat(105));
+  }
+  process.exit(0);
+}
 
 console.log(`╔════════════════════════════════════════════════════╗`);
 console.log(`║  MEANREV 4H-MACD FILTER A/B — ${DAYS}d honest walker   ║`);
