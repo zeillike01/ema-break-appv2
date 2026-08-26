@@ -360,11 +360,14 @@ function signalsFor(book: BookName) {
   return async (ctx: any, args: { lastSignalTimes: Record<string, number>; lastScanTime: number; lastScanResult: string }) => {
     const acc = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", book)).first();
     if (!acc) return;
+    const dayKey = new Date().toISOString().slice(0, 10);
     await ctx.db.patch(acc._id, {
       lastSignalTimes: args.lastSignalTimes,
       lastScanTime: args.lastScanTime,
       lastScanResult: args.lastScanResult,
       totalScans: (acc.totalScans ?? 0) + 1,
+      scansToday: acc.scansDate === dayKey ? (acc.scansToday ?? 0) + 1 : 1,
+      scansDate: dayKey,
     });
   };
 }
