@@ -119,10 +119,12 @@ export function detectVwapSignal(
 
     if (!e9 || !e20 || !e50 || !vwap || !htfEma200 || htfEma200 === 0 || e50 === 0) continue;
 
-    // Volume must increase
+    // Volume must increase on entry candle (pullback reversal confirmation)
+    // but not too much — >2x is a volume spike, not a clean pullback reversal
     if (bar.volume <= 0 || prevBar.volume <= 0) continue;
     const volIncrease = bar.volume / prevBar.volume;
-    if (volIncrease < 1.0) continue;
+    if (volIncrease < 1.0) continue;  // no volume increase = no buyers
+    if (volIncrease > 2.0) continue;  // volume spike = not a pullback setup
 
     // ── LONG ──
     if (bar.close > htfEma200) {
