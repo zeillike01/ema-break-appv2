@@ -16,7 +16,7 @@ import { RetestBookPanel, OrbBookPanel } from "@/components/DataBookPanel";
 // what the backend actually scans (removed pairs like HYPE/AAVE/PENGU vanish).
 const BOOK = Object.keys(PAIR_CONFIGS);
 const PENDING_TTL_MS = 4 * 60 * 60 * 1000; // must match PENDING_TTL_MS in paperTrading.ts (4h)
-const LOCK_START_R = 3; // must match LOCK_START_R in paperTrading.ts
+// VWAP v2: fixed 2R TP, no trailing/locking
 
 // All wall-clock timestamps render in Philippine Standard Time (UTC+8).
 const phtOf = (ms: number) =>
@@ -98,7 +98,7 @@ export function PaperTradingPanel() {
   }, [paperScan]);
 
   // NOTE: scheduled scanning is handled by the server-side Convex cron
-  // (adaptive: ~5 min regular, every minute while a signal awaits confirmation).
+  // (1-min cron, gated by bar close + stale fallback).
   // The browser never needs to stay open — runScan is manual-only now.
   useEffect(() => {
     return () => {
@@ -119,7 +119,7 @@ export function PaperTradingPanel() {
   const pnlFor = (id: string) =>
     livePnl?.positions?.find((p: any) => p.id === id);
 
-  // Signal→entry delay: how long the signal waited for the 3m EMA confirm.
+  // Signal→entry delay: how long the signal waited before entry.
   // "0m" = entered on the first scan after the break bar closed (fresh).
   const sessionMs = account?.enabled && account?.enabledSince ? Date.now() - account.enabledSince : 0;
   const totalRunMs = (account?.totalEnabledMs ?? 0) + sessionMs;
@@ -225,7 +225,7 @@ export function PaperTradingPanel() {
               ) : (
                 <span className="inline-flex items-center gap-1.5">
                   <span className="inline-block size-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  Live 24/7 (server cron) · full scan on each 15m bar close, every minute while a signal awaits confirmation · {account.totalScans ?? 0} scans done · {account.scansToday ?? 0} today
+                  Live 24/7 (server cron) · scan on each 15m bar close · {account.totalScans ?? 0} scans done · {account.scansToday ?? 0} today
                 </span>
               )}
             </span>
@@ -234,7 +234,7 @@ export function PaperTradingPanel() {
         )}
       </GlassCard>
 
-      {/* Pending signals — reversal signals parked, awaiting 3m EMA 31 confirm */}
+      {/* Pending signals — tracked for audit, VWAP v2 enters immediately on signal */}
       <PendingSignals pending={account.pendingSignals} directions={(account as any).pendingDirections} />
 
       {/* Entry diagram */}
@@ -242,11 +242,19 @@ export function PaperTradingPanel() {
         className="text-[11px] font-medium text-blue-600 hover:text-blue-700"
         onClick={() => setShowMainDiagram((s) => !s)}
       >
-        {showMainDiagram ? "▾ Hide entry diagram" : "▸ How the main book enters (diagram)"}
+        {showMainDiagram ? "▾ Hide entry diagram" : "▸ How the main book enters (VWAP Pullback v2)"}
       </button>
       {showMainDiagram && (
-        <div className="mt-2 mx-auto max-w-xl rounded-lg border border-white/50 bg-white/60 p-2">
-          <img src="/reversal-strategy.svg" alt="Reversal entry diagram" className="w-full rounded-md" />
+        <div className="mt-2 mx-auto max-w-xl rounded-lg border border-white/50 bg-white/60 p-4">
+          <div className="text-[11px] text-slate-600 space-y-1">
+            <p className="font-semibold text-slate-700">VWAP Pullback Trend Continuation v2</p>
+            <p><span className="text-blue-600">1H Filter:</span> Price {'>'} 1H EMA 200 (long) / {'<'} (short)</p>
+            <p><span className="text-blue-600">15m Trend:</span> EMA 9 {'>'} 20 {'>'} 50 + Price {'>'} VWAP</p>
+            <p><span className="text-blue-600">Pullback:</span> Price dips to EMA20/VWAP zone, volume dries up</p>
+            <p><span className="text-blue-600">Entry:</span> Rejection candle + volume increase + EMA9 holds</p>
+            <p><span className="text-emerald-600">SL:</span> Below pullback swing + 0.2% buffer</p>
+            <p><span className="text-emerald-600">TP:</span> Fixed 2R</p>
+          </div>
         </div>
       )}
 
@@ -319,8 +327,8 @@ export function PaperTradingPanel() {
                   <th className="pb-1 pr-3">Now</th>
                   <th className="pb-1 pr-3">Live PnL</th>
                   <th className="pb-1 pr-3">SL</th>
-                  <th className="pb-1 pr-3">Max TP</th>
-                  <th className="pb-1">R / Lock</th>
+                  <th className="pb-1 pr-3">TP (2R)</th>
+                  <th className="pb-1">R</th>
                 </tr>
               </thead>
               <tbody>
@@ -375,23 +383,21 @@ export function PaperTradingPanel() {
                       })()}
                     </td>
                     <td className="py-1.5 pr-3">
-                      <span className="text-red-500" title="Structure-anchored stop (1R)">${t.slPrice.toLocaleString()}</span>
-                      <span className="text-slate-300 text-[10px]"> ·1R</span>
+                      <span className="text-red-500" title="Pullback swing + 0.2% buffer">${t.slPrice.toLocaleString()}</span>
                     </td>
-                    <td className="py-1.5 pr-3 text-emerald-600" title="20R hard cap — actual exit is the ratchet trail">${t.tpPrice.toLocaleString()}</td>
+                    <td className="py-1.5 pr-3 text-emerald-600" title="Fixed 2R take-profit">${t.tpPrice.toLocaleString()}</td>
                     <td className="py-1.5">
                       {(() => {
                         const p = pnlFor(t._id);
                         if (!p || !p.currentPrice) return <span className="text-slate-300 text-[10px]">…</span>;
                         const risk = Math.abs(t.entryPrice - t.slPrice);
                         const r = ((p.currentPrice - t.entryPrice) * (t.type === "LONG" ? 1 : -1)) / risk;
-                        const trailing = r >= LOCK_START_R;
                         return (
                           <span className={cn(
                             "text-[10px] font-semibold px-1.5 rounded",
-                            trailing ? "bg-emerald-100 text-emerald-700" : "bg-white/60 text-slate-600",
+                            r >= 0 ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600",
                           )}>
-                            {r >= 0 ? "+" : "−"}{Math.abs(r).toFixed(1)}R {trailing ? "· trailing" : `· lock @${LOCK_START_R}R`}
+                            {r >= 0 ? "+" : "−"}{Math.abs(r).toFixed(1)}R
                           </span>
                         );
                       })()}
@@ -952,7 +958,7 @@ function VolumeSpikePanel() {
   );
 }
 
-/* ─── Pending Signals: reversal signals parked while the 3m EMA 31 gate decides ─── */
+/* ─── Pending Signals: tracked for audit, expires after 4h ─── */
 
 function PendingSignals({ pending, directions }: { pending?: Record<string, number>; directions?: Record<string, string> }) {
   const [, setClock] = useState(0);
@@ -972,7 +978,7 @@ function PendingSignals({ pending, directions }: { pending?: Record<string, numb
     <GlassCard className="p-4">
       <div className="flex items-center justify-between mb-2">
         <p className="text-xs font-medium text-slate-600">Pending Signals</p>
-        <span className="text-[10px] text-slate-400">awaiting 3m EMA 31 confirm · expires after 4h</span>
+        <span className="text-[10px] text-slate-400">tracked for audit · expires after 4h</span>
       </div>
       {entries.length === 0 ? (
         <p className="text-[11px] text-slate-400 py-3 text-center">No signals waiting — the scanner is watching all book pairs.</p>
