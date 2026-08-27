@@ -10,11 +10,7 @@ import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
-import {
-  scanReversalSignals,
-  checkEma3mFilter,
-  isCurrentFilterAllowed,
-} from "../lib/strategy";
+import { detectVwapSignal } from "./vwapStrategy";
 import {
   PAIR_CONFIGS,
   getPairConfig,
@@ -49,10 +45,10 @@ const STALE_FALLBACK_MS = 10 * 60_000;
 // rejected — not entered 5 hours later. Previously set to 8h, which let
 // NEAR and INJ enter at 21:45 PHT on signals that fired at 16:15 PHT.
 const PENDING_TTL_MS = 4 * 3_600_000; // 4h — covers one full 4H bar cycle; the 3m EMA 31 gate still enforces entry freshness
-// Reversal variant: 20R hard cap (ratchet TP)
-const MAX_TARGET_R = 20;
-const LOCK_START_R = 3;
-const LOCK_STEP_R = 1.5;
+// VWAP Pullback v2: fixed 2R take-profit
+const VWAP_TP_R = 2;
+const VWAP_RISK_PCT = 0.025;
+const VWAP_LEVERAGE = 50;
 
 // ── FIBONACCI BOOK — replaced shadow (sweep) book ──
 const SHADOW_COOLDOWN_MS = 12 * 900_000; // one sweep signal per pair per 3h
@@ -380,7 +376,7 @@ export const ensureAccount = mutation({
       startBalance: START_BALANCE,
       enabled: false,
       pairs: ["SOL", "NEAR", "INJ", "ENA", "DOT", "FARTCOIN", "ARB"],
-      strategyVersion: "reversal-v1",
+      strategyVersion: "vwap-v2",
       lastSignalTimes: {},
       totalScans: 0,
     });
@@ -541,13 +537,10 @@ export const paperScan = action({
         if (!k15) throw new Error("kline fetch failed");
         const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
         const riskDist = Math.abs(trade.entryPrice - trade.slPrice);
-        const maxTargetR = MAX_TARGET_R;
-        const lockStartR = LOCK_START_R;
-        let peakR = trade.trailPeakR ?? 0;
-        let lockPrice = trade.trailLockPrice ?? 0;
         let closed = false;
-        // Excursion tracking (recorded at close — retrace profile for tuning)
         let mfeR = 0, maeR = 0;
+        // Fixed 2R take-profit (no ratchet)
+        const tpR = VWAP_TP_R;
         for (const bar of relevant) {
           if (riskDist > 0) {
             const fav = trade.type === "LONG"
@@ -560,59 +553,29 @@ export const paperScan = action({
             if (adv > maeR) maeR = adv;
           }
           if (trade.type === "LONG") {
-            const maxPrice = trade.entryPrice + riskDist * maxTargetR;
             if (bar.low <= trade.slPrice) {
               await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", Math.max(0, mfeR), Math.max(0, maeR));
-              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", Math.max(0, mfeR), Math.max(0, maeR));
               closed = true; break;
             }
-            if (lockPrice > 0 && bar.low <= lockPrice) {
-              await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Trail Lock", Math.max(0, mfeR), Math.max(0, maeR));
+            const tpPrice = trade.entryPrice + riskDist * tpR;
+            if (bar.high >= tpPrice) {
+              await closePaperTrade(ctx, trade, tpPrice, bar.closeTime, "Take Profit", Math.max(0, mfeR), Math.max(0, maeR));
               closed = true; break;
-            }
-            if (bar.high >= maxPrice) {
-              await closePaperTrade(ctx, trade, maxPrice, bar.closeTime, "Max Target 8R", Math.max(0, mfeR), Math.max(0, maeR));
-              closed = true; break;
-            }
-            const barPeakR = (bar.high - trade.entryPrice) / riskDist;
-            if (barPeakR > peakR) peakR = barPeakR;
-            if (peakR >= lockStartR) {
-              const lockR = lockStartR + Math.floor((peakR - lockStartR) / LOCK_STEP_R) * LOCK_STEP_R;
-              const newLock = trade.entryPrice + riskDist * lockR;
-              if (newLock > lockPrice) lockPrice = newLock;
             }
           } else {
-            const maxPrice = trade.entryPrice - riskDist * maxTargetR;
             if (bar.high >= trade.slPrice) {
               await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", Math.max(0, mfeR), Math.max(0, maeR));
               closed = true; break;
             }
-            if (lockPrice > 0 && bar.high >= lockPrice) {
-              await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Trail Lock", Math.max(0, mfeR), Math.max(0, maeR));
+            const tpPrice = trade.entryPrice - riskDist * tpR;
+            if (bar.low <= tpPrice) {
+              await closePaperTrade(ctx, trade, tpPrice, bar.closeTime, "Take Profit", Math.max(0, mfeR), Math.max(0, maeR));
               closed = true; break;
-            }
-            if (bar.low <= maxPrice) {
-              await closePaperTrade(ctx, trade, maxPrice, bar.closeTime, "Max Target 8R", Math.max(0, mfeR), Math.max(0, maeR));
-              closed = true; break;
-            }
-            const barPeakR = (trade.entryPrice - bar.low) / riskDist;
-            if (barPeakR > peakR) peakR = barPeakR;
-            if (peakR >= lockStartR) {
-              const lockR = lockStartR + Math.floor((peakR - lockStartR) / LOCK_STEP_R) * LOCK_STEP_R;
-              const newLock = trade.entryPrice - riskDist * lockR;
-              if (lockPrice === 0 || newLock < lockPrice) lockPrice = newLock;
             }
           }
         }
         if (closed) {
           results.push({ pair: trade.coin, action: "closed", detail: trade.reason ?? "" });
-        } else if (peakR !== (trade.trailPeakR ?? 0) || lockPrice !== (trade.trailLockPrice ?? 0)) {
-          await ctx.runMutation(api.paperTrading.updateTradeTrail, {
-            id: trade._id,
-            trailPeakR: peakR,
-            trailLockPrice: lockPrice,
-          });
-          results.push({ pair: trade.coin, action: "trail-update", detail: `peak ${peakR.toFixed(1)}R lock ${lockPrice > 0 ? lockPrice.toPrecision(6) : "none"}` });
         }
       } catch (e: any) {
         results.push({ pair: trade.coin, action: "resolve-error", detail: e.message });
@@ -623,66 +586,29 @@ export const paperScan = action({
     const accAfter = await ctx.runQuery(api.paperTrading.getAccount);
     balance = accAfter?.balance ?? balance;
 
-    // 3. Look for new signals on each pair
+    // 3. Look for new signals on each pair — VWAP Pullback v2
     const openCoins = new Set(open.map((t: any) => t.coin));
-    // ACTION COMPUTE: prefetch every pair's 15m + 4h klines in one parallel
-    // batch (16 concurrent fetches ≈ 1–2s) instead of sequential per-pair
-    // fetches. Cuts scan wall-time (and billed GB-hours) ~5–8x. Processing
-    // order and all entry logic below are unchanged.
-    const klineCache = new Map<string, { k15raw: Kline[]; k4hraw: Kline[] }>();
+    // Only need 15m data now (1H EMA 200 is derived from 15m internally)
+    const klineCache = new Map<string, Kline[]>();
     await Promise.all(pairs.map(async (pair: string) => {
       try {
-        const [k15raw, k4hraw] = await Promise.all([
-          fetchMexcKlines(pair, "15m", 400),
-          fetchMexcKlines(pair, "4h", 200),
-        ]);
-        klineCache.set(pair, { k15raw, k4hraw });
+        klineCache.set(pair, await fetchMexcKlines(pair, "15m", 900)); // ~9 days for EMA200 warmup
       } catch { /* handled in loop */ }
     }));
     for (const pair of pairs) {
       try {
-        const cfg = getPairConfig(pair);
-        const cached = klineCache.get(pair);
-        if (!cached) throw new Error("kline fetch failed");
-        const { k15raw, k4hraw } = cached;
-        // AUDIT FIX: only act on CLOSED candles. The raw feed includes the
-        // forming bar; trading on it meant entering up to 15 min BEFORE the
-        // signal bar closed (audit caught a −14m "delay" on NEAR). Every
-        // other book's detector already filters to closed bars — main now does too.
+        const k15raw = klineCache.get(pair);
+        if (!k15raw) throw new Error("kline fetch failed");
+        // Only act on CLOSED candles
         const k15 = k15raw.filter((k) => k.closeTime <= now);
-        const k4h = k4hraw.filter((k) => k.closeTime <= now);
-        if (k15.length < 60 || k4h.length < 30) {
-          results.push({ pair, action: "skip", detail: "insufficient data" });
+        if (k15.length < 820) {
+          results.push({ pair, action: "skip", detail: "insufficient data (need 820+ bars)" });
           continue;
         }
 
-        const signals = scanReversalSignals(k15, k4h, cfg.pivotLookback, "macd", cfg.ema15m, 12);
-        const latest = signals[signals.length - 1];
-
-        const pendingTime = pendingSignals[pair];
-        const seenUpTo = lastSignalTimes[pair] ?? 0;
-        let activeTime: number | null = null;
-        let activeType: "LONG" | "SHORT" | null = null;
-
-        if (pendingTime && (!latest || latest.time !== pendingTime)) {
-          delete pendingSignals[pair];
-          delete pendingDirections[pair];
-          lastSignalTimes[pair] = pendingTime;
-          results.push({ pair, action: "expire-pending" });
-        }
-
-        if (latest) {
-          if (latest.time === (pendingSignals[pair] ?? -1)) {
-            activeTime = latest.time;
-            activeType = latest.type;
-          } else if (latest.time > seenUpTo) {
-            activeTime = latest.time;
-            activeType = latest.type;
-          } else {
-            results.push({ pair, action: "no-signal", detail: "already seen" });
-            continue;
-          }
-        } else {
+        const lastSeen = lastSignalTimes[pair] ?? 0;
+        const sig = detectVwapSignal(k15, lastSeen);
+        if (!sig) {
           results.push({ pair, action: "no-signal" });
           continue;
         }
@@ -692,102 +618,54 @@ export const paperScan = action({
           continue;
         }
 
-        // 1. Staleness guard: signal older than the pending TTL is dead.
-        if (now - activeTime! > PENDING_TTL_MS) {
-          lastSignalTimes[pair] = activeTime!;
-          delete pendingSignals[pair];
-          delete pendingDirections[pair];
-          results.push({ pair, action: "expired", detail: `signal ${Math.round((now - activeTime!) / 3_600_000)}h old (> ${PENDING_TTL_MS / 3_600_000}h)` });
+        // Staleness guard: signal older than 4h is dead
+        if (now - sig.signalTime > PENDING_TTL_MS) {
+          lastSignalTimes[pair] = sig.signalTime;
+          results.push({ pair, action: "expired", detail: `signal ${Math.round((now - sig.signalTime) / 3_600_000)}h old` });
           continue;
         }
 
-        // 2. Re-check 4H filter with CURRENT data.
-        if (!isCurrentFilterAllowed(k4h, latest.type!, "macd")) {
-          lastSignalTimes[pair] = activeTime!;
-          delete pendingSignals[pair];
-          delete pendingDirections[pair];
-          results.push({ pair, action: "filter-blocked", detail: `${latest.type} blocked by current 4H filter (MACD red)` });
+        const entryPrice = applyEntrySlip(sig.entryPrice, sig.type, pair);
+        const riskDist = Math.abs(entryPrice - sig.slPrice);
+        if (riskDist <= 0 || riskDist / entryPrice > 0.03) {
+          results.push({ pair, action: "skip", detail: "invalid risk distance" });
           continue;
         }
-
-        // 2b. Structure-break guard: if price has moved through the structure level, the setup is dead.
-        const currentPrice = k15[k15.length - 1]?.close ?? 0;
-        if (latest.structurePrice && currentPrice > 0) {
-          const structBroken = (latest.type === "LONG" && currentPrice < latest.structurePrice) ||
-                               (latest.type === "SHORT" && currentPrice > latest.structurePrice);
-          if (structBroken) {
-            lastSignalTimes[pair] = activeTime!;
-            delete pendingSignals[pair];
-            delete pendingDirections[pair];
-            results.push({ pair, action: "struct-broken", detail: `${latest.type} structure ${latest.structurePrice.toFixed(6)} breached by price ${currentPrice.toFixed(6)}` });
-            continue;
-          }
-        }
-
-        // 3. 3m EMA 31 confirmation gate.
-        if (cfg.confirmTf && cfg.confirmTf !== "") {
-          try {
-            const k1m = await fetchMexcKlines(pair, "1m", 500);
-            const k3m = aggregate1mTo3m(k1m);
-            if (k3m.length >= 40) {
-              const confirmCheck = checkEma3mFilter(k3m, latest.type as "LONG" | "SHORT", cfg.confirmEma);
-              if (!confirmCheck.confirmed) {
-                pendingSignals[pair] = latest.time;
-                pendingDirections[pair] = latest.type;
-                fastScanUntil = now + 60_000;
-                results.push({ pair, action: "pending-confirm", detail: confirmCheck.label });
-                continue;
-              }
-            }
-          } catch (e: any) {
-            results.push({ pair, action: "confirm-error", detail: e.message });
-            continue;
-          }
-        }
-
-        const entryBar = k15[k15.length - 1];
-        const entryPrice = applyEntrySlip(entryBar.close, latest.type, pair);
-        const slPrice = latest.type === "LONG"
-          ? ((latest.structurePrice ?? entryPrice) * (1 - cfg.slPct))
-          : ((latest.structurePrice ?? entryPrice) * (1 + cfg.slPct));
-        const actualStopPct = Math.abs(entryPrice - slPrice) / entryPrice;
+        const actualStopPct = riskDist / entryPrice;
         const sizeCoin = calculatePositionSize(
           balance,
           entryPrice,
           pair,
-          SCAN_LEVERAGE,
-          undefined,
+          VWAP_LEVERAGE,
+          VWAP_RISK_PCT,
           actualStopPct,
         );
-        const tpPrice = latest.type === "LONG"
-          ? entryPrice + Math.abs(entryPrice - slPrice) * MAX_TARGET_R
-          : entryPrice - Math.abs(entryPrice - slPrice) * MAX_TARGET_R;
+        const tpPrice = sig.type === "LONG"
+          ? entryPrice + riskDist * VWAP_TP_R
+          : entryPrice - riskDist * VWAP_TP_R;
 
-        // Regime/context tags for live-data tuning (best-effort, never blocks)
-        const enrich = await buildTradeEnrichment(pair, k15, activeTime!);
+        const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
 
         const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin: pair,
-          type: latest.type,
+          type: sig.type,
           entryPrice,
-          slPrice,
+          slPrice: sig.slPrice,
           tpPrice,
           sizeCoin,
-          leverage: SCAN_LEVERAGE,
-          entryTime: entryBar.closeTime,
-          signalTime: activeTime!,
-          variant: "reversal-v1",
+          leverage: VWAP_LEVERAGE,
+          entryTime: sig.signalTime,
+          signalTime: sig.signalTime,
+          variant: "vwap-v2",
           ...enrich,
         });
         if (!inserted) {
           results.push({ pair, action: "skip", detail: "duplicate open trade blocked" });
           continue;
         }
-        lastSignalTimes[pair] = activeTime!;
-        delete pendingSignals[pair];
-        delete pendingDirections[pair];
+        lastSignalTimes[pair] = sig.signalTime;
         openCoins.add(pair);
-        results.push({ pair, action: "paper-trade", detail: `${activeType} @ ${entryPrice}` });
+        results.push({ pair, action: "paper-trade", detail: `${sig.type} @ ${entryPrice} (vwap-v2)` });
       } catch (e: any) {
         results.push({ pair, action: "error", detail: e.message });
       }
@@ -795,9 +673,9 @@ export const paperScan = action({
 
     await ctx.runMutation(api.paperTrading.recordScan, {
       lastSignalTimes,
-      pendingSignals,
-      pendingDirections,
-      fastScanUntil,
+      pendingSignals: {},
+      pendingDirections: {},
+      fastScanUntil: 0,
       result: results.map((r) => `${r.pair}:${r.action}${r.detail ? `(${r.detail})` : ""}`).join(" | "),
     });
     await ctx.runMutation(api.paperTrading.releaseScanLock, {});
