@@ -300,21 +300,21 @@ export function RetestBookPanel() {
   );
 }
 
-/** Book 5 — meanrev-v1 */
-export function MeanRevBookPanel() {
+/** Book 5 — ORB (Opening Range Breakout) */
+export function OrbBookPanel() {
   return (
     <DataBookPanel
-      title="Mean Reversion Book"
-      subtitle="meanrev-v1"
-      mechanics="≥2×ATR beyond EMA20 + RSI(2) extreme → fade to the mean · backtest: bleeds (−46%/30d) · data collector"
-      accent="bg-amber-500"
-      accountQuery={api.book45.getMeanRevAccount}
-      tradesQuery={api.book45.getMeanRevTrades}
-      pnlAction={api.book45.getMeanRevOpenPnl}
-      setEnabledMutation={api.book45.setMeanRevEnabled}
-      refillMutation={api.book45.refillMeanRevBalance}
-      diagramSrc="/meanrev-strategy.svg"
-      diagramAlt="Mean reversion entry diagram — long and short"
+      title="ORB Book"
+      subtitle="orb-v1"
+      mechanics="Session range break + 4H MACD filter + 2R TP · backtest: +48%/30d · data collector"
+      accent="bg-cyan-500"
+      accountQuery={api.book45.getOrbAccount}
+      tradesQuery={api.book45.getOrbTrades}
+      pnlAction={api.book45.getOrbOpenPnl}
+      setEnabledMutation={api.book45.setOrbEnabled}
+      refillMutation={api.book45.refillOrbBalance}
+      diagramSrc="/orb-strategy.svg"
+      diagramAlt="ORB entry diagram — long and short"
     />
   );
 }

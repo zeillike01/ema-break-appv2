@@ -10,7 +10,7 @@ import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Play, Square, RotateCcw, Loader2, TrendingUp, TrendingDown, Wallet, Activity, DollarSign } from "lucide-react";
-import { RetestBookPanel, MeanRevBookPanel } from "@/components/DataBookPanel";
+import { RetestBookPanel, OrbBookPanel } from "@/components/DataBookPanel";
 
 // Live book — derived straight from PAIR_CONFIGS so it can never drift from
 // what the backend actually scans (removed pairs like HYPE/AAVE/PENGU vanish).
@@ -464,7 +464,7 @@ export function PaperTradingPanel() {
       <FibonacciBookPanel />
       <VolumeSpikePanel />
       <RetestBookPanel />
-      <MeanRevBookPanel />
+      <OrbBookPanel />
     </div>
   );
 }

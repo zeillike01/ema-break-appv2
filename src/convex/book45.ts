@@ -25,6 +25,7 @@ import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { calculateMACD } from "../lib/strategy";
+import { detectOrbSignal } from "./orbStrategy";
 
 const MEXC_BASE = "https://contract.mexc.com";
 const MAKER = 0.02, TAKER = 0.06;
@@ -302,6 +303,10 @@ const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | nul
     variant: "meanrev-v2-macd",
     detect: (k: Kline[]) => latestSignal(k, detectMeanRevBatch(k)),
   },
+  orb: {
+    variant: "orb-v1",
+    detect: (k: Kline[]) => detectOrbSignal(k),
+  },
 } as const;
 
 type BookName = keyof typeof BOOKS;
@@ -316,6 +321,10 @@ export const getMeanRevAccount = query({
   args: {},
   handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "meanrev")).first(),
 });
+export const getOrbAccount = query({
+  args: {},
+  handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "orb")).first(),
+});
 
 function tradesFor(book: string) {
   return async (ctx: any) => {
@@ -326,6 +335,7 @@ function tradesFor(book: string) {
 // (typed as any — dynamic per-book helpers)
 export const getRetestTrades = query({ args: {}, handler: tradesFor("retest") });
 export const getMeanRevTrades = query({ args: {}, handler: tradesFor("meanrev") });
+export const getOrbTrades = query({ args: {}, handler: tradesFor("orb") });
 
 function ensureFor(book: BookName, version: string) {
   return async (ctx: any) => {
@@ -346,6 +356,7 @@ function ensureFor(book: BookName, version: string) {
 }
 export const ensureRetestAccount = mutation({ args: {}, handler: ensureFor("retest", "retest-v1") });
 export const ensureMeanRevAccount = mutation({ args: {}, handler: ensureFor("meanrev", "meanrev-v1") });
+export const ensureOrbAccount = mutation({ args: {}, handler: ensureFor("orb", "orb-v1") });
 
 function setEnabledFor(book: BookName) {
   return async (ctx: any, args: { enabled: boolean }) => {
@@ -355,6 +366,7 @@ function setEnabledFor(book: BookName) {
 }
 export const setRetestEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("retest") });
 export const setMeanRevEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("meanrev") });
+export const setOrbEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("orb") });
 
 function signalsFor(book: BookName) {
   return async (ctx: any, args: { lastSignalTimes: Record<string, number>; lastScanTime: number; lastScanResult: string }) => {
@@ -379,6 +391,10 @@ export const updateMeanRevSignals = mutation({
   args: { lastSignalTimes: v.record(v.string(), v.number()), lastScanTime: v.number(), lastScanResult: v.string() },
   handler: signalsFor("meanrev"),
 });
+export const updateOrbSignals = mutation({
+  args: { lastSignalTimes: v.record(v.string(), v.number()), lastScanTime: v.number(), lastScanResult: v.string() },
+  handler: signalsFor("orb"),
+});
 
 function refillFor(book: BookName) {
   return async (ctx: any) => {
@@ -395,15 +411,16 @@ function refillFor(book: BookName) {
 }
 export const refillRetestBalance = mutation({ args: {}, handler: refillFor("retest") });
 export const refillMeanRevBalance = mutation({ args: {}, handler: refillFor("meanrev") });
+export const refillOrbBalance = mutation({ args: {}, handler: refillFor("orb") });
 
 // ── Scans ──
 
 async function runScan(ctx: any, book: BookName) {
   const cfg = BOOKS[book];
-  const getAcc = book === "retest" ? api.book45.getRetestAccount : api.book45.getMeanRevAccount;
-  const ensureAcc = book === "retest" ? api.book45.ensureRetestAccount : api.book45.ensureMeanRevAccount;
-  const getTrades = book === "retest" ? api.book45.getRetestTrades : api.book45.getMeanRevTrades;
-  const updateSigs = book === "retest" ? api.book45.updateRetestSignals : api.book45.updateMeanRevSignals;
+  const getAcc = book === "retest" ? api.book45.getRetestAccount : book === "orb" ? api.book45.getOrbAccount : api.book45.getMeanRevAccount;
+  const ensureAcc = book === "retest" ? api.book45.ensureRetestAccount : book === "orb" ? api.book45.ensureOrbAccount : api.book45.ensureMeanRevAccount;
+  const getTrades = book === "retest" ? api.book45.getRetestTrades : book === "orb" ? api.book45.getOrbTrades : api.book45.getMeanRevTrades;
+  const updateSigs = book === "retest" ? api.book45.updateRetestSignals : book === "orb" ? api.book45.updateOrbSignals : api.book45.updateMeanRevSignals;
 
   const acc = await ctx.runMutation(ensureAcc, {});
   if (!acc?.enabled) return { status: "disabled" };
@@ -549,6 +566,10 @@ export const meanRevScan = action({
   args: {},
   handler: async (ctx) => runScan(ctx, "meanrev"),
 });
+export const orbScan = action({
+  args: {},
+  handler: async (ctx) => runScan(ctx, "orb"),
+});
 
 /**
  * BUDGET: retest + meanrev are pure data collectors acting on closed 15m
@@ -560,8 +581,8 @@ export const dataBooksSlowTick = action({
   args: {},
   handler: async (ctx) => {
     const retest = await runScan(ctx, "retest");
-    const meanrev = await runScan(ctx, "meanrev");
-    return { retest, meanrev };
+    const orb = await runScan(ctx, "orb");
+    return { retest, orb };
   },
 });
 
@@ -644,4 +665,9 @@ export const getMeanRevOpenPnl = action({
   args: {},
   handler: async (ctx): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> =>
     openPnlFor(api.book45.getMeanRevTrades)(ctx),
+});
+export const getOrbOpenPnl = action({
+  args: {},
+  handler: async (ctx): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> =>
+    openPnlFor(api.book45.getOrbTrades)(ctx),
 });
