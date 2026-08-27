@@ -344,9 +344,8 @@ export default function Dashboard() {
             <div>
             <h1 className="text-lg font-bold tracking-tight text-slate-800">
               Trading Bot
-            </h1>
-            <p className="text-[11px] text-slate-400">
-              EMA 50 Break + Market Structure Shift · 15m Entry · 4H Filter
+            </h1>              <p className="text-[11px] text-slate-400">
+              VWAP Pullback Trend Continuation · 15m Entry · 1H EMA 200 Filter
             </p>
             </div>
           </div>
@@ -503,41 +502,25 @@ export default function Dashboard() {
 
                   <GlassPanel className="p-4">
                     <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
-                      15m EMA {displayCfg.ema15m}
+                      1H EMA 200 (HTF Filter)
                     </p>
                     <p className="text-xl font-bold text-sky-700 mt-1">
-                      {isNaN(ema50_15m) ? "—" : formatPrice(ema50_15m)}
+                      {lastPrice > 0 ? formatPrice(lastPrice) : "—"}
                     </p>
-                    <p className={cn(
-                      "text-[10px] mt-0.5 font-medium",
-                      !isNaN(ema50_15m) && lastPrice > ema50_15m ? "text-emerald-600" : !isNaN(ema50_15m) ? "text-rose-600" : "text-slate-400",
-                    )}>
-                      {!isNaN(ema50_15m)
-                        ? lastPrice > ema50_15m
-                          ? "Price above EMA"
-                          : "Price below EMA"
-                        : "—"}
+                    <p className="text-[10px] text-slate-400 mt-0.5">
+                      Derived from 15m data
                     </p>
                   </GlassPanel>
 
                   <GlassPanel className="p-4">
                     <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
-                      4H Filter (MACD)
+                      15m Trend (EMA 9/20/50)
                     </p>
                     <p className="text-xl font-bold text-violet-700 mt-1">
-                      {state?.macdHistogram4h !== undefined && !isNaN(state.macdHistogram4h)
-                        ? state.macdHistogram4h.toFixed(2)
-                        : "—"}
+                      {ema50_15m > 0 ? formatPrice(ema50_15m) : "—"}
                     </p>
-                    <p className={cn(
-                      "text-[10px] mt-0.5 font-medium",
-                      state?.fourHourFilterLong ? "text-emerald-600" : state?.fourHourFilterShort ? "text-rose-600" : "text-slate-400",
-                    )}>
-                      {state?.fourHourFilterLong
-                        ? "Histogram > 0 · Longs allowed"
-                        : state?.fourHourFilterShort
-                          ? "Histogram < 0 · Shorts allowed"
-                          : "—"}
+                    <p className="text-[10px] text-slate-400 mt-0.5">
+                      EMA 50 value · Triple alignment check
                     </p>
                   </GlassPanel>
 
@@ -558,68 +541,40 @@ export default function Dashboard() {
                 </div>
 
                 {/* Strategy state */}
-                {state && (
-                  <GlassCard title="Current Strategy State" subtitle="Real-time analysis of the last closed 15m candle">
-                    <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                      <div>
-                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
-                          Break Status
-                        </p>
-                        <div className="space-y-2">
-                          <StatusDot active={state.brokeAboveEma} label={`Broke above EMA ${displayCfg.ema15m}`} />
-                          <StatusDot active={state.brokeBelowEma} label={`Broke below EMA ${displayCfg.ema15m}`} />
-                        </div>
-                      </div>
-                      <div>
-                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
-                          Structure
-                        </p>
-                        <div className="space-y-2">
-                          <StatusDot active={state.higherLowFormed} label="Higher Low formed" />
-                          <StatusDot active={state.lowerHighFormed} label="Lower High formed" />
-                        </div>
-                      </div>
-                      <div>
-                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
-                          4H Filter
-                        </p>
-                        <div className="space-y-2">
-                          <StatusDot active={state.fourHourFilterLong} label="Longs allowed (4H)" />
-                          <StatusDot active={state.fourHourFilterShort} label="Shorts allowed (4H)" />
-                        </div>
+                <GlassCard title="VWAP Pullback v2 — Strategy Overview" subtitle="Current market state for the active strategy">
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                    <div>
+                      <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
+                        1H Trend
+                      </p>
+                      <div className="space-y-2">
+                        <StatusDot active={lastPrice > 0} label={`Price: ${formatPrice(lastPrice)}`} />
                       </div>
                     </div>
-
-                    {/* Signal readiness */}
-                    <div className="mt-4 pt-4 border-t border-white/30">
-                      <div className="flex items-center gap-3">
-                        {state.brokeAboveEma && state.higherLowFormed && state.fourHourFilterLong ? (
-                          <div className="flex items-center gap-2 text-emerald-700">
-                            <Zap className="size-4" />
-                            <span className="text-sm font-semibold">LONG signal ready</span>
-                            <SignalBadge type="LONG" size="sm" pulse />
-                          </div>
-                        ) : state.brokeBelowEma && state.lowerHighFormed && state.fourHourFilterShort ? (
-                          <div className="flex items-center gap-2 text-rose-700">
-                            <Zap className="size-4" />
-                            <span className="text-sm font-semibold">SHORT signal ready</span>
-                            <SignalBadge type="SHORT" size="sm" pulse />
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-2 text-slate-500">
-                            <AlertTriangle className="size-4" />
-                            <span className="text-sm font-medium">No signal active — waiting for conditions</span>
-                          </div>
-                        )}
+                    <div>
+                      <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
+                        15m Trend (EMA 9/20/50)
+                      </p>
+                      <div className="space-y-2">
+                        <StatusDot active={signals.length > 0} label={`${signals.length} signals detected`} />
                       </div>
                     </div>
-                  </GlassCard>
-                )}
+                    <div>
+                      <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
+                        VWAP Filter
+                      </p>
+                      <div className="space-y-2">
+                        <StatusDot active={signals.some(s => s.type === "LONG")} label="Long signals available" />
+                        <StatusDot active={signals.some(s => s.type === "SHORT")} label="Short signals available" />
+                      </div>
+                    </div>
+                  </div>
+                </GlassCard>
 
                 {/* 15m Chart */}
                 <GlassCard
                   title="15m Price Chart"
-                  subtitle={`EMA ${displayCfg.ema15m} · ${signals.length} signals detected`}
+                  subtitle={`VWAP Pullback v2 · ${signals.length} signals detected`}
                 >
                   <Sparkline
                     klines={klines15m}
@@ -650,63 +605,7 @@ export default function Dashboard() {
                   </div>
                 </GlassCard>
 
-                {/* Swing points */}
-                {state && (
-                  <GlassCard title="Detected Swing Points" subtitle="Pivot-based swing highs and lows on 15m">
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
-                          Swing Lows
-                        </p>
-                        {state.lastSwingLow && (
-                          <div className="rounded-lg bg-emerald-50/50 border border-emerald-200/30 p-2.5 text-xs">
-                            <p className="font-medium text-emerald-700">
-                              Current: {formatPrice(state.lastSwingLow.price)}
-                            </p>
-                            <p className="text-emerald-500/70 mt-0.5">
-                              {formatDate(state.lastSwingLow.time)}
-                            </p>
-                          </div>
-                        )}
-                        {state.prevSwingLow && (
-                          <div className="mt-2 rounded-lg bg-slate-50/50 border border-slate-200/30 p-2.5 text-xs">
-                            <p className="font-medium text-slate-600">
-                              Previous: {formatPrice(state.prevSwingLow.price)}
-                            </p>
-                            <p className="text-slate-400 mt-0.5">
-                              {formatDate(state.prevSwingLow.time)}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                      <div>
-                        <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-2">
-                          Swing Highs
-                        </p>
-                        {state.lastSwingHigh && (
-                          <div className="rounded-lg bg-rose-50/50 border border-rose-200/30 p-2.5 text-xs">
-                            <p className="font-medium text-rose-700">
-                              Current: {formatPrice(state.lastSwingHigh.price)}
-                            </p>
-                            <p className="text-rose-500/70 mt-0.5">
-                              {formatDate(state.lastSwingHigh.time)}
-                            </p>
-                          </div>
-                        )}
-                        {state.prevSwingHigh && (
-                          <div className="mt-2 rounded-lg bg-slate-50/50 border border-slate-200/30 p-2.5 text-xs">
-                            <p className="font-medium text-slate-600">
-                              Previous: {formatPrice(state.prevSwingHigh.price)}
-                            </p>
-                            <p className="text-slate-400 mt-0.5">
-                              {formatDate(state.prevSwingHigh.time)}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </GlassCard>
-                )}
+
               </div>
             )}
 

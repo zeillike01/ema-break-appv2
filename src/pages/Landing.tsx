@@ -16,15 +16,15 @@ import {
 const features = [
   {
     icon: <Activity className="size-5" />,
-    title: "EMA 50 Break + Market Structure Shift",
+    title: "VWAP Pullback Trend Continuation",
     description:
-      "Entries are triggered when price breaks the 15-minute EMA 50 and confirms a subsequent swing structure shift — no retest required.",
+      "Entries trigger when price pulls back to the VWAP/EMA20 zone in a confirmed trend, with rejection candle and volume confirmation.",
   },
   {
     icon: <Shield className="size-5" />,
-    title: "Higher-Timeframe Trend Filter",
+    title: "1H EMA 200 HTF Filter",
     description:
-      "Every signal is validated against the 4-hour EMA 75. Trades only execute in the direction the higher timeframe is already leaning.",
+      "Every signal is validated against the 1-hour EMA 200. Trades only execute when the higher timeframe confirms the trend direction.",
   },
   {
     icon: <Target className="size-5" />,
