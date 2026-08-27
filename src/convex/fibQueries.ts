@@ -1,9 +1,8 @@
 /**
  * Fibonacci Book — query / mutation / action aliases.
  *
- * The shadow book was replaced by the Fibonacci strategy.
- * These functions read/write the same `paperAccount(name:"shadow")` rows
- * and `paperTrades(accountId:...)` rows but expose cleaner names to the
+ * The Fibonacci strategy stores trades under book="fibonacci".
+ * These functions query that book and expose cleaner names to the
  * React frontend.
  */
 import { v } from "convex/values";
@@ -19,10 +18,18 @@ const SCAN_LEVERAGE = 50;
 export const getFibAccount = query({
   args: {},
   handler: async (ctx) => {
-    return await ctx.db
+    // Try fibonacci first, fall back to shadow (legacy)
+    let acc = await ctx.db
       .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
       .first();
+    if (!acc) {
+      acc = await ctx.db
+        .query("paperAccount")
+        .withIndex("by_name", (q) => q.eq("name", "shadow"))
+        .first();
+    }
+    return acc;
   },
 });
 
@@ -32,7 +39,7 @@ export const getFibTrades = query({
   args: {},
   handler: async (ctx) => {
     const all = await ctx.db.query("paperTrades").collect();
-    return all.filter((t) => t.book === "shadow").sort((a, b) => b.entryTime - a.entryTime);
+    return all.filter((t) => t.book === "fibonacci" || t.book === "shadow").sort((a, b) => b.entryTime - a.entryTime);
   },
 });
 
@@ -41,7 +48,11 @@ export const getFibTrades = query({
 export const setFibEnabled = mutation({
   args: { enabled: v.boolean() },
   handler: async (ctx, args) => {
-    const acc = await ctx.db
+    let acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
+      .first();
+    if (!acc) acc = await ctx.db
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", "shadow"))
       .first();
@@ -53,7 +64,11 @@ export const setFibEnabled = mutation({
 export const refillFibBalance = mutation({
   args: {},
   handler: async (ctx) => {
-    const acc = await ctx.db
+    let acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
+      .first();
+    if (!acc) acc = await ctx.db
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", "shadow"))
       .first();
