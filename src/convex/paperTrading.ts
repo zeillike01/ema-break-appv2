@@ -39,7 +39,7 @@ const STALE_FALLBACK_MS = 10 * 60_000;
 // that window, the structure pattern is stale and the trade should be
 // rejected — not entered 5 hours later. Previously set to 8h, which let
 // NEAR and INJ enter at 21:45 PHT on signals that fired at 16:15 PHT.
-const PENDING_TTL_MS = 4 * 3_600_000; // 4h — covers one full 4H bar cycle; the 3m EMA 31 gate still enforces entry freshness
+const PENDING_TTL_MS = 30 * 60_000; // 30 min — stale signals lose their edge; setup is dead after 30 min
 // Reversal variant: 20R hard cap (ratchet TP)
 const MAX_TARGET_R = 20;
 const LOCK_START_R = 3;
@@ -539,6 +539,9 @@ export const paperScan = action({
         let peakR = trade.trailPeakR ?? 0;
         let lockPrice = trade.trailLockPrice ?? 0;
         let closed = false;
+        // Breakeven stop: once price goes 1R favorable, move SL to entry.
+        // Prevents winners from turning into losers.
+        let breakevenHit = false;
         // Excursion tracking (recorded at close — retrace profile for tuning)
         let mfeR = 0, maeR = 0;
         for (const bar of relevant) {
@@ -551,10 +554,15 @@ export const paperScan = action({
               : (bar.high - trade.entryPrice) / riskDist;
             if (fav > mfeR) mfeR = fav;
             if (adv > maeR) maeR = adv;
+            // Breakeven trigger: once peakR >= 1R, activate BE stop
+            if (fav >= 1.0) breakevenHit = true;
           }
+          // Compute effective SL: if breakeven is active, use entry price
+          const effectiveSl = breakevenHit ? trade.entryPrice : trade.slPrice;
           if (trade.type === "LONG") {
             const maxPrice = trade.entryPrice + riskDist * maxTargetR;
-            if (bar.low <= trade.slPrice) {
+            if (bar.low <= effectiveSl) {
+              await closePaperTrade(ctx, trade, effectiveSl, bar.closeTime, breakevenHit ? "Breakeven" : "Stop Loss", Math.max(0, mfeR), Math.max(0, maeR));
               await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", Math.max(0, mfeR), Math.max(0, maeR));
               closed = true; break;
             }
@@ -575,8 +583,8 @@ export const paperScan = action({
             }
           } else {
             const maxPrice = trade.entryPrice - riskDist * maxTargetR;
-            if (bar.high >= trade.slPrice) {
-              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", Math.max(0, mfeR), Math.max(0, maeR));
+            if (bar.high >= effectiveSl) {
+              await closePaperTrade(ctx, trade, effectiveSl, bar.closeTime, breakevenHit ? "Breakeven" : "Stop Loss", Math.max(0, mfeR), Math.max(0, maeR));
               closed = true; break;
             }
             if (lockPrice > 0 && bar.high >= lockPrice) {
