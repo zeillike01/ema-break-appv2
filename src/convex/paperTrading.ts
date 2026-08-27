@@ -70,7 +70,7 @@ const SLIPPAGE_BPS_OVERRIDES: Record<string, number> = {
   ARB: 10,        // mid-cap
   ADA: 8,         // large-cap
   SOL: 5,         // large-cap, tightest spread
-  AVAX: 10,       // large-cap
+  OP: 10,       // large-cap
   DOT: 10,        // large-cap
 };
 const EXIT_SLIP_EXTRA_BPS = 2;             // stops can gap through in fast moves
