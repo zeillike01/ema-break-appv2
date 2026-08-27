@@ -20,6 +20,15 @@ import {
   getPairConfig,
   calculatePositionSize,
 } from "../lib/pair-config";
+import {
+  detectFibSignal,
+  get4hMacdDirection,
+  FIB_RISK_PCT,
+  FIB_LEVERAGE,
+  FIB_STOP_BUFFER,
+  FIB_COOLDOWN_MS,
+  FIB_STALE_MS,
+} from "./fibonacciStrategy";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
 // Real MEXC futures fees (standard tier):
@@ -45,9 +54,7 @@ const MAX_TARGET_R = 20;
 const LOCK_START_R = 3;
 const LOCK_STEP_R = 1.5;
 
-// ── SHADOW BOOK — sweep + reclaim A/B test ──
-const SHADOW_TP_R = 4;              // fixed take-profit multiple
-const SHADOW_STOP_BUFFER = 0.0005;  // 0.05% beyond the sweep wick
+// ── FIBONACCI BOOK — replaced shadow (sweep) book ──
 const SHADOW_COOLDOWN_MS = 12 * 900_000; // one sweep signal per pair per 3h
 const SHADOW_STALE_MS = 2 * 900_000;     // signal must be ≤30 min old
 const SHADOW_RISK_PCT = 0.025;
@@ -825,63 +832,14 @@ export const manualCloseAll = action({
   },
 });
 
-// ── SHADOW BOOK: sweep + reclaim engine (sweep-v1) ──────────────────
+// ── FIBONACCI BOOK: Fibonacci retracement pullback engine (fib-v1) ──
 
-function detectSweepSignal(
-  k15: Kline[],
-): { type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number; signalTime: number; stopDist: number } | null {
-  const now = Date.now();
-  const closed = k15.filter((k) => k.isClosed !== false && k.closeTime <= now);
-  const LB = 3, RIGHT = 3, MAX_AGE_BARS = 24;
-  if (closed.length < LB + RIGHT + 10) return null;
+// Alias: runShadowScan now runs the Fibonacci strategy
+const runShadowScan = async (ctx: any) => {
+  return runFibScan(ctx);
+};
 
-  const lows: { idx: number; price: number }[] = [];
-  const highs: { idx: number; price: number }[] = [];
-  for (let i = LB; i < closed.length - RIGHT; i++) {
-    let isL = true, isH = true;
-    for (let j = i - LB; j <= i + RIGHT; j++) {
-      if (j === i) continue;
-      if (closed[j].low <= closed[i].low) isL = false;
-      if (closed[j].high >= closed[i].high) isH = false;
-    }
-    if (isL) lows.push({ idx: i, price: closed[i].low });
-    if (isH) highs.push({ idx: i, price: closed[i].high });
-  }
-
-  const i = closed.length - 1;
-  const bar = closed[i];
-
-  const recentLows = lows.filter((s) => s.idx < i && s.idx >= i - MAX_AGE_BARS - RIGHT);
-  const l4 = recentLows.slice(-4);
-  const sigLow = l4.length ? l4.reduce((m, s) => (s.price < m.price ? s : m), l4[0]) : null;
-  if (sigLow && bar.low < sigLow.price && bar.close > sigLow.price) {
-    const wick = Math.min(bar.low, sigLow.price);
-    const slPrice = wick * (1 - SHADOW_STOP_BUFFER);
-    const entryPrice = bar.close;
-    const stopDist = entryPrice - slPrice;
-    const rp = stopDist / entryPrice;
-    if (rp > 0.0015 && rp < 0.03) {
-      return { type: "LONG", entryPrice, slPrice, tpPrice: entryPrice + SHADOW_TP_R * stopDist, signalTime: bar.closeTime, stopDist };
-    }
-  }
-
-  const recentHighs = highs.filter((s) => s.idx < i && s.idx >= i - MAX_AGE_BARS - RIGHT);
-  const h4 = recentHighs.slice(-4);
-  const sigHigh = h4.length ? h4.reduce((m, s) => (s.price > m.price ? s : m), h4[0]) : null;
-  if (sigHigh && bar.high > sigHigh.price && bar.close < sigHigh.price) {
-    const wick = Math.max(bar.high, sigHigh.price);
-    const slPrice = wick * (1 + SHADOW_STOP_BUFFER);
-    const entryPrice = bar.close;
-    const stopDist = slPrice - entryPrice;
-    const rp = stopDist / entryPrice;
-    if (rp > 0.0015 && rp < 0.03) {
-      return { type: "SHORT", entryPrice, slPrice, tpPrice: entryPrice - SHADOW_TP_R * stopDist, signalTime: bar.closeTime, stopDist };
-    }
-  }
-  return null;
-}
-
-async function runShadowScan(ctx: any) {
+async function runFibScan(ctx: any) {
   const acc = await ctx.runMutation(api.paperTrading.ensureShadowAccount);
     if (!acc?.enabled) return { status: "disabled" };
   // RACE FIX: skip if another scan ran within 90s — prevents duplicate entries
@@ -891,33 +849,61 @@ async function runShadowScan(ctx: any) {
     const results: Array<{ pair: string; action: string; detail?: string }> = [];
     const lastSignalTimes: Record<string, number> = { ...(acc.lastSignalTimes ?? {}) };
 
-    // 1. Resolve open shadow trades: fixed SL / fixed TP, adverse first
-    const allShadow = await ctx.runQuery(api.paperTrading.getShadowTrades);
-    const open = allShadow.filter((t: any) => t.status === "open");
+    // 1. Resolve open Fibonacci trades: ratchet TP, adverse first
+    const allFib = await ctx.runQuery(api.paperTrading.getShadowTrades);
+    const open = allFib.filter((t: any) => t.status === "open");
     const resolveK = new Map<string, Kline[]>();
+    const resolveK4h = new Map<string, Kline[]>();
     await Promise.all(open.map(async (t: any) => {
-      try { resolveK.set(t.coin, await fetchMexcKlines(t.coin, "15m", 30)); } catch { /* handled in loop */ }
+      try {
+        resolveK.set(t.coin, await fetchMexcKlines(t.coin, "15m", 300));
+        resolveK4h.set(t.coin, await fetchMexcKlines(t.coin, "4h", 100));
+      } catch { /* handled in loop */ }
     }));
     for (const trade of open) {
       try {
         const k15 = resolveK.get(trade.coin);
-        if (!k15) throw new Error("kline fetch failed");
+        const k4h = resolveK4h.get(trade.coin);
+        if (!k15 || !k4h) throw new Error("kline fetch failed");
         const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
         const riskDist = Math.abs(trade.entryPrice - trade.slPrice);
         let mfeR = 0, maeR = 0;
+        let peakR = trade.peakR ?? 0;
+        let lockPrice = trade.lockPrice ?? 0;
         for (const bar of relevant) {
           if (riskDist > 0) {
             const fav = trade.type === "LONG" ? (bar.high - trade.entryPrice) / riskDist : (trade.entryPrice - bar.low) / riskDist;
             const adv = trade.type === "LONG" ? (trade.entryPrice - bar.low) / riskDist : (bar.high - trade.entryPrice) / riskDist;
             if (fav > mfeR) mfeR = fav;
             if (adv > maeR) maeR = adv;
+            if (fav > peakR) peakR = fav;
           }
-          if (trade.type === "LONG") {
-            if (bar.low <= trade.slPrice) { await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR); break; }
-            if (bar.high >= trade.tpPrice) { await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
-          } else {
-            if (bar.high >= trade.slPrice) { await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR); break; }
-            if (bar.low <= trade.tpPrice) { await closePaperTrade(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
+          // Check ratchet exit
+          const isLong = trade.type === "LONG";
+          if (peakR >= 2) {
+            const lockR = 2 + Math.floor((peakR - 2) / 1) * 1;
+            const newLock = isLong
+              ? trade.entryPrice + lockR * riskDist
+              : trade.entryPrice - lockR * riskDist;
+            if (newLock > lockPrice) lockPrice = newLock;
+          }
+          // Exit on lock price
+          if (lockPrice > 0) {
+            if (isLong && bar.low <= lockPrice) {
+              await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Ratchet Lock", mfeR, maeR);
+              break;
+            } else if (!isLong && bar.high >= lockPrice) {
+              await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Ratchet Lock", mfeR, maeR);
+              break;
+            }
+          }
+          // Check SL
+          if (isLong && bar.low <= trade.slPrice) {
+            await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR);
+            break;
+          } else if (!isLong && bar.high >= trade.slPrice) {
+            await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR);
+            break;
           }
         }
       } catch (e: any) {
@@ -925,7 +911,7 @@ async function runShadowScan(ctx: any) {
       }
     }
 
-    // 2. One shadow position at a time
+    // 2. One Fibonacci position at a time
     const openAfter = (await ctx.runQuery(api.paperTrading.getShadowTrades)).filter((t: any) => t.status === "open");
     if (openAfter.length > 0) {
       await ctx.runMutation(api.paperTrading.updateShadowSignals, {
@@ -940,30 +926,34 @@ async function runShadowScan(ctx: any) {
     const accAfter = await ctx.runQuery(api.paperTrading.getShadowAccount);
     const balance = accAfter?.balance ?? acc.balance;
 
-    // 4. Scan for fresh sweep signals
-    // ACTION COMPUTE: parallel prefetch of all pairs (see paperScan).
+    // 4. Scan for fresh Fibonacci signals
     const klineCache = new Map<string, Kline[]>();
+    const klineCache4h = new Map<string, Kline[]>();
     await Promise.all(pairs.map(async (pair: string) => {
-      try { klineCache.set(pair, await fetchMexcKlines(pair, "15m", 300)); } catch { /* handled in loop */ }
+      try {
+        klineCache.set(pair, await fetchMexcKlines(pair, "15m", 300));
+        klineCache4h.set(pair, await fetchMexcKlines(pair, "4h", 100));
+      } catch { /* handled in loop */ }
     }));
     for (const pair of pairs) {
       try {
         const k15 = klineCache.get(pair);
-        if (!k15) throw new Error("kline fetch failed");
+        const k4h = klineCache4h.get(pair);
+        if (!k15 || !k4h) throw new Error("kline fetch failed");
         if (k15.length < 60) { results.push({ pair, action: "skip", detail: "insufficient data" }); continue; }
 
-        const sig = detectSweepSignal(k15);
+        const sig = detectFibSignal(k15, k4h);
         if (!sig) { results.push({ pair, action: "no-signal" }); continue; }
 
         const last = lastSignalTimes[pair];
-        if (last && sig.signalTime - last < SHADOW_COOLDOWN_MS) { results.push({ pair, action: "cooldown" }); continue; }
-        if (Date.now() - sig.signalTime > SHADOW_STALE_MS) { results.push({ pair, action: "stale" }); continue; }
+        if (last && sig.signalTime - last < FIB_COOLDOWN_MS) { results.push({ pair, action: "cooldown" }); continue; }
+        if (Date.now() - sig.signalTime > FIB_STALE_MS) { results.push({ pair, action: "stale" }); continue; }
 
         const entryPrice = applyEntrySlip(sig.entryPrice, sig.type, pair);
         const riskDist = Math.abs(entryPrice - sig.slPrice);
         if (riskDist <= 0) continue;
-        let sizeCoin = (balance * SHADOW_RISK_PCT) / riskDist;
-        const maxNotional = balance * MAX_MARGIN_FRACTION * SCAN_LEVERAGE;
+        let sizeCoin = (balance * FIB_RISK_PCT) / riskDist;
+        const maxNotional = balance * MAX_MARGIN_FRACTION * FIB_LEVERAGE;
         if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
 
         const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
@@ -975,16 +965,16 @@ async function runShadowScan(ctx: any) {
           slPrice: sig.slPrice,
           tpPrice: sig.tpPrice,
           sizeCoin,
-          leverage: SCAN_LEVERAGE,
+          leverage: FIB_LEVERAGE,
           entryTime: sig.signalTime,
           signalTime: sig.signalTime,
-          variant: "sweep-v1",
-          book: "shadow",
+          variant: "fib-v1",
+          book: "fibonacci",
           ...enrich,
         });
         if (ok) {
           lastSignalTimes[pair] = sig.signalTime;
-          results.push({ pair, action: "entered", detail: `${sig.type} @ ${entryPrice.toPrecision(6)} tp ${sig.tpPrice.toPrecision(6)}` });
+          results.push({ pair, action: "entered", detail: `${sig.type} @ ${entryPrice.toPrecision(6)} tp ${sig.tpPrice.toPrecision(6)} fib ${sig.fibLevel}` });
         }
       } catch (e: any) {
         results.push({ pair, action: "error", detail: e.message });
@@ -1002,7 +992,7 @@ async function runShadowScan(ctx: any) {
 
 export const shadowScan = action({
   args: {},
-  handler: async (ctx) => runShadowScan(ctx),
+  handler: async (ctx) => runFibScan(ctx),
 });
 
 /**

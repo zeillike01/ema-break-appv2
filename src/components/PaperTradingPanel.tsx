@@ -461,7 +461,7 @@ export function PaperTradingPanel() {
         )}
       </GlassCard>
 
-      <ShadowBookPanel />
+      <FibonacciBookPanel />
       <VolumeSpikePanel />
       <RetestBookPanel />
       <MeanRevBookPanel />
@@ -469,32 +469,32 @@ export function PaperTradingPanel() {
   );
 }
 
-/* ─── Shadow Book: sweep+reclaim A/B test (sweep-v1) ─── */
+/* ─── Fibonacci Book: Fibonacci Retracement Pullback (fib-v1) ─── */
 
-function ShadowBookPanel() {
-  const acc = useQuery(api.paperTrading.getShadowAccount);
-  const trades = useQuery(api.paperTrading.getShadowTrades);
-  const setShadowEnabled = useMutation(api.paperTrading.setShadowEnabled);
-  const refillShadowBalance = useMutation(api.paperTrading.refillShadowBalance);
-  const shadowPnl = useAction(api.paperTrading.getShadowOpenPnl);
-  const [shadowLive, setShadowLive] = useState<any>(null);
+function FibonacciBookPanel() {
+  const acc = useQuery(api.paperTrading.getFibAccount);
+  const trades = useQuery(api.paperTrading.getFibTrades);
+  const setFibEnabled = useMutation(api.paperTrading.setFibEnabled);
+  const refillFibBalance = useMutation(api.paperTrading.refillFibBalance);
+  const fibPnl = useAction(api.paperTrading.getFibOpenPnl);
+  const [fibLive, setFibLive] = useState<any>(null);
   const [showDiagram, setShowDiagram] = useState(false);
 
-  // Poll shadow live PnL every 2 min when there are open positions (skips hidden tabs)
+  // Poll fib live PnL every 2 min when there are open positions
   useEffect(() => {
     const hasOpen = (trades ?? []).some((t: any) => t.status === "open");
-    if (!hasOpen) { setShadowLive(null); return; }
+    if (!hasOpen) { setFibLive(null); return; }
     let active = true;
     const poll = async () => {
       try {
-        const data = await shadowPnl({});
-        if (active) setShadowLive(data);
+        const data = await fibPnl({});
+        if (active) setFibLive(data);
       } catch {}
     };
     if (!document.hidden) void poll();
     const id = setInterval(() => { if (!document.hidden) void poll(); }, 120_000);
     return () => { active = false; clearInterval(id); };
-  }, [trades, shadowPnl]);
+  }, [trades, fibPnl]);
 
   const open = (trades ?? []).filter((t: any) => t.status === "open");
   const closed = (trades ?? []).filter((t: any) => t.status === "closed");
@@ -507,10 +507,10 @@ function ShadowBookPanel() {
       <div className="flex items-center justify-between mb-2">
         <div>
           <p className="text-xs font-medium text-slate-600">
-            Shadow Book — sweep + reclaim <span className="text-slate-400">(sweep-v1 · A/B test)</span>
+            Fibonacci Book — <span className="text-slate-400">(fib-v1 · fib pullback + 4H MACD)</span>
           </p>
           <p className="text-[10px] text-slate-400">
-            SL beyond sweep wick · fixed 4R TP · no confirm gate · entry ~1–2 min
+            Entry at fib 38.2%/50%/61.8% · rejection candle · TP ratchet 2R→8R · SL below swing + 0.2%
           </p>
         </div>
         <div className="flex gap-1">
@@ -518,8 +518,8 @@ function ShadowBookPanel() {
             size="sm"
             variant="outline"
             className="h-7 text-[11px]"
-            onClick={() => refillShadowBalance({})}
-            title="Reset shadow balance to $150, keep trade history"
+            onClick={() => refillFibBalance({})}
+            title="Reset fib balance to $150, keep trade history"
           >
             <DollarSign className="w-3 h-3 mr-1" /> Refill
           </Button>
@@ -527,7 +527,7 @@ function ShadowBookPanel() {
             size="sm"
             variant={acc?.enabled ? "destructive" : "default"}
             className="h-7 text-[11px]"
-            onClick={() => setShadowEnabled({ enabled: !acc?.enabled })}
+            onClick={() => setFibEnabled({ enabled: !acc?.enabled })}
           >
             {acc?.enabled ? <Square className="w-3 h-3 mr-1" /> : <Play className="w-3 h-3 mr-1" />}
             {acc?.enabled ? "Pause" : "Run"}
@@ -579,7 +579,8 @@ function ShadowBookPanel() {
                   <th className="pb-1 pr-2">Side</th>
                   <th className="pb-1 pr-2">Entry</th>
                   <th className="pb-1 pr-2">SL</th>
-                  <th className="pb-1 pr-2">TP (4R)</th>
+                  <th className="pb-1 pr-2">TP (8R)</th>
+                  <th className="pb-1 pr-2">Fib</th>
                   <th className="pb-1 pr-2">Fired (PHT)</th>
                   <th className="pb-1 pr-2">Delay</th>
                   <th className="pb-1 pr-2">Hold</th>
@@ -589,7 +590,7 @@ function ShadowBookPanel() {
               <tbody>
                 {open.map((t: any) => {
                   const holdMs = Date.now() - t.entryTime;
-                  const live = shadowLive?.positions?.find((p: any) => p.id === t._id);
+                  const live = fibLive?.positions?.find((p: any) => p.id === t._id);
                   const pnlUsd = live?.pnlUsd ?? 0;
                   const winning = live?.winning ?? false;
                   return (
@@ -606,6 +607,7 @@ function ShadowBookPanel() {
                       <td className="py-1.5 pr-2">${t.entryPrice.toPrecision(6)}</td>
                       <td className="py-1.5 pr-2 text-red-500">${t.slPrice.toPrecision(6)}</td>
                       <td className="py-1.5 pr-2 text-emerald-600">${t.tpPrice.toPrecision(6)}</td>
+                      <td className="py-1.5 pr-2 text-violet-600 text-[10px] font-medium">{t.fibLevel ? `${(t.fibLevel * 100).toFixed(1)}%` : "—"}</td>
                       <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
                       <td className="py-1.5 pr-2 text-[10px]">{delayOf(t) ?? "—"}</td>
                       <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{fmtDuration(holdMs)}</td>
@@ -622,7 +624,7 @@ function ShadowBookPanel() {
       )}
 
       {open.length === 0 && (
-        <p className="text-[11px] text-slate-400 py-2 text-center">No shadow positions open — scanning for sweeps.</p>
+        <p className="text-[11px] text-slate-400 py-2 text-center">No fibonacci positions open — scanning for fib pullbacks.</p>
       )}
 
       {/* ── Closed Trades ── */}
@@ -636,6 +638,7 @@ function ShadowBookPanel() {
                   <th className="pb-1 pr-2">Coin</th>
                   <th className="pb-1 pr-2">Side</th>
                   <th className="pb-1 pr-2">Entry</th>
+                  <th className="pb-1 pr-2">Fib</th>
                   <th className="pb-1 pr-2">Fired (PHT)</th>
                   <th className="pb-1 pr-2">Delay</th>
                   <th className="pb-1 pr-2">Exit</th>
@@ -660,13 +663,14 @@ function ShadowBookPanel() {
                       </td>
                       <td className="py-1.5 pr-2 text-slate-500">{t.type}</td>
                       <td className="py-1.5 pr-2">${t.entryPrice?.toPrecision(6)}</td>
+                      <td className="py-1.5 pr-2 text-violet-600 text-[10px]">{t.fibLevel ? `${(t.fibLevel * 100).toFixed(1)}%` : "—"}</td>
                       <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
                       <td className="py-1.5 pr-2 text-slate-500">{delayOf(t) ?? "—"}</td>
                       <td className="py-1.5 pr-2">${t.exitPrice?.toPrecision(6)}</td>
                       <td className="py-1.5 pr-2">
                         <span className={cn(
                           "px-1.5 rounded text-[10px]",
-                          (t.reason ?? "").includes("Take Profit") || (t.reason ?? "").includes("Max Target")
+                          (t.reason ?? "").includes("Take Profit") || (t.reason ?? "").includes("Ratchet")
                             ? "bg-emerald-100 text-emerald-700"
                             : "bg-red-100 text-red-600",
                         )}>
@@ -695,8 +699,8 @@ function ShadowBookPanel() {
       {showDiagram && (
         <div className="mt-2 mx-auto max-w-xl rounded-lg border border-white/50 bg-white/60 p-2">
           <img
-            src="/sweep-strategy.svg"
-            alt="Sweep + reclaim entry diagram — long and short"
+            src="/fibonacci-strategy.svg"
+            alt="Fibonacci Retracement Pullback entry diagram — long and short"
             className="w-full rounded-md"
           />
         </div>
