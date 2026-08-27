@@ -428,6 +428,9 @@ async function runScan(ctx: any, book: BookName) {
       const relevant = k15.filter((k: Kline) => k.closeTime > trade.entryTime && k.closeTime <= Date.now());
       const rd = Math.abs(trade.entryPrice - trade.slPrice);
       let mfeR = 0, maeR = 0;
+      // Breakeven stop: use persisted lock or entry as the floor
+      let effectiveSl = trade.slPrice;
+      if (trade.trailLockPrice && trade.trailLockPrice > 0) effectiveSl = trade.trailLockPrice;
       for (const bar of relevant) {
         if (rd > 0) {
           const fav = trade.type === "LONG" ? (bar.high - trade.entryPrice) / rd : (trade.entryPrice - bar.low) / rd;
@@ -435,11 +438,19 @@ async function runScan(ctx: any, book: BookName) {
           if (fav > mfeR) mfeR = fav;
           if (adv > maeR) maeR = adv;
         }
+        // Breakeven: once +1R reached, move SL to entry (free stop)
+        if (mfeR >= 1.0 && !(trade.trailLockPrice && trade.trailLockPrice > 0)) {
+          effectiveSl = trade.entryPrice;
+          trade.trailLockPrice = trade.entryPrice;
+          await ctx.runMutation(api.paperTrading.updateTradeTrail, {
+            id: trade._id, trailPeakR: mfeR, trailLockPrice: trade.entryPrice,
+          });
+        }
         if (trade.type === "LONG") {
-          if (bar.low <= trade.slPrice) { await closeTrade45(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR); break; }
+          if (bar.low <= effectiveSl) { await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, effectiveSl > trade.slPrice ? "Breakeven Stop" : "Stop Loss", mfeR, maeR); break; }
           if (bar.high >= trade.tpPrice) { await closeTrade45(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
         } else {
-          if (bar.high >= trade.slPrice) { await closeTrade45(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR); break; }
+          if (bar.high >= effectiveSl) { await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, effectiveSl < trade.slPrice ? "Breakeven Stop" : "Stop Loss", mfeR, maeR); break; }
           if (bar.low <= trade.tpPrice) { await closeTrade45(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
         }
       }
@@ -497,6 +508,12 @@ async function runScan(ctx: any, book: BookName) {
       if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
 
       const enrich = await enrichment(pair, k15, sig.signalTime);
+
+      // Late session block: thin books, wide spreads, no edge across all books
+      if (book === "retest" && enrich.session === "late") {
+        results.push({ pair, action: "session-blocked", detail: `retest skipped — late session` });
+        continue;
+      }
 
       const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
         coin: pair, type: sig.type,
