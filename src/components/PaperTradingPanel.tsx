@@ -472,11 +472,11 @@ export function PaperTradingPanel() {
 /* ─── Fibonacci Book: Fibonacci Retracement Pullback (fib-v1) ─── */
 
 function FibonacciBookPanel() {
-  const acc = useQuery(api.paperTrading.getFibAccount);
-  const trades = useQuery(api.paperTrading.getFibTrades);
-  const setFibEnabled = useMutation(api.paperTrading.setFibEnabled);
-  const refillFibBalance = useMutation(api.paperTrading.refillFibBalance);
-  const fibPnl = useAction(api.paperTrading.getFibOpenPnl);
+  const acc = useQuery(api.fibQueries.getFibAccount);
+  const trades = useQuery(api.fibQueries.getFibTrades);
+  const setFibEnabled = useMutation(api.fibQueries.setFibEnabled);
+  const refillFibBalance = useMutation(api.fibQueries.refillFibBalance);
+  const fibPnl = useAction(api.fibQueries.getFibOpenPnl);
   const [fibLive, setFibLive] = useState<any>(null);
   const [showDiagram, setShowDiagram] = useState(false);
 
