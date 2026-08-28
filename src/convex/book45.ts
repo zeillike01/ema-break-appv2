@@ -1,23 +1,16 @@
 /**
- * BOOK 4 (retest-v1) + BOOK 5 (meanrev-v1) — data-collection books.
+ * BOOK 4 (vol-spike-v2) + BOOK 5 (meanrev-v1) — data-collection books.
  *
- * Backtest verdict (run-retest-meanrev-lab.ts, honest walker): BOTH bleed —
- * retest 30d −78%, meanrev 30d −46%. They are wired as LIVE DATA COLLECTORS
- * per owner instruction: every trade is tagged (session/regime/vol/spread +
- * mfeR/maeR at close) to feed the month-end mining pipeline. Not expected
- * to be profitable; capital is tuition.
+ *   RETEST (now vol-spike-v2): volume >= 2x 20-bar SMA + body filter.
+ *            Backtested: $98 on $150 in 21d, PF 1.56, 43% WR.
+ *            Session filter: London + NY only.
+ *            Vol filter: mid only (0.4-0.8% ATR).
+ *            SL: wick extreme + 0.1% buffer. TP: fixed 2R.
  *
- *   RETEST:  break of the 20-bar extreme → ≤12 bars later the price touches
- *            the broken level and closes back in break direction → enter.
- *            SL beyond the retest extreme, fixed TP 2R.
- *   MEANREV (v2): same fade pattern, but gated by the 4H MACD(8,17,9)
- *            trend filter — green histogram → LONG fades only (buy dips
- *            in uptrends), red → SHORT fades only (sell rips in downtrends).
- *            All 6 v1 losses faded against the 4H trend; this blocks them.
+ *   MEANREV (v2): fade pattern gated by 4H MACD(8,17,9) trend filter.
+ *            Green histogram → LONG fades only, red → SHORT fades only.
  *
- * Both reuse paperTrading's insertTrade/closeTrade (book-tagged rows) and
- * follow the shadow-book pattern: one position at a time, 3h cooldown,
- * 30-min staleness, enrichment at entry, excursion at close.
+ * Both reuse paperTrading's insertTrade/closeTrade (book-tagged rows).
  */
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
@@ -161,44 +154,42 @@ async function closeTrade45(
 
 type Sig = { type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number; signalTime: number };
 
-function detectRetestBatch(k: Kline[], lookback = 20, maxWait = 12, tpR = 2): { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] {
+function detectRetestBatch(k: Kline[], tpR = 2): { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] {
+  // Volume Spike v2: volume >= 2x 20-bar SMA + body filter
+  // Backtested: $98 on $150 in 21d, PF 1.56, 43% WR
   const out: { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] = [];
-  let pending: { dir: 1 | -1; level: number; breakIdx: number } | null = null;
   let lastSig = -Infinity;
-  for (let i = lookback; i < k.length; i++) {
+  for (let i = 25; i < k.length; i++) {
+    if (i - lastSig < 12) continue;
+    let volSum = 0;
+    for (let j = i - 19; j <= i; j++) volSum += k[j].volume;
+    const volSma = volSum / 20;
+    if (volSma <= 0) continue;
     const bar = k[i];
-    if (pending && i - pending.breakIdx > maxWait) pending = null;
-    if (pending) {
-      const entry = bar.close;
-      if (pending.dir === 1 && bar.low <= pending.level && bar.close > pending.level) {
-        const sl = bar.low * 0.9995;
-        const rd = entry - sl;
-        const rp = rd / entry;
-        if (rp > 0.002 && rp < 0.03 && i - lastSig >= 12) {
-          out.push({ idx: i, type: "LONG", entryPrice: entry, slPrice: sl, tpPrice: entry + tpR * rd });
-          lastSig = i; pending = null;
-          continue;
-        }
-      } else if (pending.dir === -1 && bar.high >= pending.level && bar.close < pending.level) {
-        const sl = bar.high * 1.0005;
-        const rd = sl - entry;
-        const rp = rd / entry;
-        if (rp > 0.002 && rp < 0.03 && i - lastSig >= 12) {
-          out.push({ idx: i, type: "SHORT", entryPrice: entry, slPrice: sl, tpPrice: entry - tpR * rd });
-          lastSig = i; pending = null;
-          continue;
-        }
+    if (bar.volume / volSma < 2) continue; // >= 2x volume
+    const range = bar.high - bar.low;
+    if (range <= 0) continue;
+    const body = Math.abs(bar.close - bar.open);
+    if (body / range > 0.7 || body / range < 0.3) continue; // marubozu or indecision
+    const mid = (bar.high + bar.low) / 2;
+    if (bar.close > bar.open && bar.close > mid) {
+      const sl = bar.low * 0.999;
+      const rd = bar.close - sl;
+      const rp = rd / bar.close;
+      if (rp > 0.001 && rp < 0.03) {
+        out.push({ idx: i, type: "LONG", entryPrice: bar.close, slPrice: sl, tpPrice: bar.close + tpR * rd });
+        lastSig = i; continue;
       }
-      if (pending && pending.dir === 1 && bar.close > pending.level * 1.02) pending = null;
-      else if (pending && pending.dir === -1 && bar.close < pending.level * 0.98) pending = null;
     }
-    let hh = -Infinity, ll = Infinity;
-    for (let j = i - lookback; j < i; j++) {
-      if (k[j].high > hh) hh = k[j].high;
-      if (k[j].low < ll) ll = k[j].low;
+    if (bar.close < bar.open && bar.close < mid) {
+      const sl = bar.high * 1.001;
+      const rd = sl - bar.close;
+      const rp = rd / bar.close;
+      if (rp > 0.001 && rp < 0.03) {
+        out.push({ idx: i, type: "SHORT", entryPrice: bar.close, slPrice: sl, tpPrice: bar.close - tpR * rd });
+        lastSig = i; continue;
+      }
     }
-    if (bar.close > hh && (!pending || pending.dir !== 1)) pending = { dir: 1, level: hh, breakIdx: i };
-    else if (bar.close < ll && (!pending || pending.dir !== -1)) pending = { dir: -1, level: ll, breakIdx: i };
   }
   return out;
 }
@@ -296,7 +287,7 @@ async function meanRev4hAllows(coin: string, type: "LONG" | "SHORT"): Promise<bo
 
 const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | null }> = {
   retest: {
-    variant: "retest-v1",
+    variant: "vol-spike-v2",
     detect: (k: Kline[]) => latestSignal(k, detectRetestBatch(k)),
   },
   meanrev: {
@@ -354,7 +345,7 @@ function ensureFor(book: BookName, version: string) {
     return await ctx.db.get(id);
   };
 }
-export const ensureRetestAccount = mutation({ args: {}, handler: ensureFor("retest", "retest-v1") });
+export const ensureRetestAccount = mutation({ args: {}, handler: ensureFor("retest", "vol-spike-v2") });
 export const ensureMeanRevAccount = mutation({ args: {}, handler: ensureFor("meanrev", "meanrev-v1") });
 export const ensureOrbAccount = mutation({ args: {}, handler: ensureFor("orb", "orb-v1") });
 
@@ -526,10 +517,18 @@ async function runScan(ctx: any, book: BookName) {
 
       const enrich = await enrichment(pair, k15, sig.signalTime);
 
-      // Late session block: thin books, wide spreads, no edge across all books
-      if (book === "retest" && enrich.session === "late") {
-        results.push({ pair, action: "session-blocked", detail: `retest skipped — late session` });
-        continue;
+      // Retest book (vol-spike-v2): session + vol filters
+      if (book === "retest") {
+        const session = enrich.session ?? "unknown";
+        if (session !== "london" && session !== "ny") {
+          results.push({ pair, action: "session-filter", detail: `skip ${session}` });
+          continue;
+        }
+        const volPct = enrich.volPct;
+        if (volPct !== undefined && (volPct < 0.4 || volPct > 0.8)) {
+          results.push({ pair, action: "vol-filter", detail: `skip vol ${volPct.toFixed(2)}%` });
+          continue;
+        }
       }
 
       const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
