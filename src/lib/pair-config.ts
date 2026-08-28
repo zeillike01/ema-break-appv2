@@ -39,6 +39,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
   GRASS:    { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
   JASMY:    { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
   PYTH:     { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
+  WIF:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
+  PENDLE:   { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
 };
 
 /** Get config for a coin, falling back to defaults */
