@@ -19,6 +19,7 @@ import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { calculateMACD } from "../lib/strategy";
 import { detectOrbSignal } from "./orbStrategy";
+import { detectScalperSignal, ema, sessionOf as scalperSessionOf } from "./scalperStrategy";
 
 const MEXC_BASE = "https://contract.mexc.com";
 const MAKER = 0.02, TAKER = 0.06;
@@ -287,7 +288,7 @@ async function meanRev4hAllows(coin: string, type: "LONG" | "SHORT"): Promise<bo
 
 const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | null }> = {
   retest: {
-    variant: "vol-spike-v2",
+    variant: "scalper-v1",
     detect: (k: Kline[]) => latestSignal(k, detectRetestBatch(k)),
   },
   meanrev: {
@@ -483,16 +484,48 @@ async function runScan(ctx: any, book: BookName) {
 
   // 4. Hunt signals
   // ACTION COMPUTE: parallel prefetch of all pairs (see paperTrading.paperScan).
+  // Retest book now uses 5m data for the scalper strategy.
   const klineCache = new Map<string, Kline[]>();
+  const k15mCache = new Map<string, Kline[]>(); // 15m for EMA50 trend filter
+  const useScalper = book === "retest";
   await Promise.all(pairs.map(async (pair: string) => {
-    try { klineCache.set(pair, await fetchKlines(pair, "15m", 120)); } catch { /* handled in loop */ }
+    try {
+      if (useScalper) {
+        // Fetch 5m (360 bars = 30h) + 15m (200 bars = 50h for EMA50)
+        const [k5, k15m] = await Promise.all([
+          fetchKlines(pair, "5m", 360),
+          fetchKlines(pair, "15m", 200),
+        ]);
+        klineCache.set(pair, k5);
+        k15mCache.set(pair, k15m);
+      } else {
+        klineCache.set(pair, await fetchKlines(pair, "15m", 120));
+      }
+    } catch { /* handled in loop */ }
   }));
   for (const pair of pairs) {
     try {
-      const k15 = klineCache.get(pair);
-      if (!k15) throw new Error("kline fetch failed");
-      if (k15.length < 60) { results.push({ pair, action: "skip", detail: "insufficient data" }); continue; }
-      const sig = cfg.detect(k15);
+      const kData = klineCache.get(pair);
+      if (!kData) throw new Error("kline fetch failed");
+      if (kData.length < (useScalper ? 40 : 60)) { results.push({ pair, action: "skip", detail: "insufficient data" }); continue; }
+
+      let sig;
+      if (useScalper) {
+        // Scalper: compute 15m EMA50 for trend filter
+        const k15m = k15mCache.get(pair);
+        let ema50_15m: number | null = null;
+        if (k15m && k15m.length >= 50) {
+          const closes15m = k15m.map((b) => b.close);
+          ema50_15m = ema(closes15m, 50);
+        }
+        sig = detectScalperSignal(kData, ema50_15m);
+        // Wrap into the standard Sig type
+        if (sig) {
+          sig = { type: sig.type, entryPrice: sig.entryPrice, slPrice: sig.slPrice, tpPrice: sig.tpPrice, signalTime: sig.signalTime };
+        }
+      } else {
+        sig = cfg.detect(kData);
+      }
       if (!sig) { results.push({ pair, action: "no-signal" }); continue; }
 
       // Meanrev v2: 4H MACD trend gate — refuse to fade against the higher-TF trend
@@ -515,21 +548,10 @@ async function runScan(ctx: any, book: BookName) {
       const maxNotional = balance * MAXM * LEV;
       if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
 
-      const enrich = await enrichment(pair, k15, sig.signalTime);
+      const enrichK = kData;
+      const enrich = await enrichment(pair, enrichK, sig.signalTime);
 
-      // Retest book (vol-spike-v2): session + vol filters
-      if (book === "retest") {
-        const session = enrich.session ?? "unknown";
-        if (session !== "london" && session !== "ny") {
-          results.push({ pair, action: "session-filter", detail: `skip ${session}` });
-          continue;
-        }
-        const volPct = enrich.volPct;
-        if (volPct !== undefined && (volPct < 0.4 || volPct > 0.8)) {
-          results.push({ pair, action: "vol-filter", detail: `skip vol ${volPct.toFixed(2)}%` });
-          continue;
-        }
-      }
+      // Retest book (scalper): session filter removed — scalper has ATR/ADX/VWAP filters instead
 
       const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
         coin: pair, type: sig.type,

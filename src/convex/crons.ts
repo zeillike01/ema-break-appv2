@@ -36,9 +36,17 @@ crons.interval(
   {},
 );
 
-// RETEST + MEANREV — ONE 15-min schedule aligned to 15m bar closes
-// (:01/:16/:31/:46 UTC). Both are pure data collectors acting on closed 15m
-// bars, so this catches every signal bar with ≤1 min delay at 1/3 the ticks.
+// SCALPER (retest) — 5-min scan for the 5m+1m scalper strategy.
+// Runs on its own 5-min interval since it needs faster reaction than 15m.
+crons.interval(
+  "mexc-scalper-tick",
+  { minutes: 5 },
+  api.book45.retestScan,
+  {},
+);
+
+// ORB + MEANREV — 15-min schedule aligned to 15m bar closes
+// (:01/:16/:31/:46 UTC). Pure data collectors acting on closed 15m bars.
 crons.cron(
   "mexc-data-books-slow-tick",
   "1,16,31,46 * * * *",
