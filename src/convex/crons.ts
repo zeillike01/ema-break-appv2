@@ -1,15 +1,14 @@
 /**
  * Convex cron jobs.
  *
- * MEXC paper trader — ADAPTIVE scanning, 24/7, no browser needed:
- *   - Cron ticks every minute (near-zero cost when idle)
- *   - Full scan every ~1 min (regular cadence, gated by REGULAR_SCAN_MS)
- *   - Full scan EVERY tick while a signal awaits its 3m EMA 31 break
- *     (fast mode — catches the entry moment within ~1 min)
+ * Intervals:
+ *   - paper-tick (main VWAP): 5 min
+ *   - data-books-fast (vol-spike + fibonacci): 2 min
+ *   - scalper-tick (5m+1m): 2 min
+ *   - data-books-slow (ORB + meanrev): 15 min (bar-aligned)
  *
  * Free tier supports 1-minute crons (8 concurrent, 1M calls/month).
- * Actual cadence may be ~2 min due to scan lock contention (scans take
- * 30-60s for 16 MEXC API calls).
+ * ~2,300 calls/day estimated.
  *
  * Respects the account's `enabled` flag, so Start/Stop on the
  * dashboard still controls it.
@@ -21,26 +20,26 @@ const crons = cronJobs();
 
 crons.interval(
   "mexc-paper-trader-tick",
-  { minutes: 1 },
+  { minutes: 5 },
   api.paperTrading.paperTick,
   {},
 );
 
-// SHADOW (sweep) + VOLUME SPIKE — ONE 5-min action runs both books inside a
-// single invocation (dataBooksFastTick). Acts on closed 15m bars, so a 5-min
-// poll catches every signal bar with ≤5 min entry delay.
+// VOLUME SPIKE + FIBONACCI — 2-min action runs both books inside a
+// single invocation (dataBooksFastTick). Acts on closed 15m bars, so a 2-min
+// poll catches every signal bar with ≤2 min entry delay.
 crons.interval(
   "mexc-data-books-fast-tick",
-  { minutes: 5 },
+  { minutes: 2 },
   api.paperTrading.dataBooksFastTick,
   {},
 );
 
-// SCALPER (retest) — 5-min scan for the 5m+1m scalper strategy.
-// Runs on its own 5-min interval since it needs faster reaction than 15m.
+// SCALPER (retest) — 2-min scan for the 5m+1m scalper strategy.
+// Runs on its own 2-min interval for faster reaction on 5m signals.
 crons.interval(
   "mexc-scalper-tick",
-  { minutes: 5 },
+  { minutes: 2 },
   api.book45.retestScan,
   {},
 );
