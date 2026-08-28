@@ -151,11 +151,11 @@ async function closeTrade45(
   });
 }
 
-// ── Detectors (exact ports of run-retest-meanrev-lab.ts) ──
+// ── Detectors (exact ports of run-Scalper-meanrev-lab.ts) ──
 
 type Sig = { type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number; signalTime: number };
 
-function detectRetestBatch(k: Kline[], tpR = 2): { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] {
+function detectScalperBatch(k: Kline[], tpR = 2): { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] {
   // Volume Spike v2: volume >= 2x 20-bar SMA + body filter
   // Backtested: $98 on $150 in 21d, PF 1.56, 43% WR
   const out: { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] = [];
@@ -287,9 +287,9 @@ async function meanRev4hAllows(coin: string, type: "LONG" | "SHORT"): Promise<bo
 // ── Generic book machinery ──
 
 const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | null }> = {
-  retest: {
+  Scalper: {
     variant: "scalper-v1",
-    detect: (k: Kline[]) => latestSignal(k, detectRetestBatch(k)),
+    detect: (k: Kline[]) => latestSignal(k, detectScalperBatch(k)),
   },
   meanrev: {
     variant: "meanrev-v2-macd",
@@ -305,9 +305,9 @@ type BookName = keyof typeof BOOKS;
 
 // ── Accounts / queries / mutations (per book) ──
 
-export const getRetestAccount = query({
+export const getScalperAccount = query({
   args: {},
-  handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "retest")).first(),
+  handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "scalper")).first(),
 });
 export const getMeanRevAccount = query({
   args: {},
@@ -325,7 +325,7 @@ function tradesFor(book: string) {
   };
 }
 // (typed as any — dynamic per-book helpers)
-export const getRetestTrades = query({ args: {}, handler: tradesFor("retest") });
+export const getScalperTrades = query({ args: {}, handler: tradesFor("scalper") });
 export const getMeanRevTrades = query({ args: {}, handler: tradesFor("meanrev") });
 export const getOrbTrades = query({ args: {}, handler: tradesFor("orb") });
 
@@ -346,7 +346,7 @@ function ensureFor(book: BookName, version: string) {
     return await ctx.db.get(id);
   };
 }
-export const ensureRetestAccount = mutation({ args: {}, handler: ensureFor("retest", "vol-spike-v2") });
+export const ensureScalperAccount = mutation({ args: {}, handler: ensureFor("scalper", "pure-scalper-v2") });
 export const ensureMeanRevAccount = mutation({ args: {}, handler: ensureFor("meanrev", "meanrev-v1") });
 export const ensureOrbAccount = mutation({ args: {}, handler: ensureFor("orb", "orb-v1") });
 
@@ -356,7 +356,7 @@ function setEnabledFor(book: BookName) {
     if (acc) await ctx.db.patch(acc._id, { enabled: args.enabled });
   };
 }
-export const setRetestEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("retest") });
+export const setScalperEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("scalper") });
 export const setMeanRevEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("meanrev") });
 export const setOrbEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("orb") });
 
@@ -375,9 +375,9 @@ function signalsFor(book: BookName) {
     });
   };
 }
-export const updateRetestSignals = mutation({
+export const updateScalperSignals = mutation({
   args: { lastSignalTimes: v.record(v.string(), v.number()), lastScanTime: v.number(), lastScanResult: v.string() },
-  handler: signalsFor("retest"),
+  handler: signalsFor("scalper"),
 });
 export const updateMeanRevSignals = mutation({
   args: { lastSignalTimes: v.record(v.string(), v.number()), lastScanTime: v.number(), lastScanResult: v.string() },
@@ -401,7 +401,7 @@ function refillFor(book: BookName) {
     return { balance: START };
   };
 }
-export const refillRetestBalance = mutation({ args: {}, handler: refillFor("retest") });
+export const refillScalperBalance = mutation({ args: {}, handler: refillFor("scalper") });
 export const refillMeanRevBalance = mutation({ args: {}, handler: refillFor("meanrev") });
 export const refillOrbBalance = mutation({ args: {}, handler: refillFor("orb") });
 
@@ -409,10 +409,10 @@ export const refillOrbBalance = mutation({ args: {}, handler: refillFor("orb") }
 
 async function runScan(ctx: any, book: BookName) {
   const cfg = BOOKS[book];
-  const getAcc = book === "retest" ? api.book45.getRetestAccount : book === "orb" ? api.book45.getOrbAccount : api.book45.getMeanRevAccount;
-  const ensureAcc = book === "retest" ? api.book45.ensureRetestAccount : book === "orb" ? api.book45.ensureOrbAccount : api.book45.ensureMeanRevAccount;
-  const getTrades = book === "retest" ? api.book45.getRetestTrades : book === "orb" ? api.book45.getOrbTrades : api.book45.getMeanRevTrades;
-  const updateSigs = book === "retest" ? api.book45.updateRetestSignals : book === "orb" ? api.book45.updateOrbSignals : api.book45.updateMeanRevSignals;
+  const getAcc = book === "scalper" ? api.book45.getScalperAccount : book === "orb" ? api.book45.getOrbAccount : api.book45.getMeanRevAccount;
+  const ensureAcc = book === "scalper" ? api.book45.ensureScalperAccount : book === "orb" ? api.book45.ensureOrbAccount : api.book45.ensureMeanRevAccount;
+  const getTrades = book === "scalper" ? api.book45.getScalperTrades : book === "orb" ? api.book45.getOrbTrades : api.book45.getMeanRevTrades;
+  const updateSigs = book === "scalper" ? api.book45.updateScalperSignals : book === "orb" ? api.book45.updateOrbSignals : api.book45.updateMeanRevSignals;
 
   const acc = await ctx.runMutation(ensureAcc, {});
   if (!acc?.enabled) return { status: "disabled" };
@@ -484,10 +484,10 @@ async function runScan(ctx: any, book: BookName) {
 
   // 4. Hunt signals
   // ACTION COMPUTE: parallel prefetch of all pairs (see paperTrading.paperScan).
-  // Retest book now uses 5m data for the scalper strategy.
+  // Scalper book now uses 5m data for the scalper strategy.
   const klineCache = new Map<string, Kline[]>();
   const k15mCache = new Map<string, Kline[]>(); // 15m for EMA50 trend filter
-  const useScalper = book === "retest";
+  const useScalper = book === "scalper";
   await Promise.all(pairs.map(async (pair: string) => {
     try {
       if (useScalper) {
@@ -544,7 +544,7 @@ async function runScan(ctx: any, book: BookName) {
       const enrichK = kData;
       const enrich = await enrichment(pair, enrichK, sig.signalTime);
 
-      // Retest book (scalper): session filter removed — scalper has ATR/ADX/VWAP filters instead
+      // Scalper book (scalper): session filter removed — scalper has ATR/ADX/VWAP filters instead
 
       const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
         coin: pair, type: sig.type,
@@ -572,9 +572,9 @@ async function runScan(ctx: any, book: BookName) {
   return { status: "ok", results };
 }
 
-export const retestScan = action({
+export const ScalperScan = action({
   args: {},
-  handler: async (ctx) => runScan(ctx, "retest"),
+  handler: async (ctx) => runScan(ctx, "scalper"),
 });
 export const meanRevScan = action({
   args: {},
@@ -586,7 +586,7 @@ export const orbScan = action({
 });
 
 /**
- * BUDGET: retest + meanrev are pure data collectors acting on closed 15m
+ * BUDGET: Scalper + meanrev are pure data collectors acting on closed 15m
  * bars. One cron tick at :01/:16/:31/:46 UTC runs BOTH via direct function
  * calls (no extra invocations) — catches every signal bar with ≤1 min
  * delay at 1/3 the ticks of the old separate 5-min crons.
@@ -594,9 +594,9 @@ export const orbScan = action({
 export const dataBooksSlowTick = action({
   args: {},
   handler: async (ctx) => {
-    const retest = await runScan(ctx, "retest");
+    const Scalper = await runScan(ctx, "scalper");
     const orb = await runScan(ctx, "orb");
-    return { retest, orb };
+    return { Scalper, orb };
   },
 });
 
@@ -670,10 +670,10 @@ function openPnlFor(getTrades: any) {
     return { positions, totalUnrealized: positions.reduce((s, p) => s + p.pnlUsd, 0), asOf: Date.now() };
   };
 }
-export const getRetestOpenPnl = action({
+export const getScalperOpenPnl = action({
   args: {},
   handler: async (ctx): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> =>
-    openPnlFor(api.book45.getRetestTrades)(ctx),
+    openPnlFor(api.book45.getScalperTrades)(ctx),
 });
 export const getMeanRevOpenPnl = action({
   args: {},
@@ -684,4 +684,22 @@ export const getOrbOpenPnl = action({
   args: {},
   handler: async (ctx): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> =>
     openPnlFor(api.book45.getOrbTrades)(ctx),
+});
+
+/** One-time migration: rename "retest" account → "scalper" */
+export const migrateRetestToScalper = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const old = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "retest")).first();
+    if (!old) return { status: "no retest account found" };
+    const existing = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "scalper")).first();
+    if (existing) return { status: "scalper account already exists" };
+    await ctx.db.patch(old._id, { name: "scalper", strategyVersion: "pure-scalper-v2" } as any);
+    // Also rename trades
+    const trades = await ctx.db.query("paperTrades").filter((q: any) => q.eq(q.field("book"), "retest")).collect();
+    for (const t of trades) {
+      await ctx.db.patch(t._id, { book: "scalper" } as any);
+    }
+    return { status: "migrated", account: old._id, tradesRenamed: trades.length };
+  },
 });

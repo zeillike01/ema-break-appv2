@@ -304,27 +304,16 @@ export const auditAll = action({
             followedRules = false;
           }
           betterExecution = delayMin > 0.5 ? `Cron delay ${delayMin.toFixed(1)}m` : "Matched spike bar";
-        } else if (t.book === "retest") {
+        } else if (t.book === "scalper") {
           const bar = entryBar;
           const body = Math.abs(bar.close - bar.open);
-          const upperWick = bar.high - Math.max(bar.close, bar.open);
-          const lowerWick = Math.min(bar.close, bar.open) - bar.low;
           const isBullish = bar.close > bar.open;
-          strategyCheck = `Retest: body=${body.toFixed(6)} uW=${upperWick.toFixed(6)} lW=${lowerWick.toFixed(6)} ${isBullish ? "↑" : "↓"}`;
+          strategyCheck = `Scalper: body=${body.toFixed(6)} dir=${isBullish ? "↑LONG" : "↓SHORT"}`;
 
           if (delayMin > 1) {
-            issues.push(`Delayed ${delayMin.toFixed(1)}m — retest should enter on rejection bar`);
+            issues.push(`Delayed ${delayMin.toFixed(1)}m — scalper should enter on EMA pullback rejection`);
           }
-          const pivots = detectPivots(k15.slice(0, entryBarIdx), 20, 0);
-          const recentKey = pivots.slice(-1)[0];
-          if (recentKey) {
-            const retestWick = isBullish ? bar.low : bar.high;
-            const touchedLevel = Math.abs(retestWick - recentKey.price) / recentKey.price < 0.005;
-            if (!touchedLevel) {
-              issues.push(`Wick ${retestWick.toFixed(6)} may not have touched broken level ${recentKey.price.toFixed(6)}`);
-            }
-          }
-          betterExecution = delayMin > 0.5 ? `Cron delay ${delayMin.toFixed(1)}m` : "Matched rejection bar";
+          betterExecution = delayMin > 0.5 ? `Cron delay ${delayMin.toFixed(1)}m` : "Matched EMA pullback rejection";
         } else if (t.book === "meanrev") {
           const allCloses = k15.map((k) => k.close);
           const atr14 = calculateATR(k15, 14);

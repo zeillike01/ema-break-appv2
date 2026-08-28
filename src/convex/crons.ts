@@ -42,12 +42,12 @@ crons.interval(
   {},
 );
 
-// SCALPER (retest) — 2-min scan for the 5m+1m scalper strategy.
+// SCALPER — 2-min scan for the pure scalper (EMA pullback) strategy.
 // Runs on its own 2-min interval for faster reaction on 5m signals.
 crons.interval(
   "mexc-scalper-tick",
   { minutes: 2 },
-  api.book45.retestScan,
+  api.book45.ScalperScan,
   {},
 );
 

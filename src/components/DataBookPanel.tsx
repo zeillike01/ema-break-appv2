@@ -281,21 +281,21 @@ export function DataBookPanel({
   );
 }
 
-/** Book 4 — retest-v1 */
-export function RetestBookPanel() {
+/** Book 4 — Pure Scalper (EMA pullback) */
+export function ScalperBookPanel() {
   return (
     <DataBookPanel
-      title="Retest Book"
-      subtitle="retest-v1"
-      mechanics="20-bar extreme break → retest + rejection ≤12 bars → TP 2R · backtest: bleeds (−78%/30d) · data collector"
+      title="Scalper Book"
+      subtitle="pure-scalper-v2"
+      mechanics="15m EMA50 trend → 5m pullback to EMA21 → rejection candle → 1:1 RR TP · scalping strategy"
       accent="bg-violet-500"
-      accountQuery={api.book45.getRetestAccount}
-      tradesQuery={api.book45.getRetestTrades}
-      pnlAction={api.book45.getRetestOpenPnl}
-      setEnabledMutation={api.book45.setRetestEnabled}
-      refillMutation={api.book45.refillRetestBalance}
-      diagramSrc="/retest-strategy.svg"
-      diagramAlt="Retest entry diagram — long and short"
+      accountQuery={api.book45.getScalperAccount}
+      tradesQuery={api.book45.getScalperTrades}
+      pnlAction={api.book45.getScalperOpenPnl}
+      setEnabledMutation={api.book45.setScalperEnabled}
+      refillMutation={api.book45.refillScalperBalance}
+      diagramSrc="/pure-scalper-strategy.svg"
+      diagramAlt="Pure scalper entry diagram — long and short"
     />
   );
 }
