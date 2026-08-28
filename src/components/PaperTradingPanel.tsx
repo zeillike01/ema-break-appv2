@@ -722,9 +722,31 @@ function VolumeSpikePanel() {
   const acc = useQuery(api.paperTrading.getVolumeSpikeAccount);
   const trades = useQuery(api.paperTrading.getVolumeSpikeTrades);
   const setEnabled = useMutation(api.paperTrading.setVolumeSpikeEnabled);
+  const updatePairs = useMutation(api.paperTrading.updateVolumeSpikePairs);
   const refillBalance = useMutation(api.paperTrading.refillVolumeSpikeBalance);
   const vsPnl = useAction(api.paperTrading.getVolumeSpikeOpenPnl);
   const [livePnl, setLivePnl] = useState<any>(null);
+  const [selectedPairs, setSelectedPairs] = useState<string[]>(BOOK);
+  const pairsSynced = useRef(false);
+
+  // Sync pairs from DB on first load
+  useEffect(() => {
+    if (!pairsSynced.current && acc?.pairs) {
+      const valid = (acc.pairs as string[]).filter((p) => BOOK.includes(p));
+      if (valid.length > 0) setSelectedPairs(valid);
+      pairsSynced.current = true;
+    }
+  }, [acc?.pairs]);
+
+  const handleTogglePair = async (pair: string) => {
+    const next = selectedPairs.includes(pair)
+      ? selectedPairs.length > 1
+        ? selectedPairs.filter((p) => p !== pair)
+        : selectedPairs
+      : [...selectedPairs, pair];
+    setSelectedPairs(next);
+    await updatePairs({ pairs: next });
+  };
 
   const open = (trades ?? []).filter((t: any) => t.status === "open" && t.book === "volume-spike");
   const closed = (trades ?? []).filter((t: any) => t.status === "closed" && t.book === "volume-spike");
@@ -817,6 +839,34 @@ function VolumeSpikePanel() {
           <p className="text-[10px] text-slate-400">Total: {fmtDuration(totalRunMs)}</p>
         </GlassCard>
       </div>
+
+      {/* Scanning pairs — toggle buttons */}
+      <GlassCard className="p-3 mb-3">
+        <div className="flex items-center justify-between mb-2">
+          <p className="text-[10px] text-slate-400 uppercase tracking-wider">Scanning ({selectedPairs.length} pairs)</p>
+          {acc?.lastScanResult && (
+            <p className="text-[10px] text-slate-400">Last: {acc.lastScanResult} · {acc.lastScanTime ? phtOf(acc.lastScanTime) : "—"}</p>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {BOOK.map((pair) => (
+            <button
+              key={pair}
+              disabled={acc?.enabled}
+              onClick={() => handleTogglePair(pair)}
+              className={cn(
+                "text-[10px] font-medium px-2 py-1 rounded-md transition-all",
+                selectedPairs.includes(pair)
+                  ? "bg-blue-500 text-white shadow-sm"
+                  : "bg-white/40 text-slate-400 hover:text-slate-500 border border-white/50",
+                acc?.enabled && "opacity-60 cursor-not-allowed",
+              )}
+            >
+              {pair}
+            </button>
+          ))}
+        </div>
+      </GlassCard>
 
       {/* Open trades — full detail like main book */}
       <GlassCard className="p-4 mb-3">
