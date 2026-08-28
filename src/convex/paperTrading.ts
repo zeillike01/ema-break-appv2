@@ -1242,6 +1242,22 @@ export const ensureVolumeSpikeAccount = mutation({
   },
 });
 
+/** Update the pairs list for volume-spike book */
+export const updateVolumeSpikePairs = mutation({
+  args: { pairs: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "volume-spike"))
+      .first();
+    if (acc) {
+      await ctx.db.patch(acc._id, { pairs: args.pairs });
+      return { updated: true, pairs: args.pairs };
+    }
+    return { updated: false };
+  },
+});
+
 export const setVolumeSpikeEnabled = mutation({
   args: { enabled: v.boolean() },
   handler: async (ctx, args) => {
