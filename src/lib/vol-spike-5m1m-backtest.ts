@@ -723,7 +723,9 @@ async function main() {
     const k15Raw = JSON.parse(fs.readFileSync(k15Path, "utf8"));
     if (k15Raw.time) {
       k15 = k15Raw.time.map((t: number, i: number) => ({
-        time: t, open: k15Raw.open[i], high: k15Raw.high[i],
+        // Normalize: 15m cached data may be in seconds, convert to ms
+        time: t < 1e12 ? t * 1000 : t,
+        open: k15Raw.open[i], high: k15Raw.high[i],
         low: k15Raw.low[i], close: k15Raw.close[i], vol: k15Raw.vol[i],
       }));
     } else {
