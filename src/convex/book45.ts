@@ -19,7 +19,7 @@ import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { calculateMACD } from "../lib/strategy";
 import { detectOrbSignal } from "./orbStrategy";
-import { detectScalperSignal, ema, sessionOf as scalperSessionOf } from "./scalperStrategy";
+import { detectPureScalpSignal } from "./pureScalperStrategy";
 
 const MEXC_BASE = "https://contract.mexc.com";
 const MAKER = 0.02, TAKER = 0.06;
@@ -511,15 +511,8 @@ async function runScan(ctx: any, book: BookName) {
 
       let sig;
       if (useScalper) {
-        // Scalper: compute 15m EMA50 for trend filter
         const k15m = k15mCache.get(pair);
-        let ema50_15m: number | null = null;
-        if (k15m && k15m.length >= 50) {
-          const closes15m = k15m.map((b) => b.close);
-          ema50_15m = ema(closes15m, 50);
-        }
-        sig = detectScalperSignal(kData, ema50_15m);
-        // Wrap into the standard Sig type
+        sig = detectPureScalpSignal(kData, k15m ?? []);
         if (sig) {
           sig = { type: sig.type, entryPrice: sig.entryPrice, slPrice: sig.slPrice, tpPrice: sig.tpPrice, signalTime: sig.signalTime };
         }
