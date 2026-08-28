@@ -19,11 +19,12 @@ import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { calculateMACD } from "../lib/strategy";
 import { detectOrbSignal } from "./orbStrategy";
-import { detectPureScalpSignal } from "./pureScalperStrategy";
+import { detectPureScalpSignal, SCALPER_TP_R } from "./pureScalperStrategy";
 
 const MEXC_BASE = "https://contract.mexc.com";
 const MAKER = 0.02, TAKER = 0.06;
-const LEV = 50, RISK = 0.025, MAXM = 0.85, START = 150;
+const LEV = 50, RISK = 0.005, MAXM = 0.85, START = 150;
+const SCALPER_COOLDOWN_MS = 2 * 60 * 60 * 1000; // 2 hours
 const SLIP_BPS = 3, EXIT_SLIP_BPS = 5, FUND_8H = 0.0001;
 const COOLDOWN_MS = 12 * 900_000;
 const STALE_MS = 2 * 900_000;
@@ -288,7 +289,7 @@ async function meanRev4hAllows(coin: string, type: "LONG" | "SHORT"): Promise<bo
 
 const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | null }> = {
   Scalper: {
-    variant: "scalper-v1",
+    variant: "scalper-v3",
     detect: (k: Kline[]) => latestSignal(k, detectScalperBatch(k)),
   },
   meanrev: {
@@ -510,53 +511,73 @@ async function runScan(ctx: any, book: BookName) {
       if (kData.length < (useScalper ? 40 : 60)) { results.push({ pair, action: "skip", detail: "insufficient data" }); continue; }
 
       let sig;
+      let entryPrice: number;
+      let tpPrice: number;
+      let slPrice: number;
+      let signalTime: number;
+      let sigType: string;
       if (useScalper) {
         const k15m = k15mCache.get(pair);
-        sig = detectPureScalpSignal(kData, k15m ?? []);
-        if (sig) {
-          sig = { type: sig.type, entryPrice: sig.entryPrice, slPrice: sig.slPrice, tpPrice: sig.tpPrice, signalTime: sig.signalTime };
-        }
+        const scalperSig = detectPureScalpSignal(kData, k15m ?? []);
+        if (!scalperSig) { results.push({ pair, action: "no-signal" }); continue; }
+        // v3: fetch current market price for next-bar entry
+        let currentPrice = scalperSig.refPrice;
+        try {
+          const tickerRes = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${pair}_USDT`);
+          const tickerJson = (await tickerRes.json()) as any;
+          currentPrice = Number(tickerJson?.data?.lastPrice ?? scalperSig.refPrice);
+        } catch { /* fallback to refPrice */ }
+        entryPrice = applySlip(currentPrice, scalperSig.type);
+        slPrice = scalperSig.slPrice;
+        tpPrice = scalperSig.type === "LONG"
+          ? entryPrice + scalperSig.stopDist * SCALPER_TP_R
+          : entryPrice - scalperSig.stopDist * SCALPER_TP_R;
+        signalTime = scalperSig.signalTime;
+        sigType = scalperSig.type;
       } else {
         sig = cfg.detect(kData);
-      }
-      if (!sig) { results.push({ pair, action: "no-signal" }); continue; }
+        if (!sig) { results.push({ pair, action: "no-signal" }); continue; }
+        entryPrice = applySlip(sig.entryPrice, sig.type);
+        slPrice = sig.slPrice;
+        tpPrice = sig.tpPrice;
+        signalTime = sig.signalTime;
+        sigType = sig.type;
 
-      // Meanrev v2: 4H MACD trend gate — refuse to fade against the higher-TF trend
-      if (book === "meanrev") {
-        const allowed = await meanRev4hAllows(pair, sig.type);
-        if (!allowed) {
-          results.push({ pair, action: "filter-blocked", detail: `${sig.type} fade blocked — 4H MACD histogram against it` });
-          continue;
+        // Meanrev v2: 4H MACD trend gate
+        if (book === "meanrev") {
+          const allowed = await meanRev4hAllows(pair, sigType as any);
+          if (!allowed) {
+            results.push({ pair, action: "filter-blocked", detail: `${sigType} fade blocked — 4H MACD histogram against it` });
+            continue;
+          }
         }
       }
 
       const last = lastSignalTimes[pair];
-      if (last && sig.signalTime - last < COOLDOWN_MS) { results.push({ pair, action: "cooldown" }); continue; }
-      if (Date.now() - sig.signalTime > STALE_MS) { results.push({ pair, action: "stale" }); continue; }
+      const cd = useScalper ? SCALPER_COOLDOWN_MS : COOLDOWN_MS;
+      if (last && signalTime - last < cd) { results.push({ pair, action: "cooldown" }); continue; }
+      if (Date.now() - signalTime > STALE_MS) { results.push({ pair, action: "stale" }); continue; }
 
-      const entryPrice = applySlip(sig.entryPrice, sig.type);
-      const rd = Math.abs(entryPrice - sig.slPrice);
+      const rd = Math.abs(entryPrice - slPrice);
       if (rd <= 0) continue;
       let sizeCoin = (balance * RISK) / rd;
       const maxNotional = balance * MAXM * LEV;
       if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
 
       const enrichK = kData;
-      const enrich = await enrichment(pair, enrichK, sig.signalTime);
-
-      // Scalper book (scalper): session filter removed — scalper has ATR/ADX/VWAP filters instead
+      const enrich = await enrichment(pair, enrichK, signalTime);
 
       const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
-        coin: pair, type: sig.type,
-        entryPrice, slPrice: sig.slPrice, tpPrice: sig.tpPrice,
+        coin: pair, type: sigType,
+        entryPrice, slPrice, tpPrice,
         sizeCoin, leverage: LEV,
-        entryTime: sig.signalTime, signalTime: sig.signalTime,
+        entryTime: signalTime, signalTime,
         variant: cfg.variant, book,
         ...enrich,
       });
       if (ok) {
-        lastSignalTimes[pair] = sig.signalTime;
-        results.push({ pair, action: "entered", detail: `${sig.type} @ ${entryPrice.toPrecision(6)}` });
+        lastSignalTimes[pair] = signalTime;
+        results.push({ pair, action: "entered", detail: `${sigType} @ ${entryPrice.toPrecision(6)}` });
         break; // one position at a time — even within a single scan
       }
     } catch (e: any) {
