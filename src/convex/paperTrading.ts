@@ -869,14 +869,6 @@ async function runFibScan(ctx: any) {
 
         const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
 
-        // RACE FIX: re-check open trades BEFORE each insert.
-        const openNow = (await ctx.runQuery(api.paperTrading.getShadowTrades))
-          .filter((t: any) => t.status === "open");
-        if (openNow.length > 0) {
-          results.push({ pair, action: "skip", detail: `blocked — ${openNow.length} position(s) already open` });
-          continue;
-        }
-
         const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin: pair,
           type: sig.type,
@@ -1511,15 +1503,6 @@ async function runVolumeSpikeScan(ctx: any) {
         if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
 
         const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
-
-        // RACE FIX: re-check open trades BEFORE each insert (prevents
-        // multiple simultaneous entries when several pairs spike on the same bar).
-        const openNow = (await ctx.runQuery(api.paperTrading.getVolumeSpikeTrades))
-          .filter((t: any) => t.status === "open");
-        if (openNow.length > 0) {
-          results.push({ pair, action: "skip", detail: `blocked — ${openNow.length} position(s) already open` });
-          continue;
-        }
 
         const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin: pair,
