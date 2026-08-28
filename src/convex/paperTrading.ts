@@ -1100,7 +1100,7 @@ async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitT
 // ── VOLUME SPIKE BOOK — volume spike + direction strategy ──────────────
 
 const VS_RISK_PCT = 0.025;
-const VS_TP_R = 2;                // fixed take-profit (backtested: $98 return on $150 in 21d)
+const VS_TP_R = 1.5;              // fixed take-profit multiple
 const VS_STOP_BUFFER = 0.001;     // 0.1% beyond the bar high/low
 const VS_COOLDOWN_MS = 12 * 900_000; // 3h cooldown per pair
 const VS_STALE_MS = 2 * 900_000;      // 30 min max signal age
