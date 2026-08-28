@@ -12,7 +12,7 @@
 
 import * as fs from "fs";
 
-const pairs = ["SOL", "ADA", "OP", "NEAR", "INJ", "FARTCOIN", "ARB"];
+const pairs = ["SOL", "ADA", "PEPE", "OP", "NEAR", "INJ", "FARTCOIN", "ARB"];
 
 type Kline = {
   openTime: number;
@@ -41,18 +41,26 @@ const SLIPPAGE_BPS = 10;      // 10 bps avg slippage
 function loadKlines(pair: string): Kline[] {
   const path = `/tmp/cand-${pair}-Min15.json`;
   const raw = JSON.parse(fs.readFileSync(path, "utf8"));
-  // Data is already an array of Kline objects
-  return raw.map((k: any) => ({
-    openTime: k.openTime,
-    open: k.open,
-    high: k.high,
-    low: k.low,
-    close: k.close,
-    volume: k.volume,
-    closeTime: k.closeTime,
-    quoteVolume: k.quoteVolume ?? 0,
-    trades: k.trades ?? 0,
-  }));
+  // MEXC contract API returns seconds; convert to ms
+  const toMs = (v: number) => v > 1e12 ? v : v * 1000;
+  if (Array.isArray(raw) && raw.length > 0 && raw[0].openTime !== undefined) {
+    return raw.map((k: any) => ({
+      openTime: toMs(k.openTime), open: k.open, high: k.high, low: k.low,
+      close: k.close, volume: k.volume, closeTime: toMs(k.closeTime),
+      quoteVolume: k.quoteVolume ?? 0, trades: k.trades ?? 0,
+    }));
+  }
+  // Dict format: {time:[], open:[], ...}
+  const out: Kline[] = [];
+  for (let i = 0; i < raw.time.length; i++) {
+    out.push({
+      openTime: toMs(raw.time[i]), open: raw.open[i], high: raw.high[i],
+      low: raw.low[i], close: raw.close[i], volume: raw.vol[i],
+      closeTime: i < raw.time.length - 1 ? toMs(raw.time[i + 1]) : toMs(raw.time[i]) + 900_000,
+      quoteVolume: 0, trades: 0,
+    });
+  }
+  return out;
 }
 
 // ── Session filter ──
@@ -344,7 +352,6 @@ async function main() {
   const missing = pairs.filter((p) => !fs.existsSync(`/tmp/cand-${p}-Min15.json`));
   if (missing.length > 0) {
     console.log(`Missing cached data for: ${missing.join(", ")}`);
-    console.log("Run bun convex run mining:exportTrades or fetch data first.");
     return;
   }
 

@@ -100,8 +100,8 @@ def main():
             if rows:
                 n = save_klines(pair, tf, rows)
                 import datetime
-                oldest = datetime.datetime.fromtimestamp(rows[-1][0]/1000, tz=datetime.timezone.utc)
-                newest = datetime.datetime.fromtimestamp(rows[0][0]/1000, tz=datetime.timezone.utc)
+                oldest = datetime.datetime.fromtimestamp(int(rows[-1][0])/1000, tz=datetime.timezone.utc)
+                newest = datetime.datetime.fromtimestamp(int(rows[0][0])/1000, tz=datetime.timezone.utc)
                 print(f"  {tf}: {n} candles, {(newest-oldest).days} days, {elapsed:.1f}s")
             else:
                 print(f"  {tf}: FAILED — no data")
