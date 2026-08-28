@@ -3,7 +3,8 @@
  *
  * Intervals:
  *   - paper-tick (main VWAP): 5 min
- *   - data-books-fast (vol-spike + fibonacci): 2 min
+ *   - vol-spike-tick: 2 min
+ *   - fibonacci-tick: 5 min
  *   - scalper-tick (5m+1m): 2 min
  *   - data-books-slow (ORB + meanrev): 15 min (bar-aligned)
  *
@@ -25,13 +26,19 @@ crons.interval(
   {},
 );
 
-// VOLUME SPIKE + FIBONACCI — 2-min action runs both books inside a
-// single invocation (dataBooksFastTick). Acts on closed 15m bars, so a 2-min
-// poll catches every signal bar with ≤2 min entry delay.
+// VOLUME SPIKE — 2-min scan for faster entry on 15m volume signals.
 crons.interval(
-  "mexc-data-books-fast-tick",
+  "mexc-vol-spike-tick",
   { minutes: 2 },
-  api.paperTrading.dataBooksFastTick,
+  api.paperTrading.volumeSpikeScan,
+  {},
+);
+
+// FIBONACCI — 5-min scan for Fibonacci pullback signals.
+crons.interval(
+  "mexc-fibonacci-tick",
+  { minutes: 5 },
+  api.paperTrading.shadowScan,
   {},
 );
 
