@@ -537,9 +537,22 @@ async function runScan(ctx: any, book: BookName) {
       } else {
         sig = cfg.detect(kData);
         if (!sig) { results.push({ pair, action: "no-signal" }); continue; }
-        entryPrice = applySlip(sig.entryPrice, sig.type);
-        slPrice = sig.slPrice;
-        tpPrice = sig.tpPrice;
+        // NEXT-BAR: fetch current market price as entry (skip initial pullback)
+        let currentPrice = sig.entryPrice;
+        try {
+          const tickerRes = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${pair}_USDT`);
+          const tickerJson = (await tickerRes.json()) as any;
+          currentPrice = Number(tickerJson?.data?.lastPrice ?? sig.entryPrice);
+        } catch { /* fallback to signal price */ }
+        // Recalculate SL/TP from new entry
+        const stopDist = Math.abs(sig.entryPrice - sig.slPrice);
+        entryPrice = applySlip(currentPrice, sig.type);
+        slPrice = sig.type === "LONG"
+          ? entryPrice - stopDist
+          : entryPrice + stopDist;
+        tpPrice = sig.type === "LONG"
+          ? entryPrice + stopDist * (book === "orb" ? 2 : 3.5)
+          : entryPrice - stopDist * (book === "orb" ? 2 : 3.5);
         signalTime = sig.signalTime;
         sigType = sig.type;
 

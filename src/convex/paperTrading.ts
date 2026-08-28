@@ -625,8 +625,23 @@ export const paperScan = action({
           continue;
         }
 
-        const entryPrice = applyEntrySlip(sig.entryPrice, sig.type, pair);
-        const riskDist = Math.abs(entryPrice - sig.slPrice);
+        // NEXT-BAR: fetch current market price as entry (skip initial pullback)
+        let entryPrice: number;
+        try {
+          const tickerRes = await fetch(`${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${pair}_USDT`);
+          const tickerJson = (await tickerRes.json()) as any;
+          entryPrice = Number(tickerJson?.data?.lastPrice ?? 0);
+          if (!(entryPrice > 0)) throw new Error("no ticker");
+        } catch {
+          results.push({ pair, action: "skip", detail: "next-bar ticker failed" });
+          continue;
+        }
+        // Recalculate SL/TP from new entry
+        const stopDist = Math.abs(sig.entryPrice - sig.slPrice);
+        const slPrice = sig.type === "LONG"
+          ? entryPrice - stopDist
+          : entryPrice + stopDist;
+        const riskDist = Math.abs(entryPrice - slPrice);
         if (riskDist <= 0 || riskDist / entryPrice > 0.03) {
           results.push({ pair, action: "skip", detail: "invalid risk distance" });
           continue;
@@ -650,7 +665,7 @@ export const paperScan = action({
           coin: pair,
           type: sig.type,
           entryPrice,
-          slPrice: sig.slPrice,
+          slPrice,
           tpPrice,
           sizeCoin,
           leverage: VWAP_LEVERAGE,
@@ -827,8 +842,27 @@ async function runFibScan(ctx: any) {
         if (last && sig.signalTime - last < FIB_COOLDOWN_MS) { results.push({ pair, action: "cooldown" }); continue; }
         if (Date.now() - sig.signalTime > FIB_STALE_MS) { results.push({ pair, action: "stale" }); continue; }
 
-        const entryPrice = applyEntrySlip(sig.entryPrice, sig.type, pair);
-        const riskDist = Math.abs(entryPrice - sig.slPrice);
+        // NEXT-BAR: fetch current market price as entry (skip initial pullback)
+        let entryPrice: number;
+        try {
+          const tickerRes = await fetch(`${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${pair}_USDT`);
+          const tickerJson = (await tickerRes.json()) as any;
+          entryPrice = Number(tickerJson?.data?.lastPrice ?? 0);
+          if (!(entryPrice > 0)) throw new Error("no ticker");
+        } catch {
+          results.push({ pair, action: "skip", detail: "next-bar ticker failed" });
+          continue;
+        }
+        const stopDist = Math.abs(sig.entryPrice - sig.slPrice);
+        const slPrice = sig.type === "LONG"
+          ? entryPrice - stopDist
+          : entryPrice + stopDist;
+        const FIB_MAX_R = 8; // max target R for fib strategy
+        const tpPrice = sig.type === "LONG"
+          ? entryPrice + FIB_MAX_R * stopDist
+          : entryPrice - FIB_MAX_R * stopDist;
+
+        const riskDist = Math.abs(entryPrice - slPrice);
         if (riskDist <= 0) continue;
         let sizeCoin = (balance * FIB_RISK_PCT) / riskDist;
         const maxNotional = balance * MAX_MARGIN_FRACTION * FIB_LEVERAGE;
@@ -840,8 +874,8 @@ async function runFibScan(ctx: any) {
           coin: pair,
           type: sig.type,
           entryPrice,
-          slPrice: sig.slPrice,
-          tpPrice: sig.tpPrice,
+          slPrice,
+          tpPrice,
           sizeCoin,
           leverage: FIB_LEVERAGE,
           entryTime: sig.signalTime,
@@ -1427,8 +1461,27 @@ async function runVolumeSpikeScan(ctx: any) {
           continue;
         }
 
-        const entryPrice = applyEntrySlip(sig.entryPrice, sig.type, pair);
-        const riskDist = Math.abs(entryPrice - sig.slPrice);
+        // NEXT-BAR: fetch current market price as entry (skip initial pullback)
+        let entryPrice: number;
+        try {
+          const tickerRes = await fetch(`${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${pair}_USDT`);
+          const tickerJson = (await tickerRes.json()) as any;
+          entryPrice = Number(tickerJson?.data?.lastPrice ?? 0);
+          if (!(entryPrice > 0)) throw new Error("no ticker");
+        } catch {
+          results.push({ pair, action: "skip", detail: "next-bar ticker failed" });
+          continue;
+        }
+        // Recalculate SL/TP from new entry (keep same stop distance from structure)
+        const stopDist = Math.abs(sig.entryPrice - sig.slPrice);
+        const slPrice = sig.type === "LONG"
+          ? entryPrice - stopDist
+          : entryPrice + stopDist;
+        const tpPrice = sig.type === "LONG"
+          ? entryPrice + VS_TP_R * stopDist
+          : entryPrice - VS_TP_R * stopDist;
+
+        const riskDist = Math.abs(entryPrice - slPrice);
         if (riskDist <= 0) continue;
         let sizeCoin = (balance * VS_RISK_PCT) / riskDist;
         const maxNotional = balance * MAX_MARGIN_FRACTION * SCAN_LEVERAGE;
@@ -1440,8 +1493,8 @@ async function runVolumeSpikeScan(ctx: any) {
           coin: pair,
           type: sig.type,
           entryPrice,
-          slPrice: sig.slPrice,
-          tpPrice: sig.tpPrice,
+          slPrice,
+          tpPrice,
           sizeCoin,
           leverage: SCAN_LEVERAGE,
           entryTime: sig.signalTime,
