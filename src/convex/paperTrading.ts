@@ -836,20 +836,6 @@ async function runFibScan(ctx: any) {
 
         const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
 
-        // FILTER 1: Session - London + NY only (90% + 100% WR)
-        const session = enrich.session ?? "unknown";
-        if (session !== "london" && session !== "ny") {
-          results.push({ pair, action: "session-filter", detail: `skip ${session}` });
-          continue;
-        }
-
-        // FILTER 2: Mid-volatility only (0.4-0.8% ATR)
-        const volPct = enrich.volPct;
-        if (volPct !== undefined && (volPct < 0.4 || volPct > 0.8)) {
-          results.push({ pair, action: "vol-filter", detail: `skip vol ${volPct.toFixed(2)}%` });
-          continue;
-        }
-
         const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin: pair,
           type: sig.type,
@@ -1114,7 +1100,7 @@ async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitT
 // ── VOLUME SPIKE BOOK — volume spike + direction strategy ──────────────
 
 const VS_RISK_PCT = 0.025;
-const VS_TP_R = 2;                // fixed take-profit (widened: winners avg 1.11R MFE, max 2.29R)
+const VS_TP_R = 1.5;              // fixed take-profit multiple
 const VS_STOP_BUFFER = 0.001;     // 0.1% beyond the bar high/low
 const VS_COOLDOWN_MS = 12 * 900_000; // 3h cooldown per pair
 const VS_STALE_MS = 2 * 900_000;      // 30 min max signal age
@@ -1214,7 +1200,7 @@ export const ensureVolumeSpikeAccount = mutation({
       startBalance: START_BALANCE,
       enabled: true,
       pairs: Object.keys(PAIR_CONFIGS),
-      strategyVersion: "vol-spike-v2",
+      strategyVersion: "vol-spike-v1",
       lastSignalTimes: {},
       totalScans: 0,
     });
@@ -1460,7 +1446,7 @@ async function runVolumeSpikeScan(ctx: any) {
           leverage: SCAN_LEVERAGE,
           entryTime: sig.signalTime,
           signalTime: sig.signalTime,
-          variant: "vol-spike-v2",
+          variant: "vol-spike-v1",
           book: "volume-spike",
           ...enrich,
         });
