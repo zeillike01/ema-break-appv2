@@ -183,7 +183,7 @@ export function detectScalperSignal(
   const atrVal = atr(closed, 14);
   if (isNaN(atrVal) || last.close <= 0) return null;
   const atrPct = (atrVal / last.close) * 100;
-  if (atrPct < 0.4 || atrPct > 0.8) return null;
+  if (atrPct < 0.2 || atrPct > 1.5) return null;
 
   // ── VWAP filter ──
   const vwap = calcVWAP(closed);
