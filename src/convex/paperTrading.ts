@@ -1476,6 +1476,15 @@ async function runVolumeSpikeScan(ctx: any) {
           continue;
         }
 
+        // GUARD: re-check open positions inside the loop (prevents multi-entry on same bar)
+        const liveOpen = (
+          await ctx.runQuery(api.paperTrading.getVolumeSpikeTrades)
+        ).filter((t: any) => t.status === "open");
+        if (liveOpen.length > 0) {
+          results.push({ pair, action: "skip", detail: `guard: ${liveOpen.length} position(s) open` });
+          continue;
+        }
+
         // NEXT-BAR: fetch current market price as entry (skip initial pullback)
         let entryPrice: number;
         try {
