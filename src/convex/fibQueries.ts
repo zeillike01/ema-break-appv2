@@ -12,6 +12,7 @@ import { api } from "./_generated/api";
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
 const START_BALANCE = 150;
 const SCAN_LEVERAGE = 50;
+const MAKER = 0.02, TAKER = 0.06, FUND_8H = 0.0001;
 
 // ─── Account ─────────────────────────────────────────────────────────────────
 
@@ -137,5 +138,61 @@ export const getFibOpenPnl = action({
       0,
     );
     return { positions, totalUnrealized, asOf: Date.now() };
+  },
+});
+
+// ─── Force Close All Fib Trades ──────────────────────────────────────────────
+
+export const closeAllFibTrades = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    const open = all.filter(
+      (t: any) =>
+        t.status === "open" &&
+        (t.book === "fibonacci" || t.book === "shadow" || t.variant === "fib-v1"),
+    );
+    if (open.length === 0) return { closed: 0 };
+
+    const closed: Array<{ coin: string; type: string; pnlUsd: number }> = [];
+
+    for (const trade of open) {
+      try {
+        const res = await fetch(
+          `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${trade.coin}_USDT`,
+        );
+        const json = (await res.json()) as any;
+        const price = Number(json?.data?.lastPrice ?? 0);
+        if (!(price > 0)) throw new Error("no ticker price");
+
+        const side = trade.type === "LONG" ? 1 : -1;
+        const notional = trade.entryPrice * trade.sizeCoin;
+        const exitFee = TAKER / 100;
+        const fees = notional * ((TAKER + exitFee) / 100);
+        const windows = Math.floor(
+          (Date.now() - trade.entryTime) / (8 * 3_600_000),
+        );
+        const funding = windows * FUND_8H * notional;
+        const pnl = (price - trade.entryPrice) * trade.sizeCoin * side - fees - funding;
+        const margin = notional / trade.leverage;
+
+        await ctx.runMutation(api.paperTrading.closeTrade, {
+          id: trade._id,
+          exitPrice: price,
+          exitTime: Date.now(),
+          reason: "Force Close",
+          pnlUsd: pnl,
+          pnlPercent: (pnl / margin) * 100,
+          mfeR: 0,
+          maeR: 0,
+        });
+
+        closed.push({ coin: trade.coin, type: trade.type, pnlUsd: +pnl.toFixed(2) });
+      } catch (e: any) {
+        closed.push({ coin: trade.coin, type: trade.type, pnlUsd: 0 });
+      }
+    }
+
+    return { closed: closed.length, trades: closed };
   },
 });
