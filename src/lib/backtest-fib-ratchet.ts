@@ -257,11 +257,12 @@ function printMetrics(trades: TradeResult[], label: string) {
     console.log(`    ${p.padEnd(8)} ${d.trades}T  WR:${((d.wins / d.trades) * 100).toFixed(0)}%  PnL:$${d.pnl.toFixed(2)}`);
   }
 
-  // Last 10
-  console.log(`\n  Last 10 trades:`);
-  for (const t of trades.slice(-10).reverse()) {
+  // All trades
+  console.log(`\n  All trades (newest first):`);
+  console.log(`  ${"Date".padEnd(17)} ${"Pair".padEnd(8)} ${"Type".padEnd(6)} ${"PnL".padStart(8)} ${"MFE".padStart(7)} ${"MAE".padStart(7)} ${"Reason".padEnd(16)} ${"Hold".padStart(5)} ${"Fib"}`);
+  for (const t of trades.slice().reverse()) {
     const d = new Date(t.signalTime).toISOString().slice(0, 16).replace("T", " ");
-    console.log(`    ${d} ${t.coin.padEnd(6)} ${t.type.padEnd(5)} Entry:${t.entryPrice.toFixed(6)} → ${t.exitPrice.toFixed(6)} PnL:$${t.pnlUsd.toFixed(2)} MFE:${t.mfeR.toFixed(2)}R MAE:${t.maeR.toFixed(2)}R ${t.reason} (${t.holdBars} bars) Fib:${t.fibLevel}`);
+    console.log(`  ${d} ${t.coin.padEnd(8)} ${t.type.padEnd(6)} $${t.pnlUsd.toFixed(2).padStart(7)} ${t.mfeR.toFixed(2).padStart(5)}R ${t.maeR.toFixed(2).padStart(5)}R ${t.reason.padEnd(16)} ${String(t.holdBars).padStart(4)}b  ${t.fibLevel}`);
   }
 }
 
