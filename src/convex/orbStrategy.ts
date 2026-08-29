@@ -1,191 +1,183 @@
 /**
- * ORB (Opening Range Breakout) Strategy Detector
+ * Session-Filtered Volume Spike Detector
  *
- * Session-based entry: compute the range of the first N bars of each
- * trading session, then enter when price breaks out.
+ * Same volume spike logic as the Scalper book (volume ≥ 2× 20-SMA +
+ * body filter + direction), but gated by trading session.
  *
  * Sessions (UTC):
- *   Asian:  00:00–07:00  (7 bars)
- *   London: 07:00–12:00  (5 bars)
- *   NY:     12:00–21:00  (9 bars)
+ *   Asia:   00:00–07:00  — SKIP (low volume, choppy)
+ *   London: 07:00–13:00  — ALLOW
+ *   LDN-NY: 13:00–17:00  — ALLOW (overlap = highest volume)
+ *   NY:     17:00–22:00  — ALLOW
+ *   Late:   22:00–00:00  — SKIP (low volume)
  *
- * Entry: First 15m candle that CLOSES outside the session range
- * 4H filter: MACD histogram (computed from 15m closes on-the-fly)
- * SL: Opposite side of the range + 0.2% buffer
+ * Entry: 15m volume spike bar with session gate
+ * SL: Wick extreme + 0.1% buffer
  * TP: Fixed 2R
- * Risk: 2.5% | Leverage: 50x
+ * Risk: 0.5% | Leverage: 50x
  */
 
 import type { Kline } from "../lib/types";
 
-// Session definitions (UTC hours)
-const SESSIONS = [
-  { name: "Asia",   startHour: 0,  endHour: 7,  orbBars: 7 },
-  { name: "London", startHour: 7,  endHour: 12, orbBars: 5 },
-  { name: "NY",     startHour: 12, endHour: 21, orbBars: 9 },
+// Allowed sessions (UTC hours)
+const ALLOWED_SESSIONS: [number, number][] = [
+  [7, 13],   // London
+  [13, 17],  // LDN-NY overlap
+  [17, 22],  // NY
 ];
 
 const TP_R = 2;
-const SL_BUFFER_PCT = 0.002; // 0.2% buffer beyond range
 
-// ── EMA helper ──
-function ema(data: number[], period: number): number[] {
-  const result: number[] = [];
-  const k = 2 / (period + 1);
-  let prev = data[0];
-  for (let i = 0; i < data.length; i++) {
-    if (i === 0) {
-      result.push(data[0]);
-    } else {
-      prev = data[i] * k + prev * (1 - k);
-      result.push(prev);
-    }
-  }
-  return result;
+function sessionLabel(h: number): string {
+  if (h < 7) return "asia";
+  if (h < 13) return "london";
+  if (h < 17) return "ldn-ny";
+  if (h < 22) return "ny";
+  return "late";
 }
 
-// ── MACD histogram from 15m closes (approximates 4H filter) ──
-function computeMacdHistogram(closes: number[]): number {
-  if (closes.length < 120) return 0;
-  const window = closes.slice(-480);
-  const e12 = ema(window, 12);
-  const e26 = ema(window, 26);
-  const macdLine = e12.map((v, i) => v - e26[i]);
-  const signalLine = ema(macdLine, 9);
-  return macdLine[macdLine.length - 1] - signalLine[signalLine.length - 1];
-}
-
-// ── Detect session range from 15m klines ──
-function detectSessionRange(klines: Kline[]): {
-  session: string;
-  rangeHigh: number;
-  rangeLow: number;
-  orbBars: number;
-} | null {
-  if (klines.length < 20) return null;
-
-  const lastBar = klines[klines.length - 2]; // Use second-to-last (last is forming)
-  const lastHour = new Date(lastBar.closeTime).getUTCHours();
-
-  // Find which session this bar belongs to
-  let session = null;
-  for (const s of SESSIONS) {
-    if (lastHour >= s.startHour && lastHour < s.endHour) {
-      session = s;
-      break;
-    }
-  }
-  if (!session) return null;
-
-  // Find session start time
-  const sessionStart = new Date(lastBar.closeTime);
-  sessionStart.setUTCHours(session.startHour, 0, 0, 0);
-  const sessionStartMs = sessionStart.getTime();
-
-  // Get bars within this session
-  const sessionBars = klines.filter(
-    (k) => k.openTime >= sessionStartMs && k.closeTime <= lastBar.closeTime
-  );
-
-  if (sessionBars.length < session.orbBars) return null; // Still forming range
-
-  // Compute range from first N bars
-  let rangeHigh = -Infinity;
-  let rangeLow = Infinity;
-  for (let i = 0; i < Math.min(session.orbBars, sessionBars.length); i++) {
-    rangeHigh = Math.max(rangeHigh, sessionBars[i].high);
-    rangeLow = Math.min(rangeLow, sessionBars[i].low);
-  }
-
-  return { session: session.name, rangeHigh, rangeLow, orbBars: session.orbBars };
+/** Check if a UTC hour falls within an allowed session */
+function isAllowedSession(utcHour: number): boolean {
+  return ALLOWED_SESSIONS.some(([start, end]) => utcHour >= start && utcHour < end);
 }
 
 /**
- * Detect ORB signal on the latest closed bar.
- * Returns signal if the bar closes outside the session range with MACD confirmation.
+ * Detect a session-filtered volume spike signal on the latest closed 15m bar.
+ * Same logic as detectScalperBatch but with session gating.
  */
-export function detectOrbSignal(klines: Kline[]): {
+export function detectSessionSpikeSignal(klines: Kline[]): {
   type: "LONG" | "SHORT";
   entryPrice: number;
   slPrice: number;
   tpPrice: number;
   signalTime: number;
   session: string;
-  rangeHigh: number;
-  rangeLow: number;
-  macdDir: string;
+  volRatio: number;
 } | null {
-  if (klines.length < 60) return null;
+  if (klines.length < 30) return null;
 
-  // Use the last closed bar (second-to-last if last is still forming)
-  const lastBar = klines[klines.length - 1];
-  const prevBar = klines[klines.length - 2];
+  const now = Date.now();
+  const closed = klines.filter((b) => b.isClosed !== false && b.closeTime <= now);
+  if (closed.length < 25) return null;
 
-  // Detect session range
-  const range = detectSessionRange(klines);
-  if (!range) return null;
+  const last = closed[closed.length - 1];
+  const prev = closed[closed.length - 2];
+  if (!prev) return null;
 
-  // Check if we're past the ORB formation period
-  const lastHour = new Date(lastBar.closeTime).getUTCHours();
-  const session = SESSIONS.find((s) => s.name === range.session);
-  if (!session) return null;
+  // ── Session gate ──
+  const utcHour = new Date(last.closeTime).getUTCHours();
+  const session = sessionLabel(utcHour);
+  if (!isAllowedSession(utcHour)) return null;
 
-  // Only enter AFTER the ORB bars have formed (not during range building)
-  const sessionStart = new Date(lastBar.closeTime);
-  sessionStart.setUTCHours(session.startHour, 0, 0, 0);
-  const barsSinceStart = Math.floor(
-    (lastBar.closeTime - sessionStart.getTime()) / 900_000
-  );
-  if (barsSinceStart <= range.orbBars) return null; // Still in formation
+  // ── Volume spike ≥ 2× 20-bar SMA ──
+  let volSum = 0;
+  for (let i = closed.length - 20; i < closed.length; i++) volSum += closed[i].volume;
+  const volSma = volSum / 20;
+  if (volSma <= 0) return null;
+  const volRatio = last.volume / volSma;
+  if (volRatio < 2.0) return null;
 
-  // Minimum range size: 0.1% of price
-  const rangeSize = range.rangeHigh - range.rangeLow;
-  if (rangeSize < lastBar.close * 0.001) return null;
+  // ── Body ratio 0.3–0.7 (no marubozu, no indecision) ──
+  const range = last.high - last.low;
+  if (range <= 0) return null;
+  const body = Math.abs(last.close - last.open);
+  const bodyRatio = body / range;
+  if (bodyRatio < 0.3 || bodyRatio > 0.7) return null;
 
-  // Compute 4H MACD filter from 15m closes
-  const closes = klines.map((k) => k.close);
-  const macdHist = computeMacdHistogram(closes);
-  const macdDir = macdHist > 0 ? "bullish" : macdHist < 0 ? "bearish" : "neutral";
-
-  // LONG: close above range high + MACD bullish
-  if (lastBar.close > range.rangeHigh && macdDir === "bullish") {
-    const entryPrice = lastBar.close;
-    const slPrice = range.rangeLow * (1 - SL_BUFFER_PCT);
-    const riskDist = entryPrice - slPrice;
-    const tpPrice = entryPrice + TP_R * riskDist;
-
-    return {
-      type: "LONG",
-      entryPrice,
-      slPrice,
-      tpPrice,
-      signalTime: lastBar.closeTime,
-      session: range.session,
-      rangeHigh: range.rangeHigh,
-      rangeLow: range.rangeLow,
-      macdDir,
-    };
+  // ── Direction from body + strong close ──
+  let type: "LONG" | "SHORT";
+  if (last.close > last.open && last.close > (last.high + last.low) / 2) {
+    type = "LONG";
+    if (last.close < last.high * 0.999) return null; // not a strong close
+  } else if (last.close < last.open && last.close < (last.high + last.low) / 2) {
+    type = "SHORT";
+    if (last.close > last.low * 1.001) return null; // not a strong close
+  } else {
+    return null;
   }
 
-  // SHORT: close below range low + MACD bearish
-  if (lastBar.close < range.rangeLow && macdDir === "bearish") {
-    const entryPrice = lastBar.close;
-    const slPrice = range.rangeHigh * (1 + SL_BUFFER_PCT);
-    const riskDist = slPrice - entryPrice;
-    const tpPrice = entryPrice - TP_R * riskDist;
+  // ── SL: wick extreme + 0.1% buffer ──
+  const isLong = type === "LONG";
+  const slPrice = isLong
+    ? Math.min(last.low, prev.low) * 0.999
+    : Math.max(last.high, prev.high) * 1.001;
+  const stopDist = Math.abs(last.close - slPrice);
+  const stopPct = stopDist / last.close;
 
-    return {
-      type: "SHORT",
-      entryPrice,
-      slPrice,
-      tpPrice,
-      signalTime: lastBar.closeTime,
-      session: range.session,
-      rangeHigh: range.rangeHigh,
-      rangeLow: range.rangeLow,
-      macdDir,
-    };
+  if (stopPct < 0.001 || stopPct > 0.03) return null;
+
+  const tpPrice = isLong
+    ? last.close + TP_R * stopDist
+    : last.close - TP_R * stopDist;
+
+  return {
+    type,
+    entryPrice: last.close,
+    slPrice,
+    tpPrice,
+    signalTime: last.closeTime,
+    session,
+    volRatio,
+  };
+}
+
+/**
+ * Batch detector — scans the full kline array and returns all session-filtered
+ * volume spike signals (for backtesting and historical analysis).
+ */
+export function detectSessionSpikeBatch(
+  klines: Kline[],
+): { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number; session: string; volRatio: number }[] {
+  const out: { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number; session: string; volRatio: number }[] = [];
+  if (klines.length < 30) return out;
+
+  let lastSig = -Infinity;
+  for (let i = 25; i < klines.length; i++) {
+    if (i - lastSig < 12) continue; // cooldown: 12 bars (3h on 15m)
+    const bar = klines[i];
+    const prevBar = klines[i - 1];
+
+    // ── Session gate ──
+    const utcHour = new Date(bar.closeTime).getUTCHours();
+    const session = sessionLabel(utcHour);
+    if (!isAllowedSession(utcHour)) continue;
+
+    // ── Volume spike ≥ 2× 20-bar SMA ──
+    let volSum = 0;
+    for (let j = i - 19; j <= i; j++) volSum += klines[j].volume;
+    const volSma = volSum / 20;
+    if (volSma <= 0) continue;
+    const volRatio = bar.volume / volSma;
+    if (volRatio < 2.0) continue;
+
+    // ── Body ratio 0.3–0.7 ──
+    const range = bar.high - bar.low;
+    if (range <= 0) continue;
+    const body = Math.abs(bar.close - bar.open);
+    if (body / range < 0.3 || body / range > 0.7) continue;
+
+    // ── Direction + strong close ──
+    const mid = (bar.high + bar.low) / 2;
+    if (bar.close > bar.open && bar.close > mid) {
+      if (bar.close < bar.high * 0.999) continue;
+      const sl = Math.min(bar.low, prevBar.low) * 0.999;
+      const rd = bar.close - sl;
+      const rp = rd / bar.close;
+      if (rp > 0.001 && rp < 0.03) {
+        out.push({ idx: i, type: "LONG", entryPrice: bar.close, slPrice: sl, tpPrice: bar.close + TP_R * rd, session, volRatio });
+        lastSig = i; continue;
+      }
+    }
+    if (bar.close < bar.open && bar.close < mid) {
+      if (bar.close > bar.low * 1.001) continue;
+      const sl = Math.max(bar.high, prevBar.high) * 1.001;
+      const rd = sl - bar.close;
+      const rp = rd / bar.close;
+      if (rp > 0.001 && rp < 0.03) {
+        out.push({ idx: i, type: "SHORT", entryPrice: bar.close, slPrice: sl, tpPrice: bar.close - TP_R * rd, session, volRatio });
+        lastSig = i; continue;
+      }
+    }
   }
-
-  return null;
+  return out;
 }

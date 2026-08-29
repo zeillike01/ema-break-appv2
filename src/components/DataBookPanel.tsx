@@ -300,21 +300,21 @@ export function ScalperBookPanel() {
   );
 }
 
-/** Book 5 — ORB (Opening Range Breakout) */
-export function OrbBookPanel() {
+/** Book 5 — Volume Spike + Session Filter (London/NY only) */
+export function SessionSpikeBookPanel() {
   return (
     <DataBookPanel
-      title="ORB Book"
-      subtitle="orb-v1"
-      mechanics="Session range break + 4H MACD filter + 2R TP · backtest: +48%/30d · data collector"
+      title="Session Spike Book"
+      subtitle="vol-spike-session-v1"
+      mechanics="2× volume spike + body filter · London/NY sessions only · 2R TP · data collector"
       accent="bg-cyan-500"
       accountQuery={api.book45.getOrbAccount}
       tradesQuery={api.book45.getOrbTrades}
       pnlAction={api.book45.getOrbOpenPnl}
       setEnabledMutation={api.book45.setOrbEnabled}
       refillMutation={api.book45.refillOrbBalance}
-      diagramSrc="/orb-strategy.svg"
-      diagramAlt="ORB entry diagram — long and short"
+      diagramSrc="/volume-spike-strategy.svg"
+      diagramAlt="Volume spike session-filtered entry diagram — long and short"
     />
   );
 }

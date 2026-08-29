@@ -18,7 +18,7 @@ import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { calculateMACD } from "../lib/strategy";
-import { detectOrbSignal } from "./orbStrategy";
+import { detectSessionSpikeSignal } from "./orbStrategy";
 import { detectPureScalpSignal, SCALPER_TP_R } from "./pureScalperStrategy";
 
 const MEXC_BASE = "https://contract.mexc.com";
@@ -297,8 +297,8 @@ const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | nul
     detect: (k: Kline[]) => latestSignal(k, detectMeanRevBatch(k)),
   },
   orb: {
-    variant: "orb-v1",
-    detect: (k: Kline[]) => detectOrbSignal(k),
+    variant: "vol-spike-session-v1",
+    detect: (k: Kline[]) => detectSessionSpikeSignal(k),
   },
 } as const;
 
