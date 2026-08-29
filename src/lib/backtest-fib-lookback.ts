@@ -490,7 +490,7 @@ async function main() {
   // Per-pair breakdown for best lookback
   console.log(`\n── Per-Pair Breakdown (Best LB ${best.lookback}) ──\n`);
   const bestResult = results.find(r => r.lookback === best.lookback)!;
-  const pairs = Object.entries(bestResult.byPair).sort((a, b) => b[1].pnl - a[1].pnl);
+  const pairs = Object.entries(bestResult.byPair as Record<string, { trades: number; pnl: number; wr: number }>).sort((a, b) => b[1].pnl - a[1].pnl);
   console.log("  Pair          Trades   WR     PnL");
   console.log("  ────────────  ───────  ─────  ────────");
   for (const [pair, d] of pairs) {
