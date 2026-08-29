@@ -21,7 +21,7 @@ const ATR_PERIOD = 14;
 const SL_BUFFER_ATR_MULT = 0.15;
 const MIN_STOP_PCT = 0.003;
 const MAX_STOP_PCT = 0.02;
-const COOLDOWN_BARS = 12;
+const COOLDOWN_BARS = 144; // 12 hours on 5m
 const RATCHET_STAGES = [
   { triggerR: 1.0, newTpR: 2.0, newSlR: 0.0 },
   { triggerR: 2.0, newTpR: 3.0, newSlR: 1.0 },
@@ -453,7 +453,7 @@ async function main() {
   console.log(`===================================================`);
   console.log(`Pairs: ${PAIRS.join(", ")}`);
   console.log(`Risk: ${RISK_PCT * 100}% | Leverage: ${LEV}x | Fee: 0.12% round-trip`);
-  console.log(`Lookback: ${LOOKBACK_BARS} bars (12h) | Cooldown: ${COOLDOWN_BARS} bars (1h)`);
+  console.log(`Lookback: ${LOOKBACK_BARS} bars (12h) | Cooldown: ${COOLDOWN_BARS} bars (12h)`);
   console.log(`Ratchet: 1R→2R (BE) → 2R→3R (+1R lock) | Initial TP: ${INITIAL_TP_R}R`);
   console.log(`SL: ATR(14)×${SL_BUFFER_ATR_MULT} buffer | Min stop: ${MIN_STOP_PCT*100}% | Max stop: ${MAX_STOP_PCT*100}%`);
   console.log(`\nFetching 60 days of 5m + 4H data...\n`);
