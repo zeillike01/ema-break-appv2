@@ -277,4 +277,53 @@ export function calculateRatchetExit(
   return { exitPrice, shouldExit, lockPrice };
 }
 
+/**
+ * Compute the nearest Fibonacci retracement level for a given entry price.
+ * Used by ALL books as a universal context tag — not a filter, just metadata.
+ *
+ * Finds the most recent swing high/low in the kline data, computes the
+ * standard 3 Fibonacci retracement levels (38.2%, 50%, 61.8%), and returns
+ * whichever level the entry price is closest to (within 0.5% tolerance).
+ * Returns null if the price is outside the swing range or no valid swings found.
+ */
+export function computeNearestFibLevel(
+  entryPrice: number,
+  klines: Kline[],
+): number | null {
+  if (klines.length < SWING_LOOKBACK * 2 + 2) return null;
+
+  const { swingHighs, swingLows } = detectSwings(klines);
+  if (swingHighs.length === 0 || swingLows.length === 0) return null;
+
+  // Use the most recent completed swing pair
+  const lastHigh = swingHighs[swingHighs.length - 1];
+  const lastLow = swingLows[swingLows.length - 1];
+
+  // Need a valid swing range
+  if (lastHigh.price <= lastLow.price) return null;
+
+  const range = lastHigh.price - lastLow.price;
+
+  // Check that entry price is actually within the swing range (with some tolerance)
+  if (entryPrice < lastLow.price * 0.99 || entryPrice > lastHigh.price * 1.01) return null;
+
+  // Compute fib levels and find the closest one
+  let closestLevel: number | null = null;
+  let closestDist = Infinity;
+
+  for (const fib of FIB_LEVELS) {
+    const fibPrice = lastHigh.price - range * fib;
+    const distPct = Math.abs(entryPrice - fibPrice) / fibPrice;
+    if (distPct < closestDist) {
+      closestDist = distPct;
+      closestLevel = fib;
+    }
+  }
+
+  // Only tag if reasonably close to a level (within 0.5% of the fib price)
+  if (closestDist > 0.005) return null;
+
+  return closestLevel;
+}
+
 export { FIB_RISK_PCT, FIB_LEVERAGE, FIB_STOP_BUFFER, FIB_COOLDOWN_MS, FIB_STALE_MS };

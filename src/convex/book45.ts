@@ -20,7 +20,7 @@ import { PAIR_CONFIGS } from "../lib/pair-config";
 import { calculateMACD } from "../lib/strategy";
 import { detectSessionSpikeSignal } from "./orbStrategy";
 import { detectPureScalpSignal, SCALPER_TP_R } from "./pureScalperStrategy";
-import { calculateRatchetExit } from "./fibonacciStrategy";
+import { calculateRatchetExit, computeNearestFibLevel } from "./fibonacciStrategy";
 
 const MEXC_BASE = "https://contract.mexc.com";
 const MAKER = 0.02, TAKER = 0.06;
@@ -603,7 +603,7 @@ async function runScan(ctx: any, book: BookName) {
         entryTime: signalTime, signalTime,
         variant: cfg.variant, book,
         ...enrich,
-        ...(useScalper ? {} : { fibLevel: (sig as any)?.fibLevel }),
+        fibLevel: (sig as any)?.fibLevel ?? computeNearestFibLevel(entryPrice, enrichK),
       });
       if (ok) {
         lastSignalTimes[pair] = signalTime;
