@@ -21,7 +21,7 @@ const ATR_PERIOD = 14;
 const SL_BUFFER_ATR_MULT = 0.15;
 const MIN_STOP_PCT = 0.003;
 const MAX_STOP_PCT = 0.02;
-const COOLDOWN_BARS = 144; // 12 hours on 5m
+const COOLDOWN_BARS = 12; // 1h cooldown per pair on 5m bars
 const RATCHET_STAGES = [
   { triggerR: 1.0, newTpR: 2.0, newSlR: 0.0 },
   { triggerR: 2.0, newTpR: 3.0, newSlR: 1.0 },
@@ -148,17 +148,30 @@ function checkFibRejection(
 ): { level: number; type: "LONG" | "SHORT" } | null {
   const range = swing.swingHigh - swing.swingLow;
   if (range <= 0) return null;
-  for (const fib of FIB_LEVELS) {
+
+  // Check deepest level first (0.618 before 0.5 before 0.382) so a bounce
+  // is attributed to the level it actually reached, not the shallowest
+  // level whose zone happens to be wide enough to catch it.
+  const levelsDeepFirst = [...FIB_LEVELS].sort((a, b) => b - a);
+
+  for (const fib of levelsDeepFirst) {
     if (swing.direction === "up") {
       const levelPrice = swing.swingHigh - range * fib;
+      const zoneLo = levelPrice * (1 - FIB_ZONE_HALF_WIDTH_PCT);
       const zoneHi = levelPrice * (1 + FIB_ZONE_HALF_WIDTH_PCT);
-      if (bar.low <= zoneHi && bar.close > levelPrice && bar.close > bar.open && bar.low >= swing.swingLow) {
+      // Must actually reach INTO the zone band
+      const pokedIntoZone = bar.low <= zoneHi && bar.low >= zoneLo;
+      const rejectedUp = bar.close > levelPrice && bar.close > bar.open;
+      if (pokedIntoZone && rejectedUp && bar.low >= swing.swingLow) {
         return { level: fib, type: "LONG" };
       }
     } else {
       const levelPrice = swing.swingLow + range * fib;
       const zoneLo = levelPrice * (1 - FIB_ZONE_HALF_WIDTH_PCT);
-      if (bar.high >= zoneLo && bar.close < levelPrice && bar.close < bar.open && bar.high <= swing.swingHigh) {
+      const zoneHi = levelPrice * (1 + FIB_ZONE_HALF_WIDTH_PCT);
+      const pokedIntoZone = bar.high >= zoneLo && bar.high <= zoneHi;
+      const rejectedDown = bar.close < levelPrice && bar.close < bar.open;
+      if (pokedIntoZone && rejectedDown && bar.high <= swing.swingHigh) {
         return { level: fib, type: "SHORT" };
       }
     }
@@ -453,7 +466,7 @@ async function main() {
   console.log(`===================================================`);
   console.log(`Pairs: ${PAIRS.join(", ")}`);
   console.log(`Risk: ${RISK_PCT * 100}% | Leverage: ${LEV}x | Fee: 0.12% round-trip`);
-  console.log(`Lookback: ${LOOKBACK_BARS} bars (12h) | Cooldown: ${COOLDOWN_BARS} bars (12h)`);
+  console.log(`Lookback: ${LOOKBACK_BARS} bars (12h) | Cooldown: ${COOLDOWN_BARS} bars (1h)`);
   console.log(`Ratchet: 1R→2R (BE) → 2R→3R (+1R lock) | Initial TP: ${INITIAL_TP_R}R`);
   console.log(`SL: ATR(14)×${SL_BUFFER_ATR_MULT} buffer | Min stop: ${MIN_STOP_PCT*100}% | Max stop: ${MAX_STOP_PCT*100}%`);
   console.log(`\nFetching 60 days of 5m + 4H data...\n`);
