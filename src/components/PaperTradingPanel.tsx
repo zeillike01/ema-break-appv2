@@ -584,6 +584,7 @@ function FibonacciBookPanel() {
                   <th className="pb-1 pr-2">Coin</th>
                   <th className="pb-1 pr-2">Side</th>
                   <th className="pb-1 pr-2">Entry</th>
+                  <th className="pb-1 pr-2">Current</th>
                   <th className="pb-1 pr-2">SL</th>
                   <th className="pb-1 pr-2">TP (8R)</th>
                   <th className="pb-1 pr-2">Fib</th>
@@ -611,6 +612,7 @@ function FibonacciBookPanel() {
                       </td>
                       <td className={cn("py-1.5 pr-2 font-medium", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>{t.type}</td>
                       <td className="py-1.5 pr-2">${t.entryPrice.toPrecision(6)}</td>
+                      <td className="py-1.5 pr-2 font-medium">{live?.currentPrice ? `$${live.currentPrice.toPrecision(6)}` : "—"}</td>
                       <td className="py-1.5 pr-2 text-red-500">${t.slPrice.toPrecision(6)}</td>
                       <td className="py-1.5 pr-2 text-emerald-600">${t.tpPrice.toPrecision(6)}</td>
                       <td className="py-1.5 pr-2 text-violet-600 text-[10px] font-medium">{t.fibLevel ? `${(t.fibLevel * 100).toFixed(1)}%` : "—"}</td>
