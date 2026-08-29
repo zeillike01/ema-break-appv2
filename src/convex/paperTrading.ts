@@ -1797,3 +1797,40 @@ export const recordScan = mutation({
     });
   },
 });
+
+/** Get a single trade by ID (any book). */
+export const getTradeById = query({
+  args: { id: v.id("paperTrades") },
+  handler: async (ctx, args) => {
+    return await ctx.db.get(args.id);
+  },
+});
+
+/**
+ * Close a single open trade at current market price.
+ * Used by the frontend "Close" button on each open position.
+ */
+export const closeTradeManual = action({
+  args: { tradeId: v.id("paperTrades") },
+  handler: async (ctx: any, args: { tradeId: any }) => {
+    const found: any = await ctx.runQuery(api.paperTrading.getTradeById, { id: args.tradeId });
+    if (!found) throw new Error("Trade not found");
+    if (found.status !== "open") throw new Error("Trade is not open");
+
+    // Fetch current price from MEXC
+    const res = await fetch(
+      `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${found.coin}_USDT`,
+    );
+    const json = (await res.json()) as any;
+    const price = Number(json?.data?.lastPrice ?? 0);
+    if (!(price > 0)) throw new Error("Failed to fetch current price");
+
+    // Compute excursion from entry to now
+    const k15 = await fetchMexcKlines(found.coin, "15m", 30);
+    const held = k15.filter((k: any) => k.closeTime > found.entryTime);
+    const exc = excursionR(found.type as "LONG" | "SHORT", found.entryPrice, found.slPrice, held);
+
+    await closePaperTrade(ctx, found, price, Date.now(), "Manual Close", exc.mfeR, exc.maeR);
+    return { closed: true, exitPrice: price, coin: found.coin };
+  },
+});

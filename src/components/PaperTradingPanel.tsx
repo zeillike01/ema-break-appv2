@@ -55,6 +55,8 @@ export function PaperTradingPanel() {
   const resetAccount = useMutation(api.paperTrading.resetAccount);
   const refillBalance = useMutation(api.paperTrading.refillBalance);
   const paperScan = useAction(api.paperTrading.paperScan);
+  const closeManual = useAction(api.paperTrading.closeTradeManual);
+  const [closing, setClosing] = useState<string | null>(null);
 
   const [scanning, setScanning] = useState(false);
   const [lastScanMsg, setLastScanMsg] = useState("");
@@ -328,7 +330,8 @@ export function PaperTradingPanel() {
                   <th className="pb-1 pr-3">Live PnL</th>
                   <th className="pb-1 pr-3">SL</th>
                   <th className="pb-1 pr-3">TP (2R)</th>
-                  <th className="pb-1">R</th>
+                  <th className="pb-1 pr-3">R</th>
+                  <th className="pb-1"></th>
                 </tr>
               </thead>
               <tbody>
@@ -401,6 +404,22 @@ export function PaperTradingPanel() {
                           </span>
                         );
                       })()}
+                    </td>
+                    <td className="py-1.5">
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        className="h-6 px-2 text-[10px]"
+                        disabled={closing === t._id}
+                        onClick={async () => {
+                          setClosing(t._id);
+                          try { await closeManual({ tradeId: t._id }); } catch {}
+                          setClosing(null);
+                        }}
+                      >
+                        {closing === t._id ? <Loader2 className="size-2.5 animate-spin" /> : <Square className="size-2.5" />}
+                        Close
+                      </Button>
                     </td>
                   </tr>
                 ))}
@@ -483,7 +502,9 @@ function FibonacciBookPanel() {
   const setFibEnabled = useMutation(api.fibQueries.setFibEnabled);
   const refillFibBalance = useMutation(api.fibQueries.refillFibBalance);
   const fibPnl = useAction(api.fibQueries.getFibOpenPnl);
+  const closeManual = useAction(api.paperTrading.closeTradeManual);
   const [fibLive, setFibLive] = useState<any>(null);
+  const [closing, setClosing] = useState<string | null>(null);
   const [showDiagram, setShowDiagram] = useState(false);
 
   // Poll fib live PnL every 2 min when there are open positions
@@ -591,7 +612,8 @@ function FibonacciBookPanel() {
                   <th className="pb-1 pr-2">Fired (PHT)</th>
                   <th className="pb-1 pr-2">Delay</th>
                   <th className="pb-1 pr-2">Hold</th>
-                  <th className="pb-1">Status</th>
+                  <th className="pb-1 pr-2">Status</th>
+                  <th className="pb-1"></th>
                 </tr>
               </thead>
               <tbody>
@@ -621,6 +643,22 @@ function FibonacciBookPanel() {
                       <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{fmtDuration(holdMs)}</td>
                       <td className="py-1.5 text-[10px]">
                         <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 animate-pulse">OPEN</span>
+                      </td>
+                      <td className="py-1.5">
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          className="h-6 px-2 text-[10px]"
+                          disabled={closing === t._id}
+                          onClick={async () => {
+                            setClosing(t._id);
+                            try { await closeManual({ tradeId: t._id }); } catch {}
+                            setClosing(null);
+                          }}
+                        >
+                          {closing === t._id ? <Loader2 className="size-2.5 animate-spin" /> : <Square className="size-2.5" />}
+                          Close
+                        </Button>
                       </td>
                     </tr>
                   );

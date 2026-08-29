@@ -9,7 +9,7 @@ import { useQuery, useMutation, useAction } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { GlassCard } from "@/components/GlassPanel";
-import { DollarSign, Play, Square } from "lucide-react";
+import { DollarSign, Play, Square, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // Shared helpers (same convention as PaperTradingPanel)
@@ -63,6 +63,8 @@ export function DataBookPanel({
   const refill = useMutation(refillMutation);
   const pnlFn = useAction(pnlAction);
   const [live, setLive] = useState<any>(null);
+  const closeManual = useAction(api.paperTrading.closeTradeManual);
+  const [closing, setClosing] = useState<string | null>(null);
   const [showDiagram, setShowDiagram] = useState(false);
 
   useEffect(() => {
@@ -178,7 +180,8 @@ export function DataBookPanel({
                   <th className="pb-1 pr-2">Fired (PHT)</th>
                   <th className="pb-1 pr-2">Delay</th>
                   <th className="pb-1 pr-2">Hold</th>
-                  <th className="pb-1">Status</th>
+                  <th className="pb-1 pr-2">Status</th>
+                  <th className="pb-1"></th>
                 </tr>
               </thead>
               <tbody>
@@ -206,6 +209,22 @@ export function DataBookPanel({
                       <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{fmtDuration(holdMs)}</td>
                       <td className="py-1.5 text-[10px]">
                         <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 animate-pulse">OPEN</span>
+                      </td>
+                      <td className="py-1.5">
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          className="h-6 px-2 text-[10px]"
+                          disabled={closing === t._id}
+                          onClick={async () => {
+                            setClosing(t._id);
+                            try { await closeManual({ tradeId: t._id }); } catch {}
+                            setClosing(null);
+                          }}
+                        >
+                          {closing === t._id ? <Loader2 className="size-2.5 animate-spin" /> : <Square className="size-2.5" />}
+                          Close
+                        </Button>
                       </td>
                     </tr>
                   );
