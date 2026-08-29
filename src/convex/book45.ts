@@ -163,8 +163,9 @@ function detectScalperBatch(k: Kline[], tpR = 2): { idx: number; type: "LONG" | 
   let lastSig = -Infinity;
   for (let i = 25; i < k.length; i++) {
     if (i - lastSig < 12) continue;
+    if (i < 20) continue;
     let volSum = 0;
-    for (let j = i - 19; j <= i; j++) volSum += k[j].volume;
+    for (let j = i - 20; j < i; j++) volSum += k[j].volume;
     const volSma = volSum / 20;
     if (volSma <= 0) continue;
     const bar = k[i];

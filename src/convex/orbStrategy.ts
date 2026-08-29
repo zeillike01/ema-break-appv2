@@ -69,9 +69,10 @@ export function detectSessionSpikeSignal(klines: Kline[]): {
   const session = sessionLabel(utcHour);
   if (!isAllowedSession(utcHour)) return null;
 
-  // ── Volume spike ≥ 2× 20-bar SMA ──
+  // ── Volume spike ≥ 2× 20-bar SMA (use 20 bars BEFORE the signal bar) ──
+  if (closed.length < 21) return null;
   let volSum = 0;
-  for (let i = closed.length - 20; i < closed.length; i++) volSum += closed[i].volume;
+  for (let i = closed.length - 21; i < closed.length - 1; i++) volSum += closed[i].volume;
   const volSma = volSum / 20;
   if (volSma <= 0) return null;
   const volRatio = last.volume / volSma;
@@ -142,9 +143,10 @@ export function detectSessionSpikeBatch(
     const session = sessionLabel(utcHour);
     if (!isAllowedSession(utcHour)) continue;
 
-    // ── Volume spike ≥ 2× 20-bar SMA ──
+    // ── Volume spike ≥ 2× 20-bar SMA (use 20 bars BEFORE the signal bar) ──
+    if (i < 20) continue;
     let volSum = 0;
-    for (let j = i - 19; j <= i; j++) volSum += klines[j].volume;
+    for (let j = i - 20; j < i; j++) volSum += klines[j].volume;
     const volSma = volSum / 20;
     if (volSma <= 0) continue;
     const volRatio = bar.volume / volSma;
