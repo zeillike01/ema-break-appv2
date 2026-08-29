@@ -354,7 +354,7 @@ function simulateTrades(
 
 // ── Main ──
 async function main() {
-  const LOOKBACKS = [5, 10, 15, 20, 30, 40, 50];
+  const LOOKBACKS = [5, 10, 12, 15, 20, 30, 40, 50];
   const BARS_15M = 60 * 24 * 4; // 60 days × 96 bars/day
   const BARS_4H = 60 * 6; // 60 days × 6 bars/day
 
