@@ -26,6 +26,7 @@ type Trade = {
   exitPrice?: number; exitTime?: number; pnlUsd?: number; pnlPercent?: number;
   reason?: string; session?: string; regime?: string; volPct?: number;
   spreadPct?: number; mfeR?: number; maeR?: number;
+  fibLevel?: number;
 };
 
 function summarize(trades: Trade[]) {
@@ -192,7 +193,7 @@ export const getAllTrades = query({
       signalTime: r.signalTime,
       confirmedAt: r.confirmedAt,
       reason: r.reason,
-      tags: { session: r.session, regime: r.regime, volPct: r.volPct, spreadPct: r.spreadPct },
+      tags: { session: r.session, regime: r.regime, volPct: r.volPct, spreadPct: r.spreadPct, fibLevel: r.fibLevel },
     }));
   },
 });
