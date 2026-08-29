@@ -165,7 +165,7 @@ export function detectSessionSpikeBatch(
       const sl = Math.min(bar.low, prevBar.low) * 0.999;
       const rd = bar.close - sl;
       const rp = rd / bar.close;
-      if (rp > 0.001 && rp < 0.03) {
+      if (rp >= 0.001 && rp <= 0.03) {
         out.push({ idx: i, type: "LONG", entryPrice: bar.close, slPrice: sl, tpPrice: bar.close + TP_R * rd, session, volRatio });
         lastSig = i; continue;
       }
@@ -175,7 +175,7 @@ export function detectSessionSpikeBatch(
       const sl = Math.max(bar.high, prevBar.high) * 1.001;
       const rd = sl - bar.close;
       const rp = rd / bar.close;
-      if (rp > 0.001 && rp < 0.03) {
+      if (rp >= 0.001 && rp <= 0.03) {
         out.push({ idx: i, type: "SHORT", entryPrice: bar.close, slPrice: sl, tpPrice: bar.close - TP_R * rd, session, volRatio });
         lastSig = i; continue;
       }

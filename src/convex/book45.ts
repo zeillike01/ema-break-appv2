@@ -179,7 +179,7 @@ function detectScalperBatch(k: Kline[], tpR = 2): { idx: number; type: "LONG" | 
       const sl = bar.low * 0.999;
       const rd = bar.close - sl;
       const rp = rd / bar.close;
-      if (rp > 0.001 && rp < 0.03) {
+      if (rp >= 0.001 && rp <= 0.03) {
         out.push({ idx: i, type: "LONG", entryPrice: bar.close, slPrice: sl, tpPrice: bar.close + tpR * rd });
         lastSig = i; continue;
       }
@@ -188,7 +188,7 @@ function detectScalperBatch(k: Kline[], tpR = 2): { idx: number; type: "LONG" | 
       const sl = bar.high * 1.001;
       const rd = sl - bar.close;
       const rp = rd / bar.close;
-      if (rp > 0.001 && rp < 0.03) {
+      if (rp >= 0.001 && rp <= 0.03) {
         out.push({ idx: i, type: "SHORT", entryPrice: bar.close, slPrice: sl, tpPrice: bar.close - tpR * rd });
         lastSig = i; continue;
       }
