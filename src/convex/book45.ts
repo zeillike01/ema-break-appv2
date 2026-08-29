@@ -20,6 +20,7 @@ import { PAIR_CONFIGS } from "../lib/pair-config";
 import { calculateMACD } from "../lib/strategy";
 import { detectSessionSpikeSignal } from "./orbStrategy";
 import { detectPureScalpSignal, SCALPER_TP_R } from "./pureScalperStrategy";
+import { calculateRatchetExit } from "./fibonacciStrategy";
 
 const MEXC_BASE = "https://contract.mexc.com";
 const MAKER = 0.02, TAKER = 0.06;
@@ -457,7 +458,21 @@ async function runScan(ctx: any, book: BookName) {
             id: trade._id, trailPeakR: mfeR, trailLockPrice: trade.entryPrice,
           });
         }
-        if (trade.type === "LONG") {
+        // ── Ratchet exit for fib book, fixed TP for everything else ──
+        if (trade.variant === "fib-v1") {
+          const isLong = trade.type === "LONG";
+          const highR = rd > 0 ? (isLong ? (bar.high - trade.entryPrice) / rd : (trade.entryPrice - bar.low) / rd) : 0;
+          const lowR = rd > 0 ? (isLong ? (trade.entryPrice - bar.low) / rd : (bar.high - trade.entryPrice) / rd) : 0;
+          const barPeakR = Math.max(mfeR, highR);
+          const ratchet = calculateRatchetExit(trade.entryPrice, trade.slPrice, trade.type, barPeakR, isLong ? bar.low : bar.high);
+          if (ratchet.lockPrice > 0) { effectiveSl = isLong ? Math.max(effectiveSl, ratchet.lockPrice) : Math.min(effectiveSl, ratchet.lockPrice); }
+          if (ratchet.shouldExit) { await closeTrade45(ctx, trade, ratchet.exitPrice, bar.closeTime, "Ratchet Exit", barPeakR, maeR); break; }
+          if (isLong) {
+            if (bar.low <= effectiveSl) { await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, effectiveSl > trade.slPrice ? "Breakeven Stop" : "Stop Loss", barPeakR, maeR); break; }
+          } else {
+            if (bar.high >= effectiveSl) { await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, effectiveSl < trade.slPrice ? "Breakeven Stop" : "Stop Loss", barPeakR, maeR); break; }
+          }
+        } else if (trade.type === "LONG") {
           if (bar.low <= effectiveSl) { await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, effectiveSl > trade.slPrice ? "Breakeven Stop" : "Stop Loss", mfeR, maeR); break; }
           if (bar.high >= trade.tpPrice) { await closeTrade45(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
         } else {
