@@ -603,6 +603,7 @@ async function runScan(ctx: any, book: BookName) {
         entryTime: signalTime, signalTime,
         variant: cfg.variant, book,
         ...enrich,
+        ...(useScalper ? {} : { fibLevel: (sig as any)?.fibLevel }),
       });
       if (ok) {
         lastSignalTimes[pair] = signalTime;

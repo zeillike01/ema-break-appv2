@@ -1692,6 +1692,7 @@ export const insertTrade = mutation({
     regime: v.optional(v.string()),
     volPct: v.optional(v.number()),
     spreadPct: v.optional(v.number()),
+    fibLevel: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";
