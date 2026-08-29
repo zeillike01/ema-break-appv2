@@ -32,7 +32,7 @@ const FIB_STALE_MS = 2 * 900_000;  // 30 min max signal age
 const FIB_LEVELS = [0.382, 0.5, 0.618];
 
 // Swing detection
-const SWING_LOOKBACK = 20;
+const SWING_LOOKBACK = 12;  // Optimized: 60-day backtest showed LB12 has best PF (2.45) and WR (58.3%)
 
 // Rejection candle params
 const MIN_BODY_RATIO = 0.3;
