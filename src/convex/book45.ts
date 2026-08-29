@@ -634,6 +634,35 @@ export const dataBooksSlowTick = action({
   },
 });
 
+/** Temporary diagnostic: return all scalper (volume-spike-v2) trades with session info */
+export const debugScalperTrades = query({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    const scalper = all
+      .filter((t: any) => t.book === "scalper")
+      .sort((a: any, b: any) => a.entryTime - b.entryTime)
+      .map((t: any) => ({
+        coin: t.coin,
+        type: t.type,
+        status: t.status,
+        session: t.session ?? "(none)",
+        regime: t.regime ?? "(none)",
+        variant: t.variant,
+        entryPrice: t.entryPrice,
+        exitPrice: t.exitPrice,
+        entryTime: t.entryTime,
+        exitTime: t.exitTime,
+        pnlPercent: t.pnlPercent,
+        pnlUsd: t.pnlUsd,
+        reason: t.reason,
+        mfeR: t.mfeR,
+        maeR: t.maeR,
+      }));
+    return scalper;
+  },
+});
+
 /** Remove a closed trade and refund its PnL to the book's account.
  *  Used to audit-clean trades that were opened due to engine bugs
  *  (e.g., double-entry race condition).
