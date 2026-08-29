@@ -1750,10 +1750,17 @@ export const closeTrade = mutation({
     // (shadow/volume-spike included) patched the MAIN account, leaking all
     // books' P&L into the main balance.
     const bookName = trade?.book ?? "main";
-    const acc = await ctx.db
+    let acc = await ctx.db
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", bookName))
       .first();
+    // Fallback: fib trades use book="fibonacci" but the account is named "shadow"
+    if (!acc && bookName === "fibonacci") {
+      acc = await ctx.db
+        .query("paperAccount")
+        .withIndex("by_name", (q) => q.eq("name", "shadow"))
+        .first();
+    }
     if (acc) {
       await ctx.db.patch(acc._id, { balance: acc.balance + args.pnlUsd });
     }

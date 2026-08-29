@@ -96,6 +96,23 @@ export const refillFibBalance = mutation({
   },
 });
 
+export const setFibBalance = mutation({
+  args: { balance: v.number() },
+  handler: async (ctx, args) => {
+    let acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
+      .first();
+    if (!acc) acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .first();
+    if (!acc) throw new Error("Fibonacci account not initialized");
+    await ctx.db.patch(acc._id, { balance: args.balance });
+    return { balance: args.balance };
+  },
+});
+
 // ─── Live PnL ────────────────────────────────────────────────────────────────
 
 export const getFibOpenPnl = action({
