@@ -62,6 +62,23 @@ export const setFibEnabled = mutation({
   },
 });
 
+export const setFibPairs = mutation({
+  args: { pairs: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    let acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
+      .first();
+    if (!acc) acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .first();
+    if (!acc) throw new Error("Fibonacci account not initialized");
+    await ctx.db.patch(acc._id, { pairs: args.pairs });
+    return { pairs: args.pairs };
+  },
+});
+
 export const refillFibBalance = mutation({
   args: {},
   handler: async (ctx) => {
