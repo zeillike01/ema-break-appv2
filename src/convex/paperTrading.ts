@@ -1846,12 +1846,12 @@ export const closeTradeManual = action({
   },
 });
 
-/** One-time backfill: add fibLevel to open fib trades missing it. */
+/** One-time backfill: add fibLevel to all trades missing it (any book, open or closed). */
 export const backfillFibLevel = mutation({
   args: {},
   handler: async (ctx) => {
     const all = await ctx.db.query("paperTrades").collect();
-    const open = all.filter((t: any) => t.status === "open" && (t.book === "fibonacci" || t.book === "shadow") && t.fibLevel == null);
+    const open = all.filter((t: any) => t.fibLevel == null);
     let patched = 0;
     for (const trade of open) {
       try {
