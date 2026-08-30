@@ -356,6 +356,15 @@ export default function Dashboard() {
             <Button
               variant="outline"
               size="sm"
+              onClick={() => window.open("/chart.html", "_blank")}
+              className="rounded-full border-sky-200/60 bg-sky-50/40 text-sky-600 backdrop-blur-sm text-xs hover:bg-sky-100/60"
+            >
+              <BarChart3 className="size-3 mr-1" />
+              Chart
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
               onClick={handleSignOut}
               className="rounded-full border-slate-200/60 bg-white/40 text-slate-600 backdrop-blur-sm text-xs"
             >
