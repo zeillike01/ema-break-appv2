@@ -882,6 +882,7 @@ async function runFibScan(ctx: any) {
           variant: "fib-v1",
           book: "fibonacci",
           ...enrich,
+          fibLevel: sig.fibLevel,
         });
         if (ok) {
           lastSignalTimes[pair] = sig.signalTime;
@@ -1839,5 +1840,71 @@ export const closeTradeManual = action({
 
     await closePaperTrade(ctx, found, price, Date.now(), "Manual Close", exc.mfeR, exc.maeR);
     return { closed: true, exitPrice: price, coin: found.coin };
+  },
+});
+
+/** One-time backfill: add fibLevel to open fib trades missing it. */
+export const backfillFibLevel = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    const open = all.filter((t: any) => t.status === "open" && (t.book === "fibonacci" || t.book === "shadow") && t.fibLevel == null);
+    let patched = 0;
+    for (const trade of open) {
+      try {
+        const end = Math.floor(Date.now() / 1000);
+        const start = end - 14 * 86_400;
+        const res = await fetch(`${MEXC_FUTURES_BASE}/api/v1/contract/kline/${trade.coin}_USDT?interval=Min15&start=${start}&end=${end}`);
+        if (!res.ok) continue;
+        const json = (await res.json()) as any;
+        if (!json.success || !json.data) continue;
+        const d = json.data;
+        const n = d.time?.length ?? 0;
+        const klines: any[] = [];
+        for (let i = 0; i < n; i++) {
+          klines.push({ openTime: d.time[i] * 1000, open: d.open[i], high: d.high[i], low: d.low[i], close: d.close[i], volume: d.vol[i], closeTime: d.time[i] * 1000 + 900_000, quoteVolume: 0, trades: 0, isClosed: true });
+        }
+        klines.sort((a: any, b: any) => a.openTime - b.openTime);
+        // Direct fib level computation with wide tolerance
+        const SWING_LOOKBACK = 12;
+        const FIB_LEVELS = [0.382, 0.5, 0.618];
+        if (klines.length < SWING_LOOKBACK * 2 + 2) continue;
+        const detectSwings = (k: any[]) => {
+          const highs: {idx:number;price:number}[] = [];
+          const lows: {idx:number;price:number}[] = [];
+          for (let i = SWING_LOOKBACK; i < k.length - SWING_LOOKBACK; i++) {
+            let isHigh = true, isLow = true;
+            for (let j = i - SWING_LOOKBACK; j <= i + SWING_LOOKBACK; j++) {
+              if (j === i) continue;
+              if (k[j].high >= k[i].high) isHigh = false;
+              if (k[j].low <= k[i].low) isLow = false;
+            }
+            if (isHigh) highs.push({ idx: i, price: k[i].high });
+            if (isLow) lows.push({ idx: i, price: k[i].low });
+          }
+          return { highs, lows };
+        };
+        const { highs, lows } = detectSwings(klines);
+        if (highs.length === 0 || lows.length === 0) continue;
+        const lastHigh = highs[highs.length - 1];
+        const lastLow = lows[lows.length - 1];
+        if (lastHigh.price <= lastLow.price) continue;
+        const range = lastHigh.price - lastLow.price;
+        if (trade.entryPrice < lastLow.price * 0.98 || trade.entryPrice > lastHigh.price * 1.02) continue;
+        let bestLevel = null;
+        let bestDist = Infinity;
+        for (const fib of FIB_LEVELS) {
+          const fibPrice = lastHigh.price - range * fib;
+          const distPct = Math.abs(trade.entryPrice - fibPrice) / fibPrice;
+          if (distPct < bestDist) { bestDist = distPct; bestLevel = fib; }
+        }
+        // Wide tolerance (2%) for backfill
+        if (bestLevel != null && bestDist <= 0.02) {
+          await ctx.db.patch(trade._id, { fibLevel: bestLevel });
+          patched++;
+        }
+      } catch { /* skip */ }
+    }
+    return { patched, total: open.length };
   },
 });
