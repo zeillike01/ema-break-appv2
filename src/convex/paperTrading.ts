@@ -233,19 +233,27 @@ async function buildTradeEnrichment(
       .then((k4h) => { regime = classifyRegime4h(k4h); })
       .catch(() => {}),
     fetchSpreadPct(coin).then((s) => { spreadPct = s; }),
-    // BTC trend: 1h klines to compute EMA slope + 1h % change
-    fetchMexcKlines("BTC", "1h", 30)
+    // BTC trend: 1h klines → percentile-based EMA20 slope classification
+    fetchMexcKlines("BTC", "1h", 50)
       .then((k1h) => {
         if (k1h.length < 20) return;
         const closes = k1h.map((k) => k.close);
-        // EMA 20 slope
         const k_factor = 2 / 21;
+        // Compute EMA and per-bar slopes
         let ema = closes[0];
-        for (let i = 1; i < closes.length; i++) ema = closes[i] * k_factor + ema * (1 - k_factor);
-        const prevEma = (() => { let e = closes[0]; for (let i = 1; i < closes.length - 1; i++) e = closes[i] * k_factor + e * (1 - k_factor); return e; })();
-        const slope = prevEma > 0 ? (ema - prevEma) / prevEma : 0;
-        btcTrendAtEntry = slope > 0.003 ? "up" : slope < -0.003 ? "down" : "chop";
-        // 1h % change (last bar close vs previous)
+        const slopes: number[] = [];
+        for (let i = 1; i < closes.length; i++) {
+          const prevEma = ema;
+          ema = closes[i] * k_factor + ema * (1 - k_factor);
+          if (prevEma > 0) slopes.push((ema - prevEma) / prevEma);
+        }
+        if (slopes.length >= 5) {
+          const sorted = [...slopes].sort((a, b) => a - b);
+          const p33 = sorted[Math.floor(sorted.length * 0.33)];
+          const p67 = sorted[Math.floor(sorted.length * 0.67)];
+          const currentSlope = slopes[slopes.length - 1];
+          btcTrendAtEntry = currentSlope > p67 ? "up" : currentSlope < p33 ? "down" : "chop";
+        }
         if (closes.length >= 2) btcChange1h = ((closes[closes.length - 1] - closes[closes.length - 2]) / closes[closes.length - 2]) * 100;
       })
       .catch(() => {}),
@@ -2143,11 +2151,19 @@ export const backfillKlineFields = action({
                 const closes = closed.map((k: any) => k.close);
                 const kf = 2 / 21;
                 let ema = closes[0];
-                for (let i = 1; i < closes.length; i++) ema = closes[i] * kf + ema * (1 - kf);
-                let prevEma = closes[0];
-                for (let i = 1; i < closes.length - 1; i++) prevEma = closes[i] * kf + prevEma * (1 - kf);
-                const slope = prevEma > 0 ? (ema - prevEma) / prevEma : 0;
-                if (trade.btcTrendAtEntry == null) updates.btcTrendAtEntry = slope > 0.003 ? "up" : slope < -0.003 ? "down" : "chop";
+                const slopes: number[] = [];
+                for (let i = 1; i < closes.length; i++) {
+                  const prev = ema;
+                  ema = closes[i] * kf + ema * (1 - kf);
+                  if (prev > 0) slopes.push((ema - prev) / prev);
+                }
+                if (trade.btcTrendAtEntry == null && slopes.length >= 5) {
+                  const sorted = [...slopes].sort((a: number, b: number) => a - b);
+                  const p33 = sorted[Math.floor(sorted.length * 0.33)];
+                  const p67 = sorted[Math.floor(sorted.length * 0.67)];
+                  const current = slopes[slopes.length - 1];
+                  updates.btcTrendAtEntry = current > p67 ? "up" : current < p33 ? "down" : "chop";
+                }
                 if (trade.btcChange1h == null && closes.length >= 2) updates.btcChange1h = +((closes[closes.length - 1] - closes[closes.length - 2]) / closes[closes.length - 2] * 100).toFixed(4);
               }
             }
