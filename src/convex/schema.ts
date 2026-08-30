@@ -134,6 +134,15 @@ const schema = defineSchema(
       // Excursion profile at close (retrace tuning data):
       mfeR: v.optional(v.number()),      // max favorable excursion in R (best R reached)
       maeR: v.optional(v.number()),      // max adverse excursion in R (worst pullback)
+      // ── Tier 1 enrichment (logged at entry for mining) ──
+      volRatioAtEntry: v.optional(v.number()),   // volume spike magnitude (bar vol / 20-SMA)
+      atrPctAtEntry: v.optional(v.number()),     // ATR(14) as % of price at entry (raw volatility)
+      btcTrendAtEntry: v.optional(v.string()),   // "up" | "down" | "chop" — BTC 1h EMA slope
+      btcChange1h: v.optional(v.number()),       // BTC 1h % change at entry time
+      dayOfWeek: v.optional(v.number()),          // 0=Sun … 6=Sat (UTC)
+      // ── Tier 1 enrichment (logged at close) ──
+      realizedR: v.optional(v.number()),          // actual R-multiple at exit
+      barsHeld: v.optional(v.number()),           // 15m bars held before exit
     }).index("by_status", ["status"]),
   },
   {

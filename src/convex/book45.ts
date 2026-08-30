@@ -609,6 +609,7 @@ async function runScan(ctx: any, book: BookName) {
         variant: cfg.variant, book,
         ...enrich,
         fibLevel: (sig as any)?.fibLevel ?? computeNearestFibLevel(entryPrice, enrichK),
+        volRatioAtEntry: (sig as any)?.volRatio ?? undefined,
       });
       if (ok) {
         lastSignalTimes[pair] = signalTime;

@@ -221,18 +221,36 @@ async function buildTradeEnrichment(
   coin: string,
   k15: Kline[],
   signalTime: number,
-): Promise<{ session?: string; regime?: string; volPct?: number; spreadPct?: number }> {
+): Promise<{ session?: string; regime?: string; volPct?: number; spreadPct?: number; btcTrendAtEntry?: string; btcChange1h?: number; atrPctAtEntry?: number }> {
   const session = sessionOf(signalTime);
   const volPct = atrPct(k15);
   let regime: string | undefined;
   let spreadPct: number | undefined;
+  let btcTrendAtEntry: string | undefined;
+  let btcChange1h: number | undefined;
   await Promise.all([
     fetchMexcKlines(coin, "4h", 80)
       .then((k4h) => { regime = classifyRegime4h(k4h); })
       .catch(() => {}),
     fetchSpreadPct(coin).then((s) => { spreadPct = s; }),
+    // BTC trend: 1h klines to compute EMA slope + 1h % change
+    fetchMexcKlines("BTC", "1h", 30)
+      .then((k1h) => {
+        if (k1h.length < 20) return;
+        const closes = k1h.map((k) => k.close);
+        // EMA 20 slope
+        const k_factor = 2 / 21;
+        let ema = closes[0];
+        for (let i = 1; i < closes.length; i++) ema = closes[i] * k_factor + ema * (1 - k_factor);
+        const prevEma = (() => { let e = closes[0]; for (let i = 1; i < closes.length - 1; i++) e = closes[i] * k_factor + e * (1 - k_factor); return e; })();
+        const slope = prevEma > 0 ? (ema - prevEma) / prevEma : 0;
+        btcTrendAtEntry = slope > 0.003 ? "up" : slope < -0.003 ? "down" : "chop";
+        // 1h % change (last bar close vs previous)
+        if (closes.length >= 2) btcChange1h = ((closes[closes.length - 1] - closes[closes.length - 2]) / closes[closes.length - 2]) * 100;
+      })
+      .catch(() => {}),
   ]);
-  return { session, regime, volPct, spreadPct };
+  return { session, regime, volPct, spreadPct, btcTrendAtEntry, btcChange1h, atrPctAtEntry: volPct };
 }
 
 /** MEXC has no native 3m interval — aggregate 1m candles into 3m */
@@ -1530,6 +1548,15 @@ async function runVolumeSpikeScan(ctx: any) {
           book: "volume-spike",
           ...enrich,
           fibLevel: computeNearestFibLevel(entryPrice, k15) ?? undefined,
+          volRatioAtEntry: (() => {
+            // Compute volRatio from klines at signal time
+            const closed = k15.filter((k: any) => k.isClosed !== false && k.closeTime <= sig.signalTime);
+            if (closed.length < 21) return undefined;
+            let volSum = 0;
+            for (let j = closed.length - 20; j < closed.length; j++) volSum += closed[j].volume;
+            const volSma = volSum / 20;
+            return volSma > 0 ? closed[closed.length - 1].volume / volSma : undefined;
+          })(),
         });
         if (ok) {
           lastSignalTimes[pair] = sig.signalTime;
@@ -1697,6 +1724,11 @@ export const insertTrade = mutation({
     volPct: v.optional(v.number()),
     spreadPct: v.optional(v.number()),
     fibLevel: v.optional(v.number()),
+    volRatioAtEntry: v.optional(v.number()),
+    atrPctAtEntry: v.optional(v.number()),
+    btcTrendAtEntry: v.optional(v.string()),
+    btcChange1h: v.optional(v.number()),
+    dayOfWeek: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";
@@ -1714,6 +1746,7 @@ export const insertTrade = mutation({
       trailPeakR: 0,
       trailLockPrice: 0,
       confirmedAt: Date.now(),
+      dayOfWeek: args.dayOfWeek ?? new Date(args.entryTime).getUTCDay(),
     });
     return true;
   },
@@ -1737,9 +1770,26 @@ export const closeTrade = mutation({
     pnlPercent: v.number(),
     mfeR: v.optional(v.number()),
     maeR: v.optional(v.number()),
+    realizedR: v.optional(v.number()),
+    barsHeld: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
+    // Compute realized R if not provided
+    let realizedR = args.realizedR;
+    if (realizedR == null && trade) {
+      const risk = Math.abs(trade.entryPrice - trade.slPrice);
+      if (risk > 0) {
+        const isLong = trade.type === "LONG";
+        const move = isLong ? args.exitPrice - trade.entryPrice : trade.entryPrice - args.exitPrice;
+        realizedR = move / risk;
+      }
+    }
+    // Compute bars held if not provided
+    let barsHeld = args.barsHeld;
+    if (barsHeld == null && trade) {
+      barsHeld = Math.round((args.exitTime - trade.entryTime) / 900_000); // 15m bars
+    }
     await ctx.db.patch(args.id, {
       status: "closed",
       exitPrice: args.exitPrice,
@@ -1749,6 +1799,8 @@ export const closeTrade = mutation({
       pnlPercent: args.pnlPercent,
       mfeR: args.mfeR,
       maeR: args.maeR,
+      realizedR,
+      barsHeld,
     });
     // BUGFIX: patch the trade's OWN book's balance — previously every close
     // (shadow/volume-spike included) patched the MAIN account, leaking all

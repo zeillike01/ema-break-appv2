@@ -27,6 +27,9 @@ type Trade = {
   reason?: string; session?: string; regime?: string; volPct?: number;
   spreadPct?: number; mfeR?: number; maeR?: number;
   fibLevel?: number;
+  volRatioAtEntry?: number; atrPctAtEntry?: number;
+  btcTrendAtEntry?: string; btcChange1h?: number;
+  dayOfWeek?: number; realizedR?: number; barsHeld?: number;
 };
 
 function summarize(trades: Trade[]) {
@@ -129,6 +132,14 @@ export const exportTrades = action({
         byRegime: groupBy(bt, (t) => t.regime),
         byCoin: groupBy(bt, (t) => t.coin),
         byFibLevel: groupBy(bt, (t) => t.fibLevel != null ? String(t.fibLevel) : null),
+        byBtcTrend: groupBy(bt, (t) => t.btcTrendAtEntry ?? null),
+        byDayOfWeek: groupBy(bt, (t) => t.dayOfWeek != null ? ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][t.dayOfWeek] : null),
+        byVolRatio: groupBy(bt, (t) => {
+          const r = t.volRatioAtEntry;
+          if (r == null) return null;
+          return r < 2.5 ? '2-2.5x' : r < 3 ? '2.5-3x' : r < 4 ? '3-4x' : r < 5 ? '4-5x' : '5x+';
+        }),
+        byDirection: groupBy(bt, (t) => t.type),
       };
     }
 
