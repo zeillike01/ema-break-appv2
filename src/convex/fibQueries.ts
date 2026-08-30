@@ -19,18 +19,10 @@ const MAKER = 0.02, TAKER = 0.06, FUND_8H = 0.0001;
 export const getFibAccount = query({
   args: {},
   handler: async (ctx) => {
-    // Try fibonacci first, fall back to shadow (legacy)
-    let acc = await ctx.db
+    return ctx.db
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
       .first();
-    if (!acc) {
-      acc = await ctx.db
-        .query("paperAccount")
-        .withIndex("by_name", (q) => q.eq("name", "shadow"))
-        .first();
-    }
-    return acc;
   },
 });
 
@@ -40,7 +32,7 @@ export const getFibTrades = query({
   args: {},
   handler: async (ctx) => {
     const all = await ctx.db.query("paperTrades").collect();
-    return all.filter((t) => t.book === "fibonacci" || t.book === "shadow").sort((a, b) => b.entryTime - a.entryTime);
+    return all.filter((t) => t.book === "fibonacci").sort((a, b) => b.entryTime - a.entryTime);
   },
 });
 
@@ -49,13 +41,9 @@ export const getFibTrades = query({
 export const setFibEnabled = mutation({
   args: { enabled: v.boolean() },
   handler: async (ctx, args) => {
-    let acc = await ctx.db
+    const acc = await ctx.db
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
-      .first();
-    if (!acc) acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "shadow"))
       .first();
     if (!acc) throw new Error("Fibonacci account not initialized");
     await ctx.db.patch(acc._id, { enabled: args.enabled });
@@ -65,13 +53,9 @@ export const setFibEnabled = mutation({
 export const setFibPairs = mutation({
   args: { pairs: v.array(v.string()) },
   handler: async (ctx, args) => {
-    let acc = await ctx.db
+    const acc = await ctx.db
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
-      .first();
-    if (!acc) acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "shadow"))
       .first();
     if (!acc) throw new Error("Fibonacci account not initialized");
     await ctx.db.patch(acc._id, { pairs: args.pairs });
@@ -82,13 +66,9 @@ export const setFibPairs = mutation({
 export const refillFibBalance = mutation({
   args: {},
   handler: async (ctx) => {
-    let acc = await ctx.db
+    const acc = await ctx.db
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
-      .first();
-    if (!acc) acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "shadow"))
       .first();
     if (!acc) throw new Error("Fibonacci account not initialized");
     await ctx.db.patch(acc._id, { balance: START_BALANCE, startBalance: START_BALANCE });
@@ -99,13 +79,9 @@ export const refillFibBalance = mutation({
 export const setFibBalance = mutation({
   args: { balance: v.number() },
   handler: async (ctx, args) => {
-    let acc = await ctx.db
+    const acc = await ctx.db
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
-      .first();
-    if (!acc) acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "shadow"))
       .first();
     if (!acc) throw new Error("Fibonacci account not initialized");
     await ctx.db.patch(acc._id, { balance: args.balance });
@@ -184,7 +160,7 @@ export const closeAllFibTrades = mutation({
     const open = all.filter(
       (t: any) =>
         t.status === "open" &&
-        (t.book === "fibonacci" || t.book === "shadow" || t.variant === "fib-v1"),
+        (t.book === "fibonacci" || t.variant === "fib-v1"),
     );
     if (open.length === 0) return { closed: 0 };
 

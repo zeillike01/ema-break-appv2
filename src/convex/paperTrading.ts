@@ -51,10 +51,7 @@ const VWAP_TP_R = 2;
 const VWAP_RISK_PCT = 0.025;
 const VWAP_LEVERAGE = 50;
 
-// ── FIBONACCI BOOK — replaced shadow (sweep) book ──
-const SHADOW_COOLDOWN_MS = 12 * 900_000; // one sweep signal per pair per 3h
-const SHADOW_STALE_MS = 2 * 900_000;     // signal must be ≤30 min old
-const SHADOW_RISK_PCT = 0.025;
+// ── Fibonacci constants imported from ./fibonacciStrategy ──
 
 // ── Simulated frictions (PAPER BOT ONLY — live fills carry the real costs) ──
 const DEFAULT_SLIPPAGE_BPS = 3;            // 0.03% — typical MEXC perp fill at these sizes
@@ -300,7 +297,7 @@ export const getTrades = query({
   args: {},
   handler: async (ctx) => {
     const all = await ctx.db.query("paperTrades").collect();
-    // Other books' trades (shadow/retest/meanrev/volume-spike) live in the same
+    // Other books' trades (fibonacci/retest/meanrev/volume-spike) live in the same
     // table but are managed by their own engines — never leak them into the
     // main book's dashboard, exit resolution, or scan logic.
     return all.filter((t) => t.book === "main" || t.book === undefined).sort((a, b) => b.entryTime - a.entryTime);
@@ -315,7 +312,7 @@ export const getAllTradesRaw = query({
   },
 });
 
-export const getShadowTrades = query({
+export const getLegacyShadowTrades = query({
   args: {},
   handler: async (ctx) => {
     const all = await ctx.db.query("paperTrades").collect();
@@ -341,7 +338,7 @@ export const getFibonacciTrades = query({
   },
 });
 
-export const getShadowAccount = query({
+export const getLegacyShadowAccount = query({
   args: {},
   handler: async (ctx) => {
     return await ctx.db
@@ -351,16 +348,16 @@ export const getShadowAccount = query({
   },
 });
 
-export const ensureShadowAccount = mutation({
+export const ensureFibonacciAccount = mutation({
   args: {},
   handler: async (ctx) => {
     const existing = await ctx.db
       .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
       .first();
     if (existing) return existing;
     const id = await ctx.db.insert("paperAccount", {
-      name: "shadow",
+      name: "fibonacci",
       balance: START_BALANCE,
       startBalance: START_BALANCE,
       enabled: true,
@@ -373,18 +370,18 @@ export const ensureShadowAccount = mutation({
   },
 });
 
-export const setShadowEnabled = mutation({
+export const setFibonacciEnabled = mutation({
   args: { enabled: v.boolean() },
   handler: async (ctx, args) => {
     const acc = await ctx.db
       .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
       .first();
     if (acc) await ctx.db.patch(acc._id, { enabled: args.enabled });
   },
 });
 
-export const updateShadowSignals = mutation({
+export const updateFibonacciSignals = mutation({
   args: {
     lastSignalTimes: v.record(v.string(), v.number()),
     lastScanTime: v.number(),
@@ -393,7 +390,7 @@ export const updateShadowSignals = mutation({
   handler: async (ctx, args) => {
     const acc = await ctx.db
       .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
       .first();
     if (!acc) return;
     const dayKey = new Date().toISOString().slice(0, 10);
@@ -506,14 +503,14 @@ export const refillBalance = mutation({
 });
 
 /**
- * Refill the shadow book balance to $150, preserving trade history.
+ * Refill the fibonacci book balance to $150, preserving trade history.
  */
-export const refillShadowBalance = mutation({
+export const refillFibonacciBalance = mutation({
   args: {},
   handler: async (ctx) => {
     const acc = await ctx.db
       .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
       .first();
     if (!acc) throw new Error("Shadow account not found");
     await ctx.db.patch(acc._id, {
@@ -773,13 +770,13 @@ export const manualCloseAll = action({
 
 // ── FIBONACCI BOOK: Fibonacci retracement pullback engine (fib-v1) ──
 
-// Alias: runShadowScan now runs the Fibonacci strategy
-const runShadowScan = async (ctx: any) => {
+// Internal: runFibScanInternal runs the Fibonacci strategy
+const runFibScanInternal = async (ctx: any) => {
   return runFibScan(ctx);
 };
 
 async function runFibScan(ctx: any) {
-  const acc = await ctx.runMutation(api.paperTrading.ensureShadowAccount);
+  const acc = await ctx.runMutation(api.paperTrading.ensureFibonacciAccount);
     if (!acc?.enabled) return { status: "disabled" };
   // RACE FIX: skip if another scan ran within 90s — prevents duplicate entries
   if ((acc.lastScanTime ?? 0) > Date.now() - 90_000) return { status: "skip", detail: "cooldown" };
@@ -853,7 +850,7 @@ async function runFibScan(ctx: any) {
     // 2. One Fibonacci position at a time
     const openAfter = (await ctx.runQuery(api.paperTrading.getFibonacciTrades)).filter((t: any) => t.status === "open");
     if (openAfter.length > 0) {
-      await ctx.runMutation(api.paperTrading.updateShadowSignals, {
+      await ctx.runMutation(api.paperTrading.updateFibonacciSignals, {
         lastSignalTimes,
         lastScanTime: Date.now(),
         lastScanResult: `holding ${openAfter.length} position(s)`,
@@ -941,7 +938,7 @@ async function runFibScan(ctx: any) {
     }
 
     const entered = results.filter((r) => r.action === "entered").length;
-    await ctx.runMutation(api.paperTrading.updateShadowSignals, {
+    await ctx.runMutation(api.paperTrading.updateFibonacciSignals, {
       lastSignalTimes,
       lastScanTime: Date.now(),
       lastScanResult: `${entered} entered · ${results.filter((r) => r.action === "no-signal").length} no-signal`,
@@ -949,7 +946,7 @@ async function runFibScan(ctx: any) {
   return { status: "ok", results };
 }
 
-export const shadowScan = action({
+export const fibScan = action({
   args: {},
   handler: async (ctx) => runFibScan(ctx),
 });
@@ -1046,9 +1043,9 @@ export const getOpenPnl = action({
 });
 
 /**
- * Live PnL for shadow book open positions.
+ * Live PnL for fibonacci book open positions.
  */
-export const getShadowOpenPnl = action({
+export const getFibonacciOpenPnl = action({
   args: {},
   handler: async (ctx): Promise<{ positions: Array<{
     id: string; coin: string; type: string;
@@ -1056,7 +1053,7 @@ export const getShadowOpenPnl = action({
     pnlUsd: number; pnlPct: number; winning: boolean;
     progressPct: number; distToSlPct: number; distToTpPct: number;
   }>; totalUnrealized: number; asOf: number }> => {
-    const all = (await ctx.runQuery(api.paperTrading.getShadowTrades)) as any[];
+    const all = (await ctx.runQuery(api.paperTrading.getLegacyShadowTrades)) as any[];
     const open = all.filter((t) => t.status === "open");
     if (open.length === 0) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
 
@@ -1419,7 +1416,7 @@ export const getVolumeSpikeOpenPnl = action({
 async function runVolumeSpikeScan(ctx: any) {
   const acc = await ctx.runMutation(api.paperTrading.ensureVolumeSpikeAccount);
     if (!acc?.enabled) return { status: "disabled" };
-  // RACE FIX: same cooldown as shadow
+  // RACE FIX: same cooldown as fibonacci
   if ((acc.lastScanTime ?? 0) > Date.now() - 90_000) return { status: "skip", detail: "cooldown" };
 
     const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter(
@@ -1605,16 +1602,16 @@ export const volumeSpikeScan = action({
 
 
 /**
- * BUDGET: one cron tick runs BOTH 5-min data books (shadow sweep +
+ * BUDGET: one cron tick runs BOTH 5-min data books (fibonacci +
  * volume spike) inside a single action invocation — halves per-tick
  * overhead without touching either detector.
  */
 export const dataBooksFastTick = action({
   args: {},
   handler: async (ctx) => {
-    const shadow = await runShadowScan(ctx);
+    const fib = await runFibScanInternal(ctx);
     const volumeSpike = await runVolumeSpikeScan(ctx);
-    return { shadow, volumeSpike };
+    return { fib, volumeSpike };
   },
 });
 
@@ -1823,14 +1820,14 @@ export const closeTrade = mutation({
       barsHeld,
     });
     // BUGFIX: patch the trade's OWN book's balance — previously every close
-    // (shadow/volume-spike included) patched the MAIN account, leaking all
+    // (fibonacci/volume-spike included) patched the MAIN account, leaking all
     // books' P&L into the main balance.
     const bookName = trade?.book ?? "main";
     let acc = await ctx.db
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", bookName))
       .first();
-    // Fallback: fib trades use book="fibonacci" but the account is named "shadow"
+    // Fallback: legacy trades use account name "shadow" (pre-migration)
     if (!acc && bookName === "fibonacci") {
       acc = await ctx.db
         .query("paperAccount")
@@ -2235,3 +2232,47 @@ async function fetchKlinesForBackfill(coin: string, interval: string, bars: numb
   out.sort((a: any, b: any) => a.openTime - b.openTime);
   return out.slice(-bars);
 }
+
+/** One-time migration: rename shadow account + trades to fibonacci. */
+export const migrateShadowToFibonacci = mutation({
+  args: {},
+  handler: async (ctx) => {
+    let accountsRenamed = 0;
+    let tradesRetagged = 0;
+
+    // 1. Rename account from "shadow" to "fibonacci"
+    const shadowAcc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "shadow"))
+      .first();
+    if (shadowAcc) {
+      // Check if a "fibonacci" account already exists
+      const fibAcc = await ctx.db
+        .query("paperAccount")
+        .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
+        .first();
+      if (!fibAcc) {
+        await ctx.db.patch(shadowAcc._id, { name: "fibonacci" });
+        accountsRenamed = 1;
+      } else {
+        // Both exist — merge shadow balance into fibonacci, then delete shadow
+        await ctx.db.patch(fibAcc._id, {
+          balance: fibAcc.balance + (shadowAcc.balance ?? 0) - (fibAcc.startBalance ?? 150),
+        });
+        await ctx.db.delete(shadowAcc._id);
+        accountsRenamed = 1;
+      }
+    }
+
+    // 2. Re-tag all trades with book="shadow" to book="fibonacci"
+    const allTrades = await ctx.db.query("paperTrades").collect();
+    for (const t of allTrades) {
+      if (t.book === "shadow") {
+        await ctx.db.patch(t._id, { book: "fibonacci" });
+        tradesRetagged++;
+      }
+    }
+
+    return { accountsRenamed, tradesRetagged };
+  },
+});

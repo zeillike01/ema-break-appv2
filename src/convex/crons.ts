@@ -37,7 +37,7 @@ crons.interval(
 crons.interval(
   "mexc-fibonacci-tick",
   { minutes: 5 },
-  api.paperTrading.shadowScan,
+  api.paperTrading.fibScan,
   {},
 );
 

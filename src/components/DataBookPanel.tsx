@@ -1,6 +1,6 @@
 /**
  * DataBookPanel — generic dashboard panel for the data-collection books
- * (book 4: retest-v1, book 5: meanrev-v1). Mirrors the shadow panel:
+ * (book 4: retest-v1, book 5: meanrev-v1).
  * stats row, open positions with live PnL polling, closed trades with
  * WIN/LOSS badges, Refill + Pause/Run controls.
  */

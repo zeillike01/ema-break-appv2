@@ -119,7 +119,7 @@ const schema = defineSchema(
       signalTime: v.optional(v.number()),
       confirmedAt: v.optional(v.number()),
       variant: v.optional(v.string()),   // e.g. "reversal-v1" | "sweep-v1"
-      book: v.optional(v.string()),      // "main" (default) | "shadow" — shadow = sweep+reclaim A/B test
+      book: v.optional(v.string()),      // "main" (default) | "fibonacci" — fib retracement pullback strategy
       exitPrice: v.optional(v.number()),
       exitTime: v.optional(v.number()),
       pnlUsd: v.optional(v.number()),

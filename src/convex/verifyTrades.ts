@@ -277,7 +277,7 @@ export const auditAll = action({
           }
 
           betterExecution = delayMin > 2 ? `Delayed ${delayMin.toFixed(1)}m — 3m confirm gate` : "Clean entry";
-        } else if (t.book === "shadow") {
+        } else if (t.book === "fibonacci") {
           strategyCheck = `Sweep: wick through level + close back`;
           if (delayMin > 1) {
             issues.push(`Delayed ${delayMin.toFixed(1)}m — sweep should enter on signal bar`);
