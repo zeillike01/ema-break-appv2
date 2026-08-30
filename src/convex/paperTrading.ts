@@ -1846,25 +1846,49 @@ export const closeTradeManual = action({
   },
 });
 
-/** Backfill: add fibLevel to all trades missing it by fetching klines at each trade's actual entry time. */
-export const backfillFibLevel = mutation({
+/** Query: return trades missing fibLevel (for backfill action). */
+export const getMissingFibTrades = query({
   args: {},
   handler: async (ctx) => {
     const all = await ctx.db.query("paperTrades").collect();
-    const missing = all.filter((t: any) => t.fibLevel == null);
+    return all
+      .filter((t: any) => t.fibLevel == null)
+      .map((t: any) => ({
+        _id: t._id,
+        coin: t.coin,
+        entryTime: t.entryTime ?? t._creationTime,
+        entryPrice: t.entryPrice,
+        book: t.book,
+      }));
+  },
+});
+
+/** Patch a single trade's fibLevel (called from the backfill action). */
+export const patchTradeFibLevel = mutation({
+  args: { tradeId: v.id("paperTrades"), fibLevel: v.number() },
+  handler: async (ctx, args) => {
+    await ctx.db.patch(args.tradeId, { fibLevel: args.fibLevel });
+    return { ok: true };
+  },
+});
+
+/** Backfill action: add fibLevel to all trades missing it using fetch() + ctx.runMutation(). */
+export const backfillFibLevel = action({
+  args: {},
+  handler: async (ctx): Promise<{ patched: number; skipped: number; total: number }> => {
+    const missing = await ctx.runQuery(api.paperTrading.getMissingFibTrades);
     let patched = 0;
     let skipped = 0;
-    const STEP_SEC = 900; // 15m
+    const STEP_SEC = 900;
     const SWING_LOOKBACK = 12;
     const FIB_LEVELS = [0.382, 0.5, 0.618];
-    const LOOKBACK_DAYS = 30; // fetch 30 days of context around entry
+    const LOOKBACK_DAYS = 30;
 
     for (const trade of missing) {
       try {
-        const entrySec = Math.floor((trade.entryTime ?? trade._creationTime) / 1000);
-        // Fetch klines from 30 days before entry to entry time (paginated, max 999 per request)
+        const entrySec = Math.floor(trade.entryTime / 1000);
         const allKlines: any[] = [];
-        let end = entrySec + STEP_SEC; // include the entry candle
+        let end = entrySec + STEP_SEC;
         const cutoff = entrySec - LOOKBACK_DAYS * 86_400;
         let fetchCount = 0;
         while (allKlines.length < LOOKBACK_DAYS * 96 + 100 && fetchCount < 8) {
@@ -1888,24 +1912,20 @@ export const backfillFibLevel = mutation({
           end = start - 1;
           fetchCount++;
           if (n < 900) break;
-          // Small delay to avoid rate limiting
           await new Promise(r => setTimeout(r, 150));
         }
         if (allKlines.length < SWING_LOOKBACK * 2 + 2) { skipped++; continue; }
 
-        // Sort by time and deduplicate
         allKlines.sort((a: any, b: any) => a.openTime - b.openTime);
         const deduped: any[] = [];
         const seen = new Set<number>();
         for (const k of allKlines) {
           if (!seen.has(k.openTime)) { seen.add(k.openTime); deduped.push(k); }
         }
-        // Only use candles up to (and including) entry time
-        const entryMs = trade.entryTime ?? trade._creationTime;
+        const entryMs = trade.entryTime;
         const klines = deduped.filter((k: any) => k.openTime <= entryMs + STEP_SEC * 1000);
         if (klines.length < SWING_LOOKBACK * 2 + 2) { skipped++; continue; }
 
-        // Detect all swing highs and lows
         const highs: { idx: number; price: number }[] = [];
         const lows: { idx: number; price: number }[] = [];
         for (let i = SWING_LOOKBACK; i < klines.length - SWING_LOOKBACK; i++) {
@@ -1919,18 +1939,15 @@ export const backfillFibLevel = mutation({
           if (isLow) lows.push({ idx: i, price: klines[i].low });
         }
 
-        // Try all recent swing high/low pairs (last 5 of each) to find best fib match
         let bestLevel: number | null = null;
         let bestDist = Infinity;
         const recentHighs = highs.slice(-5);
         const recentLows = lows.slice(-5);
         for (const h of recentHighs) {
           for (const l of recentLows) {
-            // Only valid if one is before entry and they form a range
             if (h.price <= l.price) continue;
             const range = h.price - l.price;
-            if (range / l.price < 0.003) continue; // skip tiny ranges (<0.3%)
-            // Entry price must be within the range (or slightly outside)
+            if (range / l.price < 0.003) continue;
             if (trade.entryPrice < l.price * 0.97 || trade.entryPrice > h.price * 1.02) continue;
             for (const fib of FIB_LEVELS) {
               const fibPrice = h.price - range * fib;
@@ -1939,7 +1956,6 @@ export const backfillFibLevel = mutation({
             }
           }
         }
-        // Also try long-side fibs (retracement from low to high for shorts)
         for (const h of recentHighs) {
           for (const l of recentLows) {
             if (h.price <= l.price) continue;
@@ -1954,9 +1970,11 @@ export const backfillFibLevel = mutation({
           }
         }
 
-        // Wide tolerance (3%) for backfill across all books
         if (bestLevel != null && bestDist <= 0.03) {
-          await ctx.db.patch(trade._id, { fibLevel: bestLevel });
+          await ctx.runMutation(api.paperTrading.patchTradeFibLevel, {
+            tradeId: trade._id,
+            fibLevel: bestLevel,
+          });
           patched++;
         } else {
           skipped++;
@@ -1966,4 +1984,3 @@ export const backfillFibLevel = mutation({
     return { patched, skipped, total: missing.length };
   },
 });
-
