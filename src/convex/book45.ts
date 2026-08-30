@@ -1,5 +1,5 @@
 /**
- * BOOK 4 (vol-spike-v2) + BOOK 5 (meanrev-v1) — data-collection books.
+ * BOOK 4 (vol-spike-v2) — data-collection books.
  *
  *   RETEST (now vol-spike-v2): volume >= 2x 20-bar SMA + body filter.
  *            Backtested: $98 on $150 in 21d, PF 1.56, 43% WR.
@@ -294,10 +294,7 @@ const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | nul
     variant: "scalper-v3",
     detect: (k: Kline[]) => latestSignal(k, detectScalperBatch(k)),
   },
-  meanrev: {
-    variant: "meanrev-v2-macd",
-    detect: (k: Kline[]) => latestSignal(k, detectMeanRevBatch(k)),
-  },
+  // meanrev: DISABLED — no cron, losing strategy ($138→$38)
   orb: {
     variant: "vol-spike-session-v1",
     detect: (k: Kline[]) => detectSessionSpikeSignal(k),
@@ -575,14 +572,7 @@ async function runScan(ctx: any, book: BookName) {
         signalTime = sig.signalTime;
         sigType = sig.type;
 
-        // Meanrev v2: 4H MACD trend gate
-        if (book === "meanrev") {
-          const allowed = await meanRev4hAllows(pair, sigType as any);
-          if (!allowed) {
-            results.push({ pair, action: "filter-blocked", detail: `${sigType} fade blocked — 4H MACD histogram against it` });
-            continue;
-          }
-        }
+
       }
 
       const last = lastSignalTimes[pair];
@@ -633,17 +623,14 @@ export const ScalperScan = action({
   args: {},
   handler: async (ctx) => runScan(ctx, "scalper"),
 });
-export const meanRevScan = action({
-  args: {},
-  handler: async (ctx) => runScan(ctx, "meanrev"),
-});
+// meanRevScan: DISABLED — removed from crons
 export const orbScan = action({
   args: {},
   handler: async (ctx) => runScan(ctx, "orb"),
 });
 
 /**
- * BUDGET: Scalper + meanrev are pure data collectors acting on closed 15m
+ * BUDGET: Scalper is a pure data collector acting on closed 15m
  * bars. One cron tick at :01/:16/:31/:46 UTC runs BOTH via direct function
  * calls (no extra invocations) — catches every signal bar with ≤1 min
  * delay at 1/3 the ticks of the old separate 5-min crons.

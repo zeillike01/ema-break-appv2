@@ -5,14 +5,13 @@
  *   - paper-tick (main VWAP): 5 min
  *   - vol-spike-tick: 2 min
  *   - fibonacci-tick: 5 min
- *   - scalper-tick (5m+1m): 2 min — DISABLED (paused)
- *   - data-books-slow (ORB + meanrev): 15 min (bar-aligned)
+ *   - orb-tick (session spike): 2 min
+ *   - scalper-tick: DISABLED (paused)
+ *   - data-books-slow (scalper): 15 min (bar-aligned)
  *
- * Free tier supports 1-minute crons (8 concurrent, 1M calls/month).
- * ~2,300 calls/day estimated.
+ * Removed: meanrev (disabled, no cron, losing strategy)
  *
- * Respects the account's `enabled` flag, so Start/Stop on the
- * dashboard still controls it.
+ * Free tier: 1M calls/month. Current estimate: ~645K/month.
  */
 import { cronJobs } from "convex/server";
 import { api } from "./_generated/api";
