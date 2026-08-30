@@ -103,7 +103,8 @@ const BOOK_COLORS = {
   default:      { entry:'#787b86', exit:'#787b8688', label:'Trade' },
 };
 
-const PROXY_BASE = 'https://tacit-cow-15.convex.site';  // Convex HTTP routes
+const CHART_PROXY = 'https://CHART_PROXY_URL.convex.site';  // ← Deploy chart-proxy, paste URL here
+const MAIN_DEPLOY = 'https://tacit-cow-15.convex.site';  // Main bot (trades only)
 const DIRECT_MEXC = 'https://contract.mexc.com';
 let useProxy = true;
 
@@ -199,7 +200,7 @@ function mergeMarkers(){
 async function mexcFetch(endpoint, symbol, extraParams='') {
   if (useProxy) {
     try {
-      const proxyUrl = PROXY_BASE + '/api/mexc?endpoint=' + endpoint + '&symbol=' + symbol + extraParams;
+      const proxyUrl = CHART_PROXY + '/api/mexc?endpoint=' + endpoint + '&symbol=' + symbol + extraParams;
       const r = await fetch(proxyUrl);
       if (r.ok) { useProxy = true; return await r.json(); }
       if (r.status === 404 || r.status === 405) useProxy = false;
@@ -276,7 +277,7 @@ async function loadBotTrades(){
     // Try proxy first
     let trades = [];
     try {
-      const r = await fetch(PROXY_BASE + '/api/trades?coin=' + coin);
+      const r = await fetch(MAIN_DEPLOY + '/api/trades?coin=' + coin);
       if (r.ok) {
         const j = await r.json();
         trades = j.trades || [];
