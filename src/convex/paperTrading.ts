@@ -2276,3 +2276,29 @@ export const migrateShadowToFibonacci = mutation({
     return { accountsRenamed, tradesRetagged };
   },
 });
+
+/** One-time cleanup: delete all sweep-v1 trades and reconcile fibonacci balance. */
+export const deleteSweepTrades = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const allTrades = await ctx.db.query("paperTrades").collect();
+    let deleted = 0;
+    for (const t of allTrades) {
+      if (t.variant === "sweep-v1") {
+        await ctx.db.delete(t._id);
+        deleted++;
+      }
+    }
+
+    // Reconcile fibonacci account balance to start fresh with $150
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
+      .first();
+    if (acc) {
+      await ctx.db.patch(acc._id, { balance: 150, startBalance: 150 });
+    }
+
+    return { deleted, accountReset: acc ? true : false };
+  },
+});
