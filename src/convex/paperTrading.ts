@@ -2046,6 +2046,22 @@ export const backfillFibLevel = action({
 });
 
 
+/** Clear BTC trend fields for re-backfill with percentile thresholds. */
+export const clearBtcFields = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    let patched = 0;
+    for (const trade of all) {
+      if (trade.btcTrendAtEntry != null || trade.btcChange1h != null) {
+        await ctx.db.patch(trade._id, { btcTrendAtEntry: undefined, btcChange1h: undefined });
+        patched++;
+      }
+    }
+    return { patched, total: all.length };
+  },
+});
+
 /** One-time backfill: compute dayOfWeek, barsHeld, realizedR from existing trade data (no klines needed). */
 export const backfillBasicFields = mutation({
   args: {},
