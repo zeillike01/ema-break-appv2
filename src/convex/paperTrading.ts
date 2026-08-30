@@ -323,6 +323,24 @@ export const getShadowTrades = query({
   },
 });
 
+export const getFibonacciAccount = query({
+  args: {},
+  handler: async (ctx) => {
+    return ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
+      .first();
+  },
+});
+
+export const getFibonacciTrades = query({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    return all.filter((t) => t.book === "fibonacci").sort((a, b) => b.entryTime - a.entryTime);
+  },
+});
+
 export const getShadowAccount = query({
   args: {},
   handler: async (ctx) => {
@@ -771,7 +789,7 @@ async function runFibScan(ctx: any) {
     const lastSignalTimes: Record<string, number> = { ...(acc.lastSignalTimes ?? {}) };
 
     // 1. Resolve open Fibonacci trades: ratchet TP, adverse first
-    const allFib = await ctx.runQuery(api.paperTrading.getShadowTrades);
+    const allFib = await ctx.runQuery(api.paperTrading.getFibonacciTrades);
     const open = allFib.filter((t: any) => t.status === "open");
     const resolveK = new Map<string, Kline[]>();
     const resolveK4h = new Map<string, Kline[]>();
@@ -833,7 +851,7 @@ async function runFibScan(ctx: any) {
     }
 
     // 2. One Fibonacci position at a time
-    const openAfter = (await ctx.runQuery(api.paperTrading.getShadowTrades)).filter((t: any) => t.status === "open");
+    const openAfter = (await ctx.runQuery(api.paperTrading.getFibonacciTrades)).filter((t: any) => t.status === "open");
     if (openAfter.length > 0) {
       await ctx.runMutation(api.paperTrading.updateShadowSignals, {
         lastSignalTimes,
@@ -844,7 +862,7 @@ async function runFibScan(ctx: any) {
     }
 
     // 3. Fresh balance after any closes
-    const accAfter = await ctx.runQuery(api.paperTrading.getShadowAccount);
+    const accAfter = await ctx.runQuery(api.paperTrading.getFibonacciAccount);
     const balance = accAfter?.balance ?? acc.balance;
 
     // 4. Scan for fresh Fibonacci signals
