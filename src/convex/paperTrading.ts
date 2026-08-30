@@ -234,7 +234,7 @@ async function buildTradeEnrichment(
       .catch(() => {}),
     fetchSpreadPct(coin).then((s) => { spreadPct = s; }),
     // BTC trend: 1h klines → percentile-based EMA20 slope classification
-    fetchMexcKlines("BTC", "1h", 50)
+    fetchMexcKlines("BTC", "1h", 720)
       .then((k1h) => {
         if (k1h.length < 20) return;
         const closes = k1h.map((k) => k.close);
@@ -253,6 +253,7 @@ async function buildTradeEnrichment(
           const p67 = sorted[Math.floor(sorted.length * 0.67)];
           const currentSlope = slopes[slopes.length - 1];
           btcTrendAtEntry = currentSlope > p67 ? "up" : currentSlope < p33 ? "down" : "chop";
+          (globalThis as any).__btcSlopeRaw = currentSlope;
         }
         if (closes.length >= 2) btcChange1h = ((closes[closes.length - 1] - closes[closes.length - 2]) / closes[closes.length - 2]) * 100;
       })
@@ -1736,6 +1737,7 @@ export const insertTrade = mutation({
     atrPctAtEntry: v.optional(v.number()),
     btcTrendAtEntry: v.optional(v.string()),
     btcChange1h: v.optional(v.number()),
+    btcSlopeRaw: v.optional(v.number()),
     dayOfWeek: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -2101,6 +2103,7 @@ export const patchTradeFields = mutation({
     atrPctAtEntry: v.optional(v.number()),
     btcTrendAtEntry: v.optional(v.string()),
     btcChange1h: v.optional(v.number()),
+    btcSlopeRaw: v.optional(v.number()),
     dayOfWeek: v.optional(v.number()),
     realizedR: v.optional(v.number()),
     barsHeld: v.optional(v.number()),
@@ -2111,6 +2114,7 @@ export const patchTradeFields = mutation({
     if (args.atrPctAtEntry != null) updates.atrPctAtEntry = args.atrPctAtEntry;
     if (args.btcTrendAtEntry != null) updates.btcTrendAtEntry = args.btcTrendAtEntry;
     if (args.btcChange1h != null) updates.btcChange1h = args.btcChange1h;
+    if (args.btcSlopeRaw != null) updates.btcSlopeRaw = args.btcSlopeRaw;
     if (args.dayOfWeek != null) updates.dayOfWeek = args.dayOfWeek;
     if (args.realizedR != null) updates.realizedR = args.realizedR;
     if (args.barsHeld != null) updates.barsHeld = args.barsHeld;
@@ -2135,7 +2139,7 @@ export const backfillKlineFields = action({
     for (const [coin, trades] of byCoin) {
       try {
         const k15 = await fetchKlinesForBackfill(coin, "15m", 500);
-        const k1hBTC = await fetchKlinesForBackfill("BTC", "1h", 100);
+        const k1hBTC = await fetchKlinesForBackfill("BTC", "1h", 720);
         for (const trade of trades) {
           try {
             const entryTime = trade.entryTime;
@@ -2179,6 +2183,7 @@ export const backfillKlineFields = action({
                   const p67 = sorted[Math.floor(sorted.length * 0.67)];
                   const current = slopes[slopes.length - 1];
                   updates.btcTrendAtEntry = current > p67 ? "up" : current < p33 ? "down" : "chop";
+                  (updates as any).btcSlopeRaw = +current.toFixed(8);
                 }
                 if (trade.btcChange1h == null && closes.length >= 2) updates.btcChange1h = +((closes[closes.length - 1] - closes[closes.length - 2]) / closes[closes.length - 2] * 100).toFixed(4);
               }

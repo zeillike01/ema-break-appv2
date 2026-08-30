@@ -28,7 +28,7 @@ type Trade = {
   spreadPct?: number; mfeR?: number; maeR?: number;
   fibLevel?: number;
   volRatioAtEntry?: number; atrPctAtEntry?: number;
-  btcTrendAtEntry?: string; btcChange1h?: number;
+  btcTrendAtEntry?: string; btcChange1h?: number; btcSlopeRaw?: number;
   dayOfWeek?: number; realizedR?: number; barsHeld?: number;
 };
 

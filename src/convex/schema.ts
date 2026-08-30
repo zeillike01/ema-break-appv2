@@ -139,6 +139,7 @@ const schema = defineSchema(
       atrPctAtEntry: v.optional(v.number()),     // ATR(14) as % of price at entry (raw volatility)
       btcTrendAtEntry: v.optional(v.string()),   // "up" | "down" | "chop" — BTC 1h EMA slope
       btcChange1h: v.optional(v.number()),       // BTC 1h % change at entry time
+      btcSlopeRaw: v.optional(v.number()),      // raw EMA20 slope (for re-deriving percentile buckets)
       dayOfWeek: v.optional(v.number()),          // 0=Sun … 6=Sat (UTC)
       // ── Tier 1 enrichment (logged at close) ──
       realizedR: v.optional(v.number()),          // actual R-multiple at exit
