@@ -485,19 +485,22 @@ async function runScan(ctx: any, book: BookName) {
     }
   }
 
-  // 2. One position at a time
+  // 2. Position limit: orb allows up to 3 concurrent, others allow 1
+  const MAX_OPEN = book === "orb" ? 3 : 1;
   const openAfter = (await ctx.runQuery(getTrades, {})).filter((t: any) => t.status === "open");
-  if (openAfter.length > 0) {
+  if (openAfter.length >= MAX_OPEN) {
     await ctx.runMutation(updateSigs, {
       lastSignalTimes, lastScanTime: Date.now(),
-      lastScanResult: `holding ${openAfter.length} position(s)`,
+      lastScanResult: `holding ${openAfter.length}/${MAX_OPEN} position(s)`,
     });
     return { status: "holding", results };
   }
 
-  // 3. Fresh balance
+  // 3. Balance: account balance minus notional margin locked by open positions
   const accAfter = await ctx.runQuery(getAcc, {});
   const balance = accAfter?.balance ?? acc.balance;
+  const usedMargin = openAfter.reduce((sum: number, t: any) => sum + (t.entryPrice * t.sizeCoin / t.leverage), 0);
+  const availableBalance = Math.max(0, balance - usedMargin);
 
   // 4. Hunt signals
   // ACTION COMPUTE: parallel prefetch of all pairs (see paperTrading.paperScan).
@@ -589,8 +592,10 @@ async function runScan(ctx: any, book: BookName) {
 
       const rd = Math.abs(entryPrice - slPrice);
       if (rd <= 0) continue;
-      let sizeCoin = (balance * RISK) / rd;
-      const maxNotional = balance * MAXM * LEV;
+      // Use available balance (account balance minus margin locked by open positions)
+      const sizingBalance = book === "orb" ? availableBalance : balance;
+      let sizeCoin = (sizingBalance * RISK) / rd;
+      const maxNotional = sizingBalance * MAXM * LEV;
       if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
 
       const enrichK = kData;
@@ -608,7 +613,7 @@ async function runScan(ctx: any, book: BookName) {
       if (ok) {
         lastSignalTimes[pair] = signalTime;
         results.push({ pair, action: "entered", detail: `${sigType} @ ${entryPrice.toPrecision(6)}` });
-        break; // one position at a time — even within a single scan
+        if (book !== "orb" || results.filter((r) => r.action === "entered").length >= MAX_OPEN) break; // orb: up to MAX_OPEN, others: 1
       }
     } catch (e: any) {
       results.push({ pair, action: "error", detail: e.message });

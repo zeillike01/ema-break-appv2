@@ -78,12 +78,12 @@ export function detectSessionSpikeSignal(klines: Kline[]): {
   const volRatio = last.volume / volSma;
   if (volRatio < 2.0) return null;
 
-  // ── Body ratio 0.3–0.7 (no marubozu, no indecision) ──
+  // ── Body ratio 0.2–0.8 (relaxed: allows more candles through) ──
   const range = last.high - last.low;
   if (range <= 0) return null;
   const body = Math.abs(last.close - last.open);
   const bodyRatio = body / range;
-  if (bodyRatio < 0.3 || bodyRatio > 0.7) return null;
+  if (bodyRatio < 0.2 || bodyRatio > 0.8) return null;
 
   // ── Direction from body + strong close ──
   let type: "LONG" | "SHORT";
@@ -156,7 +156,7 @@ export function detectSessionSpikeBatch(
     const range = bar.high - bar.low;
     if (range <= 0) continue;
     const body = Math.abs(bar.close - bar.open);
-    if (body / range < 0.3 || body / range > 0.7) continue;
+    if (body / range < 0.2 || body / range > 0.8) continue;
 
     // ── Direction + strong close ──
     const mid = (bar.high + bar.low) / 2;
