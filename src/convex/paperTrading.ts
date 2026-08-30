@@ -19,6 +19,7 @@ import {
 import {
   detectFibSignal,
   get4hMacdDirection,
+  computeNearestFibLevel,
   FIB_RISK_PCT,
   FIB_LEVERAGE,
   FIB_STOP_BUFFER,
@@ -672,6 +673,7 @@ export const paperScan = action({
                     entryTime: Date.now(), signalTime: sig.signalTime,
           variant: "vwap-v2",
           ...enrich,
+          fibLevel: computeNearestFibLevel(entryPrice, k15) ?? undefined,
         });
         if (!inserted) {
           results.push({ pair, action: "skip", detail: "duplicate open trade blocked" });
@@ -1527,6 +1529,7 @@ async function runVolumeSpikeScan(ctx: any) {
           variant: "vol-spike-v1",
           book: "volume-spike",
           ...enrich,
+          fibLevel: computeNearestFibLevel(entryPrice, k15) ?? undefined,
         });
         if (ok) {
           lastSignalTimes[pair] = sig.signalTime;

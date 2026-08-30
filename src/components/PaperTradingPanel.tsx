@@ -324,6 +324,7 @@ export function PaperTradingPanel() {
                   <th className="pb-1 pr-3">Coin</th>
                   <th className="pb-1 pr-3">Side</th>
                   <th className="pb-1 pr-3">Entry</th>
+                  <th className="pb-1 pr-3">Fib</th>
                   <th className="pb-1 pr-3">Fired (PHT)</th>
                   <th className="pb-1 pr-3">Delay</th>
                   <th className="pb-1 pr-3">Now</th>
@@ -348,6 +349,7 @@ export function PaperTradingPanel() {
                       </span>
                     </td>
                     <td className="py-1.5 pr-3">${t.entryPrice.toLocaleString()}</td>
+                    <td className="py-1.5 pr-3 text-violet-600 text-[10px] font-medium">{t.fibLevel ? `${(t.fibLevel * 100).toFixed(1)}%` : "—"}</td>
                     <td className="py-1.5 pr-3 text-slate-500 text-[10px]">
                       {t.signalTime != null ? phtOf(t.signalTime) : "—"}
                     </td>
@@ -445,6 +447,7 @@ export function PaperTradingPanel() {
                   <th className="pb-1 pr-3">Coin</th>
                   <th className="pb-1 pr-3">Side</th>
                   <th className="pb-1 pr-3">Entry</th>
+                  <th className="pb-1 pr-3">Fib</th>
                   <th className="pb-1 pr-3">Fired (PHT)</th>
                   <th className="pb-1 pr-3">Delay</th>
                   <th className="pb-1 pr-3">Exit</th>
@@ -459,6 +462,7 @@ export function PaperTradingPanel() {
                     <td className="py-1.5 pr-3 font-semibold text-slate-700">{t.coin}</td>
                     <td className="py-1.5 pr-3 text-slate-500">{t.type}</td>
                     <td className="py-1.5 pr-3">${t.entryPrice.toLocaleString()}</td>
+                    <td className="py-1.5 pr-3 text-violet-600 text-[10px] font-medium">{t.fibLevel ? `${(t.fibLevel * 100).toFixed(1)}%` : "—"}</td>
                     <td className="py-1.5 pr-3 text-slate-500 text-[10px]">
                       {t.signalTime != null ? phtOf(t.signalTime) : "—"}
                     </td>
@@ -934,6 +938,7 @@ function VolumeSpikePanel() {
                   <th className="pb-1 pr-3">Live PnL</th>
                   <th className="pb-1 pr-3">SL</th>
                   <th className="pb-1 pr-3">TP (1.5R)</th>
+                  <th className="pb-1 pr-3">Fib</th>
                   <th className="pb-1">R</th>
                 </tr>
               </thead>
@@ -975,6 +980,7 @@ function VolumeSpikePanel() {
                       </td>
                       <td className="py-1.5 pr-3"><span className="text-red-500">${t.slPrice.toLocaleString()}</span></td>
                       <td className="py-1.5 pr-3 text-emerald-600">${t.tpPrice.toLocaleString()}</td>
+                      <td className="py-1.5 pr-3 text-violet-600 text-[10px] font-medium">{t.fibLevel ? `${(t.fibLevel * 100).toFixed(1)}%` : "—"}</td>
                       <td className="py-1.5">
                         <span className={cn("text-[10px] font-semibold px-1.5 rounded", r >= 0 ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600")}>
                           {r >= 0 ? "+" : "−"}{Math.abs(r).toFixed(1)}R
@@ -1003,6 +1009,7 @@ function VolumeSpikePanel() {
                   <th className="pb-1 pr-3">Coin</th>
                   <th className="pb-1 pr-3">Side</th>
                   <th className="pb-1 pr-3">Entry</th>
+                  <th className="pb-1 pr-3">Fib</th>
                   <th className="pb-1 pr-3">Fired (PHT)</th>
                   <th className="pb-1 pr-3">Delay</th>
                   <th className="pb-1 pr-3">Exit</th>
@@ -1020,6 +1027,7 @@ function VolumeSpikePanel() {
                       <td className="py-1.5 pr-3 font-semibold text-slate-700">{t.coin}</td>
                       <td className="py-1.5 pr-3 text-slate-500">{t.type}</td>
                       <td className="py-1.5 pr-3">${t.entryPrice?.toLocaleString()}</td>
+                      <td className="py-1.5 pr-3 text-violet-600 text-[10px] font-medium">{t.fibLevel ? `${(t.fibLevel * 100).toFixed(1)}%` : "—"}</td>
                       <td className="py-1.5 pr-3 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
                       <td className="py-1.5 pr-3 text-slate-500">{delayOf(t) ?? "—"}</td>
                       <td className="py-1.5 pr-3">${t.exitPrice?.toLocaleString()}</td>

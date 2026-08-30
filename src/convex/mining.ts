@@ -128,6 +128,7 @@ export const exportTrades = action({
         bySession: groupBy(bt, (t) => t.session),
         byRegime: groupBy(bt, (t) => t.regime),
         byCoin: groupBy(bt, (t) => t.coin),
+        byFibLevel: groupBy(bt, (t) => t.fibLevel != null ? String(t.fibLevel) : null),
       };
     }
 
@@ -156,12 +157,25 @@ export const exportTrades = action({
       if ((t.pnlUsd ?? 0) > 0) byVol[k].wins++;
     }
 
+    // Fibonacci level breakdown: per-book performance by fib level
+    const byFib: Record<string, { trades: number; wins: number; pnl: number }> = {};
+    for (const t of all) {
+      const fb = t.fibLevel;
+      if (fb == null) continue;
+      const k = `${t.book ?? "main"}|${fb}`;
+      (byFib[k] ??= { trades: 0, wins: 0, pnl: 0 });
+      byFib[k].trades++;
+      byFib[k].pnl = +(byFib[k].pnl + (t.pnlUsd ?? 0)).toFixed(2);
+      if ((t.pnlUsd ?? 0) > 0) byFib[k].wins++;
+    }
+
     return {
       exportedAt: Date.now(),
       totalTrades: all.length,
       perBook,
       winnerProfiles,
       byVolatility: byVol,
+      byFibLevel: byFib,
       trades: all, // full dump — every tag, every trade
     };
   },

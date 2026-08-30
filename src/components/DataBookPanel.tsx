@@ -177,6 +177,7 @@ export function DataBookPanel({
                   <th className="pb-1 pr-2">Entry</th>
                   <th className="pb-1 pr-2">SL</th>
                   <th className="pb-1 pr-2">TP</th>
+                  <th className="pb-1 pr-2">Fib</th>
                   <th className="pb-1 pr-2">Fired (PHT)</th>
                   <th className="pb-1 pr-2">Delay</th>
                   <th className="pb-1 pr-2">Hold</th>
@@ -204,6 +205,7 @@ export function DataBookPanel({
                       <td className="py-1.5 pr-2">${t.entryPrice.toPrecision(6)}</td>
                       <td className="py-1.5 pr-2 text-red-500">${t.slPrice.toPrecision(6)}</td>
                       <td className="py-1.5 pr-2 text-emerald-600">${t.tpPrice.toPrecision(6)}</td>
+                      <td className="py-1.5 pr-2 text-violet-600 text-[10px] font-medium">{t.fibLevel ? `${(t.fibLevel * 100).toFixed(1)}%` : "—"}</td>
                       <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
                       <td className="py-1.5 pr-2 text-[10px]">{delayOf(t) ?? "—"}</td>
                       <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{fmtDuration(holdMs)}</td>
@@ -249,6 +251,7 @@ export function DataBookPanel({
                   <th className="pb-1 pr-2">Coin</th>
                   <th className="pb-1 pr-2">Side</th>
                   <th className="pb-1 pr-2">Entry</th>
+                  <th className="pb-1 pr-2">Fib</th>
                   <th className="pb-1 pr-2">Fired (PHT)</th>
                   <th className="pb-1 pr-2">Delay</th>
                   <th className="pb-1 pr-2">Exit</th>
@@ -273,6 +276,7 @@ export function DataBookPanel({
                       </td>
                       <td className="py-1.5 pr-2 text-slate-500">{t.type}</td>
                       <td className="py-1.5 pr-2">${t.entryPrice?.toPrecision(6)}</td>
+                      <td className="py-1.5 pr-2 text-violet-600 text-[10px] font-medium">{t.fibLevel ? `${(t.fibLevel * 100).toFixed(1)}%` : "—"}</td>
                       <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{t.signalTime ? phtOf(t.signalTime) : "—"}</td>
                       <td className="py-1.5 pr-2 text-slate-500">{delayOf(t) ?? "—"}</td>
                       <td className="py-1.5 pr-2">${t.exitPrice?.toPrecision(6)}</td>
