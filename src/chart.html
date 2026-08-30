@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MEXC Futures Chart</title>
+<title>MEXC Futures Chart — Bot Trades</title>
 <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   *{margin:0;padding:0;box-sizing:border-box}
@@ -22,6 +22,19 @@
   .info-bar .down{color:#ef5350}
   .info-bar .meta{color:#787b86}
   .info-bar .meta span{margin-right:12px}
+  .trade-bar{display:flex;align-items:center;gap:8px;padding:4px 14px;background:#13151a;border-bottom:1px solid #1e2028;font-size:11px;min-height:26px;flex-wrap:wrap}
+  .trade-bar .label{color:#787b86;text-transform:uppercase;letter-spacing:.3px;font-size:10px}
+  .trade-bar .pill{display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:3px;font-weight:600;font-size:10px}
+  .trade-bar .pill.long{background:#26a69a22;color:#26a69a;border:1px solid #26a69a44}
+  .trade-bar .pill.short{background:#ef535022;color:#ef5350;border:1px solid #ef535044}
+  .trade-bar .pill.win{background:#26a69a22;color:#26a69a}
+  .trade-bar .pill.loss{background:#ef535022;color:#ef5350}
+  .trade-bar .pill.open{background:#f59e0b22;color:#f59e0b;border:1px solid #f59e0b44}
+  .trade-bar .pill.closed{background:#787b8622;color:#787b86}
+  .trade-bar .pill.book-main{border-color:#3861fb44;color:#3861fb}
+  .trade-bar .pill.book-vol{border-color:#a855f744;color:#a855f7}
+  .trade-bar .pill.book-orb{border-color:#f59e0b44;color:#f59e0b}
+  .trade-bar .pill.book-fib{border-color:#06b6d444;color:#06b6d4}
   #chart-container{flex:1;position:relative}
   .status-msg{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#1e2028;padding:16px 24px;border-radius:8px;border:1px solid #2a2d35;font-size:14px;color:#ef5350;z-index:5;text-align:center;max-width:500px;line-height:1.5;display:none;white-space:pre-line}
   .status-msg.ok{color:#26a69a}
@@ -30,6 +43,7 @@
     .top-bar{padding:6px 8px;gap:6px}
     select,button{padding:5px 7px;font-size:12px}
     .info-bar{padding:4px 8px;font-size:11px}
+    .trade-bar{padding:4px 8px}
   }
 </style>
 </head>
@@ -52,9 +66,14 @@
   </span>
 </div>
 
+<div class="trade-bar" id="trade-bar">
+  <span class="label">Bot Trades</span>
+  <span id="trade-info">Loading…</span>
+</div>
+
 <div id="chart-container">
   <div class="status-msg" id="status-msg"></div>
-  <div class="marker-hint">Click chart to drop ENTRY / EXIT markers (alternating)</div>
+  <div class="marker-hint">Click chart to add manual markers · Bot trades shown automatically</div>
 </div>
 
 <script>
@@ -74,17 +93,26 @@ const TIMEFRAMES = [
   { label:'4h',  interval:'Hour4', seconds:14400 },
 ];
 
-/* ─── API strategy: try same-origin proxy first (Convex HTTP route),
-     fall back to direct MEXC if the proxy isn't deployed yet.       */
-const PROXY_BASE = window.location.origin;  // e.g. https://trading-bot.convex.site
+const BOOK_COLORS = {
+  main:         { entry:'#3861fb', exit:'#3861fb88', label:'VWAP' },
+  'volume-spike':{ entry:'#a855f7', exit:'#a855f788', label:'VolSpike' },
+  'vol-spike-session':{ entry:'#f59e0b', exit:'#f59e0b88', label:'Orb' },
+  orb:          { entry:'#f59e0b', exit:'#f59e0b88', label:'Orb' },
+  fibonacci:    { entry:'#06b6d4', exit:'#06b6d488', label:'Fib' },
+  scalper:      { entry:'#ec4899', exit:'#ec489988', label:'Scalp' },
+  default:      { entry:'#787b86', exit:'#787b8688', label:'Trade' },
+};
+
+const PROXY_BASE = window.location.origin;
 const DIRECT_MEXC = 'https://contract.mexc.com';
-let useProxy = true;   // start with proxy, flip to direct on 404/500
+let useProxy = true;
 
 // ─── State ────────────────────────────────────────────────────────
 let pair       = 'SOL_USDT';
-let tf         = TIMEFRAMES[2];        // 15m default
+let tf         = TIMEFRAMES[2];
 let chart, candleSeries;
-let markers    = [];
+let manualMarkers = [];  // user-clicked markers
+let botMarkers    = [];  // bot trade markers
 let nextDir    = 'entry';
 
 // ─── DOM ──────────────────────────────────────────────────────────
@@ -97,8 +125,9 @@ const $chg    = document.getElementById('ib-change');
 const $hi     = document.getElementById('ib-high');
 const $lo     = document.getElementById('ib-low');
 const $vol    = document.getElementById('ib-vol');
+const $tradeInfo = document.getElementById('trade-info');
 
-// ─── Populate pair dropdown + TF buttons ──────────────────────────
+// ─── Populate UI ──────────────────────────────────────────────────
 PAIRS.forEach(p => { const o = document.createElement('option'); o.value = p+'_USDT'; o.textContent = p+'/USDT'; $sel.appendChild(o); });
 $sel.value = pair;
 
@@ -110,7 +139,7 @@ TIMEFRAMES.forEach(t => {
   $tfs.appendChild(b);
 });
 
-$sel.onchange = () => { pair=$sel.value; markers=[]; nextDir='entry'; loadCandles(); pollTicker(); };
+$sel.onchange = () => { pair=$sel.value; manualMarkers=[]; nextDir='entry'; loadCandles(); pollTicker(); loadBotTrades(); };
 
 // ─── Status helpers ───────────────────────────────────────────────
 function showStatus(msg, err=true){ $status.textContent=msg; $status.className='status-msg'+(err?'':' ok'); $status.style.display='block'; }
@@ -126,7 +155,7 @@ function initChart(){
     crosshair:{ mode:LightweightCharts.CrosshairMode.Normal,
       vertLine:{color:'#363a45',width:1,style:0,labelBackgroundColor:'#3861fb'},
       horzLine:{color:'#363a45',width:1,style:0,labelBackgroundColor:'#3861fb'} },
-    rightPriceScale:{ borderColor:'#2a2d35', scaleMargins:{top:0.08,bottom:0.08} },
+    rightPriceScale:{ borderColor:'#2a2d35', scaleMargins:{top:0.1,bottom:0.1} },
     timeScale:{ borderColor:'#2a2d35', timeVisible:true, secondsVisible:false, rightOffset:5 },
     handleScroll:{ mouseWheel:true, pressedMouseMove:true, horzTouchDrag:true },
     handleScale:{ mouseWheel:true, pinch:true, axisPressedMouseMove:true },
@@ -138,56 +167,51 @@ function initChart(){
     wickDownColor:'#ef5350',  wickUpColor:'#26a69a',
   });
 
-  // Click → marker
+  // Click → manual marker
   chart.subscribeClick(p => {
     if (!p||!p.time||!p.seriesData) return;
     const d = p.seriesData.get(candleSeries);
     if (!d) return;
     const isE = nextDir==='entry';
-    markers.push({
+    manualMarkers.push({
       time: p.time,
       position: isE?'belowBar':'aboveBar',
       color: isE?'#26a69a':'#ef5350',
       shape: isE?'arrowUp':'arrowDown',
       text: (isE?'ENTRY ':'EXIT ')+fmtP(d.close),
     });
-    candleSeries.setMarkers(markers);
+    mergeMarkers();
     nextDir = isE?'exit':'entry';
   });
 
   new ResizeObserver(()=>{ if(chart) chart.resize(c.clientWidth,c.clientHeight); }).observe(c);
 }
 
-// ─── Fetch with proxy → direct fallback ───────────────────────────
+// ─── Merge bot + manual markers ───────────────────────────────────
+function mergeMarkers(){
+  const all = [...botMarkers, ...manualMarkers];
+  // Sort by time, and for same time put bot markers first
+  all.sort((a,b) => a.time - b.time || (a._bot ? -1 : 1));
+  candleSeries.setMarkers(all);
+}
+
+// ─── Fetch helpers ────────────────────────────────────────────────
 async function mexcFetch(endpoint, symbol, extraParams='') {
-  // Attempt 1: same-origin Convex proxy
   if (useProxy) {
     try {
       const proxyUrl = PROXY_BASE + '/api/mexc?endpoint=' + endpoint + '&symbol=' + symbol + extraParams;
       const r = await fetch(proxyUrl);
-      if (r.ok) {
-        const json = await r.json();
-        return json;
-      }
-      // If 404 — proxy route isn't deployed; flip to direct
-      if (r.status === 404 || r.status === 405) {
-        useProxy = false;
-      } else {
-        throw new Error('Proxy HTTP ' + r.status);
-      }
-    } catch(e) {
-      // Network error on proxy — try direct
-      useProxy = false;
-    }
+      if (r.ok) { useProxy = true; return await r.json(); }
+      if (r.status === 404 || r.status === 405) useProxy = false;
+      else throw new Error('Proxy HTTP ' + r.status);
+    } catch(e) { useProxy = false; }
   }
-
-  // Attempt 2: direct MEXC (will fail in browser CORS, but works from Node/extension)
   try {
     let directUrl;
     if (endpoint === 'kline') {
-      const interval = extraParams.match(/interval=([^&]*)/)?.[1] || 'Min15';
-      const limit = extraParams.match(/limit=([^&]*)/)?.[1] || '500';
-      directUrl = DIRECT_MEXC + '/api/v1/contract/kline/' + symbol + '?interval=' + interval + '&limit=' + limit;
+      const iv = extraParams.match(/interval=([^&]*)/)?.[1] || 'Min15';
+      const lm = extraParams.match(/limit=([^&]*)/)?.[1] || '500';
+      directUrl = DIRECT_MEXC + '/api/v1/contract/kline/' + symbol + '?interval=' + iv + '&limit=' + lm;
     } else {
       directUrl = DIRECT_MEXC + '/api/v1/contract/ticker?symbol=' + symbol;
     }
@@ -195,48 +219,28 @@ async function mexcFetch(endpoint, symbol, extraParams='') {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return await r.json();
   } catch(e) {
-    throw new Error(
-      'Failed to fetch from MEXC.\n' +
-      'The proxy route (/api/mexc) returned an error, and direct browser calls are blocked by CORS.\n' +
-      'Deploy the Convex HTTP proxy (src/convex/http.ts) or run this page from a backend-served URL.\n\n' +
-      'Error: ' + e.message
-    );
+    throw new Error('Failed to fetch from MEXC: ' + e.message);
   }
 }
 
-/* ─── Load candles ────────────────────────────────────────────────
-   MEXC futures kline returns columnar format:
-   { data: { time:[...], open:[...], close:[...], high:[...], low:[...], vol:[...] } }
-   We transpose into lightweight-charts row format.                  */
+// ─── Load candles ─────────────────────────────────────────────────
 async function loadCandles(){
   showStatus('Loading candles…');
   try {
     const j = await mexcFetch('kline', pair, '&interval=' + tf.interval + '&limit=500');
     if (!j.success || !j.data) { showStatus('No data for '+pair); return; }
-
     const d = j.data;
-    // Columnar → rows
-    const times = d.time || d.t || [];
-    const opens = d.open  || d.o || [];
-    const highs = d.high  || d.h || [];
-    const lows  = d.low   || d.l || [];
-    const closes= d.close || d.c || [];
-    const vols  = d.vol   || d.v || [];
-
-    const n = times.length;
+    const times = d.time||d.t||[], opens=d.open||d.o||[], highs=d.high||d.h||[];
+    const lows=d.low||d.l||[], closes=d.close||d.c||[], vols=d.vol||d.v||[];
     const candles = [];
-    for (let i=0; i<n; i++){
+    for (let i=0; i<times.length; i++){
       candles.push({
-        time:  Math.floor(Number(times[i]) / (times[i] > 1e12 ? 1000 : 1)),
-        open:  Number(opens[i]),
-        high:  Number(highs[i]),
-        low:   Number(lows[i]),
-        close: Number(closes[i]),
-        volume:Number(vols[i] || 0),
+        time: Math.floor(Number(times[i])/(times[i]>1e12?1000:1)),
+        open:Number(opens[i]), high:Number(highs[i]), low:Number(lows[i]),
+        close:Number(closes[i]), volume:Number(vols[i]||0),
       });
     }
     candles.sort((a,b)=>a.time-b.time);
-
     if (!candles.length){ showStatus('Empty kline array for '+pair); return; }
     candleSeries.setData(candles);
     chart.timeScale().fitContent();
@@ -244,33 +248,120 @@ async function loadCandles(){
   } catch(e){ showStatus(e.message); }
 }
 
-/* ─── Poll ticker ─────────────────────────────────────────────────
-   MEXC ticker fields: lastPrice, riseFallRate, high24Price,
-   low24Price, volume24, amount24, holdVol                   */
+// ─── Poll ticker ──────────────────────────────────────────────────
 async function pollTicker(){
   try {
     const j = await mexcFetch('ticker', pair);
     if (!j.success||!j.data) return;
     const t = j.data;
-
-    const px  = Number(t.lastPrice);
-    const chg = Number(t.riseFallRate);           // decimal, e.g. 0.0158 = +1.58%
-    const hi  = Number(t.high24Price);
-    const lo  = Number(t.low24Price);
-    const vol = Number(t.volume24);
-
-    $sym.textContent  = pair.replace('_USDT','/USDT');
-    $price.textContent= '$'+fmtP(px);
-    $price.className  = 'price '+(chg>=0?'up':'down');
-    $chg.textContent  = (chg>=0?'+':'')+(chg*100).toFixed(2)+'%';
-    $chg.className    = chg>=0?'up':'down';
-    $hi.textContent   = '24h H: $'+fmtP(hi);
-    $lo.textContent   = '24h L: $'+fmtP(lo);
-    $vol.textContent  = 'Vol: '+fmtV(vol);
-
+    const px=Number(t.lastPrice), chg=Number(t.riseFallRate);
+    const hi=Number(t.high24Price), lo=Number(t.low24Price), vol=Number(t.volume24);
+    $sym.textContent=pair.replace('_USDT','/USDT');
+    $price.textContent='$'+fmtP(px);
+    $price.className='price '+(chg>=0?'up':'down');
+    $chg.textContent=(chg>=0?'+':'')+(chg*100).toFixed(2)+'%';
+    $chg.className=chg>=0?'up':'down';
+    $hi.textContent='24h H: $'+fmtP(hi);
+    $lo.textContent='24h L: $'+fmtP(lo);
+    $vol.textContent='Vol: '+fmtV(vol);
     refreshCandle(px);
     hideStatus();
-  } catch(e){ /* silent — next tick retries */ }
+  } catch(e){}
+}
+
+// ─── Load bot trades from Convex ──────────────────────────────────
+async function loadBotTrades(){
+  const coin = pair.replace('_USDT','');
+  try {
+    // Try proxy first
+    let trades = [];
+    try {
+      const r = await fetch(PROXY_BASE + '/api/trades?coin=' + coin);
+      if (r.ok) {
+        const j = await r.json();
+        trades = j.trades || [];
+      }
+    } catch(e){}
+
+    // Build markers from trades
+    botMarkers = [];
+    for (const t of trades) {
+      const entryTime = t.entryTime ? Math.floor(t.entryTime / 1000) : null;
+      const exitTime  = t.exitTime  ? Math.floor(t.exitTime / 1000)  : null;
+      const book = t.book || 'default';
+      const bc = BOOK_COLORS[book] || BOOK_COLORS.default;
+      const isLong = t.type === 'LONG';
+      const isOpen = t.status === 'open';
+
+      if (entryTime && t.entryPrice) {
+        botMarkers.push({
+          time: entryTime,
+          position: isLong ? 'belowBar' : 'aboveBar',
+          color: bc.entry,
+          shape: isLong ? 'arrowUp' : 'arrowDown',
+          text: bc.label + ' ' + t.type + ' ' + fmtP(t.entryPrice),
+          _bot: true,
+          _trade: t,
+        });
+      }
+
+      if (exitTime && t.exitPrice && !isOpen) {
+        botMarkers.push({
+          time: exitTime,
+          position: isLong ? 'aboveBar' : 'belowBar',
+          color: bc.exit,
+          shape: isLong ? 'arrowDown' : 'arrowUp',
+          text: 'EXIT ' + fmtP(t.exitPrice) + (t.pnlUsd != null ? ' $'+t.pnlUsd.toFixed(2) : ''),
+          _bot: true,
+          _trade: t,
+        });
+      }
+    }
+
+    mergeMarkers();
+
+    // Update trade info bar
+    updateTradeBar(trades);
+  } catch(e){}
+}
+
+// ─── Update trade info strip ──────────────────────────────────────
+function updateTradeBar(trades){
+  if (!trades.length) {
+    $tradeInfo.innerHTML = '<span style="color:#4a4d55">No trades for this pair</span>';
+    return;
+  }
+
+  const open = trades.filter(t => t.status === 'open');
+  const closed = trades.filter(t => t.status !== 'open');
+  const wins = closed.filter(t => t.pnlUsd != null && t.pnlUsd > 0);
+  const losses = closed.filter(t => t.pnlUsd != null && t.pnlUsd <= 0);
+  const totalPnl = closed.reduce((s,t) => s + (t.pnlUsd||0), 0);
+
+  // Books
+  const books = [...new Set(trades.map(t => t.book || 'main'))];
+
+  let html = '';
+
+  // Open trades
+  for (const t of open) {
+    const bc = BOOK_COLORS[t.book] || BOOK_COLORS.default;
+    const cls = t.type === 'LONG' ? 'long' : 'short';
+    html += `<span class="pill ${cls}">● ${t.type} ${fmtP(t.entryPrice)}</span> `;
+  }
+
+  // Summary
+  html += `<span style="color:#4a4d55">│</span> `;
+  html += `<span class="pill ${totalPnl>=0?'win':'loss'}">${totalPnl>=0?'+':''}$${totalPnl.toFixed(2)}</span> `;
+  html += `<span style="color:#4a4d55">${wins.length}W/${losses.length}L</span> `;
+
+  // Books
+  for (const b of books) {
+    const bc = BOOK_COLORS[b] || BOOK_COLORS.default;
+    html += `<span class="pill" style="border-color:${bc.entry}44;color:${bc.entry}">${bc.label}</span> `;
+  }
+
+  $tradeInfo.innerHTML = html;
 }
 
 // ─── Live-candle updater ──────────────────────────────────────────
@@ -280,7 +371,6 @@ function refreshCandle(px){
   const data= candleSeries.data();
   if (!data||!data.length) return;
   const last= data[data.length-1];
-
   if (last.time===ct){
     candleSeries.update({ time:ct, open:last.open, high:Math.max(last.high,px), low:Math.min(last.low,px), close:px });
   } else if (ct>last.time){
@@ -307,7 +397,9 @@ function fmtV(v){
 initChart();
 loadCandles();
 pollTicker();
+loadBotTrades();
 setInterval(pollTicker, 4000);
+setInterval(loadBotTrades, 15000);  // refresh trades every 15s
 </script>
 </body>
 </html>
