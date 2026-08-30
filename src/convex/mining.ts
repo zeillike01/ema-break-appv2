@@ -87,7 +87,7 @@ export const reconcileBalances = mutation({
   handler: async (ctx) => {
     const all = await ctx.db.query("paperTrades").collect();
     const accounts = await ctx.db.query("paperAccount").collect();
-    const books = ["main", "fibonacci", "volume-spike", "orb"];
+    const books = ["main", "fibonacci", "volume-spike", "session-spike"];
     const results: Record<string, { before: number; after: number; closedPnl: number }> = {};
 
     for (const book of books) {
@@ -120,7 +120,7 @@ export const exportTrades = action({
   args: {},
   handler: async (ctx) => {
     const all = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as Trade[];
-    const books = ["main", "fibonacci", "volume-spike", "orb"];
+    const books = ["main", "fibonacci", "volume-spike", "session-spike"];
 
     const perBook: Record<string, any> = {};
     for (const b of books) {

@@ -295,7 +295,7 @@ const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | nul
     detect: (k: Kline[]) => latestSignal(k, detectScalperBatch(k)),
   },
   // meanrev: DISABLED — no cron, losing strategy ($138→$38)
-  orb: {
+  "session-spike": {
     variant: "vol-spike-session-v1",
     detect: (k: Kline[]) => detectSessionSpikeSignal(k),
   },
@@ -313,9 +313,9 @@ export const getMeanRevAccount = query({
   args: {},
   handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "meanrev")).first(),
 });
-export const getOrbAccount = query({
+export const getSessionSpikeAccount = query({
   args: {},
-  handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "orb")).first(),
+  handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "session-spike")).first(),
 });
 
 function tradesFor(book: string) {
@@ -327,7 +327,7 @@ function tradesFor(book: string) {
 // (typed as any — dynamic per-book helpers)
 export const getScalperTrades = query({ args: {}, handler: tradesFor("scalper") });
 export const getMeanRevTrades = query({ args: {}, handler: tradesFor("meanrev") });
-export const getOrbTrades = query({ args: {}, handler: tradesFor("orb") });
+export const getSessionSpikeTrades = query({ args: {}, handler: tradesFor("session-spike") });
 
 function ensureFor(book: BookName, version: string) {
   return async (ctx: any) => {
@@ -348,7 +348,7 @@ function ensureFor(book: BookName, version: string) {
 }
 export const ensureScalperAccount = mutation({ args: {}, handler: ensureFor("scalper", "pure-scalper-v2") });
 export const ensureMeanRevAccount = mutation({ args: {}, handler: ensureFor("meanrev", "meanrev-v1") });
-export const ensureOrbAccount = mutation({ args: {}, handler: ensureFor("orb", "orb-v1") });
+export const ensureSessionSpikeAccount = mutation({ args: {}, handler: ensureFor("session-spike", "session-spike-v1") });
 
 function setEnabledFor(book: BookName) {
   return async (ctx: any, args: { enabled: boolean }) => {
@@ -358,7 +358,7 @@ function setEnabledFor(book: BookName) {
 }
 export const setScalperEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("scalper") });
 export const setMeanRevEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("meanrev") });
-export const setOrbEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("orb") });
+export const setSessionSpikeEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("session-spike") });
 
 function signalsFor(book: BookName) {
   return async (ctx: any, args: { lastSignalTimes: Record<string, number>; lastScanTime: number; lastScanResult: string }) => {
@@ -383,9 +383,9 @@ export const updateMeanRevSignals = mutation({
   args: { lastSignalTimes: v.record(v.string(), v.number()), lastScanTime: v.number(), lastScanResult: v.string() },
   handler: signalsFor("meanrev"),
 });
-export const updateOrbSignals = mutation({
+export const updateSessionSpikeSignals = mutation({
   args: { lastSignalTimes: v.record(v.string(), v.number()), lastScanTime: v.number(), lastScanResult: v.string() },
-  handler: signalsFor("orb"),
+  handler: signalsFor("session-spike"),
 });
 
 function refillFor(book: BookName) {
@@ -403,16 +403,16 @@ function refillFor(book: BookName) {
 }
 export const refillScalperBalance = mutation({ args: {}, handler: refillFor("scalper") });
 export const refillMeanRevBalance = mutation({ args: {}, handler: refillFor("meanrev") });
-export const refillOrbBalance = mutation({ args: {}, handler: refillFor("orb") });
+export const refillSessionSpikeBalance = mutation({ args: {}, handler: refillFor("session-spike") });
 
 // ── Scans ──
 
 async function runScan(ctx: any, book: BookName) {
   const cfg = BOOKS[book];
-  const getAcc = book === "scalper" ? api.book45.getScalperAccount : book === "orb" ? api.book45.getOrbAccount : api.book45.getMeanRevAccount;
-  const ensureAcc = book === "scalper" ? api.book45.ensureScalperAccount : book === "orb" ? api.book45.ensureOrbAccount : api.book45.ensureMeanRevAccount;
-  const getTrades = book === "scalper" ? api.book45.getScalperTrades : book === "orb" ? api.book45.getOrbTrades : api.book45.getMeanRevTrades;
-  const updateSigs = book === "scalper" ? api.book45.updateScalperSignals : book === "orb" ? api.book45.updateOrbSignals : api.book45.updateMeanRevSignals;
+  const getAcc = book === "scalper" ? api.book45.getScalperAccount : book === "session-spike" ? api.book45.getSessionSpikeAccount : api.book45.getMeanRevAccount;
+  const ensureAcc = book === "scalper" ? api.book45.ensureScalperAccount : book === "session-spike" ? api.book45.ensureSessionSpikeAccount : api.book45.ensureMeanRevAccount;
+  const getTrades = book === "scalper" ? api.book45.getScalperTrades : book === "session-spike" ? api.book45.getSessionSpikeTrades : api.book45.getMeanRevTrades;
+  const updateSigs = book === "scalper" ? api.book45.updateScalperSignals : book === "session-spike" ? api.book45.updateSessionSpikeSignals : api.book45.updateMeanRevSignals;
 
   const acc = await ctx.runMutation(ensureAcc, {});
   if (!acc?.enabled) return { status: "disabled" };
@@ -482,8 +482,8 @@ async function runScan(ctx: any, book: BookName) {
     }
   }
 
-  // 2. Position limit: orb allows up to 3 concurrent, others allow 1
-  const MAX_OPEN = book === "orb" ? 3 : 1;
+  // 2. Position limit: session-spike allows up to 3 concurrent, others allow 1
+  const MAX_OPEN = book === "session-spike" ? 3 : 1;
   const openAfter = (await ctx.runQuery(getTrades, {})).filter((t: any) => t.status === "open");
   if (openAfter.length >= MAX_OPEN) {
     await ctx.runMutation(updateSigs, {
@@ -567,8 +567,8 @@ async function runScan(ctx: any, book: BookName) {
           ? entryPrice - stopDist
           : entryPrice + stopDist;
         tpPrice = sig.type === "LONG"
-          ? entryPrice + stopDist * (book === "orb" ? 2 : 3.5)
-          : entryPrice - stopDist * (book === "orb" ? 2 : 3.5);
+          ? entryPrice + stopDist * (book === "session-spike" ? 2 : 3.5)
+          : entryPrice - stopDist * (book === "session-spike" ? 2 : 3.5);
         signalTime = sig.signalTime;
         sigType = sig.type;
 
@@ -583,7 +583,7 @@ async function runScan(ctx: any, book: BookName) {
       const rd = Math.abs(entryPrice - slPrice);
       if (rd <= 0) continue;
       // Use available balance (account balance minus margin locked by open positions)
-      const sizingBalance = book === "orb" ? availableBalance : balance;
+      const sizingBalance = book === "session-spike" ? availableBalance : balance;
       let sizeCoin = (sizingBalance * RISK) / rd;
       const maxNotional = sizingBalance * MAXM * LEV;
       if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
@@ -604,7 +604,7 @@ async function runScan(ctx: any, book: BookName) {
       if (ok) {
         lastSignalTimes[pair] = signalTime;
         results.push({ pair, action: "entered", detail: `${sigType} @ ${entryPrice.toPrecision(6)}` });
-        if (book !== "orb" || results.filter((r) => r.action === "entered").length >= MAX_OPEN) break; // orb: up to MAX_OPEN, others: 1
+        if (book !== "session-spike" || results.filter((r) => r.action === "entered").length >= MAX_OPEN) break; // orb: up to MAX_OPEN, others: 1
       }
     } catch (e: any) {
       results.push({ pair, action: "error", detail: e.message });
@@ -624,9 +624,9 @@ export const ScalperScan = action({
   handler: async (ctx) => runScan(ctx, "scalper"),
 });
 // meanRevScan: DISABLED — removed from crons
-export const orbScan = action({
+export const sessionSpikeScan = action({
   args: {},
-  handler: async (ctx) => runScan(ctx, "orb"),
+  handler: async (ctx) => runScan(ctx, "session-spike"),
 });
 
 /**
@@ -639,7 +639,7 @@ export const dataBooksSlowTick = action({
   args: {},
   handler: async (ctx) => {
     const Scalper = await runScan(ctx, "scalper");
-    // orb removed — now has its own 2-min cron (mexc-orb-tick)
+    // session-spike removed — now has its own 2-min cron (mexc-orb-tick)
     return { Scalper };
   },
 });
@@ -724,10 +724,10 @@ export const getMeanRevOpenPnl = action({
   handler: async (ctx): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> =>
     openPnlFor(api.book45.getMeanRevTrades)(ctx),
 });
-export const getOrbOpenPnl = action({
+export const getSessionSpikeOpenPnl = action({
   args: {},
   handler: async (ctx): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> =>
-    openPnlFor(api.book45.getOrbTrades)(ctx),
+    openPnlFor(api.book45.getSessionSpikeTrades)(ctx),
 });
 
 /** One-time migration: rename "retest" account → "scalper" */
@@ -745,5 +745,37 @@ export const migrateRetestToScalper = mutation({
       await ctx.db.patch(t._id, { book: "scalper" } as any);
     }
     return { status: "migrated", account: old._id, tradesRenamed: trades.length };
+  },
+});
+
+/** One-time migration: rename "orb" account + trades to "session-spike". */
+export const migrateOrbToSessionSpike = mutation({
+  args: {},
+  handler: async (ctx) => {
+    let accountsRenamed = 0;
+    let tradesRetagged = 0;
+
+    const old = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "orb")).first();
+    if (old) {
+      const existing = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "session-spike")).first();
+      if (!existing) {
+        await ctx.db.patch(old._id, { name: "session-spike" } as any);
+        accountsRenamed = 1;
+      } else {
+        await ctx.db.patch(existing._id, { balance: existing.balance + (old.balance ?? 0) - (existing.startBalance ?? 150) } as any);
+        await ctx.db.delete(old._id);
+        accountsRenamed = 1;
+      }
+    }
+
+    const allTrades = await ctx.db.query("paperTrades").collect();
+    for (const t of allTrades) {
+      if ((t as any).book === "orb") {
+        await ctx.db.patch(t._id, { book: "session-spike" } as any);
+        tradesRetagged++;
+      }
+    }
+
+    return { accountsRenamed, tradesRetagged };
   },
 });

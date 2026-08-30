@@ -5,7 +5,7 @@
  *   - paper-tick (main VWAP): 5 min
  *   - vol-spike-tick: 2 min
  *   - fibonacci-tick: 5 min
- *   - orb-tick (session spike): 2 min
+ *   - session-spike-tick: 2 min
  *   - scalper-tick: DISABLED (paused)
  *   - data-books-slow (scalper): 15 min (bar-aligned)
  *
@@ -49,12 +49,12 @@ crons.interval(
 //   {},
 // );
 
-// ORB — 2-min scan for faster entry on session-filtered volume spikes.
+// Session Spike — 2-min scan for faster entry on session-filtered volume spikes.
 // vol-spike data shows 2.5x+ spikes + London/NY only have edge.
 crons.interval(
-  "mexc-orb-tick",
+  "mexc-session-spike-tick",
   { minutes: 2 },
-  api.book45.orbScan,
+  api.book45.sessionSpikeScan,
   {},
 );
 

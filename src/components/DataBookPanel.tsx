@@ -331,11 +331,11 @@ export function SessionSpikeBookPanel() {
       subtitle="vol-spike-session-v1"
       mechanics="2× volume spike + body filter · London/NY sessions only · 2R TP · data collector"
       accent="bg-cyan-500"
-      accountQuery={api.book45.getOrbAccount}
-      tradesQuery={api.book45.getOrbTrades}
-      pnlAction={api.book45.getOrbOpenPnl}
-      setEnabledMutation={api.book45.setOrbEnabled}
-      refillMutation={api.book45.refillOrbBalance}
+      accountQuery={api.book45.getSessionSpikeAccount}
+      tradesQuery={api.book45.getSessionSpikeTrades}
+      pnlAction={api.book45.getSessionSpikeOpenPnl}
+      setEnabledMutation={api.book45.setSessionSpikeEnabled}
+      refillMutation={api.book45.refillSessionSpikeBalance}
       diagramSrc="/volume-spike-strategy.svg"
       diagramAlt="Volume spike session-filtered entry diagram — long and short"
     />
