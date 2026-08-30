@@ -50,8 +50,16 @@ crons.interval(
 //   {},
 // );
 
-// ORB + MEANREV — 15-min schedule aligned to 15m bar closes
-// (:01/:16/:31/:46 UTC). Pure data collectors acting on closed 15m bars.
+// ORB — 2-min scan for faster entry on session-filtered volume spikes.
+// vol-spike data shows 2.5x+ spikes + London/NY only have edge.
+crons.interval(
+  "mexc-orb-tick",
+  { minutes: 2 },
+  api.book45.orbScan,
+  {},
+);
+
+// MEANREV — 15-min schedule aligned to 15m bar closes.
 crons.cron(
   "mexc-data-books-slow-tick",
   "1,16,31,46 * * * *",

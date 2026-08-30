@@ -22,7 +22,7 @@ import type { Kline } from "../lib/types";
 // Allowed sessions (UTC hours)
 const ALLOWED_SESSIONS: [number, number][] = [
   [7, 13],   // London
-  [13, 17],  // LDN-NY overlap
+  // [13, 17],  // LDN-NY — DISABLED: 21% WR, -$57 in volume-spike data
   [17, 22],  // NY
 ];
 
@@ -157,7 +157,7 @@ export function detectSessionSpikeBatch(
     const volSma = volSum / 20;
     if (volSma <= 0) continue;
     const volRatio = bar.volume / volSma;
-    if (volRatio < 2.0) continue;
+    if (volRatio < 2.5) continue; // min 2.5× from volume-spike data
 
     // ── Body ratio 0.3–0.7 ──
     const range = bar.high - bar.low;

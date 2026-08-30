@@ -652,8 +652,8 @@ export const dataBooksSlowTick = action({
   args: {},
   handler: async (ctx) => {
     const Scalper = await runScan(ctx, "scalper");
-    const orb = await runScan(ctx, "orb");
-    return { Scalper, orb };
+    // orb removed — now has its own 2-min cron (mexc-orb-tick)
+    return { Scalper };
   },
 });
 
