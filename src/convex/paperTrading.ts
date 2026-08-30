@@ -2036,3 +2036,155 @@ export const backfillFibLevel = action({
     return { patched, skipped, total: missing.length };
   },
 });
+
+
+/** One-time backfill: compute dayOfWeek, barsHeld, realizedR from existing trade data (no klines needed). */
+export const backfillBasicFields = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    let patched = 0;
+    for (const trade of all) {
+      const updates: Record<string, any> = {};
+      if (trade.dayOfWeek == null && trade.entryTime) {
+        updates.dayOfWeek = new Date(trade.entryTime).getUTCDay();
+      }
+      if (trade.barsHeld == null && trade.exitTime && trade.entryTime) {
+        updates.barsHeld = Math.round((trade.exitTime - trade.entryTime) / 900_000);
+      }
+      if (trade.realizedR == null && trade.exitPrice != null && trade.entryPrice && trade.slPrice) {
+        const risk = Math.abs(trade.entryPrice - trade.slPrice);
+        if (risk > 0) {
+          const isLong = trade.type === "LONG";
+          const move = isLong ? trade.exitPrice - trade.entryPrice : trade.entryPrice - trade.exitPrice;
+          updates.realizedR = +(move / risk).toFixed(4);
+        }
+      }
+      if (Object.keys(updates).length > 0) {
+        await ctx.db.patch(trade._id, updates);
+        patched++;
+      }
+    }
+    return { patched, total: all.length };
+  },
+});
+
+/** Helper: patch arbitrary fields on a trade (used by backfill actions). */
+export const patchTradeFields = mutation({
+  args: {
+    tradeId: v.id("paperTrades"),
+    volRatioAtEntry: v.optional(v.number()),
+    atrPctAtEntry: v.optional(v.number()),
+    btcTrendAtEntry: v.optional(v.string()),
+    btcChange1h: v.optional(v.number()),
+    dayOfWeek: v.optional(v.number()),
+    realizedR: v.optional(v.number()),
+    barsHeld: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const updates: Record<string, any> = {};
+    if (args.volRatioAtEntry != null) updates.volRatioAtEntry = args.volRatioAtEntry;
+    if (args.atrPctAtEntry != null) updates.atrPctAtEntry = args.atrPctAtEntry;
+    if (args.btcTrendAtEntry != null) updates.btcTrendAtEntry = args.btcTrendAtEntry;
+    if (args.btcChange1h != null) updates.btcChange1h = args.btcChange1h;
+    if (args.dayOfWeek != null) updates.dayOfWeek = args.dayOfWeek;
+    if (args.realizedR != null) updates.realizedR = args.realizedR;
+    if (args.barsHeld != null) updates.barsHeld = args.barsHeld;
+    if (Object.keys(updates).length > 0) await ctx.db.patch(args.tradeId, updates);
+  },
+});
+
+/** One-time backfill: fetch klines to compute volRatio, ATR, BTC trend. */
+export const backfillKlineFields = action({
+  args: {},
+  handler: async (ctx): Promise<{ patched: number; skipped: number; total: number }> => {
+    const all = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
+    const missing = all.filter((t: any) =>
+      t.volRatioAtEntry == null || t.btcTrendAtEntry == null || t.btcChange1h == null
+    );
+    const byCoin = new Map<string, any[]>();
+    for (const t of missing) {
+      if (!byCoin.has(t.coin)) byCoin.set(t.coin, []);
+      byCoin.get(t.coin)!.push(t);
+    }
+    let patched = 0, skipped = 0;
+    for (const [coin, trades] of byCoin) {
+      try {
+        const k15 = await fetchKlinesForBackfill(coin, "15m", 500);
+        const k1hBTC = await fetchKlinesForBackfill("BTC", "1h", 100);
+        for (const trade of trades) {
+          try {
+            const entryTime = trade.entryTime;
+            const updates: Record<string, any> = {};
+            if (trade.volRatioAtEntry == null && k15.length > 20) {
+              const closed = k15.filter((k: any) => k.closeTime <= entryTime);
+              if (closed.length >= 21) {
+                let volSum = 0;
+                for (let j = closed.length - 20; j < closed.length; j++) volSum += closed[j].volume;
+                const volSma = volSum / 20;
+                if (volSma > 0) updates.volRatioAtEntry = +(closed[closed.length - 1].volume / volSma).toFixed(3);
+              }
+            }
+            if (trade.atrPctAtEntry == null && k15.length > 15) {
+              const closed = k15.filter((k: any) => k.closeTime <= entryTime);
+              if (closed.length >= 15) {
+                let atrSum = 0;
+                for (let i = closed.length - 14; i < closed.length; i++) {
+                  const tr = Math.max(closed[i].high - closed[i].low, Math.abs(closed[i].high - closed[i - 1].close), Math.abs(closed[i].low - closed[i - 1].close));
+                  atrSum += tr;
+                }
+                const price = closed[closed.length - 1].close;
+                if (price > 0) updates.atrPctAtEntry = +((atrSum / 14 / price) * 100).toFixed(4);
+              }
+            }
+            if ((trade.btcTrendAtEntry == null || trade.btcChange1h == null) && k1hBTC.length >= 20) {
+              const closed = k1hBTC.filter((k: any) => k.closeTime <= entryTime);
+              if (closed.length >= 20) {
+                const closes = closed.map((k: any) => k.close);
+                const kf = 2 / 21;
+                let ema = closes[0];
+                for (let i = 1; i < closes.length; i++) ema = closes[i] * kf + ema * (1 - kf);
+                let prevEma = closes[0];
+                for (let i = 1; i < closes.length - 1; i++) prevEma = closes[i] * kf + prevEma * (1 - kf);
+                const slope = prevEma > 0 ? (ema - prevEma) / prevEma : 0;
+                if (trade.btcTrendAtEntry == null) updates.btcTrendAtEntry = slope > 0.003 ? "up" : slope < -0.003 ? "down" : "chop";
+                if (trade.btcChange1h == null && closes.length >= 2) updates.btcChange1h = +((closes[closes.length - 1] - closes[closes.length - 2]) / closes[closes.length - 2] * 100).toFixed(4);
+              }
+            }
+            if (Object.keys(updates).length > 0) {
+              await ctx.runMutation(api.paperTrading.patchTradeFields, { tradeId: trade._id, ...updates });
+              patched++;
+            } else { skipped++; }
+          } catch { skipped++; }
+        }
+      } catch { skipped += trades.length; }
+    }
+    return { patched, skipped, total: missing.length };
+  },
+});
+
+async function fetchKlinesForBackfill(coin: string, interval: string, bars: number): Promise<any[]> {
+  const IV: Record<string, string> = { "1m": "Min1", "5m": "Min5", "15m": "Min15", "1h": "Min60", "4h": "Hour4" };
+  const IV_SEC: Record<string, number> = { "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400 };
+  const iv = IV[interval], step = IV_SEC[interval];
+  if (!iv) return [];
+  const out: any[] = [];
+  let end = Math.floor(Date.now() / 1000);
+  while (out.length < bars) {
+    const start = end - 999 * step;
+    try {
+      const res = await fetch(`https://contract.mexc.com/api/v1/contract/kline/${coin}_USDT?interval=${iv}&start=${start}&end=${end}`);
+      const json = await res.json() as any;
+      if (!json.success || !json.data?.time?.length) break;
+      const d = json.data;
+      for (let i = 0; i < d.time.length; i++) {
+        out.push({ openTime: d.time[i] * 1000, open: d.open[i], high: d.high[i], low: d.low[i], close: d.close[i], volume: d.vol[i], closeTime: d.time[i] * 1000 + step * 1000 });
+      }
+      end = start - 1;
+      if (d.time.length < 900) break;
+    } catch { break; }
+    await new Promise(r => setTimeout(r, 300));
+  }
+  out.sort((a: any, b: any) => a.openTime - b.openTime);
+  return out.slice(-bars);
+}
