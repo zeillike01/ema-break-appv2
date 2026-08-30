@@ -1458,18 +1458,10 @@ async function runVolumeSpikeScan(ctx: any) {
       }
     }
 
-    // 2. One position at a time
+    // 2. No position limit — unrestricted to gather data.
     const openAfter = (
       await ctx.runQuery(api.paperTrading.getVolumeSpikeTrades)
     ).filter((t: any) => t.status === "open");
-    if (openAfter.length > 0) {
-      await ctx.runMutation(api.paperTrading.updateVolumeSpikeSignals, {
-        lastSignalTimes,
-        lastScanTime: Date.now(),
-        lastScanResult: `holding ${openAfter.length} position(s)`,
-      });
-      return { status: "holding", results };
-    }
 
     // 3. Fresh balance
     const accAfter = await ctx.runQuery(api.paperTrading.getVolumeSpikeAccount);
