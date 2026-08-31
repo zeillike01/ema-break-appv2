@@ -305,7 +305,7 @@ function buildEntry(
   const tp = isLong ? entry + 2 * sd : entry - 2 * sd;
 
   return {
-    type: setup.direction, entryPrice: entry, slPrice: sl, tpPrice: tp,
+    type: setup.direction as "LONG" | "SHORT", entryPrice: entry, slPrice: sl, tpPrice: tp,
     signalTime: bar.closeTime, idx15m: idx,
     volRatio: setup.volRatio, adx4h: 0, session: getSession(bar.closeTime),
   };
