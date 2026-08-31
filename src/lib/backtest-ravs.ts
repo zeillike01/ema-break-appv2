@@ -28,9 +28,9 @@ const VOL_SPIKE_MIN = 2.5;   // min volume ratio (sweet spot from data)
 const VOL_SPIKE_MAX = 5.0;   // max volume ratio (diminishing returns above this)
 const BODY_MIN = 0.3;
 const BODY_MAX = 0.7;
-const TP_R = 0; // 0 = no fixed TP, let trailing stop manage exits
-const TRAIL_FLOOR_R = 0.7;   // lock at 0.7R when peak >= 1.2R
-const TRAIL_FLOOR_TRIGGER = 1.2;
+const TP_R = 1.3; // tight TP, no trailing floor
+const TRAIL_FLOOR_R = 0;   // disabled — no safety net
+const TRAIL_FLOOR_TRIGGER = 999; // never trigger
 const MAX_HOLD_BARS = 48;    // 12h on 15m
 const COOLDOWN_BARS = 12;    // 3h between signals per pair
 const RISK_PCT = 0.025;      // 2.5% risk per trade
@@ -315,20 +315,18 @@ function backtest(
         break;
       }
 
-      // TP check (only if TP_R > 0)
-      if (TP_R > 0) {
-        if (isLong && b.high >= tpPrice) {
-          exitPrice = tpPrice * (1 - SLIP_BPS / 10000);
-          exitTime = b.closeTime;
-          reason = "Take Profit";
-          break;
-        }
-        if (!isLong && b.low <= tpPrice) {
-          exitPrice = tpPrice * (1 + SLIP_BPS / 10000);
-          exitTime = b.closeTime;
-          reason = "Take Profit";
-          break;
-        }
+      // TP check
+      if (isLong && b.high >= tpPrice) {
+        exitPrice = tpPrice * (1 - SLIP_BPS / 10000);
+        exitTime = b.closeTime;
+        reason = "Take Profit";
+        break;
+      }
+      if (!isLong && b.low <= tpPrice) {
+        exitPrice = tpPrice * (1 + SLIP_BPS / 10000);
+        exitTime = b.closeTime;
+        reason = "Take Profit";
+        break;
       }
     }
 
