@@ -1233,3 +1233,110 @@ export const deleteClosedRavsTrades = mutation({
     return { deleted, accountReset: !!ravsAcc };
   },
 });
+
+/** One-time backfill: compute Tier 1/4/5 fields for all closed trades missing them. */
+export const backfillTradeData = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    const closed = all.filter((t: any) => t.status === "closed");
+    let patched = 0;
+    for (const trade of closed) {
+      const updates: Record<string, any> = {};
+      const t = trade as any;
+
+      // Tier 1: entry slippage
+      if (t.entrySlippageBps == null && t.signalPrice && t.signalPrice > 0) {
+        updates.entrySlippageBps = Math.abs(t.entryPrice - t.signalPrice) / t.entryPrice * 10000;
+      }
+      // Tier 1: fees (approximate: 0.04% taker + 0.02% maker)
+      if (t.totalFeesUsd == null && t.sizeCoin && t.entryPrice) {
+        const notional = t.entryPrice * t.sizeCoin;
+        const isTp = t.reason === "Take Profit";
+        updates.totalFeesUsd = +(notional * ((0.04 + (isTp ? 0.02 : 0.04)) / 100)).toFixed(6);
+      }
+      // Tier 1: funding (approximate: 0.01% per 8H)
+      if (t.fundingCostUsd == null && t.entryTime && t.exitTime && t.sizeCoin && t.entryPrice) {
+        const windows = Math.floor((t.exitTime - t.entryTime) / (8 * 3600000));
+        updates.fundingCostUsd = +(windows * 0.0001 * t.entryPrice * t.sizeCoin).toFixed(6);
+      }
+      // Tier 1: timeToMfe/timeToMae — cannot backfill without bar data
+      // Tier 4: consecutive streak
+      if (t.consecutiveStreak == null) {
+        const book = t.book ?? "main";
+        const earlier = closed
+          .filter((x: any) => (x.book ?? "main") === book && (x.exitTime ?? 0) < (t.exitTime ?? 0))
+          .sort((a: any, b: any) => (b.exitTime ?? 0) - (a.exitTime ?? 0));
+        let streak = 0;
+        if (earlier.length > 0) {
+          const lastResult = (earlier[0].pnlUsd ?? 0) > 0;
+          for (const e of earlier) {
+            const w = (e.pnlUsd ?? 0) > 0;
+            if (w === lastResult) streak++; else break;
+          }
+          streak = lastResult ? streak : -streak;
+        }
+        updates.consecutiveStreak = streak;
+      }
+      // Tier 4: rolling WR 20
+      if (t.rollingWr20 == null) {
+        const book = t.book ?? "main";
+        const earlier = closed
+          .filter((x: any) => (x.book ?? "main") === book && (x.exitTime ?? 0) < (t.exitTime ?? 0))
+          .sort((a: any, b: any) => (b.exitTime ?? 0) - (a.exitTime ?? 0))
+          .slice(0, 20);
+        if (earlier.length > 0) {
+          const wins = earlier.filter((x: any) => (x.pnlUsd ?? 0) > 0).length;
+          updates.rollingWr20 = +(wins / earlier.length * 100).toFixed(1);
+        }
+      }
+      // Tier 4: drawdown %
+      if (t.drawdownPct == null) {
+        const book = t.book ?? "main";
+        const earlier = closed
+          .filter((x: any) => (x.book ?? "main") === book && (x.exitTime ?? 0) < (t.exitTime ?? 0))
+          .sort((a: any, b: any) => (a.exitTime ?? 0) - (b.exitTime ?? 0));
+        let peak = 150, equity = 150, maxDd = 0;
+        for (const e of earlier) {
+          equity += (e.pnlUsd ?? 0);
+          if (equity > peak) peak = equity;
+          const dd = (peak - equity) / peak * 100;
+          if (dd > maxDd) maxDd = dd;
+        }
+        updates.drawdownPct = +maxDd.toFixed(2);
+      }
+      // Tier 4: portfolio heat
+      if (t.portfolioHeat == null) {
+        const book = t.book ?? "main";
+        const concurrent = all.filter((x: any) =>
+          (x.book ?? "main") === book && x.status === "open" && (x.entryTime ?? 0) <= (t.entryTime ?? 0)
+        ).length;
+        updates.portfolioHeat = concurrent + 1;
+      }
+      // Tier 5: duration bucket
+      if (t.durationBucket == null) {
+        const barsHeld = t.barsHeld ?? Math.round(((t.exitTime ?? 0) - (t.entryTime ?? 0)) / 900000);
+        updates.durationBucket = barsHeld <= 4 ? "fast" : barsHeld <= 16 ? "medium" : "slow";
+      }
+      // Tier 5: MFE capture ratio
+      if (t.mfeCaptureRatio == null && t.mfeR != null && t.mfeR !== 0) {
+        const risk = Math.abs(t.entryPrice - t.slPrice);
+        const side = t.type === "LONG" ? 1 : -1;
+        const move = side > 0 ? (t.exitPrice ?? 0) - t.entryPrice : t.entryPrice - (t.exitPrice ?? 0);
+        const realizedR = risk > 0 ? move / risk : 0;
+        updates.mfeCaptureRatio = +(realizedR / t.mfeR).toFixed(4);
+      }
+      // Tier 5: volAtEntry from tags
+      if (t.volAtEntry == null) {
+        const vol = t.volPct ?? t.tags?.volPct;
+        if (vol != null) updates.volAtEntry = vol;
+      }
+
+      if (Object.keys(updates).length > 0) {
+        await ctx.db.patch(t._id, updates);
+        patched++;
+      }
+    }
+    return { patched, total: closed.length };
+  },
+});
