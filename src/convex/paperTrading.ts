@@ -256,7 +256,86 @@ async function buildTradeEnrichment(
       })
       .catch(() => {}),
   ]);
-  return { session, regime, volPct, spreadPct, btcTrendAtEntry, btcChange1h, atrPctAtEntry: volPct };
+    // Tier 2: Multi-TF confluence
+  let htfEma20_4h: number | undefined;
+  let htfEma50_4h: number | undefined;
+  let htfTrend1h: string | undefined;
+  let htfVol4h: number | undefined;
+  let htfVol4hAvg: number | undefined;
+  let distToSwingSr: number | undefined;
+  try {
+    const k4h = await fetchMexcKlines(coin, '4h', 80);
+    if (k4h.length >= 50) {
+      const closes4h = k4h.map((k) => k.close);
+      let ema20 = closes4h[0]; const k20 = 2 / 21;
+      for (let i = 1; i < closes4h.length; i++) ema20 = closes4h[i] * k20 + ema20 * (1 - k20);
+      htfEma20_4h = +ema20.toFixed(8);
+      let ema50 = closes4h[0]; const k50 = 2 / 51;
+      for (let i = 1; i < closes4h.length; i++) ema50 = closes4h[i] * k50 + ema50 * (1 - k50);
+      htfEma50_4h = +ema50.toFixed(8);
+      const vols4h = k4h.map((k) => k.volume);
+      htfVol4h = vols4h[vols4h.length - 1];
+      htfVol4hAvg = vols4h.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, vols4h.length);
+      const recent = k4h.slice(-20);
+      let swingHigh = Math.max(...recent.map((k) => k.high));
+      let swingLow = Math.min(...recent.map((k) => k.low));
+      const currentPrice = closes4h[closes4h.length - 1];
+      distToSwingSr = +(Math.min(Math.abs(currentPrice - swingHigh) / currentPrice * 100, Math.abs(currentPrice - swingLow) / currentPrice * 100)).toFixed(4);
+    }
+  } catch { /* optional */ }
+  try {
+    const k1h = await fetchMexcKlines(coin, '1h', 60);
+    if (k1h.length >= 20) {
+      const c1h = k1h.map((k) => k.close);
+      let ema1h = c1h[0]; const k1 = 2 / 21;
+      for (let i = 1; i < c1h.length; i++) ema1h = c1h[i] * k1 + ema1h * (1 - k1);
+      htfTrend1h = ema1h > (c1h[c1h.length - 2] ?? ema1h) ? 'up' : ema1h < (c1h[c1h.length - 2] ?? ema1h) ? 'down' : 'flat';
+    }
+  } catch { /* optional */ }
+
+  // Tier 3: Microstructure
+  let fundingRate: number | undefined;
+  let openInterestDelta: number | undefined;
+  let bidAskImbalance: number | undefined;
+  try {
+    const tickerRes = await fetch(MEXC_FUTURES_BASE + '/api/v1/contract/ticker?symbol=' + coin + '_USDT');
+    const tickerJson = (await tickerRes.json()) as any;
+    const td = tickerJson?.data;
+    if (td) {
+      fundingRate = td.fundingRate != null ? +Number(td.fundingRate).toFixed(6) : undefined;
+      if (td.openInterest != null) openInterestDelta = +Number(td.openInterest).toFixed(2);
+    }
+  } catch { /* optional */ }
+  try {
+    const depthRes = await fetch(MEXC_FUTURES_BASE + '/api/v1/contract/depth/' + coin + '_USDT?limit=20');
+    const depthJson = (await depthRes.json()) as any;
+    const bids: [number, number][] = depthJson?.data?.bids ?? [];
+    const asks: [number, number][] = depthJson?.data?.asks ?? [];
+    const bidVol = bids.reduce((s: number, b: [number, number]) => s + b[1], 0);
+    const askVol = asks.reduce((s: number, a: [number, number]) => s + a[1], 0);
+    if (bidVol + askVol > 0) bidAskImbalance = +(bidVol / (bidVol + askVol)).toFixed(4);
+  } catch { /* optional */ }
+
+  // Tier 6: pair vs BTC relative strength
+  let pairVsBtc1h: number | undefined;
+  try {
+    const [pairK1h, btcK1h] = await Promise.all([
+      fetchMexcKlines(coin, '1h', 2),
+      fetchMexcKlines('BTC', '1h', 2),
+    ]);
+    if (pairK1h.length >= 2 && btcK1h.length >= 2) {
+      const pairRet = (pairK1h[pairK1h.length - 1].close - pairK1h[0].close) / pairK1h[0].close;
+      const btcRet = (btcK1h[btcK1h.length - 1].close - btcK1h[0].close) / btcK1h[0].close;
+      pairVsBtc1h = +((pairRet - btcRet) * 100).toFixed(4);
+    }
+  } catch { /* optional */ }
+
+  return {
+    session, regime, volPct, spreadPct, btcTrendAtEntry, btcChange1h, atrPctAtEntry: volPct,
+    htfEma20_4h, htfEma50_4h, htfTrend1h, htfVol4h, htfVol4hAvg, distToSwingSr,
+    fundingRate, openInterestDelta, bidAskImbalance,
+    pairVsBtc1h,
+  };
 }
 
 /** MEXC has no native 3m interval — aggregate 1m candles into 3m */
@@ -913,6 +992,32 @@ async function runFibScan(ctx: any) {
 
         const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
 
+        // Tier 4: portfolio risk metrics
+        const allFibTrades = (await ctx.runQuery(api.paperTrading.getFibonacciTrades)) as any[];
+        const closedFib = allFibTrades.filter((t: any) => t.status === 'closed').slice(-30);
+        let consecutiveStreak = 0;
+        if (closedFib.length > 0) {
+          const lastResult = (closedFib[closedFib.length - 1].pnlUsd ?? 0) > 0;
+          let count = 0;
+          for (let i = closedFib.length - 1; i >= 0; i--) {
+            const w = (closedFib[i].pnlUsd ?? 0) > 0;
+            if (w === lastResult) count++; else break;
+          }
+          consecutiveStreak = lastResult ? count : -count;
+        }
+        const last20Fib = closedFib.slice(-20);
+        const rollingWr20 = last20Fib.length > 0
+          ? +(last20Fib.filter((t: any) => (t.pnlUsd ?? 0) > 0).length / last20Fib.length * 100).toFixed(1)
+          : undefined;
+        let peak = 150, equity = 150, maxDd = 0;
+        for (const t of closedFib) {
+          equity += (t.pnlUsd ?? 0);
+          if (equity > peak) peak = equity;
+          const dd = (peak - equity) / peak * 100;
+          if (dd > maxDd) maxDd = dd;
+        }
+        const openCount = allFibTrades.filter((t: any) => t.status === 'open').length;
+
         const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin: pair,
           type: sig.type,
@@ -923,6 +1028,7 @@ async function runFibScan(ctx: any) {
           leverage: FIB_LEVERAGE,
           entryTime: Date.now(),
           signalTime: sig.signalTime,
+          signalPrice: sig.entryPrice,
           variant: "fib-v1",
           book: "fibonacci",
           ...enrich,
@@ -1163,6 +1269,44 @@ async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitT
   const pnlUsd = ((exitPrice - trade.entryPrice) * trade.sizeCoin * side) - feesUsd - fundingUsd;
   const marginUsd = notional / trade.leverage;
 
+  // Tier 1: entry slippage
+  const entrySlippageBps = trade.signalPrice && trade.signalPrice > 0
+    ? Math.abs(trade.entryPrice - trade.signalPrice) / trade.entryPrice * 10000
+    : 0;
+  // Tier 5: duration bucket
+  const barsHeld = Math.round((exitTime - trade.entryTime) / 900000);
+  const durationBucket = barsHeld <= 4 ? 'fast' : barsHeld <= 16 ? 'medium' : 'slow';
+  // Tier 5: MFE capture ratio
+  const risk = Math.abs(trade.entryPrice - trade.slPrice);
+  const move = side > 0 ? exitPrice - trade.entryPrice : trade.entryPrice - exitPrice;
+  const realizedR = risk > 0 ? move / risk : 0;
+  const mfeCaptureRatio = mfeR && mfeR !== 0 ? +(realizedR / mfeR).toFixed(4) : undefined;
+  // Tier 5: vol at exit
+  let volAtExit: number | undefined;
+  try {
+    const kExit = await fetchMexcKlines(trade.coin, '15m', 20);
+    if (kExit.length >= 14) {
+      let atrSum = 0;
+      for (let i = kExit.length - 14; i < kExit.length; i++) {
+        atrSum += Math.max(kExit[i].high - kExit[i].low, Math.abs(kExit[i].high - kExit[i-1].close), Math.abs(kExit[i].low - kExit[i-1].close));
+      }
+      volAtExit = +(atrSum / 14 / (kExit[kExit.length - 1]?.close || 1) * 100).toFixed(4);
+    }
+  } catch { /* optional */ }
+  const volAtEntry = trade.volPct ?? trade.tags?.volPct ?? undefined;
+  const volDelta = volAtEntry != null && volAtExit != null ? +(volAtExit - volAtEntry).toFixed(4) : undefined;
+  // Tier 6: BTC/ETH move during trade
+  let btcMoveDuringTrade: number | undefined;
+  let ethMoveDuringTrade: number | undefined;
+  try {
+    const btcK = await fetchMexcKlines('BTC', '1h', 2);
+    if (btcK.length >= 2) btcMoveDuringTrade = +((btcK[btcK.length - 1].close - btcK[0].close) / btcK[0].close * 100).toFixed(4);
+  } catch { /* optional */ }
+  try {
+    const ethK = await fetchMexcKlines('ETH', '1h', 2);
+    if (ethK.length >= 2) ethMoveDuringTrade = +((ethK[ethK.length - 1].close - ethK[0].close) / ethK[0].close * 100).toFixed(4);
+  } catch { /* optional */ }
+
   await ctx.runMutation(api.paperTrading.closeTrade, {
     id: trade._id,
     exitPrice,
@@ -1172,6 +1316,16 @@ async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitT
     pnlPercent: (pnlUsd / marginUsd) * 100,
     mfeR,
     maeR,
+    entrySlippageBps,
+    totalFeesUsd: +feesUsd.toFixed(6),
+    fundingCostUsd: +fundingUsd.toFixed(6),
+    durationBucket,
+    mfeCaptureRatio,
+    volAtEntry,
+    volAtExit,
+    volDelta,
+    btcMoveDuringTrade,
+    ethMoveDuringTrade,
   });
 }
 
