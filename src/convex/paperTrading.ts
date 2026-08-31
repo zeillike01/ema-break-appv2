@@ -218,7 +218,7 @@ async function buildTradeEnrichment(
   coin: string,
   k15: Kline[],
   signalTime: number,
-): Promise<{ session?: string; regime?: string; volPct?: number; spreadPct?: number; btcTrendAtEntry?: string; btcChange1h?: number; atrPctAtEntry?: number }> {
+): Promise<Record<string, any>> {
   const session = sessionOf(signalTime);
   const volPct = atrPct(k15);
   let regime: string | undefined;
@@ -1033,6 +1033,15 @@ async function runFibScan(ctx: any) {
           book: "fibonacci",
           ...enrich,
           fibLevel: sig.fibLevel,
+          volRatioAtEntry: (() => {
+            // Compute volRatio from klines at signal time (same as volume-spike)
+            const closed = k15.filter((k: any) => k.isClosed !== false && k.closeTime <= sig.signalTime);
+            if (closed.length < 21) return undefined;
+            let volSum = 0;
+            for (let j = closed.length - 20; j < closed.length; j++) volSum += closed[j].volume;
+            const volSma = volSum / 20;
+            return volSma > 0 ? closed[closed.length - 1].volume / volSma : undefined;
+          })(),
         });
         if (ok) {
           lastSignalTimes[pair] = sig.signalTime;
