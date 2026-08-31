@@ -117,6 +117,7 @@ const schema = defineSchema(
       //   confirmedAt = wall-clock ms when the bot actually placed the trade
       //   delay       = confirmedAt - signalTime (0 if confirmed on first scan)
       signalTime: v.optional(v.number()),
+      signalPrice: v.optional(v.number()),   // price at signal time (for slippage calc)
       confirmedAt: v.optional(v.number()),
       variant: v.optional(v.string()),   // e.g. "reversal-v1" | "sweep-v1"
       book: v.optional(v.string()),      // "main" (default) | "fibonacci" — fib retracement pullback strategy
@@ -144,6 +145,29 @@ const schema = defineSchema(
       // ── Tier 1 enrichment (logged at close) ──
       realizedR: v.optional(v.number()),          // actual R-multiple at exit
       barsHeld: v.optional(v.number()),           // 15m bars held before exit
+      // ── Tier 1b: execution quality (logged at close) ──
+      entrySlippageBps: v.optional(v.number()),  // entry price vs signal price in bps
+      timeToMfe: v.optional(v.number()),          // bars to reach peak favorable excursion
+      timeToMae: v.optional(v.number()),          // bars to reach peak adverse excursion
+      totalFeesUsd: v.optional(v.number()),       // total trading fees in USD
+      fundingCostUsd: v.optional(v.number()),     // funding cost paid in USD
+      // ── Tier 2: multi-timeframe confluence (logged at entry) ──
+      htfEma20_4h: v.optional(v.number()),       // 4H EMA20 value at entry
+      htfEma50_4h: v.optional(v.number()),       // 4H EMA50 value at entry
+      htfTrend1h: v.optional(v.string()),         // "up" | "down" | "flat" — 1H EMA slope
+      htfVol4h: v.optional(v.number()),           // 4H volume at entry bar
+      htfVol4hAvg: v.optional(v.number()),        // 4H 20-bar volume average
+      distToSwingSr: v.optional(v.number()),      // distance % to nearest swing S/R level
+      // ── Tier 3: market microstructure (logged at entry) ──
+      fundingRate: v.optional(v.number()),        // perpetual funding rate at entry
+      openInterestDelta: v.optional(v.number()),  // OI change % over last 4 bars
+      bidAskImbalance: v.optional(v.number()),    // bid volume / (bid+ask) ratio 0-1
+      liquidationProx: v.optional(v.number()),    // distance % to nearest liquidation cluster
+      // ── Tier 4: portfolio risk (logged at entry) ──
+      consecutiveStreak: v.optional(v.number()),  // +N = N consecutive wins, -N = N losses
+      drawdownPct: v.optional(v.number()),        // current drawdown % from equity peak
+      portfolioHeat: v.optional(v.number()),      // concurrent open positions at entry
+      rollingWr20: v.optional(v.number()),        // win rate over last 20 closed trades
     }).index("by_status", ["status"]),
   },
   {

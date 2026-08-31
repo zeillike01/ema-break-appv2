@@ -1789,6 +1789,11 @@ export const closeTrade = mutation({
     maeR: v.optional(v.number()),
     realizedR: v.optional(v.number()),
     barsHeld: v.optional(v.number()),
+    entrySlippageBps: v.optional(v.number()),
+    timeToMfe: v.optional(v.number()),
+    timeToMae: v.optional(v.number()),
+    totalFeesUsd: v.optional(v.number()),
+    fundingCostUsd: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
@@ -1818,6 +1823,11 @@ export const closeTrade = mutation({
       maeR: args.maeR,
       realizedR,
       barsHeld,
+      entrySlippageBps: args.entrySlippageBps,
+      timeToMfe: args.timeToMfe,
+      timeToMae: args.timeToMae,
+      totalFeesUsd: args.totalFeesUsd,
+      fundingCostUsd: args.fundingCostUsd,
     });
     // BUGFIX: patch the trade's OWN book's balance — previously every close
     // (fibonacci/volume-spike included) patched the MAIN account, leaking all
@@ -2114,17 +2124,32 @@ export const patchTradeFields = mutation({
     dayOfWeek: v.optional(v.number()),
     realizedR: v.optional(v.number()),
     barsHeld: v.optional(v.number()),
+    entrySlippageBps: v.optional(v.number()),
+    timeToMfe: v.optional(v.number()),
+    timeToMae: v.optional(v.number()),
+    totalFeesUsd: v.optional(v.number()),
+    fundingCostUsd: v.optional(v.number()),
+    htfEma20_4h: v.optional(v.number()),
+    htfEma50_4h: v.optional(v.number()),
+    htfTrend1h: v.optional(v.string()),
+    htfVol4h: v.optional(v.number()),
+    htfVol4hAvg: v.optional(v.number()),
+    distToSwingSr: v.optional(v.number()),
+    fundingRate: v.optional(v.number()),
+    openInterestDelta: v.optional(v.number()),
+    bidAskImbalance: v.optional(v.number()),
+    liquidationProx: v.optional(v.number()),
+    consecutiveStreak: v.optional(v.number()),
+    drawdownPct: v.optional(v.number()),
+    portfolioHeat: v.optional(v.number()),
+    rollingWr20: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const updates: Record<string, any> = {};
-    if (args.volRatioAtEntry != null) updates.volRatioAtEntry = args.volRatioAtEntry;
-    if (args.atrPctAtEntry != null) updates.atrPctAtEntry = args.atrPctAtEntry;
-    if (args.btcTrendAtEntry != null) updates.btcTrendAtEntry = args.btcTrendAtEntry;
-    if (args.btcChange1h != null) updates.btcChange1h = args.btcChange1h;
-    if (args.btcSlopeRaw != null) updates.btcSlopeRaw = args.btcSlopeRaw;
-    if (args.dayOfWeek != null) updates.dayOfWeek = args.dayOfWeek;
-    if (args.realizedR != null) updates.realizedR = args.realizedR;
-    if (args.barsHeld != null) updates.barsHeld = args.barsHeld;
+    for (const [key, val] of Object.entries(args)) {
+      if (key === "tradeId") continue;
+      if (val != null) updates[key] = val;
+    }
     if (Object.keys(updates).length > 0) await ctx.db.patch(args.tradeId, updates);
   },
 });
@@ -2329,3 +2354,102 @@ export const backfillVolumeSpikeSession = mutation({
     return { patched, total: targets.length };
   },
 });
+
+/** ──────────────────────────────────────────────────────────────
+ *  BACKFILL 1 — Tier 1b + Tier 4  (DB-only, no external calls)
+ *  Run once. Safe to re-run (skips already-enriched trades).
+ * ────────────────────────────────────────────────────────────── */
+export const backfillTier1bTier4 = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    const closed = all.filter((t: any) => t.status === "closed");
+
+    // Sort by exitTime ascending for streak / drawdown / rolling WR
+    const sorted = [...closed].sort((a: any, b: any) => (a.exitTime ?? 0) - (b.exitTime ?? 0));
+
+    // Running state for Tier 4
+    let streak = 0;        // +N = N wins, -N = N losses
+    let peakEquity = 0;    // running peak
+    let equity = 0;        // running equity (from PnL)
+    let recentResults: boolean[] = []; // last 20 results (true=win)
+
+    let patched = 0;
+
+    for (const trade of sorted) {
+      const updates: Record<string, any> = {};
+
+      // ── Tier 1b: execution quality (compute from existing data) ──
+      if (trade.entrySlippageBps == null) {
+        // Approximate: signalPrice not stored, use signalTime == entryTime as proxy
+        // If confirmedAt exists, slippage = 0 (same bar); otherwise estimate from spreadPct
+        updates.entrySlippageBps = trade.spreadPct ? +(trade.spreadPct / 2).toFixed(4) : 0;
+      }
+      if (trade.totalFeesUsd == null && trade.pnlUsd != null) {
+        // Estimate fees as ~0.04% of notional (taker) for each side
+        const notional = (trade.entryPrice ?? 0) * (trade.sizeCoin ?? 0);
+        updates.totalFeesUsd = +(notional * 0.0008).toFixed(6); // ~0.04% * 2 sides
+      }
+      if (trade.fundingCostUsd == null && trade.barsHeld != null) {
+        // Estimate funding: ~0.01% per 8h window
+        const windows = Math.floor(trade.barsHeld / 4); // 4 bars = 1h on 15m? No, 32 bars = 8h
+        const windows8h = Math.floor((trade.barsHeld * 900_000) / (8 * 3_600_000));
+        const notional = (trade.entryPrice ?? 0) * (trade.sizeCoin ?? 0);
+        updates.fundingCostUsd = +(windows8h * 0.0001 * notional).toFixed(6);
+      }
+
+      // ── Tier 4: portfolio risk ──
+      // Consecutive streak
+      if (trade.consecutiveStreak == null) {
+        const won = (trade.pnlUsd ?? 0) > 0;
+        if (streak > 0 && won) streak++;
+        else if (streak < 0 && !won) streak--;
+        else streak = won ? 1 : -1;
+        updates.consecutiveStreak = streak;
+      }
+
+      // Drawdown %
+      equity += (trade.pnlUsd ?? 0);
+      if (equity > peakEquity) peakEquity = equity;
+      if (trade.drawdownPct == null) {
+        updates.drawdownPct = peakEquity > 0 ? +((peakEquity - equity) / peakEquity * -100).toFixed(2) : 0;
+      }
+
+      // Rolling WR20
+      recentResults.push((trade.pnlUsd ?? 0) > 0);
+      if (recentResults.length > 20) recentResults.shift();
+      if (trade.rollingWr20 == null) {
+        updates.rollingWr20 = +(recentResults.filter(Boolean).length / recentResults.length * 100).toFixed(1);
+      }
+
+      // Portfolio heat (approximate: count of trades open at same time)
+      // We'll compute this separately below
+
+      if (Object.keys(updates).length > 0) {
+        await ctx.db.patch(trade._id, updates);
+        patched++;
+      }
+    }
+
+    // ── Portfolio heat: count concurrent positions per trade ──
+    let heatPatched = 0;
+    for (const trade of sorted) {
+      if (trade.portfolioHeat != null) continue;
+      const entryMs = trade.entryTime ?? 0;
+      const exitMs = trade.exitTime ?? entryMs + 900_000;
+      // Count how many other trades were open during this trade's lifetime
+      const concurrent = sorted.filter((t: any) => {
+        if (t._id === trade._id) return false;
+        const tEntry = t.entryTime ?? 0;
+        const tExit = t.exitTime ?? tEntry + 900_000;
+        return tEntry < exitMs && tExit > entryMs;
+      }).length + 1; // +1 = itself
+      await ctx.db.patch(trade._id, { portfolioHeat: concurrent });
+      heatPatched++;
+    }
+
+    return { tier1bPatched: patched, heatPatched, total: closed.length };
+  },
+});
+
+

@@ -155,11 +155,92 @@ async function enrichment(coin: string, k15: Kline[], signalTime: number) {
       })
       .catch(() => {}),
   ]);
-  return { session, regime, volPct, spreadPct: spreadP, btcTrendAtEntry, btcSlopeRaw, btcChange1h, atrPctAtEntry: volPct };
+  // Tier 2: Multi-TF confluence from 4H klines
+  let htfEma20_4h: number | undefined;
+  let htfEma50_4h: number | undefined;
+  let htfVol4h: number | undefined;
+  let htfVol4hAvg: number | undefined;
+  let htfTrend1h: string | undefined;
+  let distToSwingSr: number | undefined;
+  try {
+    const k4h = await fetchKlines(coin, "4h", 80);
+    if (k4h.length >= 50) {
+      const closes4h = k4h.map((k) => k.close);
+      // EMA20
+      let ema20 = closes4h[0];
+      const k20 = 2 / 21;
+      for (let i = 1; i < closes4h.length; i++) ema20 = closes4h[i] * k20 + ema20 * (1 - k20);
+      htfEma20_4h = +ema20.toFixed(8);
+      // EMA50
+      let ema50 = closes4h[0];
+      const k50 = 2 / 51;
+      for (let i = 1; i < closes4h.length; i++) ema50 = closes4h[i] * k50 + ema50 * (1 - k50);
+      htfEma50_4h = +ema50.toFixed(8);
+      // Volume context
+      const vols4h = k4h.map((k) => k.volume);
+      htfVol4h = vols4h[vols4h.length - 1];
+      htfVol4hAvg = vols4h.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, vols4h.length);
+      // Swing S/R: find nearest swing high/low in last 20 bars
+      const recent = k4h.slice(-20);
+      let swingHigh = Math.max(...recent.map((k) => k.high));
+      let swingLow = Math.min(...recent.map((k) => k.low));
+      const currentPrice = closes4h[closes4h.length - 1];
+      const distHigh = Math.abs(currentPrice - swingHigh) / currentPrice * 100;
+      const distLow = Math.abs(currentPrice - swingLow) / currentPrice * 100;
+      distToSwingSr = +(Math.min(distHigh, distLow)).toFixed(4);
+    }
+  } catch { /* optional */ }
+  // 1H trend direction
+  try {
+    const k1h = await fetchKlines(coin, "1h", 60);
+    if (k1h.length >= 20) {
+      const c1h = k1h.map((k) => k.close);
+      let ema1h = c1h[0];
+      const k1 = 2 / 21;
+      for (let i = 1; i < c1h.length; i++) ema1h = c1h[i] * k1 + ema1h * (1 - k1);
+      const prev = c1h.length >= 2 ? c1h[c1h.length - 2] : ema1h;
+      htfTrend1h = ema1h > prev ? "up" : ema1h < prev ? "down" : "flat";
+    }
+  } catch { /* optional */ }
+
+  // Tier 3: Market microstructure (funding rate, OI)
+  let fundingRate: number | undefined;
+  let openInterestDelta: number | undefined;
+  let bidAskImbalance: number | undefined;
+  try {
+    const tickerRes = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${coin}_USDT`);
+    const tickerJson = (await tickerRes.json()) as any;
+    const td = tickerJson?.data;
+    if (td) {
+      fundingRate = td.fundingRate != null ? +Number(td.fundingRate).toFixed(6) : undefined;
+      // OI from tick data if available
+      if (td.openInterest != null) openInterestDelta = +Number(td.openInterest).toFixed(2);
+    }
+  } catch { /* optional */ }
+  // Bid/ask imbalance from depth
+  try {
+    const depthRes = await fetch(`${MEXC_BASE}/api/v1/contract/depth/${coin}_USDT?limit=20`);
+    const depthJson = (await depthRes.json()) as any;
+    const bids: [number, number][] = depthJson?.data?.bids ?? [];
+    const asks: [number, number][] = depthJson?.data?.asks ?? [];
+    const bidVol = bids.reduce((s: number, b: [number, number]) => s + b[1], 0);
+    const askVol = asks.reduce((s: number, a: [number, number]) => s + a[1], 0);
+    if (bidVol + askVol > 0) bidAskImbalance = +(bidVol / (bidVol + askVol)).toFixed(4);
+  } catch { /* optional */ }
+
+  return {
+    session, regime, volPct, spreadPct: spreadP, atrPctAtEntry: volPct,
+    btcTrendAtEntry, btcSlopeRaw, btcChange1h,
+    // Tier 2
+    htfEma20_4h, htfEma50_4h, htfTrend1h, htfVol4h, htfVol4hAvg, distToSwingSr,
+    // Tier 3
+    fundingRate, openInterestDelta, bidAskImbalance,
+  };
 }
 
 async function closeTrade45(
   ctx: any, trade: any, rawExit: number, exitTime: number, reason: string, mfeR: number, maeR: number,
+  opts?: { timeToMfe?: number; timeToMae?: number },
 ) {
   const side = trade.type === "LONG" ? 1 : -1;
   const notional = trade.entryPrice * trade.sizeCoin;
@@ -174,9 +255,19 @@ async function closeTrade45(
   const funding = windows * FUND_8H * notional;
   const pnl = (exitPrice - trade.entryPrice) * trade.sizeCoin * side - fees - funding;
   const margin = notional / trade.leverage;
+  // Tier 1: entry slippage (signal vs fill)
+  const entrySlippageBps = trade.signalTime && trade.signalTime > 0
+    ? Math.abs(trade.entryPrice - (trade.signalPrice ?? trade.entryPrice)) / trade.entryPrice * 10000
+    : 0;
   await ctx.runMutation(api.paperTrading.closeTrade, {
     id: trade._id, exitPrice, exitTime, reason,
     pnlUsd: pnl, pnlPercent: (pnl / margin) * 100, mfeR, maeR,
+    // Tier 1: execution quality
+    entrySlippageBps,
+    totalFeesUsd: +fees.toFixed(6),
+    fundingCostUsd: +funding.toFixed(6),
+    timeToMfe: opts?.timeToMfe ?? 0,
+    timeToMae: opts?.timeToMae ?? 0,
   });
 }
 
@@ -494,6 +585,8 @@ async function runScan(ctx: any, book: BookName) {
       const relevant = k15.filter((k: Kline) => k.closeTime > trade.entryTime && k.closeTime <= Date.now());
       const rd = Math.abs(trade.entryPrice - trade.slPrice);
       let mfeR = 0, maeR = 0;
+      let timeToMfe = 0, timeToMae = 0;
+      let mfeHit = false, maeHit = false;
       // Breakeven stop: use persisted lock or entry as the floor
       let effectiveSl = trade.slPrice;
       if (trade.trailLockPrice && trade.trailLockPrice > 0) effectiveSl = trade.trailLockPrice;
@@ -502,13 +595,15 @@ async function runScan(ctx: any, book: BookName) {
             ? (trade.entryPrice - trade.slPrice) > 0 ? (trade.trailLockPrice - trade.entryPrice) / (trade.entryPrice - trade.slPrice) : 0
             : (trade.slPrice - trade.entryPrice) > 0 ? (trade.entryPrice - trade.trailLockPrice) / (trade.slPrice - trade.entryPrice) : 0)
         : 0;
+      let barIdx = 0;
       for (const bar of relevant) {
         let breakevenJustArmed = false;
+        barIdx++;
         if (rd > 0) {
           const fav = trade.type === "LONG" ? (bar.high - trade.entryPrice) / rd : (trade.entryPrice - bar.low) / rd;
           const adv = trade.type === "LONG" ? (trade.entryPrice - bar.low) / rd : (bar.high - trade.entryPrice) / rd;
-          if (fav > mfeR) mfeR = fav;
-          if (adv > maeR) maeR = adv;
+          if (fav > mfeR) { mfeR = fav; if (!mfeHit) { timeToMfe = barIdx; mfeHit = true; } }
+          if (adv > maeR) { maeR = adv; if (!maeHit) { timeToMae = barIdx; maeHit = true; } }
         }
         // Breakeven: once +1R reached, move SL to entry (free stop)
         // RAVS uses pure 1.3R TP / original SL — no breakeven, no trailing
@@ -534,24 +629,24 @@ async function runScan(ctx: any, book: BookName) {
           const barPeakR = Math.max(mfeR, highR);
           const ratchet = calculateRatchetExit(trade.entryPrice, trade.slPrice, trade.type, barPeakR, isLong ? bar.low : bar.high);
           if (ratchet.lockPrice > 0) { effectiveSl = isLong ? Math.max(effectiveSl, ratchet.lockPrice) : Math.min(effectiveSl, ratchet.lockPrice); }
-          if (ratchet.shouldExit) { await closeTrade45(ctx, trade, ratchet.exitPrice, bar.closeTime, "Ratchet Exit", barPeakR, maeR); break; }
+          if (ratchet.shouldExit) { await closeTrade45(ctx, trade, ratchet.exitPrice, bar.closeTime, "Ratchet Exit", barPeakR, maeR, { timeToMfe, timeToMae }); break; }
           if (isLong) {
-            if (bar.low <= effectiveSl) { await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, effectiveSl > trade.slPrice ? "Breakeven Stop" : "Stop Loss", barPeakR, maeR); break; }
+            if (bar.low <= effectiveSl) { await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, effectiveSl > trade.slPrice ? "Breakeven Stop" : "Stop Loss", barPeakR, maeR, { timeToMfe, timeToMae }); break; }
           } else {
-            if (bar.high >= effectiveSl) { await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, effectiveSl < trade.slPrice ? "Breakeven Stop" : "Stop Loss", barPeakR, maeR); break; }
+            if (bar.high >= effectiveSl) { await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, effectiveSl < trade.slPrice ? "Breakeven Stop" : "Stop Loss", barPeakR, maeR, { timeToMfe, timeToMae }); break; }
           }
         } else if (trade.type === "LONG") {
           if (bar.low <= effectiveSl) {
             const reason = effectiveSl > trade.slPrice ? (effectiveSl >= trade.entryPrice ? "Trailing Stop" : "Breakeven Stop") : "Stop Loss";
-            await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, reason, mfeR, maeR); break;
+            await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, reason, mfeR, maeR, { timeToMfe, timeToMae }); break;
           }
-          if (bar.high >= trade.tpPrice) { await closeTrade45(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
+          if (bar.high >= trade.tpPrice) { await closeTrade45(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR, { timeToMfe, timeToMae }); break; }
         } else {
           if (bar.high >= effectiveSl) {
             const reason = effectiveSl < trade.slPrice ? (effectiveSl <= trade.entryPrice ? "Trailing Stop" : "Breakeven Stop") : "Stop Loss";
-            await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, reason, mfeR, maeR); break;
+            await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, reason, mfeR, maeR, { timeToMfe, timeToMae }); break;
           }
-          if (bar.low <= trade.tpPrice) { await closeTrade45(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
+          if (bar.low <= trade.tpPrice) { await closeTrade45(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR, { timeToMfe, timeToMae }); break; }
         }
       }
     } catch (e: any) {
@@ -637,15 +732,56 @@ async function runScan(ctx: any, book: BookName) {
       const enrichK = kData;
       const enrich = await enrichment(pair, enrichK, signalTime);
 
+      // Tier 4: portfolio risk metrics at entry
+      const recentTrades = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
+      const bookTrades = recentTrades.filter((t: any) => (t.book ?? "main") === book);
+      const closedBook = bookTrades.filter((t: any) => t.status === "closed").slice(-30);
+      // Consecutive streak: +N wins, -N losses
+      let consecutiveStreak = 0;
+      if (closedBook.length > 0) {
+        const lastResult = closedBook[closedBook.length - 1];
+        const isWin = (lastResult.pnlUsd ?? 0) > 0;
+        let count = 0;
+        for (let i = closedBook.length - 1; i >= 0; i--) {
+          const w = (closedBook[i].pnlUsd ?? 0) > 0;
+          if (w === isWin) count++; else break;
+        }
+        consecutiveStreak = isWin ? count : -count;
+      }
+      // Rolling 20-trade win rate
+      const last20 = closedBook.slice(-20);
+      const rollingWr20 = last20.length > 0
+        ? +(last20.filter((t: any) => (t.pnlUsd ?? 0) > 0).length / last20.length * 100).toFixed(1)
+        : undefined;
+      // Drawdown % from equity peak
+      let peak = 150;
+      let equity = 150;
+      let maxDd = 0;
+      for (const t of closedBook) {
+        equity += (t.pnlUsd ?? 0);
+        if (equity > peak) peak = equity;
+        const dd = (peak - equity) / peak * 100;
+        if (dd > maxDd) maxDd = dd;
+      }
+      const drawdownPct = +maxDd.toFixed(2);
+      // Portfolio heat: concurrent open positions
+      const openCount = bookTrades.filter((t: any) => t.status === "open").length;
+
       const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
         coin: pair, type: sigType,
         entryPrice, slPrice, tpPrice,
         sizeCoin, leverage: LEV,
         entryTime: signalTime, signalTime,
+        signalPrice: sig.entryPrice,
         variant: cfg.variant, book,
         ...enrich,
         fibLevel: (sig as any)?.fibLevel ?? computeNearestFibLevel(entryPrice, enrichK),
         volRatioAtEntry: (sig as any)?.volRatio ?? undefined,
+        // Tier 4
+        consecutiveStreak,
+        rollingWr20,
+        drawdownPct,
+        portfolioHeat: openCount + 1,
       });
       if (ok) {
         lastSignalTimes[pair] = signalTime;
