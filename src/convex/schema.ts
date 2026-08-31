@@ -168,6 +168,16 @@ const schema = defineSchema(
       drawdownPct: v.optional(v.number()),        // current drawdown % from equity peak
       portfolioHeat: v.optional(v.number()),      // concurrent open positions at entry
       rollingWr20: v.optional(v.number()),        // win rate over last 20 closed trades
+      // ── Tier 5: strategy-agnostic analytics (logged at close) ──
+      durationBucket: v.optional(v.string()),    // "fast" (<4 bars) | "medium" (4-16) | "slow" (>16)
+      volAtEntry: v.optional(v.number()),        // ATR(14) at entry as % of price
+      volAtExit: v.optional(v.number()),         // ATR(14) at exit as % of price
+      volDelta: v.optional(v.number()),          // volAtExit - volAtEntry (expansion > 0)
+      mfeCaptureRatio: v.optional(v.number()),   // realizedR / mfeR (how much of the move captured)
+      // ── Tier 6: cross-asset signals (logged at close) ──
+      btcMoveDuringTrade: v.optional(v.number()), // BTC % change from entry to exit
+      ethMoveDuringTrade: v.optional(v.number()), // ETH % change from entry to exit
+      pairVsBtc1h: v.optional(v.number()),        // pair return vs BTC return over 1H at entry
     }).index("by_status", ["status"]),
   },
   {
