@@ -511,7 +511,8 @@ async function runScan(ctx: any, book: BookName) {
           if (adv > maeR) maeR = adv;
         }
         // Breakeven: once +1R reached, move SL to entry (free stop)
-        if (mfeR >= 1.0 && !(trade.trailLockPrice && trade.trailLockPrice > 0)) {
+        // RAVS uses pure 1.3R TP / original SL — no breakeven, no trailing
+        if (mfeR >= 1.0 && !(trade.trailLockPrice && trade.trailLockPrice > 0) && trade.variant !== "ravs-v1") {
           effectiveSl = trade.entryPrice;
           trade.trailLockPrice = trade.entryPrice;
           highestTrailR = 0;
