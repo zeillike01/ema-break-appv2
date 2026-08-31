@@ -202,9 +202,8 @@ function backtest(
     // Cooldown
     if (i - lastSignalIdx < COOLDOWN_BARS) continue;
 
-    // Session filter
+    // Session filter — DISABLED: relying on 4H regime instead
     const hour = new Date(bar.closeTime).getUTCHours();
-    if (!isInSession(hour)) continue;
 
     // Use all klines up to current index (historical data, no Date.now check)
     const closed = klines15.slice(0, i + 1);
