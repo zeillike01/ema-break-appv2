@@ -308,17 +308,17 @@ export function DataBookPanel({
 export function SessionSpikeBookPanel() {
   return (
     <DataBookPanel
-      title="Session Spike Book"
-      subtitle="vol-spike-session-v1"
-      mechanics="2× volume spike + body filter · London/NY sessions only · 2R TP · data collector"
+      title="RAVS Book"
+      subtitle="ravs-v1"
+      mechanics="2.5-5× volume spike + 4H regime filter · all sessions · 1.3R TP · no trail floor"
       accent="bg-cyan-500"
-      accountQuery={api.book45.getSessionSpikeAccount}
-      tradesQuery={api.book45.getSessionSpikeTrades}
-      pnlAction={api.book45.getSessionSpikeOpenPnl}
-      setEnabledMutation={api.book45.setSessionSpikeEnabled}
-      refillMutation={api.book45.refillSessionSpikeBalance}
+      accountQuery={api.book45.getRavsAccount}
+      tradesQuery={api.book45.getRavsTrades}
+      pnlAction={api.book45.getRavsOpenPnl}
+      setEnabledMutation={api.book45.setRavsEnabled}
+      refillMutation={api.book45.refillRavsBalance}
       diagramSrc="/volume-spike-strategy.svg"
-      diagramAlt="Volume spike session-filtered entry diagram — long and short"
+      diagramAlt="RAVS — regime-aligned volume spike entry diagram"
     />
   );
 }
