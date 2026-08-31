@@ -2302,3 +2302,30 @@ export const deleteSweepTrades = mutation({
     return { deleted, accountReset: acc ? true : false };
   },
 });
+
+/** One-time backfill: compute session/hour/dayOfWeek for volume-spike trades missing them. */
+export const backfillVolumeSpikeSession = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    const targets = all.filter((t: any) =>
+      t.book === "volume-spike" && (t.session == null || t.session === undefined)
+    );
+    let patched = 0;
+    for (const trade of targets) {
+      const entryTime = trade.entryTime;
+      if (!entryTime) continue;
+      const h = new Date(entryTime).getUTCHours();
+      let session: string;
+      if (h < 7) session = "asia";
+      else if (h < 13) session = "london";
+      else if (h < 17) session = "ldn-ny";
+      else if (h < 22) session = "ny";
+      else session = "late";
+      const dayOfWeek = new Date(entryTime).getUTCDay();
+      await ctx.db.patch(trade._id, { session, dayOfWeek });
+      patched++;
+    }
+    return { patched, total: targets.length };
+  },
+});
