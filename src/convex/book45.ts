@@ -228,6 +228,20 @@ async function enrichment(coin: string, k15: Kline[], signalTime: number) {
     if (bidVol + askVol > 0) bidAskImbalance = +(bidVol / (bidVol + askVol)).toFixed(4);
   } catch { /* optional */ }
 
+  // Tier 6: pair vs BTC relative strength at entry (1H return comparison)
+  let pairVsBtc1h: number | undefined;
+  try {
+    const [pairK1h, btcK1h] = await Promise.all([
+      fetchKlines(coin, '1h', 2),
+      fetchKlines('BTC', '1h', 2),
+    ]);
+    if (pairK1h.length >= 2 && btcK1h.length >= 2) {
+      const pairRet = (pairK1h[pairK1h.length - 1].close - pairK1h[0].close) / pairK1h[0].close;
+      const btcRet = (btcK1h[btcK1h.length - 1].close - btcK1h[0].close) / btcK1h[0].close;
+      pairVsBtc1h = +((pairRet - btcRet) * 100).toFixed(4);
+    }
+  } catch { /* optional */ }
+
   return {
     session, regime, volPct, spreadPct: spreadP, atrPctAtEntry: volPct,
     btcTrendAtEntry, btcSlopeRaw, btcChange1h,
@@ -235,6 +249,8 @@ async function enrichment(coin: string, k15: Kline[], signalTime: number) {
     htfEma20_4h, htfEma50_4h, htfTrend1h, htfVol4h, htfVol4hAvg, distToSwingSr,
     // Tier 3
     fundingRate, openInterestDelta, bidAskImbalance,
+    // Tier 6
+    pairVsBtc1h,
   };
 }
 
@@ -269,6 +285,35 @@ async function closeTrade45(
   const mfeCaptureRatio = mfeR !== 0 ? realizedR / mfeR : 0;
   // Tier 5: vol at entry (from tags if available)
   const volAtEntry = trade.volPct ?? trade.tags?.volPct ?? undefined;
+  // Tier 5: vol at exit (fetch current ATR)
+  let volAtExit: number | undefined;
+  try {
+    const kExit = await fetchKlines(trade.coin, "15m", 20);
+    if (kExit.length >= 14) {
+      const closes = kExit.map((k) => k.close);
+      let atrSum = 0;
+      for (let i = kExit.length - 14; i < kExit.length; i++) {
+        atrSum += Math.max(kExit[i].high - kExit[i].low, Math.abs(kExit[i].high - kExit[i-1].close), Math.abs(kExit[i].low - kExit[i-1].close));
+      }
+      volAtExit = +(atrSum / 14 / (closes[closes.length - 1] || 1) * 100).toFixed(4);
+    }
+  } catch { /* optional */ }
+  const volDelta = volAtEntry != null && volAtExit != null ? +(volAtExit - volAtEntry).toFixed(4) : undefined;
+  // Tier 6: BTC/ETH move during trade
+  let btcMoveDuringTrade: number | undefined;
+  let ethMoveDuringTrade: number | undefined;
+  try {
+    const btcK = await fetchKlines("BTC", "1h", 2);
+    if (btcK.length >= 2) {
+      btcMoveDuringTrade = +((btcK[btcK.length - 1].close - btcK[0].close) / btcK[0].close * 100).toFixed(4);
+    }
+  } catch { /* optional */ }
+  try {
+    const ethK = await fetchKlines("ETH", "1h", 2);
+    if (ethK.length >= 2) {
+      ethMoveDuringTrade = +((ethK[ethK.length - 1].close - ethK[0].close) / ethK[0].close * 100).toFixed(4);
+    }
+  } catch { /* optional */ }
   await ctx.runMutation(api.paperTrading.closeTrade, {
     id: trade._id, exitPrice, exitTime, reason,
     pnlUsd: pnl, pnlPercent: (pnl / margin) * 100, mfeR, maeR,
@@ -282,6 +327,11 @@ async function closeTrade45(
     durationBucket,
     mfeCaptureRatio: +mfeCaptureRatio.toFixed(4),
     volAtEntry,
+    volAtExit,
+    volDelta,
+    // Tier 6: cross-asset
+    btcMoveDuringTrade,
+    ethMoveDuringTrade,
   });
 }
 

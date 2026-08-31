@@ -1760,6 +1760,7 @@ export const insertTrade = mutation({
     rollingWr20: v.optional(v.number()),
     drawdownPct: v.optional(v.number()),
     portfolioHeat: v.optional(v.number()),
+    pairVsBtc1h: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";
