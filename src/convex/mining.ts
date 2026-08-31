@@ -22,7 +22,7 @@ import { api } from "./_generated/api";
 type Trade = {
   book?: string; variant?: string; coin: string; type: string;
   entryPrice: number; slPrice: number; tpPrice: number;
-  status: string; entryTime: number; signalTime?: number; signalPrice?: number; confirmedAt?: number;
+  status: string; entryTime: number; signalTime?: number; confirmedAt?: number;
   exitPrice?: number; exitTime?: number; pnlUsd?: number; pnlPercent?: number;
   reason?: string; session?: string; regime?: string; volPct?: number;
   spreadPct?: number; mfeR?: number; maeR?: number;
@@ -30,12 +30,6 @@ type Trade = {
   volRatioAtEntry?: number; atrPctAtEntry?: number;
   btcTrendAtEntry?: string; btcChange1h?: number; btcSlopeRaw?: number;
   dayOfWeek?: number; realizedR?: number; barsHeld?: number;
-  entrySlippageBps?: number; totalFeesUsd?: number; fundingCostUsd?: number;
-  timeToMfe?: number; timeToMae?: number;
-  htfEma20_4h?: number; htfEma50_4h?: number; htfTrend1h?: string;
-  htfVol4h?: number; htfVol4hAvg?: number; distToSwingSr?: number;
-  fundingRate?: number; openInterestDelta?: number; bidAskImbalance?: number;
-  consecutiveStreak?: number; rollingWr20?: number; drawdownPct?: number; portfolioHeat?: number;
 };
 
 function summarize(trades: Trade[]) {
@@ -64,10 +58,6 @@ function summarize(trades: Trade[]) {
     profitFactor: grossLoss > 0 ? +(grossWin / grossLoss).toFixed(2) : null,
     avgMaeR: maeOf(closed),
     avgMfeR: mfeOf(closed),
-    avgFeesUsd: closed.length ? +(closed.reduce((s, t) => s + (t.totalFeesUsd ?? 0), 0) / closed.length).toFixed(4) : null,
-    avgFundingUsd: closed.length ? +(closed.reduce((s, t) => s + (t.fundingCostUsd ?? 0), 0) / closed.length).toFixed(4) : null,
-    avgTimeToMfe: closed.length ? +(closed.reduce((s, t) => s + (t.timeToMfe ?? 0), 0) / closed.length).toFixed(1) : null,
-    avgTimeToMae: closed.length ? +(closed.reduce((s, t) => s + (t.timeToMae ?? 0), 0) / closed.length).toFixed(1) : null,
     avgDelayMin: delays.length ? +(delays.reduce((s, x) => s + x, 0) / delays.length).toFixed(1) : null,
     maxDelayMin: delays.length ? Math.max(...delays) : null,
   };
@@ -150,31 +140,6 @@ export const exportTrades = action({
           return r < 2.5 ? '2-2.5x' : r < 3 ? '2.5-3x' : r < 4 ? '3-4x' : r < 5 ? '4-5x' : '5x+';
         }),
         byDirection: groupBy(bt, (t) => t.type),
-        byHtfTrend: groupBy(bt, (t) => t.htfTrend1h ?? null),
-        byFundingRate: groupBy(bt, (t) => {
-          const r = t.fundingRate;
-          if (r == null) return null;
-          return r < -0.0001 ? 'negative' : r > 0.0001 ? 'positive' : 'neutral';
-        }),
-        byStreak: groupBy(bt, (t) => {
-          const s = t.consecutiveStreak;
-          if (s == null) return null;
-          if (s > 0) return 'win-' + s;
-          if (s < 0) return 'loss-' + (-s);
-          return 'none';
-        }),
-        byMfeCapture: groupBy(bt, (t) => {
-          if (t.mfeR == null || t.realizedR == null || t.mfeR <= 0) return null;
-          const ratio = t.realizedR / t.mfeR;
-          if (ratio > 0.8) return 'high>80%';
-          if (ratio > 0.5) return 'mid50-80%';
-          return 'low<50%';
-        }),
-        byPortfolioHeat: groupBy(bt, (t) => {
-          const h = t.portfolioHeat;
-          if (h == null) return null;
-          return h <= 1 ? '1' : h <= 2 ? '2' : h <= 3 ? '3' : '4+';
-        }),
       };
     }
 
