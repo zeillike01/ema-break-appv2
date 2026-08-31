@@ -19,13 +19,13 @@ import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { calculateMACD } from "../lib/strategy";
 import { detectSessionSpikeSignal } from "./orbStrategy";
-import { detectPureScalpSignal, SCALPER_TP_R } from "./pureScalperStrategy";
+// scalper removed
 import { calculateRatchetExit, computeNearestFibLevel } from "./fibonacciStrategy";
 
 const MEXC_BASE = "https://contract.mexc.com";
 const MAKER = 0.02, TAKER = 0.06;
 const LEV = 50, RISK = 0.025, MAXM = 0.85, START = 150;
-const SCALPER_COOLDOWN_MS = 2 * 60 * 60 * 1000; // 2 hours
+// scalper removed
 const SLIP_BPS = 3, EXIT_SLIP_BPS = 5, FUND_8H = 0.0001;
 const COOLDOWN_MS = 12 * 900_000;
 const STALE_MS = 2 * 900_000;
@@ -184,46 +184,7 @@ async function closeTrade45(
 
 type Sig = { type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number; signalTime: number };
 
-function detectScalperBatch(k: Kline[], tpR = 2): { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] {
-  // Volume Spike v2: volume >= 2x 20-bar SMA + body filter
-  // Backtested: $98 on $150 in 21d, PF 1.56, 43% WR
-  const out: { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] = [];
-  let lastSig = -Infinity;
-  for (let i = 25; i < k.length; i++) {
-    if (i - lastSig < 12) continue;
-    if (i < 20) continue;
-    let volSum = 0;
-    for (let j = i - 20; j < i; j++) volSum += k[j].volume;
-    const volSma = volSum / 20;
-    if (volSma <= 0) continue;
-    const bar = k[i];
-    if (bar.volume / volSma < 2) continue; // >= 2x volume
-    const range = bar.high - bar.low;
-    if (range <= 0) continue;
-    const body = Math.abs(bar.close - bar.open);
-    if (body / range > 0.7 || body / range < 0.3) continue; // marubozu or indecision
-    const mid = (bar.high + bar.low) / 2;
-    if (bar.close > bar.open && bar.close > mid) {
-      const sl = bar.low * 0.999;
-      const rd = bar.close - sl;
-      const rp = rd / bar.close;
-      if (rp >= 0.001 && rp <= 0.03) {
-        out.push({ idx: i, type: "LONG", entryPrice: bar.close, slPrice: sl, tpPrice: bar.close + tpR * rd });
-        lastSig = i; continue;
-      }
-    }
-    if (bar.close < bar.open && bar.close < mid) {
-      const sl = bar.high * 1.001;
-      const rd = sl - bar.close;
-      const rp = rd / bar.close;
-      if (rp >= 0.001 && rp <= 0.03) {
-        out.push({ idx: i, type: "SHORT", entryPrice: bar.close, slPrice: sl, tpPrice: bar.close - tpR * rd });
-        lastSig = i; continue;
-      }
-    }
-  }
-  return out;
-}
+// scalper detector removed
 
 function detectMeanRevBatch(k: Kline[], extMult = 2.0): { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] {
   const out: { idx: number; type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number }[] = [];
@@ -317,10 +278,7 @@ async function meanRev4hAllows(coin: string, type: "LONG" | "SHORT"): Promise<bo
 // ── Generic book machinery ──
 
 const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | null }> = {
-  Scalper: {
-    variant: "scalper-v3",
-    detect: (k: Kline[]) => latestSignal(k, detectScalperBatch(k)),
-  },
+  // Scalper removed
   // meanrev: DISABLED — no cron, losing strategy ($138→$38)
   "session-spike": {
     variant: "vol-spike-session-v1",
@@ -332,10 +290,7 @@ type BookName = keyof typeof BOOKS;
 
 // ── Accounts / queries / mutations (per book) ──
 
-export const getScalperAccount = query({
-  args: {},
-  handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "scalper")).first(),
-});
+// scalper account removed
 export const getMeanRevAccount = query({
   args: {},
   handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "meanrev")).first(),
@@ -352,7 +307,7 @@ function tradesFor(book: string) {
   };
 }
 // (typed as any — dynamic per-book helpers)
-export const getScalperTrades = query({ args: {}, handler: tradesFor("scalper") });
+// scalper trades removed
 export const getMeanRevTrades = query({ args: {}, handler: tradesFor("meanrev") });
 export const getSessionSpikeTrades = query({ args: {}, handler: tradesFor("session-spike") });
 
@@ -373,7 +328,7 @@ function ensureFor(book: BookName, version: string) {
     return await ctx.db.get(id);
   };
 }
-export const ensureScalperAccount = mutation({ args: {}, handler: ensureFor("scalper", "pure-scalper-v2") });
+// scalper account removed
 export const ensureMeanRevAccount = mutation({ args: {}, handler: ensureFor("meanrev", "meanrev-v1") });
 export const ensureSessionSpikeAccount = mutation({ args: {}, handler: ensureFor("session-spike", "session-spike-v1") });
 
@@ -383,7 +338,7 @@ function setEnabledFor(book: BookName) {
     if (acc) await ctx.db.patch(acc._id, { enabled: args.enabled });
   };
 }
-export const setScalperEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("scalper") });
+// scalper removed
 export const setMeanRevEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("meanrev") });
 export const setSessionSpikeEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("session-spike") });
 
@@ -402,10 +357,7 @@ function signalsFor(book: BookName) {
     });
   };
 }
-export const updateScalperSignals = mutation({
-  args: { lastSignalTimes: v.record(v.string(), v.number()), lastScanTime: v.number(), lastScanResult: v.string() },
-  handler: signalsFor("scalper"),
-});
+// scalper removed
 export const updateMeanRevSignals = mutation({
   args: { lastSignalTimes: v.record(v.string(), v.number()), lastScanTime: v.number(), lastScanResult: v.string() },
   handler: signalsFor("meanrev"),
@@ -428,7 +380,7 @@ function refillFor(book: BookName) {
     return { balance: START };
   };
 }
-export const refillScalperBalance = mutation({ args: {}, handler: refillFor("scalper") });
+// scalper removed
 export const refillMeanRevBalance = mutation({ args: {}, handler: refillFor("meanrev") });
 export const refillSessionSpikeBalance = mutation({ args: {}, handler: refillFor("session-spike") });
 
@@ -436,10 +388,10 @@ export const refillSessionSpikeBalance = mutation({ args: {}, handler: refillFor
 
 async function runScan(ctx: any, book: BookName) {
   const cfg = BOOKS[book];
-  const getAcc = book === "scalper" ? api.book45.getScalperAccount : book === "session-spike" ? api.book45.getSessionSpikeAccount : api.book45.getMeanRevAccount;
-  const ensureAcc = book === "scalper" ? api.book45.ensureScalperAccount : book === "session-spike" ? api.book45.ensureSessionSpikeAccount : api.book45.ensureMeanRevAccount;
-  const getTrades = book === "scalper" ? api.book45.getScalperTrades : book === "session-spike" ? api.book45.getSessionSpikeTrades : api.book45.getMeanRevTrades;
-  const updateSigs = book === "scalper" ? api.book45.updateScalperSignals : book === "session-spike" ? api.book45.updateSessionSpikeSignals : api.book45.updateMeanRevSignals;
+  const getAcc = book === "session-spike" ? api.book45.getSessionSpikeAccount : api.book45.getMeanRevAccount;
+  const ensureAcc = book === "session-spike" ? api.book45.ensureSessionSpikeAccount : api.book45.ensureMeanRevAccount;
+  const getTrades = book === "session-spike" ? api.book45.getSessionSpikeTrades : api.book45.getMeanRevTrades;
+  const updateSigs = book === "session-spike" ? api.book45.updateSessionSpikeSignals : api.book45.updateMeanRevSignals;
 
   const acc = await ctx.runMutation(ensureAcc, {});
   if (!acc?.enabled) return { status: "disabled" };
@@ -578,30 +530,17 @@ async function runScan(ctx: any, book: BookName) {
 
   // 4. Hunt signals
   // ACTION COMPUTE: parallel prefetch of all pairs (see paperTrading.paperScan).
-  // Scalper book now uses 5m data for the scalper strategy.
   const klineCache = new Map<string, Kline[]>();
-  const k15mCache = new Map<string, Kline[]>(); // 15m for EMA50 trend filter
-  const useScalper = book === "scalper";
   await Promise.all(pairs.map(async (pair: string) => {
     try {
-      if (useScalper) {
-        // Fetch 5m (360 bars = 30h) + 15m (200 bars = 50h for EMA50)
-        const [k5, k15m] = await Promise.all([
-          fetchKlines(pair, "5m", 360),
-          fetchKlines(pair, "15m", 200),
-        ]);
-        klineCache.set(pair, k5);
-        k15mCache.set(pair, k15m);
-      } else {
-        klineCache.set(pair, await fetchKlines(pair, "15m", 120));
-      }
+      klineCache.set(pair, await fetchKlines(pair, "15m", 120));
     } catch { /* handled in loop */ }
   }));
   for (const pair of pairs) {
     try {
       const kData = klineCache.get(pair);
       if (!kData) throw new Error("kline fetch failed");
-      if (kData.length < (useScalper ? 40 : 60)) { results.push({ pair, action: "skip", detail: "insufficient data" }); continue; }
+      if (kData.length < 60) { results.push({ pair, action: "skip", detail: "insufficient data" }); continue; }
 
       let sig;
       let entryPrice: number;
@@ -609,25 +548,7 @@ async function runScan(ctx: any, book: BookName) {
       let slPrice: number;
       let signalTime: number;
       let sigType: string;
-      if (useScalper) {
-        const k15m = k15mCache.get(pair);
-        const scalperSig = detectPureScalpSignal(kData, k15m ?? []);
-        if (!scalperSig) { results.push({ pair, action: "no-signal" }); continue; }
-        // v3: fetch current market price for next-bar entry
-        let currentPrice = scalperSig.refPrice;
-        try {
-          const tickerRes = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${pair}_USDT`);
-          const tickerJson = (await tickerRes.json()) as any;
-          currentPrice = Number(tickerJson?.data?.lastPrice ?? scalperSig.refPrice);
-        } catch { /* fallback to refPrice */ }
-        entryPrice = applySlip(currentPrice, scalperSig.type);
-        slPrice = scalperSig.slPrice;
-        tpPrice = scalperSig.type === "LONG"
-          ? entryPrice + scalperSig.stopDist * SCALPER_TP_R
-          : entryPrice - scalperSig.stopDist * SCALPER_TP_R;
-        signalTime = scalperSig.signalTime;
-        sigType = scalperSig.type;
-      } else {
+      {
         sig = cfg.detect(kData);
         if (!sig) { results.push({ pair, action: "no-signal" }); continue; }
         // NEXT-BAR: fetch current market price as entry (skip initial pullback)
@@ -653,7 +574,7 @@ async function runScan(ctx: any, book: BookName) {
       }
 
       const last = lastSignalTimes[pair];
-      const cd = useScalper ? SCALPER_COOLDOWN_MS : COOLDOWN_MS;
+      const cd = COOLDOWN_MS;
       if (last && signalTime - last < cd) { results.push({ pair, action: "cooldown" }); continue; }
       if (Date.now() - signalTime > STALE_MS) { results.push({ pair, action: "stale" }); continue; }
 
@@ -696,30 +617,14 @@ async function runScan(ctx: any, book: BookName) {
   return { status: "ok", results };
 }
 
-export const ScalperScan = action({
-  args: {},
-  handler: async (ctx) => runScan(ctx, "scalper"),
-});
+// scalper scan removed
 // meanRevScan: DISABLED — removed from crons
 export const sessionSpikeScan = action({
   args: {},
   handler: async (ctx) => runScan(ctx, "session-spike"),
 });
 
-/**
- * BUDGET: Scalper is a pure data collector acting on closed 15m
- * bars. One cron tick at :01/:16/:31/:46 UTC runs BOTH via direct function
- * calls (no extra invocations) — catches every signal bar with ≤1 min
- * delay at 1/3 the ticks of the old separate 5-min crons.
- */
-export const dataBooksSlowTick = action({
-  args: {},
-  handler: async (ctx) => {
-    const Scalper = await runScan(ctx, "scalper");
-    // session-spike removed — now has its own 2-min cron (mexc-orb-tick)
-    return { Scalper };
-  },
-});
+// scalper slow tick removed
 
 /** Remove a closed trade and refund its PnL to the book's account.
  *  Used to audit-clean trades that were opened due to engine bugs
@@ -791,11 +696,7 @@ function openPnlFor(getTrades: any) {
     return { positions, totalUnrealized: positions.reduce((s, p) => s + p.pnlUsd, 0), asOf: Date.now() };
   };
 }
-export const getScalperOpenPnl = action({
-  args: {},
-  handler: async (ctx): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> =>
-    openPnlFor(api.book45.getScalperTrades)(ctx),
-});
+// scalper open pnl removed
 export const getMeanRevOpenPnl = action({
   args: {},
   handler: async (ctx): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> =>
@@ -807,23 +708,8 @@ export const getSessionSpikeOpenPnl = action({
     openPnlFor(api.book45.getSessionSpikeTrades)(ctx),
 });
 
-/** One-time migration: rename "retest" account → "scalper" */
-export const migrateRetestToScalper = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const old = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "retest")).first();
-    if (!old) return { status: "no retest account found" };
-    const existing = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "scalper")).first();
-    if (existing) return { status: "scalper account already exists" };
-    await ctx.db.patch(old._id, { name: "scalper", strategyVersion: "pure-scalper-v2" } as any);
-    // Also rename trades
-    const trades = await ctx.db.query("paperTrades").filter((q: any) => q.eq(q.field("book"), "retest")).collect();
-    for (const t of trades) {
-      await ctx.db.patch(t._id, { book: "scalper" } as any);
-    }
-    return { status: "migrated", account: old._id, tradesRenamed: trades.length };
-  },
-});
+// scalper migration removed
+
 
 /** One-time migration: rename "orb" account + trades to "session-spike". */
 export const migrateOrbToSessionSpike = mutation({
@@ -985,5 +871,27 @@ export const _getBackfillTargets = query({
       t.book === "session-spike" &&
       (t.btcTrendAtEntry == null || t.btcSlopeRaw == null || t.btcChange1h == null || t.atrPctAtEntry == null || t.regime == null)
     );
+  },
+});
+
+/** One-time cleanup: delete all scalper trades and account. */
+export const deleteScalperBook = mutation({
+  args: {},
+  handler: async (ctx) => {
+    let tradesDeleted = 0;
+    const trades = await ctx.db.query("paperTrades").collect();
+    for (const t of trades) {
+      if ((t as any).book === "scalper") {
+        await ctx.db.delete(t._id);
+        tradesDeleted++;
+      }
+    }
+    let accountDeleted = false;
+    const acc = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "scalper")).first();
+    if (acc) {
+      await ctx.db.delete(acc._id);
+      accountDeleted = true;
+    }
+    return { tradesDeleted, accountDeleted };
   },
 });

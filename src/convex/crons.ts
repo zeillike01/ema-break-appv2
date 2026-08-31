@@ -58,12 +58,6 @@ crons.interval(
   {},
 );
 
-// MEANREV — 15-min schedule aligned to 15m bar closes.
-crons.cron(
-  "mexc-data-books-slow-tick",
-  "1,16,31,46 * * * *",
-  api.book45.dataBooksSlowTick,
-  {},
-);
+// scalper slow tick removed
 
 export default crons;

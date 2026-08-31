@@ -304,25 +304,6 @@ export function DataBookPanel({
   );
 }
 
-/** Book 4 — Pure Scalper (EMA pullback) */
-export function ScalperBookPanel() {
-  return (
-    <DataBookPanel
-      title="Scalper Book"
-      subtitle="pure-scalper-v2"
-      mechanics="15m EMA50 trend → 5m pullback to EMA21 → rejection candle → 1:1 RR TP · scalping strategy"
-      accent="bg-violet-500"
-      accountQuery={api.book45.getScalperAccount}
-      tradesQuery={api.book45.getScalperTrades}
-      pnlAction={api.book45.getScalperOpenPnl}
-      setEnabledMutation={api.book45.setScalperEnabled}
-      refillMutation={api.book45.refillScalperBalance}
-      diagramSrc="/pure-scalper-strategy.svg"
-      diagramAlt="Pure scalper entry diagram — long and short"
-    />
-  );
-}
-
 /** Book 5 — Volume Spike + Session Filter (London/NY only) */
 export function SessionSpikeBookPanel() {
   return (

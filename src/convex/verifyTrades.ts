@@ -304,16 +304,6 @@ export const auditAll = action({
             followedRules = false;
           }
           betterExecution = delayMin > 0.5 ? `Cron delay ${delayMin.toFixed(1)}m` : "Matched spike bar";
-        } else if (t.book === "scalper") {
-          const bar = entryBar;
-          const body = Math.abs(bar.close - bar.open);
-          const isBullish = bar.close > bar.open;
-          strategyCheck = `Scalper: body=${body.toFixed(6)} dir=${isBullish ? "↑LONG" : "↓SHORT"}`;
-
-          if (delayMin > 1) {
-            issues.push(`Delayed ${delayMin.toFixed(1)}m — scalper should enter on EMA pullback rejection`);
-          }
-          betterExecution = delayMin > 0.5 ? `Cron delay ${delayMin.toFixed(1)}m` : "Matched EMA pullback rejection";
         } else if (t.book === "meanrev") {
           const allCloses = k15.map((k) => k.close);
           const atr14 = calculateATR(k15, 14);
