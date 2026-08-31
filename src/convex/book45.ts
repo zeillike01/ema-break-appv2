@@ -259,6 +259,16 @@ async function closeTrade45(
   const entrySlippageBps = trade.signalTime && trade.signalTime > 0
     ? Math.abs(trade.entryPrice - (trade.signalPrice ?? trade.entryPrice)) / trade.entryPrice * 10000
     : 0;
+  // Tier 5: duration bucket
+  const barsHeld = Math.round((exitTime - trade.entryTime) / 900_000);
+  const durationBucket = barsHeld <= 4 ? "fast" : barsHeld <= 16 ? "medium" : "slow";
+  // Tier 5: MFE capture ratio
+  const risk = Math.abs(trade.entryPrice - trade.slPrice);
+  const move = side > 0 ? exitPrice - trade.entryPrice : trade.entryPrice - exitPrice;
+  const realizedR = risk > 0 ? move / risk : 0;
+  const mfeCaptureRatio = mfeR !== 0 ? realizedR / mfeR : 0;
+  // Tier 5: vol at entry (from tags if available)
+  const volAtEntry = trade.volPct ?? trade.tags?.volPct ?? undefined;
   await ctx.runMutation(api.paperTrading.closeTrade, {
     id: trade._id, exitPrice, exitTime, reason,
     pnlUsd: pnl, pnlPercent: (pnl / margin) * 100, mfeR, maeR,
@@ -268,6 +278,10 @@ async function closeTrade45(
     fundingCostUsd: +funding.toFixed(6),
     timeToMfe: opts?.timeToMfe ?? 0,
     timeToMae: opts?.timeToMae ?? 0,
+    // Tier 5: strategy-agnostic analytics
+    durationBucket,
+    mfeCaptureRatio: +mfeCaptureRatio.toFixed(4),
+    volAtEntry,
   });
 }
 

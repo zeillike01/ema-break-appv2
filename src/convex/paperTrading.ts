@@ -1808,6 +1808,14 @@ export const closeTrade = mutation({
     timeToMae: v.optional(v.number()),
     totalFeesUsd: v.optional(v.number()),
     fundingCostUsd: v.optional(v.number()),
+    durationBucket: v.optional(v.string()),
+    mfeCaptureRatio: v.optional(v.number()),
+    volAtEntry: v.optional(v.number()),
+    volAtExit: v.optional(v.number()),
+    volDelta: v.optional(v.number()),
+    btcMoveDuringTrade: v.optional(v.number()),
+    ethMoveDuringTrade: v.optional(v.number()),
+    pairVsBtc1h: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
@@ -1842,6 +1850,14 @@ export const closeTrade = mutation({
       timeToMae: args.timeToMae,
       totalFeesUsd: args.totalFeesUsd,
       fundingCostUsd: args.fundingCostUsd,
+      durationBucket: args.durationBucket,
+      mfeCaptureRatio: args.mfeCaptureRatio,
+      volAtEntry: args.volAtEntry,
+      volAtExit: args.volAtExit,
+      volDelta: args.volDelta,
+      btcMoveDuringTrade: args.btcMoveDuringTrade,
+      ethMoveDuringTrade: args.ethMoveDuringTrade,
+      pairVsBtc1h: args.pairVsBtc1h,
     });
     // BUGFIX: patch the trade's OWN book's balance — previously every close
     // (fibonacci/volume-spike included) patched the MAIN account, leaking all
@@ -2467,3 +2483,41 @@ export const backfillTier1bTier4 = mutation({
 });
 
 
+
+/** ──────────────────────────────────────────────────────────────
+ *  BACKFILL 3 — Tier 5 simple fields (DB-only, no external calls)
+ * ────────────────────────────────────────────────────────────── */
+export const backfillTier5Simple = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    const closed = all.filter((t: any) => t.status === "closed");
+    let patched = 0;
+    for (const trade of closed) {
+      const updates: Record<string, any> = {};
+      // durationBucket
+      if (trade.durationBucket == null) {
+        const barsHeld = trade.barsHeld ?? Math.round(((trade.exitTime ?? 0) - (trade.entryTime ?? 0)) / 900_000);
+        updates.durationBucket = barsHeld <= 4 ? "fast" : barsHeld <= 16 ? "medium" : "slow";
+      }
+      // mfeCaptureRatio
+      if (trade.mfeCaptureRatio == null && trade.mfeR != null && trade.mfeR !== 0) {
+        const risk = Math.abs(trade.entryPrice - trade.slPrice);
+        const side = trade.type === "LONG" ? 1 : -1;
+        const move = side > 0 ? (trade.exitPrice ?? 0) - trade.entryPrice : trade.entryPrice - (trade.exitPrice ?? 0);
+        const realizedR = risk > 0 ? move / risk : 0;
+        updates.mfeCaptureRatio = +(realizedR / trade.mfeR).toFixed(4);
+      }
+      // volAtEntry from tags
+      if (trade.volAtEntry == null) {
+        const vol = trade.volPct ?? trade.tags?.volPct;
+        if (vol != null) updates.volAtEntry = vol;
+      }
+      if (Object.keys(updates).length > 0) {
+        await ctx.db.patch(trade._id, updates);
+        patched++;
+      }
+    }
+    return { patched, total: closed.length };
+  },
+});

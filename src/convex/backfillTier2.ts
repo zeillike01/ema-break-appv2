@@ -126,3 +126,73 @@ export const backfillTier2Tier3 = action({
     return { patched, total: closed.length, skipped: alreadyPatched.size };
   },
 });
+
+/**
+ *  BACKFILL 4 — Tier 6 cross-asset signals (needs MEXC API)
+ *  Fetches BTC/ETH 1H klines, computes moves during each trade.
+ */
+export const backfillTier6 = action({
+  args: {},
+  handler: async (ctx) => {
+    const all = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
+    const closed = all.filter((t: any) => t.status === "closed" && t.btcMoveDuringTrade == null);
+    if (closed.length === 0) return { patched: 0 };
+
+    const https = await import("https");
+    const fetchKlines = (symbol: string, interval: string, limit = 200): Promise<any[]> =>
+      new Promise((resolve) => {
+        const url = `https://contract.mexc.com/api/v1/contract/kline/${symbol}?interval=${interval}&limit=${limit}`;
+        https.get(url, (res: any) => {
+          let body = "";
+          res.on("data", (d: any) => (body += d));
+          res.on("end", () => {
+            try {
+              const j = JSON.parse(body);
+              const data = j.data ?? {};
+              const opens = data.open ?? [];
+              const closes = data.close ?? [];
+              const times = data.time ?? [];
+              const klines = [];
+              for (let i = 0; i < opens.length; i++) {
+                klines.push({ time: times[i] * 1000, open: opens[i], close: closes[i] });
+              }
+              resolve(klines);
+            } catch { resolve([]); }
+          });
+        }).on("error", () => resolve([]));
+      });
+
+    const [kBtc, kEth] = await Promise.all([
+      fetchKlines("BTC_USDT", "Min60", 200),
+      fetchKlines("ETH_USDT", "Min60", 200),
+    ]);
+
+    let patched = 0;
+    for (const trade of closed) {
+      const entryMs = trade.entryTime ?? 0;
+      const exitMs = trade.exitTime ?? entryMs + 900_000;
+      const updates: Record<string, any> = {};
+
+      if (kBtc.length > 0) {
+        const btcEntry = kBtc.find((k: any) => k.time >= entryMs);
+        const btcExit = kBtc.find((k: any) => k.time >= exitMs);
+        if (btcEntry && btcExit) {
+          updates.btcMoveDuringTrade = +((btcExit.close - btcEntry.close) / btcEntry.close * 100).toFixed(4);
+        }
+      }
+      if (kEth.length > 0) {
+        const ethEntry = kEth.find((k: any) => k.time >= entryMs);
+        const ethExit = kEth.find((k: any) => k.time >= exitMs);
+        if (ethEntry && ethExit) {
+          updates.ethMoveDuringTrade = +((ethExit.close - ethEntry.close) / ethEntry.close * 100).toFixed(4);
+        }
+      }
+
+      if (Object.keys(updates).length > 0) {
+        await ctx.runMutation(api.paperTrading.patchTradeFields, { tradeId: trade._id, ...updates });
+        patched++;
+      }
+    }
+    return { patched, total: closed.length };
+  },
+});
