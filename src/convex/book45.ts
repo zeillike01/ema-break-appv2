@@ -440,7 +440,13 @@ async function runScan(ctx: any, book: BookName) {
       // Breakeven stop: use persisted lock or entry as the floor
       let effectiveSl = trade.slPrice;
       if (trade.trailLockPrice && trade.trailLockPrice > 0) effectiveSl = trade.trailLockPrice;
+      let highestTrailR = trade.trailLockPrice && trade.trailLockPrice > 0
+        ? (trade.type === "LONG"
+            ? (trade.entryPrice - trade.slPrice) > 0 ? (trade.trailLockPrice - trade.entryPrice) / (trade.entryPrice - trade.slPrice) : 0
+            : (trade.slPrice - trade.entryPrice) > 0 ? (trade.entryPrice - trade.trailLockPrice) / (trade.slPrice - trade.entryPrice) : 0)
+        : 0;
       for (const bar of relevant) {
+        let breakevenJustArmed = false;
         if (rd > 0) {
           const fav = trade.type === "LONG" ? (bar.high - trade.entryPrice) / rd : (trade.entryPrice - bar.low) / rd;
           const adv = trade.type === "LONG" ? (trade.entryPrice - bar.low) / rd : (bar.high - trade.entryPrice) / rd;
@@ -451,9 +457,47 @@ async function runScan(ctx: any, book: BookName) {
         if (mfeR >= 1.0 && !(trade.trailLockPrice && trade.trailLockPrice > 0)) {
           effectiveSl = trade.entryPrice;
           trade.trailLockPrice = trade.entryPrice;
+          breakevenJustArmed = true;
           await ctx.runMutation(api.paperTrading.updateTradeTrail, {
             id: trade._id, trailPeakR: mfeR, trailLockPrice: trade.entryPrice,
           });
+        }
+        // Fix 1: Skip exit checks on the same bar where breakeven was just armed.
+        // This prevents a volatile bar from both arming breakeven AND triggering
+        // the exit in the same iteration (common on 15m crypto wicks).
+        if (breakevenJustArmed) continue;
+        // Fix 2: Multi-stage trailing stop for non-fib trades.
+        // As price moves further in favor, trail the SL to lock in profit.
+        if (trade.variant !== "fib-v1" && mfeR > highestTrailR) {
+          if (mfeR >= 2.0 && highestTrailR < 1.0) {
+            // Lock +1R profit
+            const trailPrice = trade.type === "LONG"
+              ? trade.entryPrice + 1.0 * rd
+              : trade.entryPrice - 1.0 * rd;
+            effectiveSl = trade.type === "LONG"
+              ? Math.max(effectiveSl, trailPrice)
+              : Math.min(effectiveSl, trailPrice);
+            highestTrailR = 1.0;
+          } else if (mfeR >= 1.5 && highestTrailR < 0.5) {
+            // Lock +0.5R profit
+            const trailPrice = trade.type === "LONG"
+              ? trade.entryPrice + 0.5 * rd
+              : trade.entryPrice - 0.5 * rd;
+            effectiveSl = trade.type === "LONG"
+              ? Math.max(effectiveSl, trailPrice)
+              : Math.min(effectiveSl, trailPrice);
+            highestTrailR = 0.5;
+          }
+          // Persist the trailing stop if it moved
+          if (highestTrailR > 0 && effectiveSl !== trade.slPrice) {
+            const prevTrail = trade.trailLockPrice && trade.trailLockPrice > 0 ? trade.trailLockPrice : trade.entryPrice;
+            if (effectiveSl !== prevTrail) {
+              trade.trailLockPrice = effectiveSl;
+              await ctx.runMutation(api.paperTrading.updateTradeTrail, {
+                id: trade._id, trailPeakR: mfeR, trailLockPrice: effectiveSl,
+              });
+            }
+          }
         }
         // ── Ratchet exit for fib book, fixed TP for everything else ──
         if (trade.variant === "fib-v1") {
@@ -470,10 +514,16 @@ async function runScan(ctx: any, book: BookName) {
             if (bar.high >= effectiveSl) { await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, effectiveSl < trade.slPrice ? "Breakeven Stop" : "Stop Loss", barPeakR, maeR); break; }
           }
         } else if (trade.type === "LONG") {
-          if (bar.low <= effectiveSl) { await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, effectiveSl > trade.slPrice ? "Breakeven Stop" : "Stop Loss", mfeR, maeR); break; }
+          if (bar.low <= effectiveSl) {
+            const reason = effectiveSl > trade.slPrice ? (effectiveSl >= trade.entryPrice ? "Trailing Stop" : "Breakeven Stop") : "Stop Loss";
+            await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, reason, mfeR, maeR); break;
+          }
           if (bar.high >= trade.tpPrice) { await closeTrade45(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
         } else {
-          if (bar.high >= effectiveSl) { await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, effectiveSl < trade.slPrice ? "Breakeven Stop" : "Stop Loss", mfeR, maeR); break; }
+          if (bar.high >= effectiveSl) {
+            const reason = effectiveSl < trade.slPrice ? (effectiveSl <= trade.entryPrice ? "Trailing Stop" : "Breakeven Stop") : "Stop Loss";
+            await closeTrade45(ctx, trade, effectiveSl, bar.closeTime, reason, mfeR, maeR); break;
+          }
           if (bar.low <= trade.tpPrice) { await closeTrade45(ctx, trade, trade.tpPrice, bar.closeTime, "Take Profit", mfeR, maeR); break; }
         }
       }
