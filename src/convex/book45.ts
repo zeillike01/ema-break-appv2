@@ -895,3 +895,26 @@ export const deleteScalperBook = mutation({
     return { tradesDeleted, accountDeleted };
   },
 });
+
+/** One-time cleanup: delete all closed session-spike trades and reset balance. */
+export const deleteSessionSpikeClosedTrades = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const trades = await ctx.db.query("paperTrades").collect();
+    let deleted = 0;
+    for (const t of trades) {
+      if ((t as any).book === "session-spike" && ((t as any).status === "closed" || (t as any).closedAt)) {
+        await ctx.db.delete(t._id);
+        deleted++;
+      }
+    }
+    // Reset session-spike account balance to $150
+    const acc = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "session-spike")).first();
+    let balanceReset = false;
+    if (acc) {
+      await ctx.db.patch(acc._id, { balance: 150 });
+      balanceReset = true;
+    }
+    return { deleted, balanceReset, newBalance: 150 };
+  },
+});
