@@ -12,24 +12,25 @@
  * Removed: meanrev (disabled, no cron, losing strategy)
  * Removed: session-spike (replaced by RAVS)
  *
- * Free tier: 1M calls/month. Current estimate: ~645K/month.
+ * Free tier: 1M calls/month. Current estimate: ~450K/month.
  */
 import { cronJobs } from "convex/server";
 import { api } from "./_generated/api";
 
 const crons = cronJobs();
 
-crons.interval(
-  "mexc-paper-trader-tick",
-  { minutes: 5 },
-  api.paperTrading.paperTick,
-  {},
-);
+// PAPER TRADER (main) — PAUSED (saving ~86K calls/month)
+// crons.interval(
+//   "mexc-paper-trader-tick",
+//   { minutes: 5 },
+//   api.paperTrading.paperTick,
+//   {},
+// );
 
-// VOLUME SPIKE — 2-min scan for faster entry on 15m volume signals.
+// VOLUME SPIKE — 5-min scan (slowed from 2-min to save calls).
 crons.interval(
   "mexc-vol-spike-tick",
-  { minutes: 2 },
+  { minutes: 5 },
   api.paperTrading.volumeSpikeScan,
   {},
 );
