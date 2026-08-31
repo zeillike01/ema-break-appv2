@@ -436,6 +436,7 @@ async function runScan(ctx: any, book: BookName) {
         if (mfeR >= 1.0 && !(trade.trailLockPrice && trade.trailLockPrice > 0)) {
           effectiveSl = trade.entryPrice;
           trade.trailLockPrice = trade.entryPrice;
+          highestTrailR = 0;
           breakevenJustArmed = true;
           await ctx.runMutation(api.paperTrading.updateTradeTrail, {
             id: trade._id, trailPeakR: mfeR, trailLockPrice: trade.entryPrice,
@@ -457,15 +458,16 @@ async function runScan(ctx: any, book: BookName) {
               ? Math.max(effectiveSl, trailPrice)
               : Math.min(effectiveSl, trailPrice);
             highestTrailR = 1.0;
-          } else if (mfeR >= 1.5 && highestTrailR < 0.5) {
-            // Lock +0.5R profit
+          } else if (mfeR >= 1.2 && highestTrailR < 0.7) {
+            // Breathing room floor: at 1.2R peak, lock +0.7R profit.
+            // Prevents round-trips from 1.2R back to breakeven.
             const trailPrice = trade.type === "LONG"
-              ? trade.entryPrice + 0.5 * rd
-              : trade.entryPrice - 0.5 * rd;
+              ? trade.entryPrice + 0.7 * rd
+              : trade.entryPrice - 0.7 * rd;
             effectiveSl = trade.type === "LONG"
               ? Math.max(effectiveSl, trailPrice)
               : Math.min(effectiveSl, trailPrice);
-            highestTrailR = 0.5;
+            highestTrailR = 0.7;
           }
           // Persist the trailing stop if it moved
           if (highestTrailR > 0 && effectiveSl !== trade.slPrice) {
