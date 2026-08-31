@@ -246,10 +246,10 @@ function backtest(
     const regime = getRegime(klines4h, bar.closeTime);
     const direction: "LONG" | "SHORT" = isLong ? "LONG" : "SHORT";
 
-    // Regime alignment
-    if (regime === "bullish" && direction !== "LONG") continue;
-    if (regime === "bearish" && direction !== "SHORT") continue;
-    if (regime === "neutral") continue; // skip all neutral
+    // Regime alignment — DISABLED for comparison
+    // if (regime === "bullish" && direction !== "LONG") continue;
+    // if (regime === "bearish" && direction !== "SHORT") continue;
+    // if (regime === "neutral") continue;
 
     // Balance check
     const riskAmount = balance * RISK_PCT;
