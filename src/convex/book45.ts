@@ -24,7 +24,7 @@ import { calculateRatchetExit, computeNearestFibLevel } from "./fibonacciStrateg
 
 const MEXC_BASE = "https://contract.mexc.com";
 const MAKER = 0.02, TAKER = 0.06;
-const LEV = 50, RISK = 0.005, MAXM = 0.85, START = 150;
+const LEV = 50, RISK = 0.025, MAXM = 0.85, START = 150;
 const SCALPER_COOLDOWN_MS = 2 * 60 * 60 * 1000; // 2 hours
 const SLIP_BPS = 3, EXIT_SLIP_BPS = 5, FUND_8H = 0.0001;
 const COOLDOWN_MS = 12 * 900_000;
