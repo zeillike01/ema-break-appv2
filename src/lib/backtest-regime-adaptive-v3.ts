@@ -279,7 +279,7 @@ function runScenario(pairData: Record<string, Kline[]>, filter: Filter, confirm:
     totalFees: +totalFees.toFixed(2),
     totalFunding: +totalFunding.toFixed(2),
     haltedAt,
-    trades,
+    allTrades: trades,
   };
 }
 
@@ -317,11 +317,11 @@ async function main() {
   console.log(`  Total funding: $${r1.totalFunding}`);
 
   // Per-bar breakdown
-  if (r1.trades.length > 0) {
+  if (r1.allTrades.length > 0) {
     console.log(`\n  Exit reasons:`);
     const reasons: Record<string, number> = {};
-    for (const t of r1.trades) reasons[t.exitReason] = (reasons[t.exitReason] || 0) + 1;
-    for (const [r, c] of Object.entries(reasons).sort((a, b) => b[1] - a[1])) console.log(`    ${r.padEnd(16)} ${c} (${(c / r1.trades.length * 100).toFixed(1)}%)`);
+    for (const t of r1.allTrades) reasons[t.exitReason] = (reasons[t.exitReason] || 0) + 1;
+    for (const [r, c] of Object.entries(reasons).sort((a, b) => b[1] - a[1])) console.log(`    ${r.padEnd(16)} ${c} (${(c / r1.allTrades.length * 100).toFixed(1)}%)`);
   }
 
   // ═══ TEST 2: Trend-Only, ADX 20-30, No Confirmation ═══
