@@ -1011,3 +1011,25 @@ export const fixTrailStopTrades = mutation({
 });
 
 
+
+/** One-time cleanup: delete all closed ravs trades and exclude from mining. */
+export const deleteClosedRavsTrades = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const trades = await ctx.db.query("paperTrades").collect();
+    let deleted = 0;
+    for (const t of trades) {
+      if ((t.book ?? "main") === "ravs" && t.status === "closed") {
+        await ctx.db.delete(t._id);
+        deleted++;
+      }
+    }
+    // Reset ravs account balance
+    const acc = await ctx.db.query("paperAccount").collect();
+    const ravsAcc = acc.find((a: any) => a.name === "ravs");
+    if (ravsAcc) {
+      await ctx.db.patch(ravsAcc._id, { balance: 150, startBalance: 150 });
+    }
+    return { deleted, accountReset: !!ravsAcc };
+  },
+});
