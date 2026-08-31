@@ -920,3 +920,46 @@ export const deleteSessionSpikeClosedTrades = mutation({
     return { deleted, balanceReset, newBalance: 150 };
   },
 });
+
+/** One-time fix: recalculate WIF and PEPE closed trades with 0.7R floor exit. */
+export const fixTrailStopTrades = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const WIF_ID = "k975tfw4et4nzfacfr2yye6ben8dh08g" as any;
+    const PEPE_ID = "k970ba7572t44a9hwpmdydxvxd8dgwtk" as any;
+    const fixes = [
+      { id: WIF_ID, coin: "WIF" },
+      { id: PEPE_ID, coin: "PEPE" },
+    ];
+    let totalAdjustment = 0;
+    for (const f of fixes) {
+      const trade = await ctx.db.get(f.id) as any;
+      if (!trade || trade.status !== "closed") continue;
+      const rd = Math.abs(trade.entryPrice - trade.slPrice);
+      const side = trade.type === "LONG" ? 1 : -1;
+      // New exit: +0.7R from entry
+      const newExit = trade.type === "LONG"
+        ? trade.entryPrice + 0.7 * rd
+        : trade.entryPrice - 0.7 * rd;
+      // Gross profit at 0.7R
+      const grossAt07R = 0.7 * rd * trade.sizeCoin * side;
+      // Original PnL was at breakeven (0R move), so adjustment = gross at 0.7R
+      const newPnl = (trade.pnlUsd ?? 0) + grossAt07R;
+      const adjustment = newPnl - (trade.pnlUsd ?? 0);
+      totalAdjustment += adjustment;
+      await ctx.db.patch(f.id, {
+        exitPrice: newExit,
+        pnlUsd: newPnl,
+        reason: "Trailing Stop (0.7R floor)",
+      });
+    }
+    // Adjust account balance
+    const acc = await ctx.db.query("paperAccount")
+      .withIndex("by_name", (q: any) => q.eq("name", "session-spike"))
+      .first();
+    if (acc) {
+      await ctx.db.patch(acc._id, { balance: acc.balance + totalAdjustment });
+    }
+    return { adjusted: fixes.length, totalAdjustment, newBalance: acc ? acc.balance + totalAdjustment : null };
+  },
+});
