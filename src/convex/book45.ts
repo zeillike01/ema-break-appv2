@@ -124,11 +124,38 @@ async function enrichment(coin: string, k15: Kline[], signalTime: number) {
   const session = sessionOf(signalTime);
   const volPct = atrPct(k15);
   let regime: string | undefined, spreadP: number | undefined;
+  let btcTrendAtEntry: string | undefined;
+  let btcSlopeRaw: number | undefined;
+  let btcChange1h: number | undefined;
   await Promise.all([
     fetchKlines(coin, "4h", 80).then((k4h) => { regime = classifyRegime4h(k4h); }).catch(() => {}),
     spreadPct(coin).then((s) => { spreadP = s; }),
+    // BTC trend: 1h klines → percentile-based EMA20 slope classification
+    fetchKlines("BTC", "1h", 720)
+      .then((k1h) => {
+        if (k1h.length < 20) return;
+        const closes = k1h.map((k) => k.close);
+        const k_factor = 2 / 21;
+        let ema = closes[0];
+        const slopes: number[] = [];
+        for (let i = 1; i < closes.length; i++) {
+          const prevEma = ema;
+          ema = closes[i] * k_factor + ema * (1 - k_factor);
+          if (prevEma > 0) slopes.push((ema - prevEma) / prevEma);
+        }
+        if (slopes.length >= 5) {
+          const sorted = [...slopes].sort((a, b) => a - b);
+          const p33 = sorted[Math.floor(sorted.length * 0.33)];
+          const p67 = sorted[Math.floor(sorted.length * 0.67)];
+          const currentSlope = slopes[slopes.length - 1];
+          btcTrendAtEntry = currentSlope > p67 ? "up" : currentSlope < p33 ? "down" : "chop";
+          btcSlopeRaw = currentSlope;
+        }
+        if (closes.length >= 2) btcChange1h = ((closes[closes.length - 1] - closes[closes.length - 2]) / closes[closes.length - 2]) * 100;
+      })
+      .catch(() => {}),
   ]);
-  return { session, regime, volPct, spreadPct: spreadP };
+  return { session, regime, volPct, spreadPct: spreadP, btcTrendAtEntry, btcSlopeRaw, btcChange1h, atrPctAtEntry: volPct };
 }
 
 async function closeTrade45(
@@ -827,5 +854,136 @@ export const migrateOrbToSessionSpike = mutation({
     }
 
     return { accountsRenamed, tradesRetagged };
+  },
+});
+
+/** One-time backfill: compute BTC trend/slope/change for session-spike trades missing them. */
+export const backfillSessionSpikeEnrichment = action({
+  args: {},
+  handler: async (ctx) => {
+    // Get target trades via query
+    const trades: any[] = await ctx.runQuery(api.book45._getBackfillTargets);
+    let updated = 0;
+    const errors: string[] = [];
+
+    // Fetch BTC 1h klines once for all trades
+    let btcCloses: number[] = [];
+    try {
+      const k1h = await fetchKlines("BTC", "1h", 200);
+      btcCloses = k1h.map((k) => k.close);
+    } catch (e: any) {
+      errors.push(`BTC kline fetch failed: ${e.message}`);
+    }
+
+    // Compute BTC trend once
+    let btcTrend: string | undefined;
+    let btcSlope: number | undefined;
+    let btcChange: number | undefined;
+    if (btcCloses.length >= 20) {
+      const k_factor = 2 / 21;
+      let ema = btcCloses[0];
+      const slopes: number[] = [];
+      for (let i = 1; i < btcCloses.length; i++) {
+        const prevEma = ema;
+        ema = btcCloses[i] * k_factor + ema * (1 - k_factor);
+        if (prevEma > 0) slopes.push((ema - prevEma) / prevEma);
+      }
+      if (slopes.length >= 5) {
+        const sorted = [...slopes].sort((a, b) => a - b);
+        const p33 = sorted[Math.floor(sorted.length * 0.33)];
+        const p67 = sorted[Math.floor(sorted.length * 0.67)];
+        const currentSlope = slopes[slopes.length - 1];
+        btcTrend = currentSlope > p67 ? "up" : currentSlope < p33 ? "down" : "chop";
+        btcSlope = currentSlope;
+      }
+      if (btcCloses.length >= 2) {
+        btcChange = ((btcCloses[btcCloses.length - 1] - btcCloses[btcCloses.length - 2]) / btcCloses[btcCloses.length - 2]) * 100;
+      }
+    }
+
+    for (const t of trades) {
+      const patch: Record<string, any> = {};
+      if (btcTrend && !t.btcTrendAtEntry) patch.btcTrendAtEntry = btcTrend;
+      if (btcSlope != null && !t.btcSlopeRaw) patch.btcSlopeRaw = btcSlope;
+      if (btcChange != null && !t.btcChange1h) patch.btcChange1h = btcChange;
+
+      // ATR% for the coin
+      if (t.atrPctAtEntry == null) {
+        try {
+          const k15 = await fetchKlines(t.coin, "15m", 100);
+          if (k15.length >= 15) {
+            let trSum = 0;
+            for (let i = k15.length - 15; i < k15.length; i++) {
+              const prev = i > 0 ? k15[i - 1] : k15[i];
+              const tr = Math.max(
+                k15[i].high - k15[i].low,
+                Math.abs(k15[i].high - prev.close),
+                Math.abs(k15[i].low - prev.close),
+              );
+              trSum += tr;
+            }
+            const atr = trSum / 14;
+            if (k15[k15.length - 1].close > 0) {
+              patch.atrPctAtEntry = (atr / k15[k15.length - 1].close) * 100;
+            }
+          }
+        } catch (e: any) {
+          errors.push(`${t.coin} ATR fetch failed: ${e.message}`);
+        }
+      }
+
+      // Regime from 4h klines
+      if (t.regime == null) {
+        try {
+          const k4h = await fetchKlines(t.coin, "4h", 80);
+          patch.regime = classifyRegime4h(k4h);
+        } catch (e: any) {
+          errors.push(`${t.coin} regime fetch failed: ${e.message}`);
+        }
+      }
+
+      if (Object.keys(patch).length > 0) {
+        // BTC fields via patchTradeFields
+        const hasBtcFields = patch.btcTrendAtEntry || patch.btcSlopeRaw || patch.btcChange1h || patch.atrPctAtEntry;
+        if (hasBtcFields) {
+          await ctx.runMutation(api.paperTrading.patchTradeFields, {
+            tradeId: t._id as any,
+            ...(patch.btcTrendAtEntry != null ? { btcTrendAtEntry: patch.btcTrendAtEntry } : {}),
+            ...(patch.btcSlopeRaw != null ? { btcSlopeRaw: patch.btcSlopeRaw } : {}),
+            ...(patch.btcChange1h != null ? { btcChange1h: patch.btcChange1h } : {}),
+            ...(patch.atrPctAtEntry != null ? { atrPctAtEntry: patch.atrPctAtEntry } : {}),
+          });
+        }
+        // Regime via dedicated mutation
+        if (patch.regime) {
+          await ctx.runMutation(api.book45.patchTradeRegime, {
+            tradeId: t._id as any,
+            regime: patch.regime,
+          });
+        }
+        updated++;
+      }
+    }
+    return { total: trades.length, updated, btcTrend, btcSlope, btcChange, btcClosesLen: btcCloses.length, errors };
+  },
+});
+
+/** Helper mutation: patch regime on a trade. */
+export const patchTradeRegime = mutation({
+  args: { tradeId: v.any(), regime: v.string() },
+  handler: async (ctx, args) => {
+    await ctx.db.patch(args.tradeId, { regime: args.regime });
+  },
+});
+
+/** Helper query: get session-spike trades missing enrichment fields. */
+export const _getBackfillTargets = query({
+  args: {},
+  handler: async (ctx) => {
+    const trades = await ctx.db.query("paperTrades").collect();
+    return trades.filter((t: any) =>
+      t.book === "session-spike" &&
+      (t.btcTrendAtEntry == null || t.btcSlopeRaw == null || t.btcChange1h == null || t.atrPctAtEntry == null || t.regime == null)
+    );
   },
 });
