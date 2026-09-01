@@ -448,7 +448,7 @@ function detectRAVSSignal(klines: Kline[]): Sig | null {
   if (h >= 22 || h < 0) return null;
   // Volume ratio
   let volSum = 0;
-  for (let j = i - 19; j <= i; j++) volSum += closed[j].volume;
+  for (let j = i - 20; j < i; j++) volSum += closed[j].volume;
   const volSma = volSum / 20;
   if (volSma <= 0) return null;
   const volRatio = bar.volume / volSma;
@@ -835,7 +835,7 @@ async function runScan(ctx: any, book: BookName) {
         coin: pair, type: sigType,
         entryPrice, slPrice, tpPrice,
         sizeCoin, leverage: LEV,
-        entryTime: signalTime, signalTime,
+        entryTime: Date.now(), signalTime,
         signalPrice: sig.entryPrice,
         variant: cfg.variant, book,
         ...enrich,

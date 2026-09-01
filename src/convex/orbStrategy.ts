@@ -78,11 +78,11 @@ export function detectSessionSpikeSignal(klines: Kline[]): {
   const i = closed.length - 1;
   if (i < 20) return null;
   let volSum = 0;
-  for (let j = i - 19; j <= i; j++) volSum += closed[j].volume;
+  for (let j = i - 20; j < i; j++) volSum += closed[j].volume;
   const volSma = volSum / 20;
   if (volSma <= 0) return null;
   const volRatio = last.volume / volSma;
-  if (volRatio < 2.0) return null;
+  if (volRatio < 2.5) return null;
 
   // ── Body ratio 0.3–0.7 (same as volume-spike book, NOT the relaxed 0.2–0.8) ──
   const range = last.high - last.low;

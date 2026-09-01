@@ -893,8 +893,16 @@ async function runFibScan(ctx: any) {
             if (adv > maeR) maeR = adv;
             if (fav > peakR) peakR = fav;
           }
-          // Check ratchet exit
           const isLong = trade.type === "LONG";
+          // Check SL FIRST (adverse-first: if both SL and ratchet hit on same bar, SL wins)
+          if (isLong && bar.low <= trade.slPrice) {
+            await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR);
+            break;
+          } else if (!isLong && bar.high >= trade.slPrice) {
+            await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR);
+            break;
+          }
+          // Check ratchet exit
           if (peakR >= 2) {
             const lockR = 2 + Math.floor((peakR - 2) / 1) * 1;
             const newLock = isLong
@@ -911,14 +919,6 @@ async function runFibScan(ctx: any) {
               await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Ratchet Lock", mfeR, maeR);
               break;
             }
-          }
-          // Check SL
-          if (isLong && bar.low <= trade.slPrice) {
-            await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR);
-            break;
-          } else if (!isLong && bar.high >= trade.slPrice) {
-            await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR);
-            break;
           }
         }
       } catch (e: any) {
@@ -1168,7 +1168,7 @@ export const getFibonacciOpenPnl = action({
     pnlUsd: number; pnlPct: number; winning: boolean;
     progressPct: number; distToSlPct: number; distToTpPct: number;
   }>; totalUnrealized: number; asOf: number }> => {
-    const all = (await ctx.runQuery(api.paperTrading.getLegacyShadowTrades)) as any[];
+    const all = (await ctx.runQuery(api.paperTrading.getFibonacciTrades)) as any[];
     const open = all.filter((t) => t.status === "open");
     if (open.length === 0) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
 
@@ -1304,15 +1304,19 @@ async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitT
   } catch { /* optional */ }
   const volAtEntry = trade.volPct ?? trade.tags?.volPct ?? undefined;
   const volDelta = volAtEntry != null && volAtExit != null ? +(volAtExit - volAtEntry).toFixed(4) : undefined;
-  // Tier 6: BTC/ETH move during trade
+  // Tier 6: BTC/ETH move during trade (full trade duration, not just last hour)
   let btcMoveDuringTrade: number | undefined;
   let ethMoveDuringTrade: number | undefined;
   try {
-    const btcK = await fetchMexcKlines('BTC', '1h', 2);
+    const tradeHours = Math.max(2, Math.ceil((exitTime - trade.entryTime) / 3_600_000));
+    const btcBars = Math.min(tradeHours + 2, 100);
+    const btcK = await fetchMexcKlines('BTC', '1h', btcBars);
     if (btcK.length >= 2) btcMoveDuringTrade = +((btcK[btcK.length - 1].close - btcK[0].close) / btcK[0].close * 100).toFixed(4);
   } catch { /* optional */ }
   try {
-    const ethK = await fetchMexcKlines('ETH', '1h', 2);
+    const tradeHours = Math.max(2, Math.ceil((exitTime - trade.entryTime) / 3_600_000));
+    const ethBars = Math.min(tradeHours + 2, 100);
+    const ethK = await fetchMexcKlines('ETH', '1h', ethBars);
     if (ethK.length >= 2) ethMoveDuringTrade = +((ethK[ethK.length - 1].close - ethK[0].close) / ethK[0].close * 100).toFixed(4);
   } catch { /* optional */ }
 
@@ -2039,7 +2043,7 @@ export const closeTrade = mutation({
         .first();
     }
     if (acc) {
-      await ctx.db.patch(acc._id, { balance: acc.balance + args.pnlUsd });
+      await ctx.db.patch(acc._id, { balance: Math.max(0, acc.balance + args.pnlUsd) });
     }
   },
 });

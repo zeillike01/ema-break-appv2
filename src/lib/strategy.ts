@@ -266,18 +266,6 @@ export function scanForSignals(
     }
   }
 
-  function get4hFilter(openTime15m: number): { allowed: boolean; label: string } | null {
-    let bestIdx = -1;
-    for (let idx = 0; idx < h4FilterData.length; idx++) {
-      if (h4FilterData[idx].openTime <= openTime15m) bestIdx = idx;
-      else break;
-    }
-    if (bestIdx >= 0 && h4FilterData[bestIdx].closeTime < openTime15m) {
-      const bar = h4FilterData[bestIdx];
-      return { allowed: false, label: bar.label }; // placeholder
-    }
-    return null;
-  }
 
   // Detect pivots on 15m
   const pivots = detectPivots(klines15m, pivotLookback, pivotRightLookback ?? pivotLookback);

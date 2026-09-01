@@ -8,7 +8,7 @@
  *
  * Timeframe: 15m
  * Fib levels: 38.2%, 50%, 61.8%
- * Swing detection: 20-bar lookback
+ * Swing detection: 12-bar lookback
  * Rejection candle: body/range > 0.3 AND wick/range > 0.5
  * SL: Below/above swing point + 0.2% buffer
  * TP: Ratchet (lock at 2R, trail 1R steps, cap 8R)
