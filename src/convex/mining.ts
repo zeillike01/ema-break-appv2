@@ -119,7 +119,19 @@ export const reconcileBalances = mutation({
 export const exportTrades = action({
   args: {},
   handler: async (ctx) => {
-    const all = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as Trade[];
+    const raw = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
+    // Normalize old schema (side/sl/tp/tags) to new schema (type/slPrice/tpPrice/top-level)
+    const all: Trade[] = raw.map((r) => ({
+      ...r,
+      type: r.type ?? r.side,
+      slPrice: r.slPrice ?? r.sl,
+      tpPrice: r.tpPrice ?? r.tp,
+      session: r.session ?? r.tags?.session,
+      regime: r.regime ?? r.tags?.regime,
+      volPct: r.volPct ?? r.tags?.volPct,
+      spreadPct: r.spreadPct ?? r.tags?.spreadPct,
+      fibLevel: r.fibLevel ?? r.tags?.fibLevel,
+    }));
     const books = ["main", "fibonacci", "volume-spike", "session-spike", "ravs"];
 
     const perBook: Record<string, any> = {};
@@ -197,16 +209,21 @@ export const getAllTrades = query({
   args: {},
   handler: async (ctx) => {
     const rows = await ctx.db.query("paperTrades").collect();
-    return rows.map((r) => ({
+    return rows.map((r: any) => ({
       _id: r._id,
       book: r.book ?? "main",
       coin: r.coin,
-      side: r.type,
+      // Handle both old schema (side) and new schema (type)
+      side: r.type ?? r.side,
+      type: r.type ?? r.side,
       status: r.status,
       entryPrice: r.entryPrice,
       exitPrice: r.exitPrice,
-      sl: r.slPrice,
-      tp: r.tpPrice,
+      // Handle both old schema (sl/tp) and new schema (slPrice/tpPrice)
+      sl: r.slPrice ?? r.sl,
+      tp: r.tpPrice ?? r.tp,
+      slPrice: r.slPrice ?? r.sl,
+      tpPrice: r.tpPrice ?? r.tp,
       leverage: r.leverage,
       pnlUsd: r.pnlUsd,
       pnlPercent: r.pnlPercent,
@@ -218,7 +235,15 @@ export const getAllTrades = query({
       signalTime: r.signalTime,
       confirmedAt: r.confirmedAt,
       reason: r.reason,
-      tags: { session: r.session, regime: r.regime, volPct: r.volPct, spreadPct: r.spreadPct, fibLevel: r.fibLevel },
+      // Handle both old schema (tags.session) and new schema (session)
+      session: r.session ?? r.tags?.session,
+      regime: r.regime ?? r.tags?.regime,
+      volPct: r.volPct ?? r.tags?.volPct,
+      spreadPct: r.spreadPct ?? r.tags?.spreadPct,
+      fibLevel: r.fibLevel ?? r.tags?.fibLevel,
+      volRatioAtEntry: r.volRatioAtEntry,
+      btcTrendAtEntry: r.btcTrendAtEntry,
+      tags: { session: r.session ?? r.tags?.session, regime: r.regime ?? r.tags?.regime, volPct: r.volPct ?? r.tags?.volPct, spreadPct: r.spreadPct ?? r.tags?.spreadPct, fibLevel: r.fibLevel ?? r.tags?.fibLevel },
     }));
   },
 });
