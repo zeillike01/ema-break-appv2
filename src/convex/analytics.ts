@@ -2,7 +2,11 @@
  * ANALYTICS — runs the 4-part trade analytics pipeline on live trade data.
  *
  * Usage:
- *   bun convex run analytics:runFibonacciAnalysis
+ *   bun convex run analytics:analyzeFibonacci
+ *   bun convex run analytics:analyzeVolumeSpike
+ *   bun convex run analytics:analyzeRavs
+ *   bun convex run analytics:analyzeMain
+ *   bun convex run analytics:analyze {"book":"all"}
  *
  * Fetches all closed fibonacci trades, converts them to TradeRecord[]
  * and MistakeTradeRecord[] format, then runs:
@@ -12,6 +16,7 @@
  *
  * No cron cost — runs on demand, pure computation, zero API calls.
  */
+import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { api } from "./_generated/api";
 import { type TradeRecord } from "../lib/analytics/01-types-and-split";
@@ -112,23 +117,22 @@ function toFeatures(trade: any): Record<string, number> {
   };
 }
 
-// ── Action ──
+// ── Internal: run analysis on any book's closed trades ──
 
-export const runFibonacciAnalysis = action({
-  args: {},
-  handler: async (ctx) => {
-    // 1. Fetch all closed fibonacci trades
+async function analyzeBook(ctx: any, bookFilter: (t: any) => boolean, bookLabel: string) {
+    // 1. Fetch all paper trades, filter to this book
     const all = (await ctx.runQuery(
-      api.paperTrading.getFibonacciTrades,
+      api.paperTrading.getAllTradesRaw,
     )) as any[];
-    const closed = all.filter(
+    const bookTrades = all.filter(bookFilter);
+    const closed = bookTrades.filter(
       (t: any) => t.status === "closed" && typeof t.realizedR === "number",
     );
 
     if (closed.length === 0) {
       return {
-        error: "No closed fibonacci trades with realizedR found",
-        totalFibTrades: all.length,
+        error: `No closed ${bookLabel} trades with realizedR found`,
+        totalTrades: bookTrades.length,
         closedWithR: 0,
       };
     }
@@ -182,7 +186,8 @@ export const runFibonacciAnalysis = action({
 
     return {
       // Context
-      totalFibTrades: all.length,
+      book: bookLabel,
+      totalTrades: bookTrades.length,
       closedWithR: closed.length,
       overallWinRate: +((wins.length / closed.length) * 100).toFixed(1),
       overallAvgR: +(
@@ -213,5 +218,54 @@ export const runFibonacciAnalysis = action({
         droppedForMissingFeatures: mistakes.droppedForMissingFeatures,
       },
     };
+}
+
+// ── Public actions: one per book + one for all ──
+
+export const analyzeFibonacci = action({
+  args: {},
+  handler: async (ctx) =>
+    analyzeBook(ctx, (t: any) => t.book === "fibonacci", "fibonacci"),
+});
+
+export const analyzeVolumeSpike = action({
+  args: {},
+  handler: async (ctx) =>
+    analyzeBook(ctx, (t: any) => t.book === "volume-spike", "volume-spike"),
+});
+
+export const analyzeRavs = action({
+  args: {},
+  handler: async (ctx) =>
+    analyzeBook(ctx, (t: any) => t.book === "ravs", "ravs"),
+});
+
+export const analyzeMain = action({
+  args: {},
+  handler: async (ctx) =>
+    analyzeBook(ctx, (t: any) => t.book === "main" || t.book === undefined, "main"),
+});
+
+/** Analyze a specific book by name, or "all" for every book at once. */
+export const analyze = action({
+  args: { book: v.string() },
+  handler: async (ctx, args) => {
+    if (args.book === "all") {
+      const books = ["fibonacci", "volume-spike", "ravs", "main"];
+      const results: Record<string, any> = {};
+      for (const b of books) {
+        const filter =
+          b === "main"
+            ? (t: any) => t.book === "main" || t.book === undefined
+            : (t: any) => t.book === b;
+        results[b] = await analyzeBook(ctx, filter, b);
+      }
+      return results;
+    }
+    const filter =
+      args.book === "main"
+        ? (t: any) => t.book === "main" || t.book === undefined
+        : (t: any) => t.book === args.book;
+    return analyzeBook(ctx, filter, args.book);
   },
 });
