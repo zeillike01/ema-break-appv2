@@ -441,7 +441,8 @@ const RAVS_BODY_MAX = 0.7;
 const RAVS_TP_R = 1.3;
 
 function detectRAVSSignal(klines: Kline[]): Sig | null {
-  const closed = klines.filter(k => k.isClosed !== false);
+  const now = Date.now();
+  const closed = klines.filter(k => k.isClosed !== false && k.closeTime <= now);
   if (closed.length < 25) return null;
   const i = closed.length - 1;
   const bar = closed[i];
