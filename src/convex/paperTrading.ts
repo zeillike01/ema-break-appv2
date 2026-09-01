@@ -926,16 +926,8 @@ async function runFibScan(ctx: any) {
       }
     }
 
-    // 2. One Fibonacci position at a time
+    // 2. No position limit — scan all pairs, valid signals fire freely
     const openAfter = (await ctx.runQuery(api.paperTrading.getFibonacciTrades)).filter((t: any) => t.status === "open");
-    if (openAfter.length > 0) {
-      await ctx.runMutation(api.paperTrading.updateFibonacciSignals, {
-        lastSignalTimes,
-        lastScanTime: Date.now(),
-        lastScanResult: `holding ${openAfter.length} position(s)`,
-      });
-      return { status: "holding", results };
-    }
 
     // 3. Fresh balance after any closes
     const accAfter = await ctx.runQuery(api.paperTrading.getFibonacciAccount);
@@ -962,7 +954,8 @@ async function runFibScan(ctx: any) {
 
         const last = lastSignalTimes[pair];
         if (last && sig.signalTime - last < FIB_COOLDOWN_MS) { results.push({ pair, action: "cooldown" }); continue; }
-        if (Date.now() - sig.signalTime > FIB_STALE_MS) { results.push({ pair, action: "stale" }); continue; }
+        // Only enter fresh signals — max 15 min delay to avoid poisoned data
+        if (Date.now() - sig.signalTime > 15 * 60_000) { results.push({ pair, action: "stale", detail: `signal age ${(Date.now() - sig.signalTime) / 60_000}min` }); continue; }
 
         // NEXT-BAR: fetch current market price as entry (skip initial pullback)
         let entryPrice: number;
@@ -986,8 +979,11 @@ async function runFibScan(ctx: any) {
 
         const riskDist = Math.abs(entryPrice - slPrice);
         if (riskDist <= 0) continue;
-        let sizeCoin = (balance * FIB_RISK_PCT) / riskDist;
-        const maxNotional = balance * MAX_MARGIN_FRACTION * FIB_LEVERAGE;
+        // Size from available balance (account for margin locked by open positions)
+        const usedMargin = openAfter.reduce((sum: number, t: any) => sum + (t.entryPrice * t.sizeCoin / t.leverage), 0);
+        const availableBalance = Math.max(0, balance - usedMargin);
+        let sizeCoin = (availableBalance * FIB_RISK_PCT) / riskDist;
+        const maxNotional = availableBalance * MAX_MARGIN_FRACTION * FIB_LEVERAGE;
         if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
 
         const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
