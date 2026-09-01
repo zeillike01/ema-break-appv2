@@ -1640,7 +1640,7 @@ async function runVolumeSpikeScan(ctx: any) {
       }
     }
 
-    // 2. No position limit — unrestricted to gather data.
+    // 2. One position at a time (guard prevents multi-entry)
     const openAfter = (
       await ctx.runQuery(api.paperTrading.getVolumeSpikeTrades)
     ).filter((t: any) => t.status === "open");
