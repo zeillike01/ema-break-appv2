@@ -1680,16 +1680,6 @@ async function runVolumeSpikeScan(ctx: any) {
           continue;
         }
 
-        // GUARD: max 20 concurrent volume-spike positions
-        const VS_MAX_OPEN = 20;
-        const liveOpen = (
-          await ctx.runQuery(api.paperTrading.getVolumeSpikeTrades)
-        ).filter((t: any) => t.status === "open");
-        if (liveOpen.length >= VS_MAX_OPEN) {
-          results.push({ pair, action: "skip", detail: `guard: ${liveOpen.length}/${VS_MAX_OPEN} position(s) open` });
-          continue;
-        }
-
         // NEXT-BAR: fetch current market price as entry (skip initial pullback)
         let entryPrice: number;
         try {
