@@ -138,11 +138,16 @@ export function detectFibSignal(
 ): { type: "LONG" | "SHORT"; entryPrice: number; slPrice: number; tpPrice: number; signalTime: number; stopDist: number; fibLevel: number } | null {
   if (k15.length < SWING_LOOKBACK * 2 + 10) return null;
 
-  const { swingHighs, swingLows } = detectSwings(k15);
+  // Only use closed bars — avoid forming-bar lookahead
+  const now = Date.now();
+  const closed = k15.filter((k) => k.closeTime <= now);
+  if (closed.length < SWING_LOOKBACK * 2 + 10) return null;
 
-  // Check the latest bar
-  const i = k15.length - 1;
-  const bar = k15[i];
+  const { swingHighs, swingLows } = detectSwings(closed);
+
+  // Check the latest closed bar
+  const i = closed.length - 1;
+  const bar = closed[i];
 
   // Get 4H MACD direction
   const macdDir = get4hMacdDirection(klines4h, bar.closeTime);
