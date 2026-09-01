@@ -2332,6 +2332,17 @@ export const patchTradeFields = mutation({
     drawdownPct: v.optional(v.number()),
     portfolioHeat: v.optional(v.number()),
     rollingWr20: v.optional(v.number()),
+    // Schema migration fields
+    type: v.optional(v.string()),
+    slPrice: v.optional(v.number()),
+    tpPrice: v.optional(v.number()),
+    session: v.optional(v.string()),
+    regime: v.optional(v.string()),
+    volPct: v.optional(v.number()),
+    spreadPct: v.optional(v.number()),
+    fibLevel: v.optional(v.number()),
+    durationBucket: v.optional(v.string()),
+    mfeCaptureRatio: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const updates: Record<string, any> = {};
