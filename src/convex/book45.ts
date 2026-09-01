@@ -1174,6 +1174,52 @@ export const deleteSessionSpikeClosedTrades = mutation({
   },
 });
 
+/** Delete all closed RAVS trades (inaccurate data: no 4H filter, wrong entryTime, deflated volRatio). */
+export const deleteRavsClosedTrades = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const trades = await ctx.db.query("paperTrades").collect();
+    let deleted = 0;
+    for (const t of trades) {
+      if ((t as any).book === "ravs" && (t as any).status === "closed") {
+        await ctx.db.delete(t._id);
+        deleted++;
+      }
+    }
+    // Reset RAVS account balance to 50
+    const acc = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "ravs")).first();
+    let balanceReset = false;
+    if (acc) {
+      await ctx.db.patch(acc._id, { balance: 150, startBalance: 150 });
+      balanceReset = true;
+    }
+    return { deleted, balanceReset, newBalance: 150 };
+  },
+});
+
+/** Delete all closed RAVS trades (inaccurate data: no 4H filter, wrong entry time, deflated volRatio). */
+export const deleteRavsClosedTrades = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const trades = await ctx.db.query("paperTrades").collect();
+    let deleted = 0;
+    for (const t of trades) {
+      if ((t as any).book === "ravs" && (t as any).status === "closed") {
+        await ctx.db.delete(t._id);
+        deleted++;
+      }
+    }
+    // Reset RAVS account balance to start fresh
+    const acc = await ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "ravs")).first();
+    let balanceReset = false;
+    if (acc) {
+      await ctx.db.patch(acc._id, { balance: 150, startBalance: 150, lastSignalTimes: {} });
+      balanceReset = true;
+    }
+    return { deleted, balanceReset, newBalance: 150 };
+  },
+});
+
 /** One-time fix: recalculate WIF and PEPE closed trades with 0.7R floor exit. */
 export const fixTrailStopTrades = mutation({
   args: {},
