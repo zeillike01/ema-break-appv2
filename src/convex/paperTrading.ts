@@ -1038,7 +1038,7 @@ async function runFibScan(ctx: any) {
             const closed = k15.filter((k: any) => k.isClosed !== false && k.closeTime <= sig.signalTime);
             if (closed.length < 21) return undefined;
             let volSum = 0;
-            for (let j = closed.length - 20; j < closed.length; j++) volSum += closed[j].volume;
+            for (let j = closed.length - 21; j < closed.length - 1; j++) volSum += closed[j].volume;
             const volSma = volSum / 20;
             return volSma > 0 ? closed[closed.length - 1].volume / volSma : undefined;
           })(),
@@ -1363,7 +1363,7 @@ function detectVolumeSpike(k15: Kline[]): {
   const i = closed.length - 1;
   if (i < 20) return null;
   let volSum = 0;
-  for (let j = i - 19; j <= i; j++) volSum += vols[j];
+  for (let j = i - 20; j < i; j++) volSum += vols[j];
   const volSma = volSum / 20;
   if (volSma <= 0) return null;
 
@@ -1736,7 +1736,7 @@ async function runVolumeSpikeScan(ctx: any) {
             const closed = k15.filter((k: any) => k.isClosed !== false && k.closeTime <= sig.signalTime);
             if (closed.length < 21) return undefined;
             let volSum = 0;
-            for (let j = closed.length - 20; j < closed.length; j++) volSum += closed[j].volume;
+            for (let j = closed.length - 21; j < closed.length - 1; j++) volSum += closed[j].volume;
             const volSma = volSum / 20;
             return volSma > 0 ? closed[closed.length - 1].volume / volSma : undefined;
           })(),
@@ -2378,7 +2378,7 @@ export const backfillKlineFields = action({
               const closed = k15.filter((k: any) => k.closeTime <= entryTime);
               if (closed.length >= 21) {
                 let volSum = 0;
-                for (let j = closed.length - 20; j < closed.length; j++) volSum += closed[j].volume;
+                for (let j = closed.length - 21; j < closed.length - 1; j++) volSum += closed[j].volume;
                 const volSma = volSum / 20;
                 if (volSma > 0) updates.volRatioAtEntry = +(closed[closed.length - 1].volume / volSma).toFixed(3);
               }

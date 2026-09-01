@@ -299,17 +299,19 @@ async function closeTrade45(
     }
   } catch { /* optional */ }
   const volDelta = volAtEntry != null && volAtExit != null ? +(volAtExit - volAtEntry).toFixed(4) : undefined;
-  // Tier 6: BTC/ETH move during trade
+  // Tier 6: BTC/ETH move during trade (full trade duration)
   let btcMoveDuringTrade: number | undefined;
   let ethMoveDuringTrade: number | undefined;
   try {
-    const btcK = await fetchKlines("BTC", "1h", 2);
+    const tradeHours = Math.max(2, Math.ceil((exitTime - trade.entryTime) / 3_600_000));
+    const btcK = await fetchKlines("BTC", "1h", Math.min(tradeHours + 2, 100));
     if (btcK.length >= 2) {
       btcMoveDuringTrade = +((btcK[btcK.length - 1].close - btcK[0].close) / btcK[0].close * 100).toFixed(4);
     }
   } catch { /* optional */ }
   try {
-    const ethK = await fetchKlines("ETH", "1h", 2);
+    const tradeHours = Math.max(2, Math.ceil((exitTime - trade.entryTime) / 3_600_000));
+    const ethK = await fetchKlines("ETH", "1h", Math.min(tradeHours + 2, 100));
     if (ethK.length >= 2) {
       ethMoveDuringTrade = +((ethK[ethK.length - 1].close - ethK[0].close) / ethK[0].close * 100).toFixed(4);
     }
