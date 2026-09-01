@@ -934,14 +934,20 @@ async function runFibScan(ctx: any) {
     const balance = accAfter?.balance ?? acc.balance;
 
     // 4. Scan for fresh Fibonacci signals
+    // Batch kline fetches to avoid MEXC rate limits (29 pairs × 2 TFs = 58 calls)
     const klineCache = new Map<string, Kline[]>();
     const klineCache4h = new Map<string, Kline[]>();
-    await Promise.all(pairs.map(async (pair: string) => {
-      try {
-        klineCache.set(pair, await fetchMexcKlines(pair, "15m", 300));
-        klineCache4h.set(pair, await fetchMexcKlines(pair, "4h", 100));
-      } catch { /* handled in loop */ }
-    }));
+    const BATCH = 4;
+    for (let b = 0; b < pairs.length; b += BATCH) {
+      const batch = pairs.slice(b, b + BATCH);
+      await Promise.all(batch.map(async (pair: string) => {
+        try {
+          klineCache.set(pair, await fetchMexcKlines(pair, "15m", 300));
+          klineCache4h.set(pair, await fetchMexcKlines(pair, "4h", 100));
+        } catch { /* handled in loop */ }
+      }));
+      if (b + BATCH < pairs.length) await new Promise(r => setTimeout(r, 300));
+    }
     for (const pair of pairs) {
       try {
         const k15 = klineCache.get(pair);
