@@ -776,8 +776,15 @@ async function runScan(ctx: any, book: BookName) {
           : entryPrice - stopDist * (book === "ravs" ? 1.3 : 3.5);
         signalTime = sig.signalTime;
         sigType = sig.type;
+      }
 
-
+      // 4H regime filter for RAVS — block counter-trend entries
+      if (book === "ravs") {
+        const allowed = await ravsRegimeAllows(pair, sigType as "LONG" | "SHORT");
+        if (!allowed) {
+          results.push({ pair, action: "blocked", detail: "4H regime filter" });
+          continue;
+        }
       }
 
       const last = lastSignalTimes[pair];
