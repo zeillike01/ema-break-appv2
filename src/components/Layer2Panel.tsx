@@ -45,7 +45,7 @@ export function Layer2Panel() {
   const trades = useQuery((api as any).paperTrading.getLayer2Trades);
   const signals = useQuery((api as any).strategyEngine.getRecentSignals, { limit: 20 });
   const config = useQuery((api as any).strategyEngine.getConfig);
-  const getOpenPnl = useAction(api.paperTrading.getOpenPnl);
+  const getOpenPnl = useAction((api as any).paperTrading.getLayer2OpenPnl);
   const closeManual = useAction(api.paperTrading.closeTradeManual);
 
   const [livePnl, setLivePnl] = useState<any>(null);
