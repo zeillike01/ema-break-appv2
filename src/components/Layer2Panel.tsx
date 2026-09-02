@@ -257,32 +257,35 @@ export function Layer2Panel() {
             <table className="w-full text-[11px]">
               <thead>
                 <tr className="text-slate-400 text-left sticky top-0 bg-white/70 backdrop-blur">
-                  <th className="pb-1 pr-3">Coin</th>
-                  <th className="pb-1 pr-3">Side</th>
-                  <th className="pb-1 pr-3">Entry</th>
-                  <th className="pb-1 pr-3">Exit</th>
-                  <th className="pb-1 pr-3">Fired (PHT)</th>
-                  <th className="pb-1 pr-3">Reason</th>
-                  <th className="pb-1 pr-3">Session</th>
-                  <th className="pb-1 pr-3">PnL $</th>
-                  <th className="pb-1">Score</th>
+                  <th className="pb-1 pr-2">Coin</th>
+                  <th className="pb-1 pr-2">Side</th>
+                  <th className="pb-1 pr-2">Entry</th>
+                  <th className="pb-1 pr-2">Exit</th>
+                  <th className="pb-1 pr-2">Reason</th>
+                  <th className="pb-1 pr-2">R</th>
+                  <th className="pb-1 pr-2">PnL</th>
+                  <th className="pb-1 pr-2">Fees</th>
+                  <th className="pb-1 pr-2">MFE</th>
+                  <th className="pb-1 pr-2">Bars</th>
+                  <th className="pb-1 pr-2">Score</th>
+                  <th className="pb-1">Session</th>
                 </tr>
               </thead>
               <tbody>
-                {closedTrades.map((t: any) => (
+                {closedTrades.map((t: any) => {
+                  const r = t.realizedR ?? 0;
+                  const isWin = (t.pnlUsd ?? 0) > 0;
+                  return (
                   <tr key={t._id} className="border-t border-white/40">
-                    <td className="py-1.5 pr-3 font-semibold text-slate-700">{t.coin}</td>
-                    <td className={cn("py-1.5 pr-3 font-medium", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>
+                    <td className="py-1 pr-2 font-semibold text-slate-700 text-[10px]">{t.coin}</td>
+                    <td className={cn("py-1 pr-2 font-medium text-[10px]", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>
                       {t.type}
                     </td>
-                    <td className="py-1.5 pr-3">${t.entryPrice.toLocaleString()}</td>
-                    <td className="py-1.5 pr-3">${t.exitPrice?.toLocaleString() ?? "—"}</td>
-                    <td className="py-1.5 pr-3 text-slate-500 text-[10px]">
-                      {t.signalTime ? phtOf(t.signalTime) : "—"}
-                    </td>
-                    <td className="py-1.5 pr-3">
+                    <td className="py-1 pr-2 text-[10px]">${t.entryPrice.toLocaleString()}</td>
+                    <td className="py-1 pr-2 text-[10px]">${t.exitPrice?.toLocaleString() ?? "—"}</td>
+                    <td className="py-1 pr-2">
                       <span className={cn(
-                        "px-1.5 rounded",
+                        "px-1 rounded text-[9px]",
                         t.reason === "Take Profit" ? "bg-emerald-100 text-emerald-700"
                           : t.reason === "Stop Loss" ? "bg-red-100 text-red-600"
                           : "bg-slate-100 text-slate-600",
@@ -290,17 +293,30 @@ export function Layer2Panel() {
                         {t.reason ?? "—"}
                       </span>
                     </td>
-                    <td className="py-1.5 pr-3 text-slate-500 text-[10px]">{t.session ?? "—"}</td>
-                    <td className={cn("py-1.5 pr-3 font-medium", (t.pnlUsd ?? 0) >= 0 ? "text-emerald-600" : "text-red-500")}>
-                      {(t.pnlUsd ?? 0) >= 0 ? "+" : ""}{(t.pnlUsd ?? 0).toFixed(2)}
+                    <td className={cn("py-1 pr-2 font-medium text-[10px]", isWin ? "text-emerald-600" : "text-red-500")}>
+                      {r >= 0 ? "+" : ""}{r.toFixed(1)}R
                     </td>
-                    <td className="py-1.5 text-[10px] text-slate-400">
+                    <td className={cn("py-1 pr-2 font-medium text-[10px]", isWin ? "text-emerald-600" : "text-red-500")}>
+                      {(t.pnlUsd ?? 0) >= 0 ? "+" : "−"}${Math.abs(t.pnlUsd ?? 0).toFixed(2)}
+                    </td>
+                    <td className="py-1 pr-2 text-[10px] text-slate-500">
+                      {t.totalFeesUsd != null ? `$${Number(t.totalFeesUsd).toFixed(2)}` : "—"}
+                    </td>
+                    <td className="py-1 pr-2 text-[10px]">
+                      {t.mfeR != null ? <span className="text-emerald-600">{Number(t.mfeR).toFixed(1)}R</span> : "—"}
+                    </td>
+                    <td className="py-1 pr-2 text-[10px] text-slate-500">
+                      {t.barsHeld != null ? `${t.barsHeld}b` : "—"}
+                    </td>
+                    <td className="py-1 pr-2 text-[10px] text-slate-400">
                       {t.longScore != null && t.shortScore != null
                         ? `L:${Number(t.longScore).toFixed(0)} S:${Number(t.shortScore).toFixed(0)}`
                         : "—"}
                     </td>
+                    <td className="py-1 text-[10px] text-slate-500">{t.session ?? "—"}</td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -1432,7 +1432,7 @@ async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitT
   });
 }
 
-
+/**
  * Acquire the scan lock. Returns false if another scan is still running.
  */
 export const acquireScanLock = mutation({

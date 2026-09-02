@@ -227,12 +227,6 @@ export const analyzeFibonacci = action({
     analyzeBook(ctx, (t: any) => t.book === "fibonacci", "fibonacci"),
 });
 
-export const analyzeVolumeSpike = action({
-  args: {},
-  handler: async (ctx) =>
-    analyzeBook(ctx, (t: any) => t.book === "volume-spike", "volume-spike"),
-});
-
 export const analyzeMain = action({
   args: {},
   handler: async (ctx) =>
@@ -250,7 +244,7 @@ export const analyze = action({
   args: { book: v.string() },
   handler: async (ctx, args) => {
     if (args.book === "all") {
-      const books = ["fibonacci", "volume-spike", "main", "layer2"];
+      const books = ["fibonacci", "main", "layer2"];
       const results: Record<string, any> = {};
       for (const b of books) {
         const filter =
