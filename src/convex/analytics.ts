@@ -239,12 +239,18 @@ export const analyzeMain = action({
     analyzeBook(ctx, (t: any) => t.book === "main" || t.book === undefined, "main"),
 });
 
+export const analyzeLayer2 = action({
+  args: {},
+  handler: async (ctx) =>
+    analyzeBook(ctx, (t: any) => t.book === "layer2", "layer2"),
+});
+
 /** Analyze a specific book by name, or "all" for every book at once. */
 export const analyze = action({
   args: { book: v.string() },
   handler: async (ctx, args) => {
     if (args.book === "all") {
-      const books = ["fibonacci", "volume-spike", "main"];
+      const books = ["fibonacci", "volume-spike", "main", "layer2"];
       const results: Record<string, any> = {};
       for (const b of books) {
         const filter =
