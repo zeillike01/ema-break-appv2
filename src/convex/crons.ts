@@ -2,18 +2,15 @@
  * Convex cron jobs.
  *
  * Intervals:
- *   - paper-tick (main VWAP): 5 min
+ *   - layer1-market-data: 2 min (fetches MEXC data for 29 pairs)
+ *   - layer2-strategy: 15 min (reads Layer 1 metrics, scores, enters trades)
  *   - vol-spike-tick: 5 min
  *   - fibonacci-tick: 5 min
- *   - layer1-market-data: 30s
- *   - layer2-strategy: 15 min
  *   - scalper-tick: DISABLED (paused)
  *
- * Removed: meanrev (disabled, no cron, losing strategy)
- * Removed: ravs (deleted)
- * Removed: session-spike (replaced by RAVS, now deleted)
+ * Removed: meanrev, ravs, session-spike
  *
- * Free tier: 1M calls/month. Current estimate: ~650K/month.
+ * Free tier: 1M calls/month. Current estimate: ~744K/month.
  */
 import { cronJobs } from "convex/server";
 import { api } from "./_generated/api";
@@ -24,11 +21,11 @@ const crons = cronJobs();
 // Layer 1: Market Data Engine — fetches MEXC data, computes fast metrics
 // Layer 2: Strategy Engine — reads metrics, scores, qualifies signals
 //
-// Usage: ~200K calls/month (Layer 1 at 30s + Layer 2 at 15m)
+// Layer 1 at 2min: ~626K calls/month (29 pairs × 21,600 ticks)
 
 crons.interval(
   "layer1-market-data",
-  { seconds: 30 },
+  { minutes: 2 },
   api.marketData.marketDataTick,
   {},
 );
