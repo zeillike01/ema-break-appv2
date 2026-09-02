@@ -383,6 +383,17 @@ export const getTrades = query({
   },
 });
 
+/** Layer 2 book: trades entered by the EMA momentum strategy engine. */
+export const getLayer2Trades = query({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("paperTrades").collect();
+    return all
+      .filter((t) => t.book === "layer2")
+      .sort((a, b) => b.entryTime - a.entryTime);
+  },
+});
+
 /** Mining export: ALL trades across all books, unfiltered. */
 export const getAllTradesRaw = query({
   args: {},
