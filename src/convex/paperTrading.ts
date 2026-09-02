@@ -214,7 +214,7 @@ async function fetchSpreadPct(coin: string): Promise<number | undefined> {
  * Build the enrichment record for a new trade. Best-effort: any failure
  * returns undefined fields — enrichment must NEVER block an entry.
  */
-async function buildTradeEnrichment(
+export async function buildTradeEnrichment(
   coin: string,
   k15: Kline[],
   signalTime: number,

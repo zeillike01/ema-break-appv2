@@ -20,6 +20,7 @@ import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { ema } from "../lib/mexc/metrics";
 import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import { buildTradeEnrichment } from "./paperTrading";
 
 // ── Constants ──
 
@@ -367,6 +368,9 @@ async function processPair(
     const stopDistPrice = entryPrice * slPct;
     const sizeCoin = riskAmount / stopDistPrice;
 
+    // Build full enrichment (same as volume spike book)
+    const enrich = await buildTradeEnrichment(pair, klines, now);
+
     // Insert trade
     const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
       coin: pair,
@@ -378,14 +382,10 @@ async function processPair(
       leverage: LEVERAGE,
       entryTime: now,
       signalTime: now,
+      signalPrice: entryPrice,
       variant: "layer2-v1",
       book: "layer2",
-      session: sessionOf(now),
-      volPct: metrics.atrPct,
-      spreadPct: metrics.spreadPct,
-      atrPctAtEntry: metrics.atrPct,
-      fundingRate: metrics.fundingRate,
-      bidAskImbalance: metrics.imbalance,
+      ...enrich,
       dayOfWeek: new Date(now).getUTCDay(),
       longScore: signal.longScore,
       shortScore: signal.shortScore,
@@ -644,6 +644,47 @@ export const resolveLayer2Exits = action({
           ? Math.abs(trade.entryPrice - trade.signalPrice) / trade.entryPrice * 10_000
           : undefined;
 
+        // Tier 5: vol at exit (ATR% at close time)
+        let volAtExit: number | undefined;
+        try {
+          const kExit = await fetchKlines(trade.coin, "15m", 20);
+          if (kExit.length >= 14) {
+            let atrSum = 0;
+            for (let i = kExit.length - 14; i < kExit.length; i++) {
+              const prev = kExit[i - 1]?.close ?? kExit[i].open;
+              atrSum += Math.max(
+                kExit[i].high - kExit[i].low,
+                Math.abs(kExit[i].high - prev),
+                Math.abs(kExit[i].low - prev),
+              );
+            }
+            volAtExit = +(atrSum / 14 / (kExit[kExit.length - 1]?.close || 1) * 100).toFixed(4);
+          }
+        } catch { /* optional */ }
+        const volAtEntry = trade.volPct ?? undefined;
+        const volDelta = volAtEntry != null && volAtExit != null ? +(volAtExit - volAtEntry).toFixed(4) : undefined;
+
+        // Tier 6: BTC/ETH move during trade
+        let btcMoveDuringTrade: number | undefined;
+        let ethMoveDuringTrade: number | undefined;
+        try {
+          const tradeHours = Math.max(2, Math.ceil((now - trade.entryTime) / 3_600_000));
+          const btcBars = Math.min(tradeHours + 2, 100);
+          const btcK = await fetchKlines("BTC", "1h", btcBars);
+          if (btcK.length >= 2) btcMoveDuringTrade = +((btcK[btcK.length - 1].close - btcK[0].close) / btcK[0].close * 100).toFixed(4);
+        } catch { /* optional */ }
+        try {
+          const tradeHours = Math.max(2, Math.ceil((now - trade.entryTime) / 3_600_000));
+          const ethBars = Math.min(tradeHours + 2, 100);
+          const ethK = await fetchKlines("ETH", "1h", ethBars);
+          if (ethK.length >= 2) ethMoveDuringTrade = +((ethK[ethK.length - 1].close - ethK[0].close) / ethK[0].close * 100).toFixed(4);
+        } catch { /* optional */ }
+
+        // Funding cost (8h windows)
+        const held8hWindows = Math.floor((now - trade.entryTime) / (8 * 3_600_000));
+        const FUNDING_COST_PER_8H = 0.0001; // 0.01% per 8h
+        const fundingCostUsd = held8hWindows * FUNDING_COST_PER_8H * notional;
+
         await ctx.runMutation(api.paperTrading.closeTrade, {
           id: trade._id,
           exitPrice,
@@ -659,6 +700,12 @@ export const resolveLayer2Exits = action({
           mfeCaptureRatio,
           entrySlippageBps,
           totalFeesUsd: +totalFees.toFixed(6),
+          fundingCostUsd: +fundingCostUsd.toFixed(6),
+          volAtEntry,
+          volAtExit,
+          volDelta,
+          btcMoveDuringTrade,
+          ethMoveDuringTrade,
         });
 
         closedCount++;
