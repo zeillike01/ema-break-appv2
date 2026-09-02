@@ -526,3 +526,118 @@ export const logSignal = mutation({
     await ctx.db.insert("strategySignals", args);
   },
 });
+
+// ── Exit Resolution: Check SL/TP for all open Layer 2 trades ──
+// This runs on a separate 2-min cron so exits are resolved quickly.
+// strategyTick (15 min) handles entries; this handles exits.
+
+export const resolveLayer2Exits = action({
+  args: {},
+  handler: async (ctx): Promise<{
+    status: string;
+    checked: number;
+    closed: number;
+    results: string[];
+  }> => {
+    const results: string[] = [];
+    let closedCount = 0;
+
+    // Get all open Layer 2 trades
+    const allTrades: any[] = await ctx.runQuery(api.paperTrading.getLayer2Trades);
+    const openTrades = allTrades.filter((t: any) => t.status === "open");
+
+    if (openTrades.length === 0) {
+      return { status: "ok", checked: 0, closed: 0, results: ["No open Layer 2 trades"] };
+    }
+
+    // Fetch current prices for all open trades in parallel
+    const pairs = [...new Set(openTrades.map((t: any) => t.coin))];
+    const priceMap = new Map<string, number>();
+    await Promise.all(
+      pairs.map(async (pair) => {
+        try {
+          const price = await fetchTickerPrice(pair);
+          if (price && price > 0) priceMap.set(pair, price);
+        } catch { /* skip */ }
+      }),
+    );
+
+    const now = Date.now();
+    const FEE_PCT = 0.06; // taker fee for exits
+
+    for (const trade of openTrades) {
+      const price = priceMap.get(trade.coin);
+      if (!price) {
+        results.push(`${trade.coin}: skip (no price)`);
+        continue;
+      }
+
+      const isLong = trade.type === "LONG";
+      const slPrice = trade.slPrice;
+      const tpPrice = trade.tpPrice;
+      let exitReason: string | null = null;
+      let exitPrice = price;
+
+      // Check SL and TP using current price
+      if (isLong) {
+        if (price <= slPrice) {
+          exitReason = "Stop Loss";
+          exitPrice = slPrice; // assume fill at SL level
+        } else if (tpPrice && price >= tpPrice) {
+          exitReason = "Take Profit";
+          exitPrice = tpPrice; // assume fill at TP level
+        }
+      } else {
+        if (price >= slPrice) {
+          exitReason = "Stop Loss";
+          exitPrice = slPrice;
+        } else if (tpPrice && price <= tpPrice) {
+          exitReason = "Take Profit";
+          exitPrice = tpPrice;
+        }
+      }
+
+      if (exitReason) {
+        // Calculate PnL
+        const side = isLong ? 1 : -1;
+        const notional = trade.entryPrice * trade.sizeCoin;
+        const exitFee = notional * (FEE_PCT / 100);
+        const entryFee = notional * (FEE_PCT / 100);
+        const pnlUsd = ((exitPrice - trade.entryPrice) * trade.sizeCoin * side) - exitFee - entryFee;
+        const marginUsd = notional / (trade.leverage || 50);
+        const pnlPercent = (pnlUsd / marginUsd) * 100;
+
+        // Compute realized R
+        const risk = Math.abs(trade.entryPrice - trade.slPrice);
+        const move = isLong ? exitPrice - trade.entryPrice : trade.entryPrice - exitPrice;
+        const realizedR = risk > 0 ? move / risk : 0;
+        const barsHeld = Math.round((now - trade.entryTime) / 900_000);
+        const durationBucket = barsHeld <= 4 ? "fast" : barsHeld <= 16 ? "medium" : "slow";
+
+        await ctx.runMutation(api.paperTrading.closeTrade, {
+          id: trade._id,
+          exitPrice,
+          exitTime: now,
+          reason: exitReason,
+          pnlUsd,
+          pnlPercent,
+          realizedR,
+          barsHeld,
+          durationBucket,
+        });
+
+        closedCount++;
+        results.push(`${trade.coin}: CLOSED ${exitReason} @ ${exitPrice.toFixed(4)} (PnL: $${pnlUsd.toFixed(2)}, R: ${realizedR.toFixed(2)})`);
+      } else {
+        results.push(`${trade.coin}: holding (price: ${price.toFixed(4)}, SL: ${slPrice.toFixed(4)}, TP: ${tpPrice?.toFixed(4) ?? "N/A"})`);
+      }
+    }
+
+    return {
+      status: "ok",
+      checked: openTrades.length,
+      closed: closedCount,
+      results,
+    };
+  },
+});

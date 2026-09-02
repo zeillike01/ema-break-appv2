@@ -4,13 +4,14 @@
  * Intervals:
  *   - layer1-market-data: 2 min (fetches MEXC data for 29 pairs)
  *   - layer2-strategy: 15 min (reads Layer 1 metrics, scores, enters trades)
+ *   - layer2-exit-tick: 2 min (checks SL/TP for open Layer 2 trades)
  *   - vol-spike-tick: 5 min
  *   - fibonacci-tick: 5 min
  *   - scalper-tick: DISABLED (paused)
  *
  * Removed: meanrev, ravs, session-spike
  *
- * Free tier: 1M calls/month. Current estimate: ~744K/month.
+ * Free tier: 1M calls/month. Current estimate: ~773K/month.
  */
 import { cronJobs } from "convex/server";
 import { api } from "./_generated/api";
@@ -34,6 +35,15 @@ crons.interval(
   "layer2-strategy",
   { minutes: 15 },
   api.strategyEngine.strategyTick,
+  {},
+);
+
+// Layer 2 Exit Scanner — checks SL/TP for all open Layer 2 trades every 2 min
+// strategyTick enters; this exits. Separate cron so exits resolve faster.
+crons.interval(
+  "layer2-exit-tick",
+  { minutes: 2 },
+  api.strategyEngine.resolveLayer2Exits,
   {},
 );
 
