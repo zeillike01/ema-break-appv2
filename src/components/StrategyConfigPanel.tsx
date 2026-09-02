@@ -44,7 +44,6 @@ const FIELDS: FieldDef[] = [
   { key: "spreadTight", label: "Spread Tight %", type: "number", min: 0, max: 0.5, step: 0.01, group: "Filters" },
   { key: "spreadWide", label: "Spread Wide %", type: "number", min: 0, max: 1, step: 0.01, group: "Filters" },
   { key: "atrSpikeMult", label: "ATR Spike Mult", type: "number", min: 1, max: 5, step: 0.1, group: "Filters" },
-  { key: "volCheckBars", label: "Vol Check Bars", type: "number", min: 1, max: 10, step: 1, group: "Filters" },
 ];
 
 export function StrategyConfigPanel() {

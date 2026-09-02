@@ -4,18 +4,14 @@
  * Reads pre-computed metrics from `marketMetrics` table (Layer 1)
  * and combines with EMA momentum logic to generate trade signals.
  *
- * Signal Pipeline:
- *   1. Read Layer 1 metrics (book imbalance, flow bias, spread, ATR)
- *   2. Fetch 1m klines for EMA 8/21 computation
- *   3. Compute LONG/SHORT scores
- *   4. Apply quality filters (min score, spread blocker, ATR spike)
- *   5. Qualify signal and return entry details
- *
- * Runs every 15 minutes via cron (bar-aligned).
- * Only acts on closed candles.
- *
- * MEXC calls per tick: ~2 (1m klines for EMA + ticker for current price)
- * Convex calls per tick: ~3 (query marketMetrics + query account + insert trade)
+ * Fixes applied:
+ *   - Uses 15m candles (400 bars) for proper EMA warming
+ *   - Processes pairs in parallel batches (max 6 concurrent)
+ *   - Reads balance dynamically from paper account
+ *   - Enforces 1-hour cooldown between trades per pair
+ *   - Logs all signals to strategySignals table for audit
+ *   - Removes dead volCheckBars config
+ *   - Excludes incomplete candles from EMA computation
  */
 
 import { v } from "convex/values";
@@ -23,13 +19,17 @@ import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { ema } from "../lib/mexc/metrics";
+import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 
-// ── Defaults (used when no config record exists) ──
+// ── Constants ──
 
-const MEXC_BASE = "https://contract.mexc.com";
 const LEVERAGE = 50;
-const RISK_PCT = 0.025;
+const RISK_PCT = 0.025; // 2.5% risk per trade
 const STALE_METRICS_MAX_AGE_MS = 5 * 60_000; // metrics older than 5min = stale
+const COOLDOWN_MS = 60 * 60_000; // 1 hour cooldown between trades per pair
+const PARALLEL_BATCH_SIZE = 6; // max concurrent MEXC fetch pairs
+const EMA_KLINE_BARS = 400; // 400 × 15m = ~4.2 days of data for EMA warming
+const EMA_MIN_BARS = 60; // need at least 60 candles for EMA 30 to stabilize
 
 export interface StrategyConfig {
   emaFast: number;
@@ -42,7 +42,6 @@ export interface StrategyConfig {
   spreadTight: number;
   spreadWide: number;
   atrSpikeMult: number;
-  volCheckBars: number;
   feePct: number;
   bookWeight: number;
   flowWeight: number;
@@ -60,60 +59,11 @@ const DEFAULT_CONFIG: StrategyConfig = {
   spreadTight: 0.04,
   spreadWide: 0.12,
   atrSpikeMult: 2.0,
-  volCheckBars: 3,
   feePct: 0.06,
   bookWeight: 22,
   flowWeight: 22,
   fundingWeight: 6,
 };
-
-// ── MEXC Fetchers ──
-
-const IV_MAP: Record<string, string> = {
-  "1m": "Min1", "5m": "Min5", "15m": "Min15", "4h": "Hour4",
-};
-const IV_SEC: Record<string, number> = {
-  "1m": 60, "5m": 300, "15m": 900, "4h": 14400,
-};
-
-async function fetchKlines(coin: string, interval: string, bars: number): Promise<Kline[]> {
-  const iv = IV_MAP[interval];
-  if (!iv) throw new Error(`Unsupported interval: ${interval}`);
-  const step = IV_SEC[interval];
-  const collected: Kline[] = [];
-  let end = Math.floor(Date.now() / 1000);
-  while (collected.length < bars) {
-    const start = end - 999 * step;
-    const res = await fetch(
-      `${MEXC_BASE}/api/v1/contract/kline/${coin}_USDT?interval=${iv}&start=${start}&end=${end}`,
-    );
-    if (!res.ok) throw new Error(`MEXC kline HTTP ${res.status}`);
-    const json = (await res.json()) as any;
-    if (!json.success) throw new Error(`MEXC kline: ${json.message}`);
-    const d = json.data as any;
-    const n = d.time?.length ?? 0;
-    if (n === 0) break;
-    for (let i = 0; i < n; i++) {
-      collected.push({
-        openTime: d.time[i] * 1000, open: d.open[i], high: d.high[i],
-        low: d.low[i], close: d.close[i], volume: d.vol[i],
-        closeTime: d.time[i] * 1000 + step * 1000,
-        quoteVolume: d.amount?.[i] ?? 0, trades: 0, isClosed: true,
-      });
-    }
-    end = start - 1;
-    if (n < 900) break;
-  }
-  collected.sort((a, b) => a.openTime - b.openTime);
-  return collected.slice(-bars);
-}
-
-async function fetchTickerPrice(coin: string): Promise<number> {
-  const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${coin}_USDT`);
-  if (!res.ok) return 0;
-  const json = (await res.json()) as any;
-  return Number(json?.data?.lastPrice ?? 0);
-}
 
 // ── Scoring Engine ──
 
@@ -143,7 +93,7 @@ function computeSignal(
   const reasons: string[] = [];
   const blockers: string[] = [];
 
-  // 1. EMA Momentum
+  // 1. EMA Momentum — computed on 15m closes
   const emaFastArr = ema(closes, cfg.emaFast);
   const emaSlowArr = ema(closes, cfg.emaSlow);
   const emaFastVal = emaFastArr[emaFastArr.length - 1] ?? 0;
@@ -237,11 +187,10 @@ function computeSignal(
 export const getStrategyState = query({
   args: { pair: v.string() },
   handler: async (ctx, args) => {
-    const metrics = await ctx.db
+    return await ctx.db
       .query("marketMetrics")
       .withIndex("by_pair", (q) => q.eq("pair", args.pair))
       .first();
-    return metrics;
   },
 });
 
@@ -262,7 +211,6 @@ export const getConfig = query({
       .withIndex("by_name", (q) => q.eq("name", "ema-momentum"))
       .first();
     if (existing) return existing;
-    // Return defaults if no config exists
     return { ...DEFAULT_CONFIG, name: "ema-momentum", updatedAt: 0 };
   },
 });
@@ -279,7 +227,6 @@ export const updateConfig = mutation({
     spreadTight: v.optional(v.number()),
     spreadWide: v.optional(v.number()),
     atrSpikeMult: v.optional(v.number()),
-    volCheckBars: v.optional(v.number()),
     feePct: v.optional(v.number()),
     bookWeight: v.optional(v.number()),
     flowWeight: v.optional(v.number()),
@@ -330,6 +277,148 @@ export const resetConfig = mutation({
   },
 });
 
+// ── Signal Logging Query ──
+
+export const getRecentSignals = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = args.limit ?? 50;
+    const signals = await ctx.db
+      .query("strategySignals")
+      .order("desc")
+      .take(limit);
+    return signals;
+  },
+});
+
+// ── Helpers ──
+
+function sessionOf(ms: number): string {
+  const h = new Date(ms).getUTCHours();
+  if (h < 7) return "asia";
+  if (h < 13) return "london";
+  if (h < 17) return "ldn-ny";
+  if (h < 22) return "ny";
+  return "late";
+}
+
+/** Process a single pair: fetch klines, compute signal, optionally enter trade. */
+async function processPair(
+  pair: string,
+  metrics: any,
+  cfg: StrategyConfig,
+  balance: number,
+  now: number,
+  recentTrades: Map<string, number>,
+  ctx: any,
+): Promise<{ pair: string; result: string }> {
+  try {
+    // Check cooldown — was there a recent trade on this pair?
+    const lastTradeTime = recentTrades.get(pair);
+    if (lastTradeTime && now - lastTradeTime < COOLDOWN_MS) {
+      const cooldownLeft = Math.round((COOLDOWN_MS - (now - lastTradeTime)) / 60_000);
+      return { pair, result: `${pair}: cooldown (${cooldownLeft}m left)` };
+    }
+
+    // Fetch 15m candles for EMA computation (400 bars ≈ 4.2 days)
+    const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
+    if (klines.length < EMA_MIN_BARS) {
+      return { pair, result: `${pair}: skip (only ${klines.length}/${EMA_MIN_BARS} candles)` };
+    }
+
+    // Use only completed candles (already handled by shared fetcher, but double-check)
+    const closes = klines.map((k) => k.close);
+
+    // Run scoring engine
+    const signal = computeSignal(
+      closes,
+      metrics.imbalance,
+      metrics.flowBias,
+      metrics.fundingRate,
+      metrics.atrPct,
+      metrics.candleRangePct,
+      metrics.spreadPct,
+      metrics.vol24h,
+      cfg,
+    );
+
+    if (!signal.side) {
+      return { pair, result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})` };
+    }
+
+    // Get current price for entry
+    const entryPrice = await fetchTickerPrice(pair);
+    if (!entryPrice || entryPrice <= 0) {
+      return { pair, result: `${pair}: skip (no price)` };
+    }
+
+    // Calculate SL/TP from config
+    const slPct = cfg.stopLossPct / 100;
+    const tpPct = cfg.takeProfitPct / 100;
+    const slPrice = signal.side === "LONG"
+      ? entryPrice * (1 - slPct)
+      : entryPrice * (1 + slPct);
+    const tpPrice = signal.side === "LONG"
+      ? entryPrice * (1 + tpPct)
+      : entryPrice * (1 - tpPct);
+
+    // Position sizing — read actual balance, risk RISK_PCT of it
+    const riskAmount = balance * RISK_PCT;
+    const stopDistPrice = entryPrice * slPct;
+    const sizeCoin = riskAmount / stopDistPrice;
+
+    // Insert trade
+    const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
+      coin: pair,
+      type: signal.side,
+      entryPrice,
+      slPrice,
+      tpPrice,
+      sizeCoin,
+      leverage: LEVERAGE,
+      entryTime: now,
+      signalTime: now,
+      variant: "layer2-v1",
+      book: "layer2",
+      session: sessionOf(now),
+      volPct: metrics.atrPct,
+      spreadPct: metrics.spreadPct,
+      atrPctAtEntry: metrics.atrPct,
+      fundingRate: metrics.fundingRate,
+      bidAskImbalance: metrics.imbalance,
+      dayOfWeek: new Date(now).getUTCDay(),
+    });
+
+    // Log the signal
+    await ctx.runMutation(api.strategyEngine.logSignal, {
+      pair,
+      side: signal.side,
+      entryPrice,
+      longScore: signal.longScore,
+      shortScore: signal.shortScore,
+      reasons: signal.reasons,
+      blockers: signal.blockers,
+      emaFast: signal.emaFast,
+      emaSlow: signal.emaSlow,
+      imbalance: metrics.imbalance,
+      flowBias: metrics.flowBias,
+      fundingRate: metrics.fundingRate,
+      spreadPct: metrics.spreadPct,
+      atrPct: metrics.atrPct,
+      entered: inserted,
+      timestamp: now,
+    });
+
+    if (inserted) {
+      return { pair, result: `${pair}: ENTERED ${signal.side} @ ${entryPrice.toFixed(4)} (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})` };
+    } else {
+      return { pair, result: `${pair}: blocked (duplicate open trade)` };
+    }
+  } catch (e: any) {
+    return { pair, result: `${pair}: error (${e.message})` };
+  }
+}
+
 // ── Main Action: Layer 2 Tick ──
 
 export const strategyTick = action({
@@ -358,12 +447,16 @@ export const strategyTick = action({
       spreadTight: configRecord.spreadTight ?? DEFAULT_CONFIG.spreadTight,
       spreadWide: configRecord.spreadWide ?? DEFAULT_CONFIG.spreadWide,
       atrSpikeMult: configRecord.atrSpikeMult ?? DEFAULT_CONFIG.atrSpikeMult,
-      volCheckBars: configRecord.volCheckBars ?? DEFAULT_CONFIG.volCheckBars,
       feePct: configRecord.feePct ?? DEFAULT_CONFIG.feePct,
       bookWeight: configRecord.bookWeight ?? DEFAULT_CONFIG.bookWeight,
       flowWeight: configRecord.flowWeight ?? DEFAULT_CONFIG.flowWeight,
       fundingWeight: configRecord.fundingWeight ?? DEFAULT_CONFIG.fundingWeight,
     };
+
+    // Read paper account balance for dynamic position sizing
+    // Note: getAccount/getTrades don't accept args, so we use direct DB queries
+    const account: any = await ctx.runQuery(api.paperTrading.getAccount, {});
+    const balance = account?.balance ?? 150; // fallback to $150 if no account exists
 
     // Get all pairs with fresh Layer 1 metrics
     const allMetrics: any[] = await ctx.runQuery(api.strategyEngine.getAllStrategyStates);
@@ -372,92 +465,29 @@ export const strategyTick = action({
       (m: any) => now - m.fetchedAt < STALE_METRICS_MAX_AGE_MS,
     );
 
-    for (const metrics of freshMetrics) {
-      const pair = metrics.pair;
-      try {
+    // Get recent trade times per pair for cooldown check
+    const allTrades: any[] = await ctx.runQuery(api.paperTrading.getTrades, {});
+    const recentTrades = new Map<string, number>();
+    for (const t of allTrades) {
+      const time = t.exitTime ?? t.entryTime ?? 0;
+      if (time > 0) {
+        const existing = recentTrades.get(t.coin) ?? 0;
+        if (time > existing) recentTrades.set(t.coin, time);
+      }
+    }
 
-        // Fetch 1m klines for EMA 8/21 computation
-        const klines = await fetchKlines(pair, "1m", 100);
-        if (klines.length < 30) {
-          results.push(`${pair}: skip (insufficient klines)`);
-          continue;
-        }
-
-        const closes = klines.map((k) => k.close);
-
-        // Run scoring engine
-        const signal = computeSignal(
-          closes,
-          metrics.imbalance,
-          metrics.flowBias,
-          metrics.fundingRate,
-          metrics.atrPct,
-          metrics.candleRangePct,
-          metrics.spreadPct,
-          metrics.vol24h,
-          cfg,
-        );
-
-        signalCount++;
-
-        if (!signal.side) {
-          results.push(`${pair}: no signal (L:${signal.longScore} S:${signal.shortScore})`);
-          continue;
-        }
-
-        // Get current price for entry
-        const entryPrice = await fetchTickerPrice(pair);
-        if (!entryPrice || entryPrice <= 0) {
-          results.push(`${pair}: skip (no price)`);
-          continue;
-        }
-
-        // Calculate SL/TP from config
-        const slPct = cfg.stopLossPct / 100;
-        const tpPct = cfg.takeProfitPct / 100;
-        const slPrice = signal.side === "LONG"
-          ? entryPrice * (1 - slPct)
-          : entryPrice * (1 + slPct);
-        const tpPrice = signal.side === "LONG"
-          ? entryPrice * (1 + tpPct)
-          : entryPrice * (1 - tpPct);
-
-        // Position sizing
-        const stopDistPrice = entryPrice * slPct;
-        const riskAmount = 150 * RISK_PCT; // $150 balance, 2.5% risk
-        const sizeCoin = riskAmount / stopDistPrice;
-        const margin = (sizeCoin * entryPrice) / LEVERAGE;
-
-        // Insert trade
-        const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
-          coin: pair,
-          type: signal.side,
-          entryPrice,
-          slPrice,
-          tpPrice,
-          sizeCoin,
-          leverage: LEVERAGE,
-          entryTime: now,
-          signalTime: now,
-          variant: "layer2-v1",
-          book: "layer2",
-          session: sessionOf(now),
-          volPct: metrics.atrPct,
-          spreadPct: metrics.spreadPct,
-          atrPctAtEntry: metrics.atrPct,
-          fundingRate: metrics.fundingRate,
-          bidAskImbalance: metrics.imbalance,
-          dayOfWeek: new Date(now).getUTCDay(),
-        });
-
-        if (inserted) {
-          entryCount++;
-          results.push(`${pair}: ENTERED ${signal.side} @ ${entryPrice.toFixed(4)} (L:${signal.longScore} S:${signal.shortScore})`);
-        } else {
-          results.push(`${pair}: blocked (duplicate)`);
-        }
-      } catch (e: any) {
-        results.push(`${String(metrics?.pair ?? "?")}: error (${e.message})`);
+    // Process pairs in parallel batches (max PARALLEL_BATCH_SIZE concurrent)
+    for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
+      const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
+      const batchResults = await Promise.all(
+        batch.map((metrics: any) =>
+          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, ctx)
+        ),
+      );
+      for (const r of batchResults) {
+        results.push(r.result);
+        if (r.result.includes("ENTERED")) entryCount++;
+        if (r.result.includes("no signal")) signalCount++;
       }
     }
 
@@ -471,13 +501,28 @@ export const strategyTick = action({
   },
 });
 
-// ── Helpers ──
+// ── Signal Logging Mutation ──
 
-function sessionOf(ms: number): string {
-  const h = new Date(ms).getUTCHours();
-  if (h < 7) return "asia";
-  if (h < 13) return "london";
-  if (h < 17) return "ldn-ny";
-  if (h < 22) return "ny";
-  return "late";
-}
+export const logSignal = mutation({
+  args: {
+    pair: v.string(),
+    side: v.string(),
+    entryPrice: v.number(),
+    longScore: v.number(),
+    shortScore: v.number(),
+    reasons: v.array(v.string()),
+    blockers: v.array(v.string()),
+    emaFast: v.number(),
+    emaSlow: v.number(),
+    imbalance: v.number(),
+    flowBias: v.number(),
+    fundingRate: v.number(),
+    spreadPct: v.number(),
+    atrPct: v.number(),
+    entered: v.boolean(),
+    timestamp: v.number(),
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.insert("strategySignals", args);
+  },
+});

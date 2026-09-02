@@ -225,7 +225,6 @@ const schema = defineSchema(
       spreadTight: v.number(),                   // spread % below which = tight (default 0.04)
       spreadWide: v.number(),                    // spread % above which = wide blocker (default 0.12)
       atrSpikeMult: v.number(),                  // candle range / ATR threshold for spike blocker (default 2.0)
-      volCheckBars: v.number(),                  // bars to check for zero-volume (default 3)
       feePct: v.number(),                        // total fee % per trade (default 0.06)
       // Book weight bonuses (added when Layer 1 data available)
       bookWeight: v.number(),                    // max order book imbalance score (default 22)
@@ -235,6 +234,25 @@ const schema = defineSchema(
       updatedAt: v.number(),                     // last update timestamp
       updatedBy: v.optional(v.string()),         // who updated it
     }).index("by_name", ["name"]),
+    // ── Layer 2: Signal Log (every signal for audit trail) ──
+    strategySignals: defineTable({
+      pair: v.string(),
+      side: v.string(),                          // "LONG" | "SHORT"
+      entryPrice: v.number(),
+      longScore: v.number(),
+      shortScore: v.number(),
+      reasons: v.array(v.string()),
+      blockers: v.array(v.string()),
+      emaFast: v.number(),
+      emaSlow: v.number(),
+      imbalance: v.number(),
+      flowBias: v.number(),
+      fundingRate: v.number(),
+      spreadPct: v.number(),
+      atrPct: v.number(),
+      entered: v.boolean(),                      // whether a trade was actually opened
+      timestamp: v.number(),
+    }).index("by_timestamp", ["timestamp"]),
   },
   {
     schemaValidation: false,
