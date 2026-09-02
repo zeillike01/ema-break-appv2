@@ -24,16 +24,48 @@ import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { ema } from "../lib/mexc/metrics";
 
-// ── Constants ──
+// ── Defaults (used when no config record exists) ──
 
 const MEXC_BASE = "https://contract.mexc.com";
-const START_SCORE = 50;
-const MIN_SCORE = 64;
-const MIN_GAP = 6;
 const LEVERAGE = 50;
 const RISK_PCT = 0.025;
-const FEE_RATE = 0.0006; // 0.06% taker fee
 const STALE_METRICS_MAX_AGE_MS = 5 * 60_000; // metrics older than 5min = stale
+
+export interface StrategyConfig {
+  emaFast: number;
+  emaSlow: number;
+  gapThreshold: number;
+  minScore: number;
+  minGap: number;
+  stopLossPct: number;
+  takeProfitPct: number;
+  spreadTight: number;
+  spreadWide: number;
+  atrSpikeMult: number;
+  volCheckBars: number;
+  feePct: number;
+  bookWeight: number;
+  flowWeight: number;
+  fundingWeight: number;
+}
+
+const DEFAULT_CONFIG: StrategyConfig = {
+  emaFast: 7,
+  emaSlow: 30,
+  gapThreshold: 0.02,
+  minScore: 8,
+  minGap: 2,
+  stopLossPct: 1.5,
+  takeProfitPct: 2.0,
+  spreadTight: 0.04,
+  spreadWide: 0.12,
+  atrSpikeMult: 2.0,
+  volCheckBars: 3,
+  feePct: 0.06,
+  bookWeight: 22,
+  flowWeight: 22,
+  fundingWeight: 6,
+};
 
 // ── MEXC Fetchers ──
 
@@ -104,65 +136,66 @@ function computeSignal(
   candleRangePct: number,
   spreadPct: number,
   vol24h: number,
+  cfg: StrategyConfig,
 ): SignalResult {
-  let longScore = START_SCORE;
-  let shortScore = START_SCORE;
+  let longScore = 0;
+  let shortScore = 0;
   const reasons: string[] = [];
   const blockers: string[] = [];
 
-  // 1. EMA 8/21 Momentum
-  const ema8Arr = ema(closes, 8);
-  const ema21Arr = ema(closes, 21);
-  const emaFast = ema8Arr[ema8Arr.length - 1] ?? 0;
-  const emaSlow = ema21Arr[ema21Arr.length - 1] ?? 0;
+  // 1. EMA Momentum
+  const emaFastArr = ema(closes, cfg.emaFast);
+  const emaSlowArr = ema(closes, cfg.emaSlow);
+  const emaFastVal = emaFastArr[emaFastArr.length - 1] ?? 0;
+  const emaSlowVal = emaSlowArr[emaSlowArr.length - 1] ?? 0;
 
-  if (emaFast > emaSlow) {
+  if (emaFastVal > emaSlowVal) {
     longScore += 16;
     shortScore -= 10;
-    reasons.push(`EMA8 > EMA21 (bullish momentum)`);
-  } else if (emaFast < emaSlow) {
+    reasons.push(`EMA${cfg.emaFast} > EMA${cfg.emaSlow} (bullish momentum)`);
+  } else if (emaFastVal < emaSlowVal) {
     shortScore += 16;
     longScore -= 10;
-    reasons.push(`EMA8 < EMA21 (bearish momentum)`);
+    reasons.push(`EMA${cfg.emaFast} < EMA${cfg.emaSlow} (bearish momentum)`);
   }
 
   // Strong separation
-  const emaGapPct = emaSlow > 0 ? ((emaFast - emaSlow) / emaSlow) * 100 : 0;
-  if (emaGapPct > 0.04) {
+  const emaGapPct = emaSlowVal > 0 ? ((emaFastVal - emaSlowVal) / emaSlowVal) * 100 : 0;
+  if (emaGapPct > cfg.gapThreshold) {
     longScore += 6;
     reasons.push(`Strong bullish EMA gap (${emaGapPct.toFixed(3)}%)`);
-  } else if (emaGapPct < -0.04) {
+  } else if (emaGapPct < -cfg.gapThreshold) {
     shortScore += 6;
     reasons.push(`Strong bearish EMA gap (${emaGapPct.toFixed(3)}%)`);
   }
 
   // 2. Order Book Imbalance (from Layer 1)
-  const imbScore = imbalance * 22;
+  const imbScore = imbalance * cfg.bookWeight;
   longScore += imbScore;
   shortScore -= imbScore;
   reasons.push(`Book imbalance: ${imbalance.toFixed(2)}`);
 
   // 3. Trade Flow Bias (from Layer 1)
-  const flowScore = flowBias * 22;
+  const flowScore = flowBias * cfg.flowWeight;
   longScore += flowScore;
   shortScore -= flowScore;
   reasons.push(`Flow bias: ${flowBias.toFixed(2)}`);
 
   // 4. Funding Rate (from Layer 1)
   if (fundingRate < 0) {
-    longScore += 6;
+    longScore += cfg.fundingWeight;
     reasons.push(`Negative funding (${fundingRate.toFixed(5)})`);
   } else if (fundingRate > 0.0002) {
-    shortScore += 6;
+    shortScore += cfg.fundingWeight;
     reasons.push(`High positive funding (${fundingRate.toFixed(5)})`);
   }
 
   // 5. Spread Quality (from Layer 1)
-  if (spreadPct < 0.04) {
+  if (spreadPct < cfg.spreadTight) {
     longScore += 4;
     shortScore += 4;
     reasons.push(`Tight spread (${spreadPct.toFixed(3)}%)`);
-  } else if (spreadPct > 0.12) {
+  } else if (spreadPct > cfg.spreadWide) {
     longScore -= 14;
     shortScore -= 14;
     blockers.push("Spread is wide");
@@ -172,7 +205,7 @@ function computeSignal(
   // 6. ATR Spike / Anti-FOMO (from Layer 1)
   if (atrPct > 0) {
     const spikeRatio = candleRangePct / atrPct;
-    if (spikeRatio > 2.4) {
+    if (spikeRatio > cfg.atrSpikeMult) {
       longScore -= 28;
       shortScore -= 28;
       blockers.push("Entry bar is an ATR spike — likely a chase");
@@ -190,13 +223,13 @@ function computeSignal(
 
   // Determine side
   let side: "LONG" | "SHORT" | null = null;
-  if (longScore >= MIN_SCORE && longScore >= shortScore + MIN_GAP && blockers.length === 0) {
+  if (longScore >= cfg.minScore && longScore >= shortScore + cfg.minGap && blockers.length === 0) {
     side = "LONG";
-  } else if (shortScore >= MIN_SCORE && shortScore >= longScore + MIN_GAP && blockers.length === 0) {
+  } else if (shortScore >= cfg.minScore && shortScore >= longScore + cfg.minGap && blockers.length === 0) {
     side = "SHORT";
   }
 
-  return { side, longScore, shortScore, reasons, blockers, emaFast, emaSlow };
+  return { side, longScore, shortScore, reasons, blockers, emaFast: emaFastVal, emaSlow: emaSlowVal };
 }
 
 // ── Queries ──
@@ -219,6 +252,84 @@ export const getAllStrategyStates = query({
   },
 });
 
+// ── Config Endpoints ──
+
+export const getConfig = query({
+  args: {},
+  handler: async (ctx) => {
+    const existing = await ctx.db
+      .query("strategyConfig")
+      .withIndex("by_name", (q) => q.eq("name", "ema-momentum"))
+      .first();
+    if (existing) return existing;
+    // Return defaults if no config exists
+    return { ...DEFAULT_CONFIG, name: "ema-momentum", updatedAt: 0 };
+  },
+});
+
+export const updateConfig = mutation({
+  args: {
+    emaFast: v.optional(v.number()),
+    emaSlow: v.optional(v.number()),
+    gapThreshold: v.optional(v.number()),
+    minScore: v.optional(v.number()),
+    minGap: v.optional(v.number()),
+    stopLossPct: v.optional(v.number()),
+    takeProfitPct: v.optional(v.number()),
+    spreadTight: v.optional(v.number()),
+    spreadWide: v.optional(v.number()),
+    atrSpikeMult: v.optional(v.number()),
+    volCheckBars: v.optional(v.number()),
+    feePct: v.optional(v.number()),
+    bookWeight: v.optional(v.number()),
+    flowWeight: v.optional(v.number()),
+    fundingWeight: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("strategyConfig")
+      .withIndex("by_name", (q) => q.eq("name", "ema-momentum"))
+      .first();
+
+    const updates: Record<string, any> = { updatedAt: Date.now() };
+    for (const [key, val] of Object.entries(args)) {
+      if (val != null) updates[key] = val;
+    }
+
+    if (existing) {
+      await ctx.db.patch(existing._id, updates);
+    } else {
+      await ctx.db.insert("strategyConfig", {
+        name: "ema-momentum",
+        ...DEFAULT_CONFIG,
+        updatedAt: Date.now(),
+        ...updates,
+      });
+    }
+    return { ok: true };
+  },
+});
+
+export const resetConfig = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const existing = await ctx.db
+      .query("strategyConfig")
+      .withIndex("by_name", (q) => q.eq("name", "ema-momentum"))
+      .first();
+    if (existing) {
+      await ctx.db.patch(existing._id, { ...DEFAULT_CONFIG, updatedAt: Date.now() });
+    } else {
+      await ctx.db.insert("strategyConfig", {
+        name: "ema-momentum",
+        ...DEFAULT_CONFIG,
+        updatedAt: Date.now(),
+      });
+    }
+    return { ok: true, config: DEFAULT_CONFIG };
+  },
+});
+
 // ── Main Action: Layer 2 Tick ──
 
 export const strategyTick = action({
@@ -233,6 +344,26 @@ export const strategyTick = action({
     const results: string[] = [];
     let signalCount = 0;
     let entryCount = 0;
+
+    // Load strategy config
+    const configRecord: any = await ctx.runQuery(api.strategyEngine.getConfig, {});
+    const cfg: StrategyConfig = {
+      emaFast: configRecord.emaFast ?? DEFAULT_CONFIG.emaFast,
+      emaSlow: configRecord.emaSlow ?? DEFAULT_CONFIG.emaSlow,
+      gapThreshold: configRecord.gapThreshold ?? DEFAULT_CONFIG.gapThreshold,
+      minScore: configRecord.minScore ?? DEFAULT_CONFIG.minScore,
+      minGap: configRecord.minGap ?? DEFAULT_CONFIG.minGap,
+      stopLossPct: configRecord.stopLossPct ?? DEFAULT_CONFIG.stopLossPct,
+      takeProfitPct: configRecord.takeProfitPct ?? DEFAULT_CONFIG.takeProfitPct,
+      spreadTight: configRecord.spreadTight ?? DEFAULT_CONFIG.spreadTight,
+      spreadWide: configRecord.spreadWide ?? DEFAULT_CONFIG.spreadWide,
+      atrSpikeMult: configRecord.atrSpikeMult ?? DEFAULT_CONFIG.atrSpikeMult,
+      volCheckBars: configRecord.volCheckBars ?? DEFAULT_CONFIG.volCheckBars,
+      feePct: configRecord.feePct ?? DEFAULT_CONFIG.feePct,
+      bookWeight: configRecord.bookWeight ?? DEFAULT_CONFIG.bookWeight,
+      flowWeight: configRecord.flowWeight ?? DEFAULT_CONFIG.flowWeight,
+      fundingWeight: configRecord.fundingWeight ?? DEFAULT_CONFIG.fundingWeight,
+    };
 
     // Get all pairs with fresh Layer 1 metrics
     const allMetrics: any[] = await ctx.runQuery(api.strategyEngine.getAllStrategyStates);
@@ -264,6 +395,7 @@ export const strategyTick = action({
           metrics.candleRangePct,
           metrics.spreadPct,
           metrics.vol24h,
+          cfg,
         );
 
         signalCount++;
@@ -280,18 +412,20 @@ export const strategyTick = action({
           continue;
         }
 
-        // Calculate SL/TP
-        const stopDist = entryPrice * 0.003; // 0.3% stop loss
+        // Calculate SL/TP from config
+        const slPct = cfg.stopLossPct / 100;
+        const tpPct = cfg.takeProfitPct / 100;
         const slPrice = signal.side === "LONG"
-          ? entryPrice - stopDist
-          : entryPrice + stopDist;
+          ? entryPrice * (1 - slPct)
+          : entryPrice * (1 + slPct);
         const tpPrice = signal.side === "LONG"
-          ? entryPrice + stopDist * 4 // 4R take profit
-          : entryPrice - stopDist * 4;
+          ? entryPrice * (1 + tpPct)
+          : entryPrice * (1 - tpPct);
 
         // Position sizing
+        const stopDistPrice = entryPrice * slPct;
         const riskAmount = 150 * RISK_PCT; // $150 balance, 2.5% risk
-        const sizeCoin = riskAmount / stopDist;
+        const sizeCoin = riskAmount / stopDistPrice;
         const margin = (sizeCoin * entryPrice) / LEVERAGE;
 
         // Insert trade

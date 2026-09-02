@@ -7,6 +7,7 @@ import { SignalBadge, StatusDot } from "@/components/SignalBadge";
 import { cn } from "@/lib/utils";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
 import { MexcLivePanel } from "@/components/MexcLivePanel";
+import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
 import type { Kline, StrategyState, Signal, BacktestResult } from "@/lib/types";
 import { POPULAR_SYMBOLS } from "@/lib/binance";
 import { api } from "@/convex/_generated/api";
@@ -916,6 +917,7 @@ export default function Dashboard() {
             {activeTab === "paper" && (
               <div className="space-y-4">
                 <PaperTradingPanel />
+                <StrategyConfigPanel />
               </div>
             )}      </div>
     </main>

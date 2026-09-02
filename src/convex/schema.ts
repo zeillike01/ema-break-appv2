@@ -207,6 +207,34 @@ const schema = defineSchema(
       fetchedAt: v.number(),                     // wall-clock ms when this snapshot was built
       klineCount: v.number(),                    // how many 1m candles were in the snapshot
     }).index("by_pair", ["pair"]),
+
+    // ── Layer 2: Configurable Strategy Parameters ──
+    strategyConfig: defineTable({
+      name: v.string(),                          // "ema-momentum" (single record)
+      // EMA settings
+      emaFast: v.number(),                       // fast EMA period (default 7)
+      emaSlow: v.number(),                       // slow EMA period (default 30)
+      gapThreshold: v.number(),                  // EMA gap % to trigger bonus (default 0.02)
+      // Scoring thresholds
+      minScore: v.number(),                      // minimum score to qualify (default 8 for EMA-only)
+      minGap: v.number(),                        // minimum gap between LONG and SHORT scores (default 2)
+      // Risk management
+      stopLossPct: v.number(),                   // stop loss % (default 1.5)
+      takeProfitPct: v.number(),                 // take profit % (default 2.0)
+      // Filters
+      spreadTight: v.number(),                   // spread % below which = tight (default 0.04)
+      spreadWide: v.number(),                    // spread % above which = wide blocker (default 0.12)
+      atrSpikeMult: v.number(),                  // candle range / ATR threshold for spike blocker (default 2.0)
+      volCheckBars: v.number(),                  // bars to check for zero-volume (default 3)
+      feePct: v.number(),                        // total fee % per trade (default 0.06)
+      // Book weight bonuses (added when Layer 1 data available)
+      bookWeight: v.number(),                    // max order book imbalance score (default 22)
+      flowWeight: v.number(),                    // max trade flow bias score (default 22)
+      fundingWeight: v.number(),                 // max funding rate score (default 6)
+      // Metadata
+      updatedAt: v.number(),                     // last update timestamp
+      updatedBy: v.optional(v.string()),         // who updated it
+    }).index("by_name", ["name"]),
   },
   {
     schemaValidation: false,
