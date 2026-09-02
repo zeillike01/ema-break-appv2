@@ -87,7 +87,7 @@ export const reconcileBalances = mutation({
   handler: async (ctx) => {
     const all = await ctx.db.query("paperTrades").collect();
     const accounts = await ctx.db.query("paperAccount").collect();
-    const books = ["main", "fibonacci", "volume-spike", "session-spike"];
+    const books = ["main", "fibonacci", "session-spike"];
     const results: Record<string, { before: number; after: number; closedPnl: number }> = {};
 
     for (const book of books) {
@@ -132,7 +132,7 @@ export const exportTrades = action({
       spreadPct: r.spreadPct ?? r.tags?.spreadPct,
       fibLevel: r.fibLevel ?? r.tags?.fibLevel,
     }));
-    const books = ["main", "fibonacci", "volume-spike", "session-spike"];
+    const books = ["main", "fibonacci", "session-spike"];
 
     const perBook: Record<string, any> = {};
     for (const b of books) {

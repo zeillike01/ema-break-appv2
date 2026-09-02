@@ -5,13 +5,12 @@
  *   - layer1-market-data: 2 min (fetches MEXC data for 29 pairs)
  *   - layer2-strategy: 15 min (reads Layer 1 metrics, scores, enters trades)
  *   - layer2-exit-tick: 2 min (checks SL/TP for open Layer 2 trades)
- *   - vol-spike-tick: 5 min
  *   - fibonacci-tick: 5 min
  *   - scalper-tick: DISABLED (paused)
  *
- * Removed: meanrev, ravs, session-spike
+ * Removed: meanrev, ravs, session-spike, volume-spike
  *
- * Free tier: 1M calls/month. Current estimate: ~773K/month.
+ * Free tier: 1M calls/month. Current estimate: ~721K/month.
  */
 import { cronJobs } from "convex/server";
 import { api } from "./_generated/api";
@@ -47,16 +46,8 @@ crons.interval(
   {},
 );
 
-// ── EXISTING BOOKS (volume-spike, fibonacci) ──
+// ── EXISTING BOOKS (fibonacci) ──
 // These continue running independently.
-
-// VOLUME SPIKE — 5-min scan
-crons.interval(
-  "mexc-vol-spike-tick",
-  { minutes: 5 },
-  api.paperTrading.volumeSpikeScan,
-  {},
-);
 
 // FIBONACCI — 5-min scan
 crons.interval(
