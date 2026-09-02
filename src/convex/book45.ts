@@ -1,16 +1,10 @@
 /**
  * BOOK 4 (vol-spike-v2) — data-collection books.
  *
- *   RETEST (now vol-spike-v2): volume >= 2x 20-bar SMA + body filter.
- *            Backtested: $98 on $150 in 21d, PF 1.56, 43% WR.
- *            Session filter: London + NY only.
- *            Vol filter: mid only (0.4-0.8% ATR).
- *            SL: wick extreme + 0.1% buffer. TP: fixed 2R.
- *
  *   MEANREV (v2): fade pattern gated by 4H MACD(8,17,9) trend filter.
  *            Green histogram → LONG fades only, red → SHORT fades only.
  *
- * Both reuse paperTrading's insertTrade/closeTrade (book-tagged rows).
+ * Reuses paperTrading's insertTrade/closeTrade (book-tagged rows).
  */
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
@@ -18,8 +12,6 @@ import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { calculateMACD } from "../lib/strategy";
-// RAVS detector inline (replaces session-spike)
-// scalper removed
 import { calculateRatchetExit, computeNearestFibLevel } from "./fibonacciStrategy";
 
 const MEXC_BASE = "https://contract.mexc.com";
@@ -432,108 +424,17 @@ async function meanRev4hAllows(coin: string, type: "LONG" | "SHORT"): Promise<bo
   }
 }
 
-// ── RAVS: Regime-Aligned Volume Spike detector ──
-// Volume 2.5-5x, body 0.3-0.7, 1.3R TP, no trail floor, block late session
-const RAVS_VOL_MIN = 2.5;
-const RAVS_VOL_MAX = 5.0;
-const RAVS_BODY_MIN = 0.3;
-const RAVS_BODY_MAX = 0.7;
-const RAVS_TP_R = 1.3;
-
-function detectRAVSSignal(klines: Kline[]): Sig | null {
-  const now = Date.now();
-  const closed = klines.filter(k => k.isClosed !== false && k.closeTime <= now);
-  if (closed.length < 25) return null;
-  const i = closed.length - 1;
-  const bar = closed[i];
-  // Block late session (22:00-00:00 UTC)
-  const h = new Date(bar.closeTime).getUTCHours();
-  if (h >= 22 || h < 0) return null;
-  // Volume ratio
-  let volSum = 0;
-  for (let j = i - 20; j < i; j++) volSum += closed[j].volume;
-  const volSma = volSum / 20;
-  if (volSma <= 0) return null;
-  const volRatio = bar.volume / volSma;
-  if (volRatio < RAVS_VOL_MIN || volRatio > RAVS_VOL_MAX) return null;
-  // Body ratio
-  const body = Math.abs(bar.close - bar.open);
-  const range = bar.high - bar.low;
-  if (range <= 0) return null;
-  const bodyRatio = body / range;
-  if (bodyRatio < RAVS_BODY_MIN || bodyRatio > RAVS_BODY_MAX) return null;
-  // Direction
-  const isLong = bar.close > bar.open;
-  const isShort = bar.close < bar.open;
-  if (!isLong && !isShort) return null;
-  // SL: wick extreme + buffer
-  const buffer = range * 0.001;
-  const slPrice = isLong ? bar.low - buffer : bar.high + buffer;
-  const entryPrice = bar.close;
-  const stopDist = Math.abs(entryPrice - slPrice);
-  if (stopDist <= 0) return null;
-  const stopPct = stopDist / entryPrice;
-  if (stopPct < 0.001 || stopPct > 0.03) return null;
-  const tpPrice = isLong ? entryPrice + RAVS_TP_R * stopDist : entryPrice - RAVS_TP_R * stopDist;
-  return {
-    type: isLong ? "LONG" : "SHORT",
-    entryPrice, slPrice, tpPrice,
-    signalTime: bar.closeTime,
-  };
-}
-
-// 4H regime filter for RAVS — blocks counter-trend trades
-async function ravsRegimeAllows(coin: string, type: "LONG" | "SHORT"): Promise<boolean> {
-  try {
-    const k4h = await fetchKlines(coin, "4h", 80);
-    if (k4h.length < 30) return true;
-    const closes = k4h.map(k => k.close);
-    const k_factor = 2 / 21;
-    let ema = closes[0];
-    const emas: number[] = [];
-    for (let i = 1; i < closes.length; i++) {
-      ema = closes[i] * k_factor + ema * (1 - k_factor);
-      emas.push(ema);
-    }
-    if (emas.length < 5) return true;
-    const slope = (emas[emas.length - 1] - emas[emas.length - 5]) / emas[emas.length - 5];
-    // ATR-normalized slope
-    let trSum = 0;
-    for (let i = k4h.length - 14; i < k4h.length; i++) {
-      const prev = i > 0 ? k4h[i - 1] : k4h[i];
-      trSum += Math.max(k4h[i].high - k4h[i].low, Math.abs(k4h[i].high - prev.close), Math.abs(k4h[i].low - prev.close));
-    }
-    const atr = trSum / 14;
-    const atrPct = atr / closes[closes.length - 1];
-    const slopeRatio = atrPct > 0 ? slope / atrPct : 0;
-    // Bullish: slope > +0.1 ATR, Bearish: slope < -0.1 ATR
-    if (slopeRatio > 0.1 && type === "LONG") return true;
-    if (slopeRatio < -0.1 && type === "SHORT") return true;
-    return false; // block counter-trend and neutral
-  } catch { return true; }
-}
-
 // ── Generic book machinery ──
 
-const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | null }> = {
-  "ravs": {
-    variant: "ravs-v1",
-    detect: (k: Kline[]) => detectRAVSSignal(k),
-  },
-} as const;
+const BOOKS: Record<string, { variant: string; detect: (k: Kline[]) => Sig | null }> = {} as const;
 
 type BookName = keyof typeof BOOKS;
 
 // ── Accounts / queries / mutations (per book) ──
 
-// scalper account removed
 export const getMeanRevAccount = query({
   args: {},
   handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "meanrev")).first(),
-});
-export const getRavsAccount = query({
-  args: {},
-  handler: async (ctx) => ctx.db.query("paperAccount").withIndex("by_name", (q: any) => q.eq("name", "ravs")).first(),
 });
 
 function tradesFor(book: string) {
@@ -543,9 +444,7 @@ function tradesFor(book: string) {
   };
 }
 // (typed as any — dynamic per-book helpers)
-// scalper trades removed
 export const getMeanRevTrades = query({ args: {}, handler: tradesFor("meanrev") });
-export const getRavsTrades = query({ args: {}, handler: tradesFor("ravs") });
 
 function ensureFor(book: BookName, version: string) {
   return async (ctx: any) => {
@@ -564,9 +463,7 @@ function ensureFor(book: BookName, version: string) {
     return await ctx.db.get(id);
   };
 }
-// scalper account removed
 export const ensureMeanRevAccount = mutation({ args: {}, handler: ensureFor("meanrev", "meanrev-v1") });
-export const ensureRavsAccount = mutation({ args: {}, handler: ensureFor("ravs", "ravs-v1") });
 
 function setEnabledFor(book: BookName) {
   return async (ctx: any, args: { enabled: boolean }) => {
@@ -574,9 +471,7 @@ function setEnabledFor(book: BookName) {
     if (acc) await ctx.db.patch(acc._id, { enabled: args.enabled });
   };
 }
-// scalper removed
 export const setMeanRevEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("meanrev") });
-export const setRavsEnabled = mutation({ args: { enabled: v.boolean() }, handler: setEnabledFor("ravs") });
 
 function signalsFor(book: BookName) {
   return async (ctx: any, args: { lastSignalTimes: Record<string, number>; lastScanTime: number; lastScanResult: string }) => {
@@ -593,14 +488,9 @@ function signalsFor(book: BookName) {
     });
   };
 }
-// scalper removed
 export const updateMeanRevSignals = mutation({
   args: { lastSignalTimes: v.record(v.string(), v.number()), lastScanTime: v.number(), lastScanResult: v.string() },
   handler: signalsFor("meanrev"),
-});
-export const updateRavsSignals = mutation({
-  args: { lastSignalTimes: v.record(v.string(), v.number()), lastScanTime: v.number(), lastScanResult: v.string() },
-  handler: signalsFor("ravs"),
 });
 
 function refillFor(book: BookName) {
@@ -616,18 +506,16 @@ function refillFor(book: BookName) {
     return { balance: START };
   };
 }
-// scalper removed
 export const refillMeanRevBalance = mutation({ args: {}, handler: refillFor("meanrev") });
-export const refillRavsBalance = mutation({ args: {}, handler: refillFor("ravs") });
 
 // ── Scans ──
 
 async function runScan(ctx: any, book: BookName) {
   const cfg = BOOKS[book];
-  const getAcc = book === "ravs" ? api.book45.getRavsAccount : api.book45.getMeanRevAccount;
-  const ensureAcc = book === "ravs" ? api.book45.ensureRavsAccount : api.book45.ensureMeanRevAccount;
-  const getTrades = book === "ravs" ? api.book45.getRavsTrades : api.book45.getMeanRevTrades;
-  const updateSigs = book === "ravs" ? api.book45.updateRavsSignals : api.book45.updateMeanRevSignals;
+  const getAcc = api.book45.getMeanRevAccount;
+  const ensureAcc = api.book45.ensureMeanRevAccount;
+  const getTrades = api.book45.getMeanRevTrades;
+  const updateSigs = api.book45.updateMeanRevSignals;
 
   const acc = await ctx.runMutation(ensureAcc, {});
   if (!acc?.enabled) return { status: "disabled" };
@@ -673,8 +561,7 @@ async function runScan(ctx: any, book: BookName) {
           if (adv > maeR) { maeR = adv; if (!maeHit) { timeToMae = barIdx; maeHit = true; } }
         }
         // Breakeven: once +1R reached, move SL to entry (free stop)
-        // RAVS uses pure 1.3R TP / original SL — no breakeven, no trailing
-        if (mfeR >= 1.0 && !(trade.trailLockPrice && trade.trailLockPrice > 0) && trade.variant !== "ravs-v1") {
+        if (mfeR >= 1.0 && !(trade.trailLockPrice && trade.trailLockPrice > 0)) {
           effectiveSl = trade.entryPrice;
           trade.trailLockPrice = trade.entryPrice;
           highestTrailR = 0;
@@ -687,7 +574,6 @@ async function runScan(ctx: any, book: BookName) {
         // This prevents a volatile bar from both arming breakeven AND triggering
         // the exit in the same iteration (common on 15m crypto wicks).
         if (breakevenJustArmed) continue;
-        // RAVS: no trailing floor — pure 1.3R TP / SL exit
         // ── Ratchet exit for fib book, fixed TP for everything else ──
         if (trade.variant === "fib-v1") {
           const isLong = trade.type === "LONG";
@@ -721,8 +607,8 @@ async function runScan(ctx: any, book: BookName) {
     }
   }
 
-  // 2. Position limit: ravs allows up to 3 concurrent, others allow 1
-  const MAX_OPEN = book === "ravs" ? 3 : 1;
+  // 2. Position limit: 1 concurrent position per book
+  const MAX_OPEN = 1;
   const openAfter = (await ctx.runQuery(getTrades, {})).filter((t: any) => t.status === "open");
   if (openAfter.length >= MAX_OPEN) {
     await ctx.runMutation(updateSigs, {
@@ -775,19 +661,10 @@ async function runScan(ctx: any, book: BookName) {
           ? entryPrice - stopDist
           : entryPrice + stopDist;
         tpPrice = sig.type === "LONG"
-          ? entryPrice + stopDist * (book === "ravs" ? 1.3 : 3.5)
-          : entryPrice - stopDist * (book === "ravs" ? 1.3 : 3.5);
+          ? entryPrice + stopDist * 3.5
+          : entryPrice - stopDist * 3.5;
         signalTime = sig.signalTime;
         sigType = sig.type;
-      }
-
-      // 4H regime filter for RAVS — block counter-trend entries
-      if (book === "ravs") {
-        const allowed = await ravsRegimeAllows(pair, sigType as "LONG" | "SHORT");
-        if (!allowed) {
-          results.push({ pair, action: "blocked", detail: "4H regime filter" });
-          continue;
-        }
       }
 
       const last = lastSignalTimes[pair];
@@ -797,10 +674,8 @@ async function runScan(ctx: any, book: BookName) {
 
       const rd = Math.abs(entryPrice - slPrice);
       if (rd <= 0) continue;
-      // Use available balance (account balance minus margin locked by open positions)
-      const sizingBalance = book === "ravs" ? availableBalance : balance;
-      let sizeCoin = (sizingBalance * RISK) / rd;
-      const maxNotional = sizingBalance * MAXM * LEV;
+      let sizeCoin = (balance * RISK) / rd;
+      const maxNotional = balance * MAXM * LEV;
       if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
 
       const enrichK = kData;
@@ -856,11 +731,10 @@ async function runScan(ctx: any, book: BookName) {
         rollingWr20,
         drawdownPct,
         portfolioHeat: openCount + 1,
-      });
-      if (ok) {
+      });        if (ok) {
         lastSignalTimes[pair] = signalTime;
         results.push({ pair, action: "entered", detail: `${sigType} @ ${entryPrice.toPrecision(6)}` });
-        if (book !== "ravs" || results.filter((r) => r.action === "entered").length >= MAX_OPEN) break; // ravs: up to MAX_OPEN, others: 1
+        if (results.filter((r) => r.action === "entered").length >= MAX_OPEN) break;
       }
     } catch (e: any) {
       results.push({ pair, action: "error", detail: e.message });
@@ -876,11 +750,6 @@ async function runScan(ctx: any, book: BookName) {
 }
 
 // scalper scan removed
-// meanRevScan: DISABLED — removed from crons
-export const ravsScan = action({
-  args: {},
-  handler: async (ctx) => runScan(ctx, "ravs"),
-});
 
 // scalper slow tick removed
 
@@ -960,11 +829,7 @@ export const getMeanRevOpenPnl = action({
   handler: async (ctx): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> =>
     openPnlFor(api.book45.getMeanRevTrades)(ctx),
 });
-export const getRavsOpenPnl = action({
-  args: {},
-  handler: async (ctx): Promise<{ positions: any[]; totalUnrealized: number; asOf: number }> =>
-    openPnlFor(api.book45.getRavsTrades)(ctx),
-});
+
 
 // scalper migration removed
 

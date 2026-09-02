@@ -3,16 +3,17 @@
  *
  * Intervals:
  *   - paper-tick (main VWAP): 5 min
- *   - vol-spike-tick: 2 min
+ *   - vol-spike-tick: 5 min
  *   - fibonacci-tick: 5 min
- *   - ravs-tick: 2 min
+ *   - layer1-market-data: 30s
+ *   - layer2-strategy: 15 min
  *   - scalper-tick: DISABLED (paused)
- *   - data-books-slow (scalper): 15 min (bar-aligned)
  *
  * Removed: meanrev (disabled, no cron, losing strategy)
- * Removed: session-spike (replaced by RAVS)
+ * Removed: ravs (deleted)
+ * Removed: session-spike (replaced by RAVS, now deleted)
  *
- * Free tier: 1M calls/month. Current estimate: ~450K/month.
+ * Free tier: 1M calls/month. Current estimate: ~650K/month.
  */
 import { cronJobs } from "convex/server";
 import { api } from "./_generated/api";
@@ -39,7 +40,7 @@ crons.interval(
   {},
 );
 
-// ── EXISTING BOOKS (volume-spike, fibonacci, ravs) ──
+// ── EXISTING BOOKS (volume-spike, fibonacci) ──
 // These continue running independently.
 
 // VOLUME SPIKE — 5-min scan
@@ -55,14 +56,6 @@ crons.interval(
   "mexc-fibonacci-tick",
   { minutes: 5 },
   api.paperTrading.fibScan,
-  {},
-);
-
-// RAVS — 2-min scan
-crons.interval(
-  "mexc-ravs-tick",
-  { minutes: 2 },
-  api.book45.ravsScan,
   {},
 );
 

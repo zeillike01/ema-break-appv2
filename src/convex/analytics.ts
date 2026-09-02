@@ -4,7 +4,6 @@
  * Usage:
  *   bun convex run analytics:analyzeFibonacci
  *   bun convex run analytics:analyzeVolumeSpike
- *   bun convex run analytics:analyzeRavs
  *   bun convex run analytics:analyzeMain
  *   bun convex run analytics:analyze {"book":"all"}
  *
@@ -234,12 +233,6 @@ export const analyzeVolumeSpike = action({
     analyzeBook(ctx, (t: any) => t.book === "volume-spike", "volume-spike"),
 });
 
-export const analyzeRavs = action({
-  args: {},
-  handler: async (ctx) =>
-    analyzeBook(ctx, (t: any) => t.book === "ravs", "ravs"),
-});
-
 export const analyzeMain = action({
   args: {},
   handler: async (ctx) =>
@@ -251,7 +244,7 @@ export const analyze = action({
   args: { book: v.string() },
   handler: async (ctx, args) => {
     if (args.book === "all") {
-      const books = ["fibonacci", "volume-spike", "ravs", "main"];
+      const books = ["fibonacci", "volume-spike", "main"];
       const results: Record<string, any> = {};
       for (const b of books) {
         const filter =

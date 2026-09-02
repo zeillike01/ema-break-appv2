@@ -304,21 +304,3 @@ export function DataBookPanel({
   );
 }
 
-/** Book 5 — Volume Spike + Session Filter (London/NY only) */
-export function SessionSpikeBookPanel() {
-  return (
-    <DataBookPanel
-      title="RAVS Book"
-      subtitle="ravs-v1"
-      mechanics="2.5-5× volume spike + 4H regime filter · all sessions · 1.3R TP · no trail floor"
-      accent="bg-cyan-500"
-      accountQuery={api.book45.getRavsAccount}
-      tradesQuery={api.book45.getRavsTrades}
-      pnlAction={api.book45.getRavsOpenPnl}
-      setEnabledMutation={api.book45.setRavsEnabled}
-      refillMutation={api.book45.refillRavsBalance}
-      diagramSrc="/volume-spike-strategy.svg"
-      diagramAlt="RAVS — regime-aligned volume spike entry diagram"
-    />
-  );
-}
