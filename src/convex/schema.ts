@@ -179,6 +179,34 @@ const schema = defineSchema(
       ethMoveDuringTrade: v.optional(v.number()), // ETH % change from entry to exit
       pairVsBtc1h: v.optional(v.number()),        // pair return vs BTC return over 1H at entry
     }).index("by_status", ["status"]),
+
+    // ── LAYER 1: Market Data Metrics (real-time computed by marketData cron) ──
+    marketMetrics: defineTable({
+      pair: v.string(),                          // "SOL", "ETH", etc.
+      // Price
+      lastPrice: v.number(),                     // latest close / last traded price
+      bestBid: v.number(),                       // top of book bid
+      bestAsk: v.number(),                       // top of book ask
+      spreadPct: v.number(),                     // (ask - bid) / mid * 100
+      // Order Book
+      bidDepth: v.number(),                      // total notional on bid side (20 levels)
+      askDepth: v.number(),                      // total notional on ask side (20 levels)
+      imbalance: v.number(),                     // (bid - ask) / (bid + ask) → -1 to +1
+      // Trade Flow
+      buyVol5s: v.number(),                      // aggressive buy volume (last 5s)
+      sellVol5s: v.number(),                     // aggressive sell volume (last 5s)
+      flowBias: v.number(),                      // (buy - sell) / (buy + sell) → -1 to +1
+      // Funding
+      fundingRate: v.number(),                   // perpetual funding rate
+      // Volatility
+      atrPct: v.number(),                        // ATR(14) as % of price on 1m candles
+      candleRangePct: v.number(),                // current candle range as % of price
+      // Volume
+      vol24h: v.number(),                        // 24h quote volume
+      // Metadata
+      fetchedAt: v.number(),                     // wall-clock ms when this snapshot was built
+      klineCount: v.number(),                    // how many 1m candles were in the snapshot
+    }).index("by_pair", ["pair"]),
   },
   {
     schemaValidation: false,
