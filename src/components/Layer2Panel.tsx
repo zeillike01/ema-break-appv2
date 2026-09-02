@@ -9,8 +9,9 @@ import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
-  Loader2, Square, Activity, Brain,
+  Loader2, Square, Activity, Brain, BarChart3,
 } from "lucide-react";
+import { Layer2DataPanel } from "@/components/Layer2DataPanel";
 
 const START_BALANCE = 150;
 
@@ -50,6 +51,7 @@ export function Layer2Panel() {
 
   const [livePnl, setLivePnl] = useState<any>(null);
   const [closing, setClosing] = useState<string | null>(null);
+  const [view, setView] = useState<"trades" | "data">("trades");
 
   // Poll live PnL every 2 min when there are open positions
   useEffect(() => {
@@ -81,6 +83,31 @@ export function Layer2Panel() {
 
   return (
     <div className="space-y-4">
+      {/* ── View Toggle ── */}
+      <div className="flex gap-1 bg-white/20 backdrop-blur-sm rounded-xl p-1 border border-white/30 w-fit">
+        <button
+          onClick={() => setView("trades")}
+          className={cn(
+            "rounded-lg px-4 py-1.5 text-xs font-medium transition-all",
+            view === "trades" ? "bg-white/60 text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700",
+          )}
+        >
+          Trades
+        </button>
+        <button
+          onClick={() => setView("data")}
+          className={cn(
+            "flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-all",
+            view === "data" ? "bg-white/60 text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700",
+          )}
+        >
+          <BarChart3 className="size-3" />
+          Advanced Data
+        </button>
+      </div>
+
+      {view === "data" ? <Layer2DataPanel /> : (
+      <>
       {/* ── Header + Status ── */}
       <GlassCard className="p-4">
         <div className="flex items-center justify-between mb-2">
@@ -376,6 +403,8 @@ export function Layer2Panel() {
           </div>
         )}
       </GlassCard>
+      </>
+      )}
     </div>
   );
 }
