@@ -106,7 +106,8 @@ export function Layer2Panel() {
         </button>
       </div>
 
-      {view === "data" ? <Layer2DataPanel /> : (
+      {view === "data" && <Layer2DataPanel />}
+      {view === "trades" && (
       <>
       {/* ── Header + Status ── */}
       <GlassCard className="p-4">
