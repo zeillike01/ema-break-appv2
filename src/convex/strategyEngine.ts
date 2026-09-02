@@ -387,6 +387,8 @@ async function processPair(
       fundingRate: metrics.fundingRate,
       bidAskImbalance: metrics.imbalance,
       dayOfWeek: new Date(now).getUTCDay(),
+      longScore: signal.longScore,
+      shortScore: signal.shortScore,
     });
 
     // Log the signal
@@ -563,7 +565,9 @@ export const resolveLayer2Exits = action({
     );
 
     const now = Date.now();
-    const FEE_PCT = 0.06; // taker fee for exits
+    const TAKER_FEE = 0.0006; // 0.06% taker fee
+    const MAKER_FEE = 0.0002; // 0.02% maker fee
+    const EXIT_SLIP_BPS = 3; // 3 bps exit slippage on SL
 
     for (const trade of openTrades) {
       const price = priceMap.get(trade.coin);
@@ -582,37 +586,63 @@ export const resolveLayer2Exits = action({
       if (isLong) {
         if (price <= slPrice) {
           exitReason = "Stop Loss";
-          exitPrice = slPrice; // assume fill at SL level
+          // SL exits get slippage: price moves against you past the SL level
+          exitPrice = slPrice * (1 - EXIT_SLIP_BPS / 10_000);
         } else if (tpPrice && price >= tpPrice) {
           exitReason = "Take Profit";
-          exitPrice = tpPrice; // assume fill at TP level
+          exitPrice = tpPrice; // TP limit fill — no slippage
         }
       } else {
         if (price >= slPrice) {
           exitReason = "Stop Loss";
-          exitPrice = slPrice;
+          exitPrice = slPrice * (1 + EXIT_SLIP_BPS / 10_000);
         } else if (tpPrice && price <= tpPrice) {
           exitReason = "Take Profit";
           exitPrice = tpPrice;
         }
       }
 
+      // Track MFE/MAE using current price vs entry
+      const risk = Math.abs(trade.entryPrice - trade.slPrice);
+      let mfeR = 0;
+      let maeR = 0;
+      if (risk > 0) {
+        const favMove = isLong
+          ? (price - trade.entryPrice) / risk
+          : (trade.entryPrice - price) / risk;
+        const advMove = isLong
+          ? (trade.entryPrice - price) / risk
+          : (price - trade.entryPrice) / risk;
+        mfeR = Math.max(0, favMove);
+        maeR = Math.max(0, advMove);
+      }
+
       if (exitReason) {
-        // Calculate PnL
+        // Calculate PnL with fees
         const side = isLong ? 1 : -1;
         const notional = trade.entryPrice * trade.sizeCoin;
-        const exitFee = notional * (FEE_PCT / 100);
-        const entryFee = notional * (FEE_PCT / 100);
-        const pnlUsd = ((exitPrice - trade.entryPrice) * trade.sizeCoin * side) - exitFee - entryFee;
+        const entryFee = notional * TAKER_FEE; // entry was market (taker)
+        const exitFeePct = exitReason === "Take Profit" ? MAKER_FEE : TAKER_FEE;
+        const exitFee = notional * exitFeePct;
+        const totalFees = entryFee + exitFee;
+        const grossPnl = (exitPrice - trade.entryPrice) * trade.sizeCoin * side;
+        const pnlUsd = grossPnl - totalFees;
         const marginUsd = notional / (trade.leverage || 50);
         const pnlPercent = (pnlUsd / marginUsd) * 100;
 
         // Compute realized R
-        const risk = Math.abs(trade.entryPrice - trade.slPrice);
         const move = isLong ? exitPrice - trade.entryPrice : trade.entryPrice - exitPrice;
         const realizedR = risk > 0 ? move / risk : 0;
         const barsHeld = Math.round((now - trade.entryTime) / 900_000);
         const durationBucket = barsHeld <= 4 ? "fast" : barsHeld <= 16 ? "medium" : "slow";
+
+        // MFE capture ratio: how much of the max favorable move did we capture?
+        const mfeCaptureRatio = mfeR > 0 ? +(realizedR / mfeR).toFixed(4) : undefined;
+
+        // Entry slippage: difference between signal price and fill price
+        const entrySlippageBps = trade.signalPrice && trade.signalPrice > 0
+          ? Math.abs(trade.entryPrice - trade.signalPrice) / trade.entryPrice * 10_000
+          : undefined;
 
         await ctx.runMutation(api.paperTrading.closeTrade, {
           id: trade._id,
@@ -624,10 +654,15 @@ export const resolveLayer2Exits = action({
           realizedR,
           barsHeld,
           durationBucket,
+          mfeR,
+          maeR,
+          mfeCaptureRatio,
+          entrySlippageBps,
+          totalFeesUsd: +totalFees.toFixed(6),
         });
 
         closedCount++;
-        results.push(`${trade.coin}: CLOSED ${exitReason} @ ${exitPrice.toFixed(4)} (PnL: $${pnlUsd.toFixed(2)}, R: ${realizedR.toFixed(2)})`);
+        results.push(`${trade.coin}: CLOSED ${exitReason} @ ${exitPrice.toFixed(4)} (PnL: $${pnlUsd.toFixed(2)}, R: ${realizedR.toFixed(2)}, MFE: ${mfeR.toFixed(1)}R, MAE: ${maeR.toFixed(1)}R)`);
       } else {
         results.push(`${trade.coin}: holding (price: ${price.toFixed(4)}, SL: ${slPrice.toFixed(4)}, TP: ${tpPrice?.toFixed(4) ?? "N/A"})`);
       }

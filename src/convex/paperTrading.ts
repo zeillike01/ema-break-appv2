@@ -2009,6 +2009,8 @@ export const insertTrade = mutation({
     drawdownPct: v.optional(v.number()),
     portfolioHeat: v.optional(v.number()),
     pairVsBtc1h: v.optional(v.number()),
+    longScore: v.optional(v.number()),
+    shortScore: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";
