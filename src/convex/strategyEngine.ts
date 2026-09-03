@@ -579,9 +579,10 @@ export const resolveLayer2Exits = action({
     const results: string[] = [];
     let closedCount = 0;
 
-    // Get all open Layer 2 trades
-    const allTrades: any[] = await ctx.runQuery(api.paperTrading.getLayer2Trades);
-    const openTrades = allTrades.filter((t: any) => t.status === "open");
+    // Get all open Layer 2 trades (index-scoped read: book=layer2, status=open).
+    // The old full-table getLayer2Trades collect() re-read all 400+ paperTrades
+    // every 2 minutes — the single biggest driver of the Database I/O meter.
+    const openTrades: any[] = await ctx.runQuery(api.paperTrading.getOpenLayer2Trades);
 
     if (openTrades.length === 0) {
       return { status: "ok", checked: 0, closed: 0, results: ["No open Layer 2 trades"] };

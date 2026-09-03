@@ -178,7 +178,10 @@ const schema = defineSchema(
       btcMoveDuringTrade: v.optional(v.number()), // BTC % change from entry to exit
       ethMoveDuringTrade: v.optional(v.number()), // ETH % change from entry to exit
       pairVsBtc1h: v.optional(v.number()),        // pair return vs BTC return over 1H at entry
-    }).index("by_status", ["status"]),
+    })
+      .index("by_status", ["status"])
+      .index("by_book", ["book"])
+      .index("by_book_status", ["book", "status"]),
 
     // ── LAYER 1: Market Data Metrics (real-time computed by marketData cron) ──
     marketMetrics: defineTable({

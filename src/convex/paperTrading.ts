@@ -375,11 +375,15 @@ export const getAccount = query({
 export const getTrades = query({
   args: {},
   handler: async (ctx) => {
-    const all = await ctx.db.query("paperTrades").collect();
-    // Other books' trades (fibonacci/retest/meanrev/volume-spike) live in the same
-    // table but are managed by their own engines — never leak them into the
-    // main book's dashboard, exit resolution, or scan logic.
-    return all.filter((t) => t.book === "main" || t.book === undefined).sort((a, b) => b.entryTime - a.entryTime);
+    // Index-scoped read: only the main book's rows. Legacy rows without a
+    // `book` field (pre-book-tagging main trades) no longer exist in the DB,
+    // so `by_book` == "main" is equivalent to the old full-table filter while
+    // costing a fraction of the I/O (and not re-running on other books' writes).
+    return await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book", (q) => q.eq("book", "main"))
+      .collect()
+      .then((all) => all.sort((a, b) => b.entryTime - a.entryTime));
   },
 });
 
@@ -387,10 +391,24 @@ export const getTrades = query({
 export const getLayer2Trades = query({
   args: {},
   handler: async (ctx) => {
-    const all = await ctx.db.query("paperTrades").collect();
-    return all
-      .filter((t) => t.book === "layer2")
-      .sort((a, b) => b.entryTime - a.entryTime);
+    const all = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book", (q) => q.eq("book", "layer2"))
+      .collect();
+    return all.sort((a, b) => b.entryTime - a.entryTime);
+  },
+});
+
+/** Layer 2 book: only OPEN trades (used by the 2-min exit cron — near-zero I/O). */
+export const getOpenLayer2Trades = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status", (q) =>
+        q.eq("book", "layer2").eq("status", "open"),
+      )
+      .collect();
   },
 });
 
@@ -423,8 +441,11 @@ export const getFibonacciAccount = query({
 export const getFibonacciTrades = query({
   args: {},
   handler: async (ctx) => {
-    const all = await ctx.db.query("paperTrades").collect();
-    return all.filter((t) => t.book === "fibonacci").sort((a, b) => b.entryTime - a.entryTime);
+    const all = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book", (q) => q.eq("book", "fibonacci"))
+      .collect();
+    return all.sort((a, b) => b.entryTime - a.entryTime);
   },
 });
 

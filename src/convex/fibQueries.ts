@@ -31,8 +31,14 @@ export const getFibAccount = query({
 export const getFibTrades = query({
   args: {},
   handler: async (ctx) => {
-    const all = await ctx.db.query("paperTrades").collect();
-    return all.filter((t) => t.book === "fibonacci").sort((a, b) => b.entryTime - a.entryTime);
+    // Index-scoped: only fibonacci rows — the old full-table collect() re-read
+    // every book's trades (and re-ran on any book's writes), which is what blew
+    // through the free-tier Database I/O meter.
+    const all = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book", (q) => q.eq("book", "fibonacci"))
+      .collect();
+    return all.sort((a, b) => b.entryTime - a.entryTime);
   },
 });
 
