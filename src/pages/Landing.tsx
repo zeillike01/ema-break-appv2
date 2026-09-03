@@ -16,39 +16,39 @@ import {
 const features = [
   {
     icon: <Activity className="size-5" />,
-    title: "VWAP Pullback Trend Continuation",
+    title: "Fibonacci Pullback Entries",
     description:
-      "Entries trigger when price pulls back to the VWAP/EMA20 zone in a confirmed trend, with rejection candle and volume confirmation.",
+      "Longs and shorts trigger at the 38.2% / 50% / 61.8% retracement of the last swing with rejection-candle confirmation — no discretion.",
   },
   {
     icon: <Shield className="size-5" />,
-    title: "1H EMA 200 HTF Filter",
+    title: "4H MACD Trend Filter",
     description:
-      "Every signal is validated against the 1-hour EMA 200. Trades only execute when the higher timeframe confirms the trend direction.",
-  },
-  {
-    icon: <Target className="size-5" />,
-    title: "Institutional-Grade Swing Detection",
-    description:
-      "Pivot-based swing high and swing low identification maps market structure with precision, removing subjectivity from every entry.",
-  },
-  {
-    icon: <BarChart3 className="size-5" />,
-    title: "Full Historical Backtesting",
-    description:
-      "Load months of data, simulate every trade, and review win rate, profit factor, drawdown, and equity curve before committing real capital.",
-  },
-  {
-    icon: <Zap className="size-5" />,
-    title: "Live Strategy State",
-    description:
-      "At a glance, see current EMA values, break status, structural formation, and whether the higher-timeframe filter is allowing entries.",
+      "Every fibonacci signal is validated against the higher-timeframe MACD. Counter-trend entries are blocked before they happen.",
   },
   {
     icon: <Layers className="size-5" />,
-    title: "Multi-Asset Coverage",
+    title: "Layer 2 EMA Momentum",
     description:
-      "Built for USDT perpetual futures across BTC, ETH, SOL, and ten additional liquid pairs — all sourced directly from Binance.",
+      "A second book scores EMA momentum, order-book imbalance, trade flow, funding and spread on live market data — 15m candle closes only.",
+  },
+  {
+    icon: <Target className="size-5" />,
+    title: "Ratcheted Profit Locking",
+    description:
+      "Winners lock in as they run: the trailing ratchet protects gains from 2R up to the 8R target instead of giving them back.",
+  },
+  {
+    icon: <Zap className="size-5" />,
+    title: "Live MEXC Market Data",
+    description:
+      "Real USDT-perpetual order books, trades, funding and candles across 29 pairs — server-side, refreshed continuously by crons.",
+  },
+  {
+    icon: <BarChart3 className="size-5" />,
+    title: "Full Performance Audit",
+    description:
+      "Every simulated trade logs entry, exit, R-multiple, fees, funding and market context. Review win rate, PnL and drawdown per book and per pair.",
   },
 ];
 
@@ -78,7 +78,7 @@ export default function Landing() {
               <TrendingUp className="size-5 text-white" />
             </div>
             <span className="text-lg font-bold tracking-tight text-slate-800">
-              Trading Bot
+              Trading Bots
             </span>
           </div>
           <Button
@@ -96,7 +96,7 @@ export default function Landing() {
             <motion.div {...fadeUp} transition={{ delay: 0.1 }}>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-50 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-emerald-700 backdrop-blur-sm">
                 <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Backtesting Engine Online
+                Paper Trading Bots Online
               </span>
             </motion.div>
 
@@ -105,10 +105,10 @@ export default function Landing() {
               transition={{ delay: 0.2 }}
               className="mt-6 text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl md:text-6xl leading-[1.1]"
             >
-              Systematic Strategy,
+              Rules-Based Crypto Bots,
               <br />
               <span className="bg-gradient-to-r from-sky-600 to-indigo-600 bg-clip-text text-transparent">
-                Verified with Data
+                Validated on Live Data
               </span>
             </motion.h1>
 
@@ -117,10 +117,10 @@ export default function Landing() {
               transition={{ delay: 0.3 }}
               className="mx-auto mt-5 max-w-xl text-base text-slate-500 leading-relaxed md:text-lg"
             >
-              A rules-based crypto trading strategy built on 15-minute EMA 50
-              breakouts confirmed by market structure shifts — filtered through
-              the 4-hour trend. Load the data. Run the backtest. Let the numbers
-              speak.
+              Two simulated books trade live MEXC USDT-perpetual data around
+              the clock — a fibonacci retracement pullback book and an EMA
+              momentum book. Every rule is coded. No funds are at risk. Watch
+              the signals, review the trades, tune the parameters.
             </motion.p>
 
             <motion.div
@@ -133,7 +133,7 @@ export default function Landing() {
                 size="lg"
                 className="rounded-full bg-gradient-to-r from-sky-500 to-indigo-600 px-8 text-sm font-semibold text-white shadow-xl shadow-sky-500/25 hover:from-sky-600 hover:to-indigo-700"
               >
-                Start Backtesting
+                Open the Bots
                 <ArrowRight className="ml-2 size-4" />
               </Button>
               <Button
@@ -142,7 +142,7 @@ export default function Landing() {
                 size="lg"
                 className="rounded-full border-slate-200 bg-white/50 px-8 text-sm font-medium text-slate-700 backdrop-blur-sm hover:bg-white/70"
               >
-                Review Strategy Rules
+                View the Dashboard
               </Button>
             </motion.div>
           </div>
@@ -161,31 +161,31 @@ export default function Landing() {
                   <span className="size-2 rounded-full bg-amber-400" />
                   <span className="size-2 rounded-full bg-emerald-400" />
                   <span className="ml-2 text-[11px] font-medium text-slate-400">
-                    BTCUSDT · 15m · Strategy Dashboard
+                    Fibonacci Book · SOL · Live MEXC data
                   </span>
                 </div>
 
                 <div className="grid grid-cols-3 gap-3">
                   <div className="rounded-lg bg-white/60 border border-white/50 p-3">
                     <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
-                      15m EMA 50
+                      Balance
                     </p>
                     <p className="text-lg font-bold text-slate-800 mt-1">
-                      $67,842
+                      $162.40
                     </p>
                     <span className="text-[10px] text-emerald-600 font-medium">
-                      ↑ Price above
+                      +8.3% realized
                     </span>
                   </div>
                   <div className="rounded-lg bg-white/60 border border-white/50 p-3">
                     <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
-                      4H EMA 75
+                      Entry Signal
                     </p>
                     <p className="text-lg font-bold text-slate-800 mt-1">
-                      $65,120
+                      50.0% fib
                     </p>
-                    <span className="text-[10px] text-emerald-600 font-medium">
-                      ↑ Filter active
+                    <span className="text-[10px] text-violet-600 font-medium">
+                      Rejection candle
                     </span>
                   </div>
                   <div className="rounded-lg bg-emerald-50/80 border border-emerald-200/50 p-3">
@@ -196,7 +196,7 @@ export default function Landing() {
                       LONG
                     </p>
                     <span className="text-[10px] text-emerald-600 font-medium">
-                      Higher Low confirmed
+                      4H MACD confirms
                     </span>
                   </div>
                 </div>
@@ -226,9 +226,9 @@ export default function Landing() {
                 Every rule is coded. No discretion.
               </h2>
               <p className="mt-2 text-sm text-slate-500 max-w-lg mx-auto">
-                The strategy runs exactly as written — entry logic, structure
-                detection, and trend filters are all deterministic. You review
-                the output.
+                Both books run exactly as written — entry logic, structure
+                detection, and trend filters are all deterministic. You watch
+                the output and review every trade.
               </p>
             </div>
 
@@ -261,19 +261,19 @@ export default function Landing() {
         <section className="px-6 pb-20">
           <GlassPanel className="mx-auto max-w-3xl p-8 text-center md:p-12">
             <h2 className="text-2xl font-bold text-slate-800 sm:text-3xl">
-              Ready to validate the edge?
+              Watch the bots trade
             </h2>
             <p className="mt-2 text-sm text-slate-500 max-w-md mx-auto">
-              Pull historical candle data, run the backtest, and inspect every
-              signal the strategy would have produced. Version 1 is built
-              exclusively for historical signal analysis.
+              Sign in to see both books in action: open positions, closed
+              trades, realized PnL and every logged signal — all simulated on
+              live market data.
             </p>
             <Button
               onClick={() => navigate("/auth")}
               size="lg"
               className="mt-6 rounded-full bg-gradient-to-r from-sky-500 to-indigo-600 px-8 text-sm font-semibold text-white shadow-xl shadow-sky-500/25 hover:from-sky-600 hover:to-indigo-700"
             >
-              Launch Trading Bot
+              Launch Dashboard
               <ArrowRight className="ml-2 size-4" />
             </Button>
           </GlassPanel>
@@ -287,11 +287,11 @@ export default function Landing() {
                 <TrendingUp className="size-3 text-white" />
               </div>
               <span className="text-sm font-semibold text-slate-700">
-                Trading Bot
+                Trading Bots
               </span>
             </div>
             <p className="text-[11px] text-slate-400">
-              Crypto strategy backtesting tool. Not financial advice.
+              Paper trading simulation on MEXC market data. Not financial advice.
             </p>
           </div>
         </footer>

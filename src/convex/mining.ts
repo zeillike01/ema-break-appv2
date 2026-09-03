@@ -1,9 +1,14 @@
 /**
  * MINING EXPORT — one-call dump of all active books' live trade data
- * (main, fibonacci, layer2).
+ * (fibonacci, layer2).
  *
  * Run anytime with:
  *   bun convex run mining:exportTrades > /tmp/live-trades.json
+ *
+ * 2026-09: the main book and the live MEXC engine were removed; their data
+ * was purged once via mining.purgeRemovedBooks (main/shadow accounts +
+ * non-(fibonacci|layer2) trades + all liveAccount/liveTrades rows) and the
+ * live tables were dropped from the schema.
  *
  * Returns:
  *   - per-book summary (trades, WR, PnL, avg MAE/MFE)
@@ -102,7 +107,7 @@ export const reconcileBalances = mutation({
     // session-spike kept for legacy reconciliation; layer2 was previously
     // missing from this list (and had no account at all) so its P&L was never
     // tracked in any balance.
-    const books = ["main", "fibonacci", "session-spike", "layer2"];
+    const books = ["fibonacci", "layer2"];
     const results: Record<string, { before: number; after: number; closedPnl: number }> = {};
 
     for (const book of books) {
@@ -119,9 +124,8 @@ export const reconcileBalances = mutation({
       }
     }
 
-    // Layer 2 never had an account — find-or-create, seeded with its own
-    // closed P&L so historical results are not lost. Accounts for the other
-    // books already exist (created by their engines); layer2's was missing.
+    // Accounts for both books already exist (created by their engines);
+    // layer2's account is found-or-created so its history is not lost.
     async function reconcileOneBook(
       ctx: any,
       accounts: any[],
@@ -148,16 +152,7 @@ export const reconcileBalances = mutation({
       return acc;
     }
 
-    // Zero stale trail state on fixed-TP books' open trades
-    let zeroed = 0;
-    for (const t of all) {
-      const b = t.book ?? "main";
-      if (b !== "main" && t.status === "open" && ((t.trailPeakR ?? 0) !== 0 || (t.trailLockPrice ?? 0) !== 0)) {
-        await ctx.db.patch(t._id, { trailPeakR: 0, trailLockPrice: 0 });
-        zeroed++;
-      }
-    }
-    return { results, zeroed };
+    return { results };
   },
 });
 
@@ -177,7 +172,7 @@ export const exportTrades = action({
       spreadPct: r.spreadPct ?? r.tags?.spreadPct,
       fibLevel: r.fibLevel ?? r.tags?.fibLevel,
     }));
-    const books = ["main", "fibonacci", "layer2"];
+    const books = ["fibonacci", "layer2"];
 
     const perBook: Record<string, any> = {};
     for (const b of books) {

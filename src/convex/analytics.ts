@@ -3,17 +3,17 @@
  *
  * Usage:
  *   bun convex run analytics:analyzeFibonacci
- *   bun convex run analytics:analyzeVolumeSpike
- *   bun convex run analytics:analyzeMain
+ *   bun convex run analytics:analyzeLayer2
  *   bun convex run analytics:analyze {"book":"all"}
  *
- * Fetches all closed fibonacci trades, converts them to TradeRecord[]
- * and MistakeTradeRecord[] format, then runs:
+ * Fetches a book's closed trades, converts them to TradeRecord[] and
+ * MistakeTradeRecord[] format, then runs:
  *   1. Composite scoring (win/loss logistic regression with decile eval)
  *   2. Mistake taxonomy (BAD_ENTRY / REVERSAL / NORMAL_LOSS classification)
  *   3. Best-split rule extraction (single feature + threshold, train vs test)
  *
  * No cron cost — runs on demand, pure computation, zero API calls.
+ * The main book was removed 2026-09 (analyzeMain deleted).
  */
 import { v } from "convex/values";
 import { action } from "./_generated/server";
@@ -235,12 +235,6 @@ export const analyzeFibonacci = action({
     analyzeBook(ctx, (t: any) => t.book === "fibonacci", "fibonacci"),
 });
 
-export const analyzeMain = action({
-  args: {},
-  handler: async (ctx) =>
-    analyzeBook(ctx, (t: any) => t.book === "main" || t.book === undefined, "main"),
-});
-
 export const analyzeLayer2 = action({
   args: {},
   handler: async (ctx) =>
@@ -252,21 +246,13 @@ export const analyze = action({
   args: { book: v.string() },
   handler: async (ctx, args) => {
     if (args.book === "all") {
-      const books = ["fibonacci", "main", "layer2"];
+      const books = ["fibonacci", "layer2"];
       const results: Record<string, any> = {};
       for (const b of books) {
-        const filter =
-          b === "main"
-            ? (t: any) => t.book === "main" || t.book === undefined
-            : (t: any) => t.book === b;
-        results[b] = await analyzeBook(ctx, filter, b);
+        results[b] = await analyzeBook(ctx, (t: any) => t.book === b, b);
       }
       return results;
     }
-    const filter =
-      args.book === "main"
-        ? (t: any) => t.book === "main" || t.book === undefined
-        : (t: any) => t.book === args.book;
-    return analyzeBook(ctx, filter, args.book);
+    return analyzeBook(ctx, (t: any) => t.book === args.book, args.book);
   },
 });

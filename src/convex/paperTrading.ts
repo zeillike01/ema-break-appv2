@@ -1,32 +1,26 @@
 /**
  * Paper trading on LIVE MEXC futures data.
  *
- * - Market data: public MEXC contract API (no keys, read-only, no orders possible)
- * - Strategy: EXACT same logic as the live bot
- *     15m EMA break → market structure shift → 4H MACD filter → 3m EMA 31 confirm
- * - Trades: simulated records only. Starting balance $300.
+ * Two active books, both simulated (no orders ever placed):
+ *   - fibonacci book: fib retracement pullback + 4H MACD (fib-v1)
+ *   - layer2 book:    EMA momentum + order flow (layer2-v1)
+ * Shared: trade lifecycle mutations, kline fetches, enrichment logging.
+ *
+ * The former main book (VWAP pullback v2) and the live MEXC engine were
+ * removed 2026-09; book="main" / liveAccount / liveTrades data was purged.
  */
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
-import { detectVwapSignal } from "./vwapStrategy";
-import {
-  PAIR_CONFIGS,
-  getPairConfig,
-  calculatePositionSize,
-} from "../lib/pair-config";
+import { PAIR_CONFIGS } from "../lib/pair-config";
 import { latestTradeTimeByCoin, bookSeedBalance } from "../lib/trade-utils";
 import {
   detectFibSignal,
-  get4hMacdDirection,
-  computeNearestFibLevel,
   FIB_RISK_PCT,
   FIB_LEVERAGE,
-  FIB_STOP_BUFFER,
   FIB_COOLDOWN_MS,
-  FIB_STALE_MS,
 } from "./fibonacciStrategy";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
@@ -37,21 +31,6 @@ const MEXC_MAKER_FEE_PCT = 0.02;
 const MEXC_TAKER_FEE_PCT = 0.06;
 const MAX_MARGIN_FRACTION = 0.85; // never commit more than 85% of balance as margin
 const START_BALANCE = 150;
-const SCAN_LEVERAGE = 50; // paper leverage — uniform x50 for all pairs
-// BUDGET: the main cron ticks every minute, but full scans only run when a
-// fresh 15m bar has closed (see paperTick) — between closes a tick is a
-// 2-call no-op. `staleDue` below recovers from a missed cron tick.
-const STALE_FALLBACK_MS = 10 * 60_000;
-// A reversal signal decays in ~3h (12 × 15m bars = the freshness window
-// scanReversalSignals uses). If the 3m EMA gate doesn't confirm within
-// that window, the structure pattern is stale and the trade should be
-// rejected — not entered 5 hours later. Previously set to 8h, which let
-// NEAR and INJ enter at 21:45 PHT on signals that fired at 16:15 PHT.
-const PENDING_TTL_MS = 4 * 3_600_000; // 4h — covers one full 4H bar cycle; the 3m EMA 31 gate still enforces entry freshness
-// VWAP Pullback v2: fixed 2R take-profit
-const VWAP_TP_R = 2;
-const VWAP_RISK_PCT = 0.025;
-const VWAP_LEVERAGE = 50;
 
 // ── Fibonacci constants imported from ./fibonacciStrategy ──
 
@@ -338,56 +317,8 @@ export async function buildTradeEnrichment(
     fundingRate, openInterestDelta, bidAskImbalance,
     pairVsBtc1h,
   };
-}
+}// ── Account management ────────────────────────────────────────
 
-/** MEXC has no native 3m interval — aggregate 1m candles into 3m */
-function aggregate1mTo3m(klines1m: Kline[]): Kline[] {
-  const out: Kline[] = [];
-  for (let i = 0; i < klines1m.length; i += 3) {
-    const chunk = klines1m.slice(i, i + 3);
-    if (chunk.length < 3) break; // only fully-closed 3m candles
-    out.push({
-      openTime: chunk[0].openTime,
-      open: chunk[0].open,
-      high: Math.max(...chunk.map((k) => k.high)),
-      low: Math.min(...chunk.map((k) => k.low)),
-      close: chunk[chunk.length - 1].close,
-      volume: chunk.reduce((s, k) => s + k.volume, 0),
-      closeTime: chunk[chunk.length - 1].closeTime,
-      quoteVolume: 0,
-      trades: 0,
-      isClosed: true,
-    });
-  }
-  return out;
-}
-
-// ── Account management ────────────────────────────────────────
-
-export const getAccount = query({
-  args: {},
-  handler: async (ctx) => {
-    return await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "main"))
-      .first();
-  },
-});
-
-export const getTrades = query({
-  args: {},
-  handler: async (ctx) => {
-    // Index-scoped read: only the main book's rows. Legacy rows without a
-    // `book` field (pre-book-tagging main trades) no longer exist in the DB,
-    // so `by_book` == "main" is equivalent to the old full-table filter while
-    // costing a fraction of the I/O (and not re-running on other books' writes).
-    return await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book", (q) => q.eq("book", "main"))
-      .collect()
-      .then((all) => all.sort((a, b) => b.entryTime - a.entryTime));
-  },
-});
 
 /** Layer 2 book: trades entered by the EMA momentum strategy engine. */
 export const getLayer2Trades = query({
@@ -489,14 +420,6 @@ export const getAllTradesRaw = query({
   },
 });
 
-export const getLegacyShadowTrades = query({
-  args: {},
-  handler: async (ctx) => {
-    const all = await ctx.db.query("paperTrades").collect();
-    return all.filter((t) => t.book === "shadow").sort((a, b) => b.entryTime - a.entryTime);
-  },
-});
-
 export const getFibonacciAccount = query({
   args: {},
   handler: async (ctx) => {
@@ -515,16 +438,6 @@ export const getFibonacciTrades = query({
       .withIndex("by_book", (q) => q.eq("book", "fibonacci"))
       .collect();
     return all.sort((a, b) => b.entryTime - a.entryTime);
-  },
-});
-
-export const getLegacyShadowAccount = query({
-  args: {},
-  handler: async (ctx) => {
-    return await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "shadow"))
-      .first();
   },
 });
 
@@ -585,375 +498,9 @@ export const updateFibonacciSignals = mutation({
   },
 });
 
-export const ensureAccount = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const existing = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "main"))
-      .first();
-    if (existing) return existing;
-    const id = await ctx.db.insert("paperAccount", {
-      name: "main",
-      balance: START_BALANCE,
-      startBalance: START_BALANCE,
-      enabled: false,
-      pairs: ["SOL", "NEAR", "INJ", "ENA", "DOT", "FARTCOIN", "ARB"],
-      strategyVersion: "vwap-v2",
-      lastSignalTimes: {},
-      totalScans: 0,
-    });
-    return await ctx.db.get(id);
-  },
-});
 
-export const setEnabled = mutation({
-  args: { enabled: v.boolean(), pairs: v.optional(v.array(v.string())) },
-  handler: async (ctx, args) => {
-    const acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "main"))
-      .first();
-    if (!acc) throw new Error("Paper account not initialized");
-    const now = Date.now();
-    const patch: Record<string, unknown> = {
-      enabled: args.enabled,
-      pairs: args.pairs ?? acc.pairs,
-    };
-    if (args.enabled) {
-      if (!acc.enabled) {
-        patch.enabledSince = now;
-        if (!acc.firstEnabledAt) patch.firstEnabledAt = now;
-      }
-    } else if (acc.enabledSince) {
-      patch.totalEnabledMs = (acc.totalEnabledMs ?? 0) + (now - acc.enabledSince);
-      patch.enabledSince = undefined;
-    }
-    await ctx.db.patch(acc._id, patch);
-  },
-});
-
-export const resetAccount = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "main"))
-      .first();
-    // Only delete MAIN book trades — never touch other books' data
-    const trades = await ctx.db
-      .query("paperTrades")
-      .filter((q) => q.eq(q.field("book"), "main"))
-      .collect();
-    for (const t of trades) await ctx.db.delete(t._id);
-    if (acc) {
-      await ctx.db.patch(acc._id, {
-        balance: START_BALANCE,
-        startBalance: START_BALANCE,
-        enabled: false,
-        lastSignalTimes: {},
-        pendingSignals: {},
-        lastScanResult: `Account reset to $${START_BALANCE}`,
-      });
-    }
-  },
-});
-
-/**
- * Refill: reset the main book's balance to $150 while keeping all trade
- * history for audit.
- */
-export const refillBalance = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "main"))
-      .first();
-    if (!acc) throw new Error("Paper account not found");
-    await ctx.db.patch(acc._id, {
-      balance: START_BALANCE,
-      startBalance: START_BALANCE,
-      lastSignalTimes: {},
-      pendingSignals: {},
-      lastScanResult: `Refilled to $${START_BALANCE} — trade history preserved`,
-    });
-    return { balance: START_BALANCE };
-  },
-});
-
-/**
- * Refill the fibonacci book balance to $150, preserving trade history.
- */
-export const refillFibonacciBalance = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
-      .first();
-    if (!acc) throw new Error("Shadow account not found");
-    await ctx.db.patch(acc._id, {
-      balance: START_BALANCE,
-      startBalance: START_BALANCE,
-      lastSignalTimes: {},
-      lastScanResult: `Refilled to $${START_BALANCE} — trade history preserved`,
-    });
-    return { balance: START_BALANCE };
-  },
-});
-
-// ── Adaptive scan: tick gating + full scan ───────────────────
-
-export const paperTick = action({
-  args: {},
-  handler: async (ctx): Promise<{ status: string }> => {
-    const acc = await ctx.runMutation(api.paperTrading.ensureAccount);
-    if (!acc || !acc.enabled) return { status: "disabled" };
-    const now = Date.now();
-    const fastDue = (acc.fastScanUntil ?? 0) > now;
-    // BUDGET: signals and trade resolution are 15m-bar-based, so a full scan
-    // between bar closes is wasted work. Scan only when a fresh 15m bar has
-    // closed (or fast-confirm is active, or the last scan is stale).
-    const barClose = Math.floor(now / 900_000) * 900_000; // closeTime of the newest closed 15m bar
-    const newBarClosed = barClose > (acc.lastScanBarClose ?? 0);
-    const staleDue = now - (acc.lastScanTime ?? 0) >= STALE_FALLBACK_MS;
-    if (!fastDue && !newBarClosed && !staleDue) return { status: "idle" };
-    return await ctx.runAction(api.paperTrading.paperScan, {});
-  },
-});
-
-export const paperScan = action({
-  args: {},
-  handler: async (ctx) => {
-    const acc = await ctx.runMutation(api.paperTrading.ensureAccount);
-    if (!acc) throw new Error("Paper account could not be created");
-    if (!acc.enabled) return { status: "disabled" };
-
-    const locked = await ctx.runMutation(api.paperTrading.acquireScanLock, {});
-    if (!locked) return { status: "busy", detail: "another scan in progress" };
-
-    const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter(
-      (p: string) => p in PAIR_CONFIGS,
-    );
-    const results: Array<{ pair: string; action: string; detail?: string }> = [];
-    let balance = acc.balance;
-    const lastSignalTimes: Record<string, number> = { ...(acc.lastSignalTimes ?? {}) };
-    const pendingSignals: Record<string, number> = { ...(acc.pendingSignals ?? {}) };
-    const pendingDirections: Record<string, string> = { ...((acc as any).pendingDirections ?? {}) };
-    let fastScanUntil = acc.fastScanUntil ?? 0;
-    const now = Date.now();
-
-    // 1. Resolve open paper trades against the latest live candles
-    const openTrades = await ctx.runQuery(api.paperTrading.getTrades);
-    const open = openTrades.filter((t: any) => t.status === "open");
-
-    // ACTION COMPUTE: prefetch all open-trade klines in ONE parallel batch.
-    // The resolver below stays sequential — only the network wait overlaps.
-    const resolveK = new Map<string, Kline[]>();
-    await Promise.all(open.map(async (t: any) => {
-      try { resolveK.set(t.coin, await fetchMexcKlines(t.coin, "15m", 30)); } catch { /* handled in loop */ }
-    }));
-    for (const trade of open) {
-      try {
-        const k15 = resolveK.get(trade.coin);
-        if (!k15) throw new Error("kline fetch failed");
-        const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
-        const riskDist = Math.abs(trade.entryPrice - trade.slPrice);
-        let closed = false;
-        let mfeR = 0, maeR = 0;
-        // Fixed 2R take-profit (no ratchet)
-        const tpR = VWAP_TP_R;
-        for (const bar of relevant) {
-          if (riskDist > 0) {
-            const fav = trade.type === "LONG"
-              ? (bar.high - trade.entryPrice) / riskDist
-              : (trade.entryPrice - bar.low) / riskDist;
-            const adv = trade.type === "LONG"
-              ? (trade.entryPrice - bar.low) / riskDist
-              : (bar.high - trade.entryPrice) / riskDist;
-            if (fav > mfeR) mfeR = fav;
-            if (adv > maeR) maeR = adv;
-          }
-          if (trade.type === "LONG") {
-            if (bar.low <= trade.slPrice) {
-              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", Math.max(0, mfeR), Math.max(0, maeR));
-              closed = true; break;
-            }
-            const tpPrice = trade.entryPrice + riskDist * tpR;
-            if (bar.high >= tpPrice) {
-              await closePaperTrade(ctx, trade, tpPrice, bar.closeTime, "Take Profit", Math.max(0, mfeR), Math.max(0, maeR));
-              closed = true; break;
-            }
-          } else {
-            if (bar.high >= trade.slPrice) {
-              await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", Math.max(0, mfeR), Math.max(0, maeR));
-              closed = true; break;
-            }
-            const tpPrice = trade.entryPrice - riskDist * tpR;
-            if (bar.low <= tpPrice) {
-              await closePaperTrade(ctx, trade, tpPrice, bar.closeTime, "Take Profit", Math.max(0, mfeR), Math.max(0, maeR));
-              closed = true; break;
-            }
-          }
-        }
-        if (closed) {
-          results.push({ pair: trade.coin, action: "closed", detail: trade.reason ?? "" });
-        }
-      } catch (e: any) {
-        results.push({ pair: trade.coin, action: "resolve-error", detail: e.message });
-      }
-    }
-
-    // 2. Refresh balance after closes
-    const accAfter = await ctx.runQuery(api.paperTrading.getAccount);
-    balance = accAfter?.balance ?? balance;
-
-    // 3. Look for new signals on each pair — VWAP Pullback v2
-    const openCoins = new Set(open.map((t: any) => t.coin));
-    // Only need 15m data now (1H EMA 200 is derived from 15m internally)
-    const klineCache = new Map<string, Kline[]>();
-    await Promise.all(pairs.map(async (pair: string) => {
-      try {
-        klineCache.set(pair, await fetchMexcKlines(pair, "15m", 900)); // ~9 days for EMA200 warmup
-      } catch { /* handled in loop */ }
-    }));
-    for (const pair of pairs) {
-      try {
-        const k15raw = klineCache.get(pair);
-        if (!k15raw) throw new Error("kline fetch failed");
-        // Only act on CLOSED candles
-        const k15 = k15raw.filter((k) => k.closeTime <= now);
-        if (k15.length < 820) {
-          results.push({ pair, action: "skip", detail: "insufficient data (need 820+ bars)" });
-          continue;
-        }
-
-        const lastSeen = lastSignalTimes[pair] ?? 0;
-        const sig = detectVwapSignal(k15, lastSeen);
-        if (!sig) {
-          results.push({ pair, action: "no-signal" });
-          continue;
-        }
-
-        if (openCoins.has(pair)) {
-          results.push({ pair, action: "skip", detail: "position open" });
-          continue;
-        }
-
-        // Staleness guard: signal older than 4h is dead
-        if (now - sig.signalTime > PENDING_TTL_MS) {
-          lastSignalTimes[pair] = sig.signalTime;
-          results.push({ pair, action: "expired", detail: `signal ${Math.round((now - sig.signalTime) / 3_600_000)}h old` });
-          continue;
-        }
-
-        // NEXT-BAR: fetch current market price as entry (skip initial pullback)
-        let entryPrice: number;
-        try {
-          const tickerRes = await fetch(`${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${pair}_USDT`);
-          const tickerJson = (await tickerRes.json()) as any;
-          entryPrice = Number(tickerJson?.data?.lastPrice ?? 0);
-          if (!(entryPrice > 0)) throw new Error("no ticker");
-        } catch {
-          results.push({ pair, action: "skip", detail: "next-bar ticker failed" });
-          continue;
-        }
-        // Recalculate SL/TP from new entry
-        const stopDist = Math.abs(sig.entryPrice - sig.slPrice);
-        const slPrice = sig.type === "LONG"
-          ? entryPrice - stopDist
-          : entryPrice + stopDist;
-        const riskDist = Math.abs(entryPrice - slPrice);
-        if (riskDist <= 0 || riskDist / entryPrice > 0.03) {
-          results.push({ pair, action: "skip", detail: "invalid risk distance" });
-          continue;
-        }
-        const actualStopPct = riskDist / entryPrice;
-        const sizeCoin = calculatePositionSize(
-          balance,
-          entryPrice,
-          pair,
-          VWAP_LEVERAGE,
-          VWAP_RISK_PCT,
-          actualStopPct,
-        );
-        const tpPrice = sig.type === "LONG"
-          ? entryPrice + riskDist * VWAP_TP_R
-          : entryPrice - riskDist * VWAP_TP_R;
-
-        const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
-
-        const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
-          coin: pair,
-          type: sig.type,
-          entryPrice,
-          slPrice,
-          tpPrice,
-          sizeCoin,
-          leverage: VWAP_LEVERAGE,
-                    entryTime: Date.now(), signalTime: sig.signalTime,
-          variant: "vwap-v2",
-          ...enrich,
-          fibLevel: computeNearestFibLevel(entryPrice, k15) ?? undefined,
-        });
-        if (!inserted) {
-          results.push({ pair, action: "skip", detail: "duplicate open trade blocked" });
-          continue;
-        }
-        lastSignalTimes[pair] = sig.signalTime;
-        openCoins.add(pair);
-        results.push({ pair, action: "paper-trade", detail: `${sig.type} @ ${entryPrice} (vwap-v2)` });
-      } catch (e: any) {
-        results.push({ pair, action: "error", detail: e.message });
-      }
-    }
-
-    await ctx.runMutation(api.paperTrading.recordScan, {
-      lastSignalTimes,
-      pendingSignals: {},
-      pendingDirections: {},
-      fastScanUntil: 0,
-      result: results.map((r) => `${r.pair}:${r.action}${r.detail ? `(${r.detail})` : ""}`).join(" | "),
-    });
-    await ctx.runMutation(api.paperTrading.releaseScanLock, {});
-
-    return { status: "ok", results };
-  },
-});
-
-/**
- * Manual close: market-out ALL open trades at the latest live price.
- */
-export const manualCloseAll = action({
-  args: {},
-  handler: async (ctx) => {
-    const openTrades = await ctx.runQuery(api.paperTrading.getTrades);
-    const open = openTrades.filter((t: any) => t.status === "open");
-    const results: { pair: string; action: string; detail: string }[] = [];
-    for (const trade of open) {
-      try {
-        const k15 = await fetchMexcKlines(trade.coin, "15m", 30);
-        const last = k15[k15.length - 1];
-        if (!last) throw new Error("no live price data");
-        const held = k15.filter((k) => k.closeTime > trade.entryTime);
-        const exc = excursionR(trade.type as "LONG" | "SHORT", trade.entryPrice, trade.slPrice, held);
-        await closePaperTrade(ctx, trade, last.close, Date.now(), "Manual Close", exc.mfeR, exc.maeR);
-        results.push({ pair: trade.coin, action: "closed", detail: `@ ${last.close}` });
-      } catch (e: any) {
-        results.push({ pair: trade.coin, action: "error", detail: e.message });
-      }
-    }
-    return { closed: results.filter((r) => r.action === "closed").length, results };
-  },
-});
 
 // ── FIBONACCI BOOK: Fibonacci retracement pullback engine (fib-v1) ──
-
-// Internal: runFibScanInternal runs the Fibonacci strategy
-const runFibScanInternal = async (ctx: any) => {
-  return runFibScan(ctx);
-};
 
 async function runFibScan(ctx: any) {
   const acc = await ctx.runMutation(api.paperTrading.ensureFibonacciAccount);
@@ -1169,102 +716,14 @@ export const fibScan = action({
   handler: async (ctx) => runFibScan(ctx),
 });
 
-/**
- * Server-side MEXC kline proxy for the dashboard/backtest.
- */
-export const getKlinesForPair = action({
-  args: { coin: v.string(), interval: v.string(), bars: v.number() },
-  handler: async (ctx, args): Promise<Kline[]> => {
-    if (args.interval === "3m") {
-      const raw = await fetchMexcKlines(args.coin, "1m", args.bars * 3 + 3);
-      return aggregate1mTo3m(raw).slice(-args.bars);
-    }
-    return await fetchMexcKlines(args.coin, args.interval, args.bars);
-  },
-});
 
-/**
- * Live view of open trades: unrealized PnL for the main book.
- */
-export const getOpenPnl = action({
-  args: {},
-  handler: async (ctx): Promise<{ positions: Array<{
-    id: string; coin: string; type: string;
-    entryPrice: number; currentPrice: number;
-    pnlUsd: number; pnlPct: number; winning: boolean;
-    progressPct: number; distToSlPct: number; distToTpPct: number;
-  }>; totalUnrealized: number; asOf: number }> => {
-    const all = (await ctx.runQuery(api.paperTrading.getTrades)) as any[];
-    const open = all.filter((t) => t.status === "open");
-    if (open.length === 0) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
-
-    const positions = await Promise.all(
-      open.map(async (t: any): Promise<{
-        id: string; coin: string; type: string;
-        entryPrice: number; currentPrice: number;
-        pnlUsd: number; pnlPct: number; winning: boolean;
-        progressPct: number; distToSlPct: number; distToTpPct: number;
-      }> => {
-        try {
-          const res = await fetch(
-            `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${t.coin}_USDT`,
-          );
-          const json = (await res.json()) as any;
-          const price = Number(json?.data?.lastPrice ?? 0);
-          if (!(price > 0)) throw new Error("no ticker price");
-          const side = t.type === "LONG" ? 1 : -1;
-          const notional = t.entryPrice * t.sizeCoin;
-          const grossUsd = (price - t.entryPrice) * t.sizeCoin * side;
-          const estFees = notional * ((MEXC_TAKER_FEE_PCT * 2) / 100);
-          const pnlUsd = grossUsd - estFees;
-          const marginUsd = notional / t.leverage;
-          const distToSl = Math.abs((price - t.slPrice) / price) * 100;
-          const distToTp = Math.abs((t.tpPrice - price) / price) * 100;
-          return {
-            id: t._id as string,
-            coin: t.coin as string,
-            type: t.type as string,
-            entryPrice: t.entryPrice as number,
-            currentPrice: price,
-            pnlUsd,
-            pnlPct: (pnlUsd / marginUsd) * 100,
-            winning: pnlUsd > 0,
-            progressPct: Math.max(0, Math.min(100,
-              t.type === "LONG"
-                ? ((price - t.entryPrice) / (t.tpPrice - t.entryPrice)) * 100
-                : ((t.entryPrice - price) / (t.entryPrice - t.tpPrice)) * 100,
-            )),
-            distToSlPct: distToSl,
-            distToTpPct: distToTp,
-          };
-        } catch {
-          return {
-            id: t._id as string,
-            coin: t.coin as string,
-            type: t.type as string,
-            entryPrice: t.entryPrice as number,
-            currentPrice: 0,
-            pnlUsd: 0,
-            pnlPct: 0,
-            winning: false,
-            progressPct: 0,
-            distToSlPct: 0,
-            distToTpPct: 0,
-          };
-        }
-      }),
-    );
-
-    const totalUnrealized: number = positions.reduce((s: number, p) => s + p.pnlUsd, 0);
-    return { positions, totalUnrealized, asOf: Date.now() };
-  },
-});
 
 /**
  * Live PnL for Layer 2 book open positions.
  */
 export const getLayer2OpenPnl = action({
   args: {},
+
   handler: async (ctx): Promise<{ positions: Array<{
     id: string; coin: string; type: string;
     entryPrice: number; currentPrice: number;
@@ -1345,6 +804,7 @@ export const getLayer2OpenPnl = action({
  */
 export const getFibonacciOpenPnl = action({
   args: {},
+
   handler: async (ctx): Promise<{ positions: Array<{
     id: string; coin: string; type: string;
     entryPrice: number; currentPrice: number;
@@ -1525,113 +985,6 @@ async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitT
   });
 }
 
-/**
- * Acquire the scan lock. Returns false if another scan is still running.
- */
-export const acquireScanLock = mutation({
-  args: { ttlMs: v.optional(v.number()) },
-  handler: async (ctx, args) => {
-    const acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "main"))
-      .first();
-    if (!acc) return false;
-    const now = Date.now();
-    if ((acc.scanLockUntil ?? 0) > now) return false;
-    await ctx.db.patch(acc._id, { scanLockUntil: now + (args.ttlMs ?? 10 * 60_000) });
-    return true;
-  },
-});
-
-export const releaseScanLock = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "main"))
-      .first();
-    if (acc?.scanLockUntil) await ctx.db.patch(acc._id, { scanLockUntil: 0 });
-  },
-});
-
-/** Persist trailing-lock state between scans. */
-export const updateTradeTrail = mutation({
-  args: {
-    id: v.id("paperTrades"),
-    trailPeakR: v.number(),
-    trailLockPrice: v.number(),
-  },
-  handler: async (ctx, args) => {
-    await ctx.db.patch(args.id, {
-      trailPeakR: args.trailPeakR,
-      trailLockPrice: args.trailLockPrice,
-    });
-  },
-});
-
-/** Permanently delete closed trades that were race-bug cleanup artifacts ($0 dups). */
-export const purgeDuplicateTrades = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const closed = await ctx.db
-      .query("paperTrades")
-      .filter((q) => q.eq(q.field("status"), "closed"))
-      .collect();
-    let deleted = 0;
-    for (const t of closed) {
-      if ((t.reason ?? "").includes("duplicate removed")) {
-        await ctx.db.delete(t._id);
-        deleted++;
-      }
-    }
-    return deleted;
-  },
-});
-
-export const resetSignalLock = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "main"))
-      .first();
-    if (!acc) throw new Error("Paper account not initialized");
-    await ctx.db.patch(acc._id, {
-      lastSignalTimes: {},
-      pendingSignals: {},
-    });
-    return true;
-  },
-});
-
-export const dedupeOpenTrades = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const open = await ctx.db
-      .query("paperTrades")
-      .filter((q) => q.eq(q.field("status"), "open"))
-      .collect();
-    const seen = new Set<string>();
-    let closed = 0;
-    for (const t of open) {
-      if (seen.has(t.coin)) {
-        await ctx.db.patch(t._id, {
-          status: "closed",
-          exitPrice: t.entryPrice,
-          exitTime: Date.now(),
-          reason: "duplicate removed (scan race fix)",
-          pnlUsd: 0,
-          pnlPercent: 0,
-        });
-        closed++;
-      } else {
-        seen.add(t.coin);
-      }
-    }
-    return closed;
-  },
-});
-
 export const insertTrade = mutation({
   args: {
     coin: v.string(),
@@ -1790,44 +1143,6 @@ export const closeTrade = mutation({
     if (acc) {
       await ctx.db.patch(acc._id, { balance: Math.max(0, acc.balance + args.pnlUsd) });
     }
-  },
-});
-
-export const recordScan = mutation({
-  args: {
-    lastSignalTimes: v.record(v.string(), v.number()),
-    pendingSignals: v.record(v.string(), v.number()),
-    pendingDirections: v.record(v.string(), v.string()),
-    fastScanUntil: v.number(),
-    result: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "main"))
-      .first();
-    if (!acc) return;
-    let enabledSince = acc.enabledSince;
-    let firstEnabledAt = acc.firstEnabledAt;
-    if (acc.enabled && !enabledSince) {
-      enabledSince = Date.now();
-      if (!firstEnabledAt) firstEnabledAt = enabledSince;
-    }
-    const dayKey = new Date().toISOString().slice(0, 10);
-    await ctx.db.patch(acc._id, {
-      lastSignalTimes: args.lastSignalTimes,
-      pendingSignals: args.pendingSignals,
-      pendingDirections: args.pendingDirections,
-      fastScanUntil: args.fastScanUntil,
-      lastScanTime: Date.now(),
-      lastScanResult: args.result,
-      totalScans: (acc.totalScans ?? 0) + 1,
-      lastScanBarClose: Math.floor(Date.now() / 900_000) * 900_000,
-      scansToday: acc.scansDate === dayKey ? (acc.scansToday ?? 0) + 1 : 1,
-      scansDate: dayKey,
-      enabledSince,
-      firstEnabledAt,
-    });
   },
 });
 
