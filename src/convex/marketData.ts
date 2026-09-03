@@ -54,22 +54,14 @@ const BATCH_DELAY_MS = 300;
 
 async function computeMetricsForPair(coin: string): Promise<{
   pair: string;
-  lastPrice: number;
-  bestBid: number;
-  bestAsk: number;
   spreadPct: number;
-  bidDepth: number;
-  askDepth: number;
   imbalance: number;
-  buyVol5s: number;
-  sellVol5s: number;
   flowBias: number;
   fundingRate: number;
   atrPct: number;
   candleRangePct: number;
   vol24h: number;
   fetchedAt: number;
-  klineCount: number;
 } | null> {
   try {
     const [depth, trades, klines, ticker, funding, contractSize] = await Promise.all([
@@ -87,24 +79,20 @@ async function computeMetricsForPair(coin: string): Promise<{
     const lastCandle = klines[klines.length - 1];
     const rangePct = lastCandle ? computeCandleRangePct(lastCandle) : 0;
 
+    // Persist only what the strategy engine actually reads. The intermediate
+    // fields (bestBid/ask, depths, 5s buy/sell, lastPrice, klineCount) are
+    // still computed in-memory to derive spread/imbalance/flowBias, but
+    // storing them just bloated every doc read+write by ~25% for zero use.
     return {
       pair: coin,
-      lastPrice: ticker.last,
-      bestBid: book.bestBid,
-      bestAsk: book.bestAsk,
       spreadPct: book.spreadPct,
-      bidDepth: book.bidDepth,
-      askDepth: book.askDepth,
       imbalance: book.imbalance,
-      buyVol5s: flow.buyVol,
-      sellVol5s: flow.sellVol,
       flowBias: flow.bias,
       fundingRate: funding,
       atrPct: atrPctVal,
       candleRangePct: rangePct,
       vol24h: ticker.volume24,
       fetchedAt: Date.now(),
-      klineCount: klines.length,
     };
   } catch {
     return null; // never block Layer 1 on a single pair failure
@@ -144,22 +132,14 @@ export const getStaleMetrics = query({
 export const upsertMarketMetrics = mutation({
   args: {
     pair: v.string(),
-    lastPrice: v.number(),
-    bestBid: v.number(),
-    bestAsk: v.number(),
     spreadPct: v.number(),
-    bidDepth: v.number(),
-    askDepth: v.number(),
     imbalance: v.number(),
-    buyVol5s: v.number(),
-    sellVol5s: v.number(),
     flowBias: v.number(),
     fundingRate: v.number(),
     atrPct: v.number(),
     candleRangePct: v.number(),
     vol24h: v.number(),
     fetchedAt: v.number(),
-    klineCount: v.number(),
   },
   handler: async (ctx, args) => {
     const existing = await ctx.db
