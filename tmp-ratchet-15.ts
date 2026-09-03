@@ -71,8 +71,9 @@ interface Policy {
 const POLICIES: Policy[] = [
   { name: "A live (SL+TP)", mode: "fixed" },
   { name: "B lock1.5 step1.0 cap8", mode: "rlock", lockStart: 1.5, lockStep: 1.0, maxTarget: 8 },
-  { name: "C lock1.5 step0.5 cap8", mode: "rlock", lockStart: 1.5, lockStep: 0.5, maxTarget: 8 },
-  { name: "D lock1.5 step1.0 nocap", mode: "rlock", lockStart: 1.5, lockStep: 1.0, maxTarget: Infinity },
+  { name: "E lock2.0 step1.0 cap8", mode: "rlock", lockStart: 2.0, lockStep: 1.0, maxTarget: 8 },
+  { name: "F lock2.0 step0.5 cap8", mode: "rlock", lockStart: 2.0, lockStep: 0.5, maxTarget: 8 },
+  { name: "G lock2.5 step1.0 cap8", mode: "rlock", lockStart: 2.5, lockStep: 1.0, maxTarget: 8 },
 ];
 
 interface Result { reason: string; r: number }
@@ -192,15 +193,15 @@ async function main() {
     console.log(`  best=${s.best}R worst=${s.worst}R  exits=${JSON.stringify(s.exits)}`);
   }
 
-  // Per-pair deltas B vs A (which pairs drive the difference)
+  // Per-pair deltas E (lock2.0) vs A
   const rows = [...new Set(usable.map((t) => t.coin))].map((coin) => {
     const ts = usable.filter((t) => t.coin === coin);
     const run = (p: Policy) => ts.map((t) => simulate(t, bars[coin], p)).reduce((s, r) => s + r.r, 0);
-    return { coin, n: ts.length, A: +run(POLICIES[0]).toFixed(2), B: +run(POLICIES[1]).toFixed(2) };
-  }).sort((a, b) => (b.B - b.A) - (a.B - a.A));
-  console.log(`\n── B minus A by pair (sorted by gain) ──`);
-  console.log(`  ${"pair".padEnd(9)} ${"n".padStart(4)} ${"A sumR".padStart(8)} ${"B sumR".padStart(8)} ${"Δ".padStart(8)}`);
-  for (const r of rows) console.log(`  ${r.coin.padEnd(9)} ${String(r.n).padStart(4)} ${r.A.toFixed(2).padStart(8)} ${r.B.toFixed(2).padStart(8)} ${(r.B - r.A).toFixed(2).padStart(8)}`);
+    return { coin, n: ts.length, A: +run(POLICIES[0]).toFixed(2), E: +run(POLICIES[2]).toFixed(2) };
+  }).sort((a, b) => (b.E - b.A) - (a.E - a.A));
+  console.log(`\n── E (lock2.0) minus A by pair (sorted by gain) ──`);
+  console.log(`  ${"pair".padEnd(9)} ${"n".padStart(4)} ${"A sumR".padStart(8)} ${"E sumR".padStart(8)} ${"Δ".padStart(8)}`);
+  for (const r of rows) console.log(`  ${r.coin.padEnd(9)} ${String(r.n).padStart(4)} ${r.A.toFixed(2).padStart(8)} ${r.E.toFixed(2).padStart(8)} ${(r.E - r.A).toFixed(2).padStart(8)}`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
