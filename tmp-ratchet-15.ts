@@ -62,18 +62,19 @@ const SLIP = 3 / 10_000;
 
 interface Policy {
   name: string;
-  mode: "fixed" | "rlock";
+  mode: "fixed" | "rlock" | "hybrid" | "giveback";
   lockStart?: number;
   lockStep?: number;
   maxTarget?: number;
+  giveback?: number; // giveback trail: exit at peakR*(1-giveback) once peak >= lockStart
 }
 
 const POLICIES: Policy[] = [
   { name: "A live (SL+TP)", mode: "fixed" },
-  { name: "B lock1.5 step1.0 cap8", mode: "rlock", lockStart: 1.5, lockStep: 1.0, maxTarget: 8 },
-  { name: "E lock2.0 step1.0 cap8", mode: "rlock", lockStart: 2.0, lockStep: 1.0, maxTarget: 8 },
-  { name: "F lock2.0 step0.5 cap8", mode: "rlock", lockStart: 2.0, lockStep: 0.5, maxTarget: 8 },
-  { name: "G lock2.5 step1.0 cap8", mode: "rlock", lockStart: 2.5, lockStep: 1.0, maxTarget: 8 },
+  { name: "H hybrid TP->ratch@2.0 step1", mode: "hybrid", lockStart: 2.0, lockStep: 1.0, maxTarget: 8 },
+  { name: "I giveback30% peak>=2.0 cap8", mode: "giveback", lockStart: 2.0, giveback: 0.3, maxTarget: 8 },
+  { name: "J giveback30% peak>=1.5 cap8", mode: "giveback", lockStart: 1.5, giveback: 0.3, maxTarget: 8 },
+  { name: "E pure-rlock@2.0 step1 cap8", mode: "rlock", lockStart: 2.0, lockStep: 1.0, maxTarget: 8 },
 ];
 
 interface Result { reason: string; r: number }
@@ -102,42 +103,53 @@ function simulate(t: any, k15: K[], p: Policy): Result {
     ? entry + risk * (p.maxTarget ?? 8)
     : entry - risk * (p.maxTarget ?? 8);
   const tpPrice = t.tpPrice;
+  const lockStart = p.lockStart ?? 2.0;
+  const isTrail = p.mode === "rlock" || p.mode === "hybrid" || p.mode === "giveback";
+  const isRlock = p.mode === "rlock" || p.mode === "hybrid";
+  const isGiveback = p.mode === "giveback";
 
   for (const bar of bars) {
+    const engaged = lockPrice > 0;
     if (isLong) {
+      // 1. Stop loss first (conservative)
       if (bar.low <= sl) return closeAt(sl, "SL", false);
-      if (p.mode === "rlock") {
-        if (lockPrice > 0 && bar.low <= lockPrice) return closeAt(lockPrice, "TRAIL", false);
+      // 2. Engaged trail + max target
+      if (isTrail) {
+        if (engaged && bar.low <= lockPrice) return closeAt(lockPrice, "TRAIL", false);
         if (bar.high >= maxPrice) return closeAt(maxPrice, "MAXTGT", true);
-        const barPeak = (bar.high - entry) / risk;
-        if (barPeak > peakR) peakR = barPeak;
-        if (peakR >= (p.lockStart ?? 1.5)) {
-          const start = p.lockStart ?? 1.5;
-          const step = p.lockStep ?? 1;
-          const lockR = start + Math.floor((peakR - start) / step) * step;
-          const nl = entry + risk * lockR;
-          if (nl > lockPrice) lockPrice = nl;
-        }
-        continue;
       }
-      if (bar.high >= tpPrice) return closeAt(tpPrice, "TP", true);
+      // 3. Fixed TP — always (fixed), or until the trail engages (hybrid)
+      if (p.mode === "fixed" || (p.mode === "hybrid" && !engaged && peakR < lockStart)) {
+        if (bar.high >= tpPrice) return closeAt(tpPrice, "TP", true);
+      }
+      // 4. Update peak, engage the trail
+      const barPeak = (bar.high - entry) / risk;
+      if (barPeak > peakR) peakR = barPeak;
+      if (peakR >= lockStart && isTrail) {
+        const lockR = isGiveback
+          ? peakR * (1 - (p.giveback ?? 0.3))
+          : lockStart + Math.floor((peakR - lockStart) / (p.lockStep ?? 1)) * (p.lockStep ?? 1);
+        const nl = entry + risk * lockR;
+        if (nl > lockPrice) lockPrice = nl;
+      }
     } else {
       if (bar.high >= sl) return closeAt(sl, "SL", false);
-      if (p.mode === "rlock") {
-        if (lockPrice > 0 && bar.high >= lockPrice) return closeAt(lockPrice, "TRAIL", false);
+      if (isTrail) {
+        if (engaged && bar.high >= lockPrice) return closeAt(lockPrice, "TRAIL", false);
         if (bar.low <= maxPrice) return closeAt(maxPrice, "MAXTGT", true);
-        const barPeak = (entry - bar.low) / risk;
-        if (barPeak > peakR) peakR = barPeak;
-        if (peakR >= (p.lockStart ?? 1.5)) {
-          const start = p.lockStart ?? 1.5;
-          const step = p.lockStep ?? 1;
-          const lockR = start + Math.floor((peakR - start) / step) * step;
-          const nl = entry - risk * lockR;
-          if (lockPrice === 0 || nl < lockPrice) lockPrice = nl;
-        }
-        continue;
       }
-      if (bar.low <= tpPrice) return closeAt(tpPrice, "TP", true);
+      if (p.mode === "fixed" || (p.mode === "hybrid" && !engaged && peakR < lockStart)) {
+        if (bar.low <= tpPrice) return closeAt(tpPrice, "TP", true);
+      }
+      const barPeak = (entry - bar.low) / risk;
+      if (barPeak > peakR) peakR = barPeak;
+      if (peakR >= lockStart && isTrail) {
+        const lockR = isGiveback
+          ? peakR * (1 - (p.giveback ?? 0.3))
+          : lockStart + Math.floor((peakR - lockStart) / (p.lockStep ?? 1)) * (p.lockStep ?? 1);
+        const nl = entry - risk * lockR;
+        if (lockPrice === 0 || nl < lockPrice) lockPrice = nl;
+      }
     }
   }
   // Still open at end of data
@@ -193,15 +205,15 @@ async function main() {
     console.log(`  best=${s.best}R worst=${s.worst}R  exits=${JSON.stringify(s.exits)}`);
   }
 
-  // Per-pair deltas E (lock2.0) vs A
+  // Per-pair deltas H (hybrid TP->ratchet@2R) vs A
   const rows = [...new Set(usable.map((t) => t.coin))].map((coin) => {
     const ts = usable.filter((t) => t.coin === coin);
     const run = (p: Policy) => ts.map((t) => simulate(t, bars[coin], p)).reduce((s, r) => s + r.r, 0);
-    return { coin, n: ts.length, A: +run(POLICIES[0]).toFixed(2), E: +run(POLICIES[2]).toFixed(2) };
-  }).sort((a, b) => (b.E - b.A) - (a.E - a.A));
-  console.log(`\n── E (lock2.0) minus A by pair (sorted by gain) ──`);
-  console.log(`  ${"pair".padEnd(9)} ${"n".padStart(4)} ${"A sumR".padStart(8)} ${"E sumR".padStart(8)} ${"Δ".padStart(8)}`);
-  for (const r of rows) console.log(`  ${r.coin.padEnd(9)} ${String(r.n).padStart(4)} ${r.A.toFixed(2).padStart(8)} ${r.E.toFixed(2).padStart(8)} ${(r.E - r.A).toFixed(2).padStart(8)}`);
+    return { coin, n: ts.length, A: +run(POLICIES[0]).toFixed(2), H: +run(POLICIES[1]).toFixed(2) };
+  }).sort((a, b) => (b.H - b.A) - (a.H - a.A));
+  console.log(`\n── H (hybrid) minus A by pair (sorted by gain) ──`);
+  console.log(`  ${"pair".padEnd(9)} ${"n".padStart(4)} ${"A sumR".padStart(8)} ${"H sumR".padStart(8)} ${"Δ".padStart(8)}`);
+  for (const r of rows) console.log(`  ${r.coin.padEnd(9)} ${String(r.n).padStart(4)} ${r.A.toFixed(2).padStart(8)} ${r.H.toFixed(2).padStart(8)} ${(r.H - r.A).toFixed(2).padStart(8)}`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
