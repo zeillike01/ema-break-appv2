@@ -80,7 +80,18 @@ class RootErrorBoundary extends React.Component<
   }
 }
 
-const convex = new ConvexReactClient(import.meta.env.VITE_CONVEX_URL as string);
+// The bot lives on the migrated zz12-team deployment (handsome-seal-923); the
+// retired tacit-cow-15 deployment is frozen (no crons) and only makes the book
+// look alive because the UI fetches live MEXC tickers itself. The platform can
+// still re-inject the old URL via VITE_CONVEX_URL at dev-server start, so pin
+// to the live deployment whenever the env var is missing or stale.
+const LIVE_CONVEX_URL = "https://handsome-seal-923.convex.cloud";
+const envConvexUrl = import.meta.env.VITE_CONVEX_URL as string | undefined;
+const convex = new ConvexReactClient(
+  envConvexUrl && !envConvexUrl.includes("tacit-cow-15")
+    ? envConvexUrl
+    : LIVE_CONVEX_URL,
+);
 
 
 
