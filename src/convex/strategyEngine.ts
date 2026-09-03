@@ -374,14 +374,15 @@ async function processPair(
     // Build full enrichment (same as volume spike book)
     const enrich = await buildTradeEnrichment(pair, klines, now);
 
-    // MINING FILTER (2026-09-03): shorts are the whole loss engine — 30% WR /
-    // PF 1.0 vs longs 58% / PF 1.91, and shorts taken while the 1H trend is UP
-    // collapse to 19% WR / PF 0.27 / -$39. Block every short whose 1H EMA20
-    // slope is not DOWN (missing HTF data = blocked, conservative).
-    if (signal.side === "SHORT" && enrich.htfTrend1h !== "down") {
+    // MINING FILTER (2026-09-03, backtested on 115 closed trades): shorts
+    // taken while the 1H trend is UP collapse to 19% WR / PF 0.27 / -$39.
+    // Blocking only that bucket lifts book PnL +$101 → +$141 (PF 1.63,
+    // WR 49%). Missing/flat HTF data stays allowed — the all-or-nothing
+    // version cut 52/53 shorts for $0 net gain, so don't block on absence.
+    if (signal.side === "SHORT" && enrich.htfTrend1h === "up") {
       return {
         pair,
-        result: `${pair}: SHORT blocked — 1H HTF trend is ${enrich.htfTrend1h ?? "unknown"} (short needs down-trend)`,
+        result: `${pair}: SHORT blocked — 1H HTF trend is UP (short vs up-trend: 19% WR historically)`,
       };
     }
 
