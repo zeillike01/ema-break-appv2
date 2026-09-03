@@ -5,13 +5,13 @@
  *   - layer1-market-data: 5 min (fetches MEXC data for 29 pairs)
  *   - layer2-strategy: 15 min (reads Layer 1 metrics, scores, enters trades)
  *   - layer2-exit-tick: 5 min (checks SL/TP for open Layer 2 trades)
- *   - fibonacci-tick: 5 min
+ *   - fibonacci-tick: 15 min
  *   - scalper-tick: DISABLED (paused)
  *
  * Removed: meanrev, ravs, session-spike, volume-spike
  *
- * Free tier: 1M calls/month. Current estimate: ~279K/month (L1 at 5 min
- * ≈ 260K, exit tick ≈ 9K, strategy ≈ 3K, fib ≈ 9K).
+ * Free tier: 1M calls/month. Current estimate: ~274K/month (L1 at 5 min
+ * ≈ 260K, exit tick ≈ 9K, strategy ≈ 3K, fib ≈ 3K).
  *
  * I/O: exit tick slowed from 2 min → 5 min (2026-09) because re-reading
  * ~25 open trades every 2 min was ~650MB/month of Database I/O — the single
@@ -71,10 +71,10 @@ if (CRONS_ENABLED) {
   // ── EXISTING BOOKS (fibonacci) ──
   // These continue running independently.
 
-  // FIBONACCI — 5-min scan
+  // FIBONACCI — 15-min scan
   crons.interval(
     "mexc-fibonacci-tick",
-    { minutes: 5 },
+    { minutes: 15 },
     api.paperTrading.fibScan,
     {},
   );
