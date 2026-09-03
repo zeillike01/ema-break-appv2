@@ -88,6 +88,8 @@ export const FEATURE_NAMES = [
   "rollingWr20",
   "portfolioHeat",
   "leverage",
+  // Layer 2 conviction: score of the side actually taken (longScore for LONG, shortScore for SHORT)
+  "entryScore",
 ];
 
 function toFeatures(trade: any): Record<string, number> {
@@ -113,6 +115,12 @@ function toFeatures(trade: any): Record<string, number> {
     rollingWr20: trade.rollingWr20 ?? 50,
     portfolioHeat: trade.portfolioHeat ?? 0,
     leverage: trade.leverage ?? 50,
+    entryScore:
+      trade.type === "LONG"
+        ? (trade.longScore ?? 0)
+        : trade.type === "SHORT"
+          ? (trade.shortScore ?? 0)
+          : 0,
   };
 }
 

@@ -1,5 +1,6 @@
 /**
- * MINING EXPORT — one-call dump of all 4 active books' live trade data.
+ * MINING EXPORT — one-call dump of all active books' live trade data
+ * (main, fibonacci, layer2).
  *
  * Run anytime with:
  *   bun convex run mining:exportTrades > /tmp/live-trades.json
@@ -30,6 +31,16 @@ type Trade = {
   volRatioAtEntry?: number; atrPctAtEntry?: number;
   btcTrendAtEntry?: string; btcChange1h?: number; btcSlopeRaw?: number;
   dayOfWeek?: number; realizedR?: number; barsHeld?: number;
+  // ── Layer 2 / enrichment extras — carried so per-book breakdowns can use them ──
+  longScore?: number; shortScore?: number;
+  fundingRate?: number; openInterestDelta?: number; bidAskImbalance?: number;
+  htfEma20_4h?: number; htfEma50_4h?: number; htfTrend1h?: string;
+  htfVol4h?: number; htfVol4hAvg?: number; distToSwingSr?: number;
+  pairVsBtc1h?: number; consecutiveStreak?: number; rollingWr20?: number;
+  totalFeesUsd?: number; fundingCostUsd?: number; entrySlippageBps?: number;
+  timeToMfe?: number; timeToMae?: number; durationBucket?: string;
+  volAtEntry?: number; volAtExit?: number; volDelta?: number;
+  mfeCaptureRatio?: number; btcMoveDuringTrade?: number; ethMoveDuringTrade?: number;
 };
 
 function summarize(trades: Trade[]) {
@@ -132,7 +143,7 @@ export const exportTrades = action({
       spreadPct: r.spreadPct ?? r.tags?.spreadPct,
       fibLevel: r.fibLevel ?? r.tags?.fibLevel,
     }));
-    const books = ["main", "fibonacci", "session-spike"];
+    const books = ["main", "fibonacci", "layer2"];
 
     const perBook: Record<string, any> = {};
     for (const b of books) {
@@ -152,6 +163,25 @@ export const exportTrades = action({
           return r < 2.5 ? '2-2.5x' : r < 3 ? '2.5-3x' : r < 4 ? '3-4x' : r < 5 ? '4-5x' : '5x+';
         }),
         byDirection: groupBy(bt, (t) => t.type),
+        // Layer 2 conviction: does the score of the side we took predict outcomes?
+        byScore: groupBy(bt, (t) => {
+          const s = t.type === "LONG" ? t.longScore : t.shortScore;
+          if (s == null) return null;
+          return s >= 20 ? "20+" : s >= 10 ? "10-20" : s >= 0 ? "0-10" : "negative";
+        }),
+        // Funding alignment at entry (negative funding favors longs, high positive favors shorts)
+        byFunding: groupBy(bt, (t) => {
+          const f = t.fundingRate;
+          if (f == null) return null;
+          return f < 0 ? "negative" : f > 0.0002 ? "high>0.0002" : "neutral";
+        }),
+        byHtfTrend: groupBy(bt, (t) => t.htfTrend1h ?? null),
+        byDuration: groupBy(bt, (t) => t.durationBucket ?? null),
+        byVolDelta: groupBy(bt, (t) => {
+          const d = t.volDelta;
+          if (d == null) return null;
+          return d > 0.1 ? "expand>0.1" : d < -0.1 ? "contract<-0.1" : "flat";
+        }),
       };
     }
 
@@ -245,6 +275,16 @@ export const getAllTrades = query({
       btcTrendAtEntry: r.btcTrendAtEntry,
       totalFeesUsd: r.totalFeesUsd,
       fundingCostUsd: r.fundingCostUsd,
+      fundingRate: r.fundingRate,
+      openInterestDelta: r.openInterestDelta,
+      bidAskImbalance: r.bidAskImbalance,
+      htfEma20_4h: r.htfEma20_4h,
+      htfEma50_4h: r.htfEma50_4h,
+      htfTrend1h: r.htfTrend1h,
+      distToSwingSr: r.distToSwingSr,
+      pairVsBtc1h: r.pairVsBtc1h,
+      longScore: r.longScore,
+      shortScore: r.shortScore,
       durationBucket: r.durationBucket,
       mfeCaptureRatio: r.mfeCaptureRatio,
       volAtEntry: r.volAtEntry,

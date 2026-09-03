@@ -63,7 +63,10 @@ const DEFAULT_CONFIG: StrategyConfig = {
   feePct: 0.06,
   bookWeight: 22,
   flowWeight: 22,
-  fundingWeight: 6,
+  // MINING FINDING (2026-09-03): negative-funding entries lost $-16.57 at
+  // 35% WR vs neutral +$125.49, and MEXC's public ticker returns fundingRate
+  // 0 for most pairs anyway. The funding bonus was noise — kill it.
+  fundingWeight: 0,
 };
 
 // ── Scoring Engine ──
@@ -370,6 +373,17 @@ async function processPair(
 
     // Build full enrichment (same as volume spike book)
     const enrich = await buildTradeEnrichment(pair, klines, now);
+
+    // MINING FILTER (2026-09-03): shorts are the whole loss engine — 30% WR /
+    // PF 1.0 vs longs 58% / PF 1.91, and shorts taken while the 1H trend is UP
+    // collapse to 19% WR / PF 0.27 / -$39. Block every short whose 1H EMA20
+    // slope is not DOWN (missing HTF data = blocked, conservative).
+    if (signal.side === "SHORT" && enrich.htfTrend1h !== "down") {
+      return {
+        pair,
+        result: `${pair}: SHORT blocked — 1H HTF trend is ${enrich.htfTrend1h ?? "unknown"} (short needs down-trend)`,
+      };
+    }
 
     // Insert trade
     const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
