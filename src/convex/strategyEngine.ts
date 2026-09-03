@@ -47,6 +47,7 @@ export interface StrategyConfig {
   bookWeight: number;
   flowWeight: number;
   fundingWeight: number;
+  blocklist: string[];
 }
 
 const DEFAULT_CONFIG: StrategyConfig = {
@@ -67,6 +68,14 @@ const DEFAULT_CONFIG: StrategyConfig = {
   // 35% WR vs neutral +$125.49, and MEXC's public ticker returns fundingRate
   // 0 for most pairs anyway. The funding bonus was noise — kill it.
   fundingWeight: 0,
+  // ANALYTICS FINDING (2026-09-03, mistake taxonomy on 116 closed trades):
+  // ARB + ENA are the BAD_ENTRY repeat offenders (9 + 4 of 21 BAD_ENTRY
+  // classifications — MAE <= 3 bars, the taxonomy's "entry filter is wrong"
+  // bucket). ARB is negative in both recent eras (-0.5R on 12 at TP=1.33R,
+  // -1.06R on 4 in the live TP=2.0R era incl. 3 BAD_ENTRY) and only profits
+  // in the old 0.3% SL era whose exit path was demonstrably broken (missed
+  // hour-long TP windows). ENA is negative in both eras (-3.4R/8, -1.4R/6).
+  blocklist: ["ARB", "ENA"],
 };
 
 // ── Scoring Engine ──
@@ -235,6 +244,7 @@ export const updateConfig = mutation({
     bookWeight: v.optional(v.number()),
     flowWeight: v.optional(v.number()),
     fundingWeight: v.optional(v.number()),
+    blocklist: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     const existing = await ctx.db
@@ -386,6 +396,15 @@ async function processPair(
       };
     }
 
+    // ANALYTICS FINDING (2026-09-03): blocklisted pairs (ENA) are negative in
+    // both config eras and BAD_ENTRY-concentrated. Tunable via updateConfig.
+    if ((cfg.blocklist ?? []).includes(pair)) {
+      return {
+        pair,
+        result: `${pair}: blocked — on config blocklist (${(cfg.blocklist ?? []).join(", ")})`,
+      };
+    }
+
     // Insert trade
     const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
       coin: pair,
@@ -468,6 +487,7 @@ export const strategyTick = action({
       bookWeight: configRecord.bookWeight ?? DEFAULT_CONFIG.bookWeight,
       flowWeight: configRecord.flowWeight ?? DEFAULT_CONFIG.flowWeight,
       fundingWeight: configRecord.fundingWeight ?? DEFAULT_CONFIG.fundingWeight,
+      blocklist: configRecord.blocklist ?? DEFAULT_CONFIG.blocklist,
     };
 
     // Read paper account balance for dynamic position sizing
@@ -567,14 +587,24 @@ export const resolveLayer2Exits = action({
       return { status: "ok", checked: 0, closed: 0, results: ["No open Layer 2 trades"] };
     }
 
-    // Fetch current prices for all open trades in parallel
+    // Fetch current prices + 15m bars for all open trades in parallel.
+    // Bars are needed to record TRUE MFE/MAE (peak excursion since entry)
+    // and timeToMfe/timeToMae — the analytics mistake taxonomy requires
+    // barsToMAE/barsToMFE to distinguish BAD_ENTRY from REVERSAL, and the
+    // old snapshot-only excursions hid that (every loser looked like it
+    // died at -1R with zero favorable move).
     const pairs = [...new Set(openTrades.map((t: any) => t.coin))];
     const priceMap = new Map<string, number>();
+    const klineMap = new Map<string, Kline[]>();
     await Promise.all(
       pairs.map(async (pair) => {
         try {
           const price = await fetchTickerPrice(pair);
           if (price && price > 0) priceMap.set(pair, price);
+        } catch { /* skip */ }
+        try {
+          const k15 = await fetchKlines(pair, "15m", 120);
+          if (k15.length > 0) klineMap.set(pair, k15);
         } catch { /* skip */ }
       }),
     );
@@ -617,11 +647,39 @@ export const resolveLayer2Exits = action({
         }
       }
 
-      // Track MFE/MAE using current price vs entry
+      // True excursion profile since entry — bar-based, not a ticker
+      // snapshot. Records peak favorable/adverse R plus the bar index each
+      // occurred at (timeToMfe/timeToMae) for the analytics taxonomy.
       const risk = Math.abs(trade.entryPrice - trade.slPrice);
       let mfeR = 0;
       let maeR = 0;
-      if (risk > 0) {
+      let timeToMfe: number | undefined;
+      let timeToMae: number | undefined;
+      const k15 = klineMap.get(trade.coin);
+      if (risk > 0 && k15 && k15.length > 0) {
+        let barIdx = 0;
+        for (const bar of k15) {
+          if (bar.closeTime <= trade.entryTime) continue;
+          const fav = isLong
+            ? (bar.high - trade.entryPrice) / risk
+            : (trade.entryPrice - bar.low) / risk;
+          const adv = isLong
+            ? (trade.entryPrice - bar.low) / risk
+            : (bar.high - trade.entryPrice) / risk;
+          if (fav > mfeR) {
+            mfeR = fav;
+            timeToMfe = barIdx;
+          }
+          if (adv > maeR) {
+            maeR = adv;
+            timeToMae = barIdx;
+          }
+          barIdx++;
+        }
+        mfeR = Math.max(0, mfeR);
+        maeR = Math.max(0, maeR);
+      } else if (risk > 0) {
+        // Fallback: snapshot excursion if klines are unavailable
         const favMove = isLong
           ? (price - trade.entryPrice) / risk
           : (trade.entryPrice - price) / risk;
@@ -712,6 +770,8 @@ export const resolveLayer2Exits = action({
           durationBucket,
           mfeR,
           maeR,
+          timeToMfe,
+          timeToMae,
           mfeCaptureRatio,
           entrySlippageBps,
           totalFeesUsd: +totalFees.toFixed(6),
