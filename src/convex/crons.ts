@@ -12,60 +12,75 @@
  *
  * Free tier: 1M calls/month. Current estimate: ~292K/month (L1 at 5 min
  * ≈ 260K, exit tick ≈ 22K, strategy ≈ 3K, fib ≈ 9K).
+ *
+ * ── CRON GATE ──
+ * The 2026-09 migration moved the live bot to a fresh Convex team
+ * (zz12/ema-break-bot, dev deployment handsome-seal-923) to escape the old
+ * team's exhausted free-tier meter. The old deployment still receives code
+ * pushes from the platform, so crons are registered ONLY on deployments where
+ * the CRONS_ENABLED env var is set to "1". Without this gate, every backend
+ * the code gets pushed to would run its own paper-trading engine in parallel.
+ *
+ *   new deployment:  convex env set CRONS_ENABLED 1
+ *   old deployment:  leave unset (code present, engine dormant)
  */
 import { cronJobs } from "convex/server";
 import { api } from "./_generated/api";
 
+const CRONS_ENABLED = process.env.CRONS_ENABLED === "1";
+
 const crons = cronJobs();
 
-// ── TWO-LAYER STRATEGY ENGINE ──
-// Layer 1: Market Data Engine — fetches MEXC data, computes fast metrics
-// Layer 2: Strategy Engine — reads metrics, scores, qualifies signals
-//
-// Layer 1 at 5min: ~260K calls/month (29 pairs × 8,640 ticks) — slowed from
-// 2 min to stay inside the free-tier Database I/O budget (2-min upserts alone
-// would push ~1.5-2.5GB/month of write I/O).
+if (CRONS_ENABLED) {
+  // ── TWO-LAYER STRATEGY ENGINE ──
+  // Layer 1: Market Data Engine — fetches MEXC data, computes fast metrics
+  // Layer 2: Strategy Engine — reads metrics, scores, qualifies signals
+  //
+  // Layer 1 at 5min: ~260K calls/month (29 pairs × 8,640 ticks) — slowed from
+  // 2 min to stay inside the free-tier Database I/O budget (2-min upserts
+  // alone would push ~1.5-2.5GB/month of write I/O).
 
-crons.interval(
-  "layer1-market-data",
-  { minutes: 5 },
-  api.marketData.marketDataTick,
-  {},
-);
+  crons.interval(
+    "layer1-market-data",
+    { minutes: 5 },
+    api.marketData.marketDataTick,
+    {},
+  );
 
-crons.interval(
-  "layer2-strategy",
-  { minutes: 15 },
-  api.strategyEngine.strategyTick,
-  {},
-);
+  crons.interval(
+    "layer2-strategy",
+    { minutes: 15 },
+    api.strategyEngine.strategyTick,
+    {},
+  );
 
-// Layer 2 Exit Scanner — checks SL/TP for all open Layer 2 trades every 2 min
-// strategyTick enters; this exits. Separate cron so exits resolve faster.
-crons.interval(
-  "layer2-exit-tick",
-  { minutes: 2 },
-  api.strategyEngine.resolveLayer2Exits,
-  {},
-);
+  // Layer 2 Exit Scanner — checks SL/TP for all open Layer 2 trades every 2 min
+  // strategyTick enters; this exits. Separate cron so exits resolve faster.
+  crons.interval(
+    "layer2-exit-tick",
+    { minutes: 2 },
+    api.strategyEngine.resolveLayer2Exits,
+    {},
+  );
 
-// ── EXISTING BOOKS (fibonacci) ──
-// These continue running independently.
+  // ── EXISTING BOOKS (fibonacci) ──
+  // These continue running independently.
 
-// FIBONACCI — 5-min scan
-crons.interval(
-  "mexc-fibonacci-tick",
-  { minutes: 5 },
-  api.paperTrading.fibScan,
-  {},
-);
+  // FIBONACCI — 5-min scan
+  crons.interval(
+    "mexc-fibonacci-tick",
+    { minutes: 5 },
+    api.paperTrading.fibScan,
+    {},
+  );
 
-// SCALPER — DISABLED
-// crons.interval(
-//   "mexc-scalper-tick",
-//   { minutes: 2 },
-//   api.book45.ScalperScan,
-//   {},
-// );
+  // SCALPER — DISABLED
+  // crons.interval(
+  //   "mexc-scalper-tick",
+  //   { minutes: 2 },
+  //   api.book45.ScalperScan,
+  //   {},
+  // );
+}
 
 export default crons;
