@@ -19,6 +19,7 @@
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
+import { bookSeedBalance } from "../lib/trade-utils";
 
 type Trade = {
   book?: string; variant?: string; coin: string; type: string;
@@ -98,20 +99,53 @@ export const reconcileBalances = mutation({
   handler: async (ctx) => {
     const all = await ctx.db.query("paperTrades").collect();
     const accounts = await ctx.db.query("paperAccount").collect();
-    const books = ["main", "fibonacci", "session-spike"];
+    // session-spike kept for legacy reconciliation; layer2 was previously
+    // missing from this list (and had no account at all) so its P&L was never
+    // tracked in any balance.
+    const books = ["main", "fibonacci", "session-spike", "layer2"];
     const results: Record<string, { before: number; after: number; closedPnl: number }> = {};
 
     for (const book of books) {
-      const acc = accounts.find((a: any) => a.name === book);
+      const acc = await reconcileOneBook(ctx, accounts, all, book);
       if (!acc) continue;
-      const closedPnl = all
-        .filter((t: any) => (t.book ?? "main") === book && t.status === "closed")
-        .reduce((s: number, t: any) => s + (t.pnlUsd ?? 0), 0);
-      const correct = acc.startBalance + closedPnl;
+      const closedTrades = all.filter(
+        (t: any) => (t.book ?? "main") === book && t.status === "closed",
+      );
+      const closedPnl = closedTrades.reduce((s: number, t: any) => s + (t.pnlUsd ?? 0), 0);
+      const correct = (acc.startBalance ?? 150) + closedPnl;
       results[book] = { before: +(acc.balance ?? 0).toFixed(2), after: +correct.toFixed(2), closedPnl: +closedPnl.toFixed(2) };
       if (Math.abs((acc.balance ?? 0) - correct) > 0.005) {
         await ctx.db.patch(acc._id, { balance: correct });
       }
+    }
+
+    // Layer 2 never had an account — find-or-create, seeded with its own
+    // closed P&L so historical results are not lost. Accounts for the other
+    // books already exist (created by their engines); layer2's was missing.
+    async function reconcileOneBook(
+      ctx: any,
+      accounts: any[],
+      all: any[],
+      book: string,
+    ) {
+      let acc = accounts.find((a: any) => a.name === book);
+      if (!acc && book === "layer2") {
+        const closedTrades = all.filter(
+          (t: any) => (t.book ?? "main") === book && t.status === "closed",
+        );
+        const id = await ctx.db.insert("paperAccount", {
+          name: "layer2",
+          balance: bookSeedBalance(150, closedTrades),
+          startBalance: 150,
+          enabled: true,
+          pairs: [],
+          strategyVersion: "layer2-v1",
+          lastSignalTimes: {},
+          totalScans: 0,
+        });
+        return await ctx.db.get(id);
+      }
+      return acc;
     }
 
     // Zero stale trail state on fixed-TP books' open trades

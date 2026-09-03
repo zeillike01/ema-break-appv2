@@ -490,9 +490,11 @@ export const strategyTick = action({
       blocklist: configRecord.blocklist ?? DEFAULT_CONFIG.blocklist,
     };
 
-    // Read paper account balance for dynamic position sizing
-    // Note: getAccount/getTrades don't accept args, so we use direct DB queries
-    const account: any = await ctx.runQuery(api.paperTrading.getAccount, {});
+    // Layer 2 book has its OWN paperAccount (created on first use, seeded with
+    // the book's accumulated closed P&L) — size off that, never the main book.
+    // (Previously this read the main account, and layer2 closes had no
+    // "layer2" account to credit, so layer2 P&L was silently dropped.)
+    const account: any = await ctx.runMutation(api.paperTrading.ensureLayer2Account, {});
     const balance = account?.balance ?? 150; // fallback to $150 if no account exists
 
     // Get all pairs with fresh Layer 1 metrics
@@ -502,16 +504,12 @@ export const strategyTick = action({
       (m: any) => now - m.fetchedAt < STALE_METRICS_MAX_AGE_MS,
     );
 
-    // Get recent trade times per pair for cooldown check
-    const allTrades: any[] = await ctx.runQuery(api.paperTrading.getTrades, {});
+    // Get recent trade times per pair for cooldown check — scoped to the
+    // LAYER 2 book. getTrades reads the MAIN book only, so using it here made
+    // the 1h per-pair cooldown a permanent no-op for layer2 pairs.
+    const cooldownRows = await ctx.runQuery(api.paperTrading.getLayer2Cooldowns, {});
     const recentTrades = new Map<string, number>();
-    for (const t of allTrades) {
-      const time = t.exitTime ?? t.entryTime ?? 0;
-      if (time > 0) {
-        const existing = recentTrades.get(t.coin) ?? 0;
-        if (time > existing) recentTrades.set(t.coin, time);
-      }
-    }
+    for (const row of cooldownRows) recentTrades.set(row.coin, row.time);
 
     // Process pairs in parallel batches (max PARALLEL_BATCH_SIZE concurrent)
     for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
@@ -587,6 +585,12 @@ export const resolveLayer2Exits = action({
     if (openTrades.length === 0) {
       return { status: "ok", checked: 0, closed: 0, results: ["No open Layer 2 trades"] };
     }
+
+    // Ensure the Layer 2 account exists before any close can hit closeTrade.
+    // strategyTick (entries) does this too, but this exit cron is independent
+    // and may be the first to fire on a fresh deployment — without it a close
+    // would find no "layer2" account and its P&L would be dropped.
+    await ctx.runMutation(api.paperTrading.ensureLayer2Account, {});
 
     // Fetch current prices + 15m bars for all open trades in parallel.
     // Bars are needed to record TRUE MFE/MAE (peak excursion since entry)

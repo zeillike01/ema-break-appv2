@@ -8,6 +8,7 @@
  */
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { detectVwapSignal } from "./vwapStrategy";
@@ -16,6 +17,7 @@ import {
   getPairConfig,
   calculatePositionSize,
 } from "../lib/pair-config";
+import { latestTradeTimeByCoin, bookSeedBalance } from "../lib/trade-utils";
 import {
   detectFibSignal,
   get4hMacdDirection,
@@ -399,7 +401,7 @@ export const getLayer2Trades = query({
   },
 });
 
-/** Layer 2 book: only OPEN trades (used by the 2-min exit cron — near-zero I/O). */
+/** Layer 2 book: only OPEN trades (used by the 5-min exit cron — near-zero I/O). */
 export const getOpenLayer2Trades = query({
   args: {},
   handler: async (ctx) => {
@@ -410,6 +412,73 @@ export const getOpenLayer2Trades = query({
       )
       .collect();
   },
+});
+
+/**
+ * Layer 2 book: latest activity time per pair (exit ?? entry).
+ *
+ * This is what feeds the strategy engine's 1h per-pair cooldown. It is
+ * scoped to the LAYER 2 book on purpose — reading the main book's trades
+ * (getTrades) made the cooldown a permanent no-op for layer2 pairs.
+ * Index-scoped read, so it stays cheap on the 15-min tick.
+ */
+export const getLayer2Cooldowns = query({
+  args: {},
+  handler: async (ctx) => {
+    const trades = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book", (q) => q.eq("book", "layer2"))
+      .collect();
+    return [...latestTradeTimeByCoin(trades).entries()].map(([coin, time]) => ({ coin, time }));
+  },
+});
+
+/**
+ * Internal: find or create the Layer 2 book account.
+ *
+ * The layer2 account was missing entirely — layer2 closes used to call
+ * closeTrade, find no account named "layer2", and vanish without crediting
+ * or debiting any balance (position sizing read the static main balance).
+ * On first creation the balance is seeded with the book's own accumulated
+ * closed P&L so the account reflects history, mirroring reconcileBalances.
+ */
+async function ensureLayer2AccountRecord(ctx: MutationCtx) {
+  const existing = await ctx.db
+    .query("paperAccount")
+    .withIndex("by_name", (q) => q.eq("name", "layer2"))
+    .first();
+  if (existing) return existing;
+  const closed = await ctx.db
+    .query("paperTrades")
+    .withIndex("by_book", (q) => q.eq("book", "layer2"))
+    .collect();
+  const id = await ctx.db.insert("paperAccount", {
+    name: "layer2",
+    balance: bookSeedBalance(START_BALANCE, closed.filter((t) => t.status === "closed")),
+    startBalance: START_BALANCE,
+    enabled: true,
+    pairs: Object.keys(PAIR_CONFIGS),
+    strategyVersion: "layer2-v1",
+    lastSignalTimes: {},
+    totalScans: 0,
+  });
+  return await ctx.db.get(id);
+}
+
+/** Ensure the Layer 2 book's own paperAccount exists (created once, seeded with its closed P&L). */
+export const ensureLayer2Account = mutation({
+  args: {},
+  handler: async (ctx) => ensureLayer2AccountRecord(ctx),
+});
+
+/** The Layer 2 book's own account (balance = start + its own closed P&L). */
+export const getLayer2Account = query({
+  args: {},
+  handler: async (ctx) =>
+    ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "layer2"))
+      .first(),
 });
 
 /** Mining export: ALL trades across all books, unfiltered. */
