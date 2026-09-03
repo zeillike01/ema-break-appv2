@@ -2,16 +2,19 @@
  * Convex cron jobs.
  *
  * Intervals:
- *   - layer1-market-data: 5 min (fetches MEXC data for 29 pairs)
+ *   - layer1-market-data: 5 min (fetches MEXC data for 20 pairs)
  *   - layer2-strategy: 15 min (reads Layer 1 metrics, scores, enters trades)
  *   - layer2-exit-tick: 5 min (checks SL/TP for open Layer 2 trades)
- *   - fibonacci-tick: 15 min
+ *   - fibonacci-tick: PAUSED 2026-09 (was 15 min — see block below)
  *   - scalper-tick: DISABLED (paused)
  *
  * Removed: meanrev, ravs, session-spike, volume-spike
  *
- * Free tier: 1M calls/month. Current estimate: ~274K/month (L1 at 5 min
- * ≈ 260K, exit tick ≈ 9K, strategy ≈ 3K, fib ≈ 3K).
+ * Free tier: 1M calls/month. Rough monthly estimate (see the 2026-09 I/O
+ * audit in the git history / conversation): L1 at 5 min × 20 pairs ≈ 184K
+ * function calls, strategy tick ≈ 15K, exit tick ≈ 18K. Fibonacci tick was
+ * ≈ 20K calls + ~0.2GB Database I/O per month at its row count — paused
+ * 2026-09, so those are gone until the block below is uncommented.
  *
  * I/O: exit tick slowed from 2 min → 5 min (2026-09) because re-reading
  * ~25 open trades every 2 min was ~650MB/month of Database I/O — the single
@@ -68,16 +71,18 @@ if (CRONS_ENABLED) {
     {},
   );
 
-  // ── EXISTING BOOKS (fibonacci) ──
-  // These continue running independently.
-
-  // FIBONACCI — 15-min scan
-  crons.interval(
-    "mexc-fibonacci-tick",
-    { minutes: 15 },
-    api.paperTrading.fibScan,
-    {},
-  );
+  // ── FIBONACCI BOOK — PAUSED 2026-09 ──
+  // The fib book was paused on request (no cron activity; the fibonacci
+  // paperAccount was also set enabled=false). The engine (api.paperTrading
+  // fibScan + the FibonacciBookPanel) is kept intact — to resume, uncomment
+  // this block, then re-enable the account from the panel ("Run") or via
+  // `bun convex run fibQueries:setFibEnabled '{"enabled": true}'`.
+  // crons.interval(
+  //   "mexc-fibonacci-tick",
+  //   { minutes: 15 },
+  //   api.paperTrading.fibScan,
+  //   {},
+  // );
 
   // SCALPER — DISABLED
   // crons.interval(
