@@ -71,10 +71,10 @@ interface Policy {
 
 const POLICIES: Policy[] = [
   { name: "A live (SL+TP)", mode: "fixed" },
-  { name: "H hybrid TP->ratch@2.0 step1", mode: "hybrid", lockStart: 2.0, lockStep: 1.0, maxTarget: 8 },
-  { name: "I giveback30% peak>=2.0 cap8", mode: "giveback", lockStart: 2.0, giveback: 0.3, maxTarget: 8 },
-  { name: "J giveback30% peak>=1.5 cap8", mode: "giveback", lockStart: 1.5, giveback: 0.3, maxTarget: 8 },
-  { name: "E pure-rlock@2.0 step1 cap8", mode: "rlock", lockStart: 2.0, lockStep: 1.0, maxTarget: 8 },
+  { name: "K hybrid TP->ratch@2.5 step1", mode: "hybrid", lockStart: 2.5, lockStep: 1.0, maxTarget: 8 },
+  { name: "L giveback30% peak>=2.5 cap8", mode: "giveback", lockStart: 2.5, giveback: 0.3, maxTarget: 8 },
+  { name: "M pure-rlock@2.5 step1 cap8", mode: "rlock", lockStart: 2.5, lockStep: 1.0, maxTarget: 8 },
+  { name: "N hybrid TP->ratch@2.5 step0.5", mode: "hybrid", lockStart: 2.5, lockStep: 0.5, maxTarget: 8 },
 ];
 
 interface Result { reason: string; r: number }
@@ -204,6 +204,11 @@ async function main() {
     console.log(`  n=${s.n} closed=${s.closed}/${s.n}  WR=${s.winRate}%  sumR=${s.sumR}  avgR=${s.avgR}  med=${s.medianR}R  PF=${s.profitFactor}`);
     console.log(`  best=${s.best}R worst=${s.worst}R  exits=${JSON.stringify(s.exits)}`);
   }
+
+  // Debug: dump K's TRAIL exits
+  const kRes = usable.map((t) => ({ coin: t.coin, type: t.type, r: simulate(t, bars[t.coin], POLICIES[1]).r, reason: simulate(t, bars[t.coin], POLICIES[1]).reason }));
+  const kTrails = kRes.filter((x) => x.reason === "TRAIL").sort((a, b) => b.r - a.r);
+  console.log(`\nK TRAIL exits (${kTrails.length}): ${kTrails.map((x) => `${x.coin}:${x.r.toFixed(2)}R`).join("  ")}`);
 
   // Per-pair deltas H (hybrid TP->ratchet@2R) vs A
   const rows = [...new Set(usable.map((t) => t.coin))].map((coin) => {
