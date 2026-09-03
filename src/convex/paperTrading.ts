@@ -1202,8 +1202,11 @@ export const getLayer2OpenPnl = action({
     pnlUsd: number; pnlPct: number; winning: boolean;
     progressPct: number; distToSlPct: number; distToTpPct: number;
   }>; totalUnrealized: number; asOf: number }> => {
-    const all = (await ctx.runQuery(api.paperTrading.getLayer2Trades)) as any[];
-    const open = all.filter((t) => t.status === "open");
+    // Open-only, index-scoped read: the old getLayer2Trades collect() re-read
+    // all ~148 layer-2 docs (open + closed) on every 2-min UI poll — roughly
+    // 5 MB/hour of Database I/O while the app tab is visible. Only open
+    // trades are needed for unrealized PnL, and closed docs never change.
+    const open = (await ctx.runQuery(api.paperTrading.getOpenLayer2Trades)) as any[];
     if (open.length === 0) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
 
     const positions = await Promise.all(
