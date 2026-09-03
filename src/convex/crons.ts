@@ -4,14 +4,19 @@
  * Intervals:
  *   - layer1-market-data: 5 min (fetches MEXC data for 29 pairs)
  *   - layer2-strategy: 15 min (reads Layer 1 metrics, scores, enters trades)
- *   - layer2-exit-tick: 2 min (checks SL/TP for open Layer 2 trades)
+ *   - layer2-exit-tick: 5 min (checks SL/TP for open Layer 2 trades)
  *   - fibonacci-tick: 5 min
  *   - scalper-tick: DISABLED (paused)
  *
  * Removed: meanrev, ravs, session-spike, volume-spike
  *
- * Free tier: 1M calls/month. Current estimate: ~292K/month (L1 at 5 min
- * ≈ 260K, exit tick ≈ 22K, strategy ≈ 3K, fib ≈ 9K).
+ * Free tier: 1M calls/month. Current estimate: ~279K/month (L1 at 5 min
+ * ≈ 260K, exit tick ≈ 9K, strategy ≈ 3K, fib ≈ 9K).
+ *
+ * I/O: exit tick slowed from 2 min → 5 min (2026-09) because re-reading
+ * ~25 open trades every 2 min was ~650MB/month of Database I/O — the single
+ * biggest line on the free-tier meter. 5-min checks still resolve exits on
+ * the same 15m-bar logic.
  *
  * ── CRON GATE ──
  * The 2026-09 migration moved the live bot to a fresh Convex team
@@ -54,11 +59,11 @@ if (CRONS_ENABLED) {
     {},
   );
 
-  // Layer 2 Exit Scanner — checks SL/TP for all open Layer 2 trades every 2 min
+  // Layer 2 Exit Scanner — checks SL/TP for all open Layer 2 trades every 5 min
   // strategyTick enters; this exits. Separate cron so exits resolve faster.
   crons.interval(
     "layer2-exit-tick",
-    { minutes: 2 },
+    { minutes: 5 },
     api.strategyEngine.resolveLayer2Exits,
     {},
   );
