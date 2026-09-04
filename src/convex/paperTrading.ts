@@ -333,6 +333,27 @@ export const getLayer2Trades = query({
   },
 });
 
+/**
+ * Imperative full-history fetch for the frontend's on-demand cache (2026-09):
+ * the panel no longer keeps a permanent reactive subscription to the whole
+ * layer2 book — it pulls history once when a view opens and refreshes on
+ * demand (see src/hooks/useLayer2HistoryCache.ts). runQuery reuses the query
+ * above as the single source of truth, so this returns the exact same shape.
+ */
+export const fetchLayer2History = action({
+  args: {},
+  // Explicit return annotation: without it TS infers the type circularly
+  // (the action's result type comes from runQuery of a query in this same
+  // module, which references the same `api` object).
+  handler: async (ctx): Promise<any[]> => {
+    const trades = (await ctx.runQuery(
+      api.paperTrading.getLayer2Trades,
+      {},
+    )) as any[];
+    return trades;
+  },
+});
+
 /** Layer 2 book: only OPEN trades (used by the 5-min exit cron — near-zero I/O). */
 export const getOpenLayer2Trades = query({
   args: {},

@@ -9,10 +9,11 @@ import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
-  Loader2, Square, Activity, Brain, BarChart3, CandlestickChart,
+  Loader2, Square, Activity, Brain, BarChart3, CandlestickChart, RefreshCw,
 } from "lucide-react";
 import { Layer2DataPanel } from "@/components/Layer2DataPanel";
 import { Layer2Chart } from "@/components/Layer2Chart";
+import { useLayer2HistoryCache } from "@/hooks/useLayer2HistoryCache";
 
 const START_BALANCE = 150;
 
@@ -44,7 +45,16 @@ const fmtDuration = (ms: number) => {
 };
 
 export function Layer2Panel() {
-  const trades = useQuery((api as any).paperTrading.getLayer2Trades);
+  // Live section: open-only query (index-scoped, tiny). Closed history loads
+  // on demand into a browser-side cache — no permanent full-book subscription.
+  const openTradesQuery = useQuery((api as any).paperTrading.getOpenLayer2Trades);
+  const {
+    trades: historyTrades,
+    loadedAt,
+    loading: historyLoading,
+    refresh: refreshHistory,
+    ensureFresh,
+  } = useLayer2HistoryCache();
   const signals = useQuery((api as any).strategyEngine.getRecentSignals, { limit: 20 });
   const config = useQuery((api as any).strategyEngine.getConfig);
   const getOpenPnl = useAction((api as any).paperTrading.getLayer2OpenPnl);
@@ -54,9 +64,19 @@ export function Layer2Panel() {
   const [closing, setClosing] = useState<string | null>(null);
   const [view, setView] = useState<"trades" | "data" | "chart">("trades");
 
+  const openTrades = openTradesQuery ?? [];
+  const allTrades = historyTrades ?? [];
+  const closedTrades = allTrades.filter((t: any) => t.status === "closed");
+
+  // Load history once on mount, then refresh when a view opens (no-op if the
+  // cached copy is newer than the cache's min age) or via the Refresh button.
+  useEffect(() => {
+    void ensureFresh();
+  }, [view, ensureFresh]);
+
   // Poll live PnL every 2 min when there are open positions
   useEffect(() => {
-    const hasOpen = (trades ?? []).some((t: any) => t.status === "open");
+    const hasOpen = openTrades.length > 0;
     if (!hasOpen) { setLivePnl(null); return; }
     let active = true;
     const poll = async () => {
@@ -68,10 +88,7 @@ export function Layer2Panel() {
     if (!document.hidden) void poll();
     const id = setInterval(() => { if (!document.hidden) void poll(); }, 120_000);
     return () => { active = false; clearInterval(id); };
-  }, [trades, getOpenPnl]);
-
-  const openTrades = (trades ?? []).filter((t: any) => t.status === "open");
-  const closedTrades = (trades ?? []).filter((t: any) => t.status === "closed");
+  }, [openTrades.length, getOpenPnl]);
   const wins = closedTrades.filter((t: any) => (t.pnlUsd ?? 0) > 0).length;
   const totalPnl = closedTrades.reduce((s: number, t: any) => s + (t.pnlUsd ?? 0), 0);
   const winRate = closedTrades.length > 0 ? (wins / closedTrades.length) * 100 : 0;
@@ -117,10 +134,10 @@ export function Layer2Panel() {
         </button>
       </div>
 
-      {view === "data" && <Layer2DataPanel />}
+      {view === "data" && <Layer2DataPanel trades={allTrades} />}
       {view === "chart" && (
         <Layer2Chart
-          trades={trades ?? []}
+          trades={allTrades}
           emaFast={config?.emaFast ?? 7}
           emaSlow={config?.emaSlow ?? 30}
         />
@@ -293,9 +310,28 @@ export function Layer2Panel() {
 
       {/* ── Closed Trades ── */}
       <GlassCard className="p-4">
-        <p className="text-xs font-medium text-slate-600 mb-2">
-          Closed Trades ({closedTrades.length})
-        </p>
+        <div className="flex items-center justify-between mb-2">
+          <p className="text-xs font-medium text-slate-600">
+            Closed Trades ({closedTrades.length})
+          </p>
+          <div className="flex items-center gap-2">
+            {loadedAt > 0 && (
+              <span className="text-[9px] text-slate-400">
+                synced {phtOf(loadedAt)}
+              </span>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-[10px]"
+              disabled={historyLoading}
+              onClick={() => void refreshHistory()}
+            >
+              {historyLoading ? <Loader2 className="size-2.5 animate-spin" /> : <RefreshCw className="size-2.5" />}
+              Refresh
+            </Button>
+          </div>
+        </div>
         {closedTrades.length === 0 ? (
           <p className="text-[11px] text-slate-400 py-4 text-center">No closed trades yet.</p>
         ) : (

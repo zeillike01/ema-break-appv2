@@ -4,8 +4,6 @@
  * entirely client-side from Convex trade data.
  */
 import { useMemo } from "react";
-import { useQuery } from "convex/react";
-import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
 import { cn } from "@/lib/utils";
 import {
@@ -65,11 +63,11 @@ interface TradeRow {
   dayOfWeek: number;
 }
 
-export function Layer2DataPanel() {
-  const trades = useQuery((api as any).paperTrading.getLayer2Trades);
-
+export function Layer2DataPanel({ trades }: { trades: any[] }) {
+  // History is passed in from Layer2Panel's on-demand cache — this panel
+  // no longer keeps its own full-book subscription (was a duplicate of the
+  // panel's, re-reading 400+ rows on every trade change).
   const closed = useMemo(() => {
-    if (!trades) return [];
     return trades.filter(
       (t: any) => t.status === "closed" && t.pnlUsd != null,
     ) as TradeRow[];
