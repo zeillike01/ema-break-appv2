@@ -142,7 +142,9 @@ const schema = defineSchema(
     })
       .index("by_status", ["status"])
       .index("by_book", ["book"])
-      .index("by_book_status", ["book", "status"]),
+      .index("by_book_status", ["book", "status"])
+      .index("by_book_entryTime", ["book", "entryTime"]) // fib-history cap (recency-bounded reads + prune)
+      .index("by_book_status_coin", ["book", "status", "coin"]), // O(1) open-duplicate check
 
     // ── LAYER 1: Market Data Metrics (real-time computed by marketData cron) ──
     // Only fields the strategy engine reads are persisted (trimmed 2026-09:
@@ -159,6 +161,41 @@ const schema = defineSchema(
       vol24h: v.number(),                        // 24h quote volume
       fetchedAt: v.number(),                     // wall-clock ms when this snapshot was built
     }).index("by_pair", ["pair"]),
+
+    // ── Layer 1 batched tick (I/O optimization, 2026-09) ──
+    // One document per 5-min tick holding ALL pairs' metrics, replacing 20
+    // per-pair marketMetrics upserts per tick. layer2 reads the newest tick
+    // and indexes into .metrics[pair]. Old marketMetrics rows stay readable
+    // during the transition and are pruned daily alongside fib history.
+    layer1Ticks: defineTable({
+      timestamp: v.number(),              // wall-clock ms of the tick
+      metrics: v.record(
+        v.string(),
+        v.object({
+          spreadPct: v.number(),
+          imbalance: v.number(),
+          flowBias: v.number(),
+          fundingRate: v.number(),
+          atrPct: v.number(),
+          candleRangePct: v.number(),
+          vol24h: v.number(),
+        }),
+      ),
+    }).index("by_timestamp", ["timestamp"]),
+
+    // ── Layer 2 cooldown tracker (I/O optimization, 2026-09) ──
+    // Exactly ONE document in this table. Per-pair last-signal time lives in
+    // a single record<string, ...> field, so the 15-min strategy tick reads
+    // one doc instead of re-scanning the whole layer2 trade history.
+    cooldowns: defineTable({
+      data: v.record(
+        v.string(),
+        v.object({
+          lastSignalTime: v.number(),
+          lastSide: v.string(),
+        }),
+      ),
+    }),
 
     // ── Layer 2: Configurable Strategy Parameters ──
     strategyConfig: defineTable({

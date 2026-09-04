@@ -345,22 +345,90 @@ export const getOpenLayer2Trades = query({
   },
 });
 
+// ── Cooldown tracker — I/O optimization (2026-09) ──
+// Replaces the getLayer2Cooldowns history re-scan: all 20 symbols' last
+// signal times live in ONE `cooldowns` document. Read cost per strategy tick
+// is now one doc read, flat forever — it no longer scales with trade count.
+//
+// Trade-off (deliberate, per the optimization brief): every pair's entry/exit
+// writes to this same shared document, so Convex serializes conflicting writes
+// via optimistic concurrency — simultaneous writes from different pairs cause
+// one to retry. At current trade volume this is negligible. If trade frequency
+// scales up significantly, revisit with a per-symbol indexed table instead
+// (better for high write concurrency, worse for this cron's "read all 20 at
+// once" access pattern).
+
 /**
- * Layer 2 book: latest activity time per pair (exit ?? entry).
- *
- * This is what feeds the strategy engine's 1h per-pair cooldown. It is
- * scoped to the LAYER 2 book on purpose — reading the main book's trades
- * (getTrades) made the cooldown a permanent no-op for layer2 pairs.
- * Index-scoped read, so it stays cheap on the 15-min tick.
+ * Internal: build the cooldown seed map from layer2 history rows.
+ */
+function cooldownSeedData(
+  trades: Array<{ coin: string; type: string; exitTime?: number; entryTime?: number }>,
+): Record<string, { lastSignalTime: number; lastSide: string }> {
+  const data: Record<string, { lastSignalTime: number; lastSide: string }> = {};
+  for (const t of trades) {
+    const time = t.exitTime ?? t.entryTime ?? 0;
+    const prev = data[t.coin]?.lastSignalTime ?? 0;
+    if (time > prev) data[t.coin] = { lastSignalTime: time, lastSide: t.type };
+  }
+  return data;
+}
+
+/**
+ * Internal: fetch the single cooldowns document, creating + seeding it if
+ * missing (mutation context only — queries cannot write). Seeding reads the
+ * layer2 book's recent history via indexes, never a full-table scan.
+ */
+async function ensureCooldownData(ctx: MutationCtx): Promise<Record<string, { lastSignalTime: number; lastSide: string }>> {
+  const doc = await ctx.db.query("cooldowns").first();
+  if (doc) return doc.data;
+  const open = await ctx.db
+    .query("paperTrades")
+    .withIndex("by_book_status", (q) => q.eq("book", "layer2").eq("status", "open"))
+    .collect();
+  const closed = await ctx.db
+    .query("paperTrades")
+    .withIndex("by_book_entryTime", (q) =>
+      q.eq("book", "layer2").gte("entryTime", Date.now() - 7 * 24 * 3_600_000),
+    )
+    .collect();
+  const data = cooldownSeedData([...open, ...closed]);
+  await ctx.db.insert("cooldowns", { data });
+  return data;
+}
+
+/**
+ * Internal: stamp one symbol's last signal into the cooldowns document.
+ * Self-heals (creates + seeds) if the doc is missing. Reads the doc once and
+ * patches the merged map — Convex records cannot be patched per-field.
+ */
+async function noteCooldown(ctx: MutationCtx, symbol: string, time: number, side: string) {
+  const doc = await ctx.db.query("cooldowns").first();
+  if (!doc) {
+    await ensureCooldownData(ctx);
+    const fresh = await ctx.db.query("cooldowns").first();
+    if (!fresh) return;
+    await ctx.db.patch(fresh._id, {
+      data: { ...fresh.data, [symbol]: { lastSignalTime: Math.max(time, fresh.data[symbol]?.lastSignalTime ?? 0), lastSide: side } },
+    });
+    return;
+  }
+  await ctx.db.patch(doc._id, {
+    data: { ...doc.data, [symbol]: { lastSignalTime: Math.max(time, doc.data[symbol]?.lastSignalTime ?? 0), lastSide: side } },
+  });
+}
+
+/**
+ * Layer 2 cooldowns for the strategy tick — ONE document read, flat forever.
+ * Shape matches the old getLayer2Cooldowns rows: { coin, time }.
+ * Read-only: if the doc has not been seeded yet this returns empty; the tick
+ * seeds it via ensureLayer2Account before consulting cooldowns.
  */
 export const getLayer2Cooldowns = query({
   args: {},
   handler: async (ctx) => {
-    const trades = await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book", (q) => q.eq("book", "layer2"))
-      .collect();
-    return [...latestTradeTimeByCoin(trades).entries()].map(([coin, time]) => ({ coin, time }));
+    const doc = await ctx.db.query("cooldowns").first();
+    if (!doc) return [];
+    return Object.entries(doc.data).map(([coin, v]) => ({ coin, time: v.lastSignalTime }));
   },
 });
 
@@ -393,6 +461,10 @@ async function ensureLayer2AccountRecord(ctx: MutationCtx) {
     lastSignalTimes: {},
     totalScans: 0,
   });
+  // Ensure the cooldowns doc exists too (seeded from history on first run) —
+  // the strategy tick calls this mutation before reading cooldowns, so the
+  // first tick after deploy bootstraps both the account and the cooldown doc.
+  await ensureCooldownData(ctx);
   return await ctx.db.get(id);
 }
 
@@ -433,11 +505,26 @@ export const getFibonacciAccount = query({
 export const getFibonacciTrades = query({
   args: {},
   handler: async (ctx) => {
-    const all = await ctx.db
+    // History cap (I/O fix 2): index-ordered, most-recent 50 rows only.
+    // Fib history no longer re-reads (or grows) unbounded — a daily prune
+    // (cleanup:pruneFibHistory) deletes rows older than 7 days.
+    const recent = await ctx.db
       .query("paperTrades")
-      .withIndex("by_book", (q) => q.eq("book", "fibonacci"))
+      .withIndex("by_book_entryTime", (q) => q.eq("book", "fibonacci"))
+      .order("desc")
+      .take(50);
+    return recent.sort((a, b) => b.entryTime - a.entryTime);
+  },
+});
+
+/** Fibonacci book: only OPEN trades (index-scoped — used by fibScan resolution). */
+export const getOpenFibTrades = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status", (q) => q.eq("book", "fibonacci").eq("status", "open"))
       .collect();
-    return all.sort((a, b) => b.entryTime - a.entryTime);
   },
 });
 
@@ -512,9 +599,10 @@ async function runFibScan(ctx: any) {
     const results: Array<{ pair: string; action: string; detail?: string }> = [];
     const lastSignalTimes: Record<string, number> = { ...(acc.lastSignalTimes ?? {}) };
 
-    // 1. Resolve open Fibonacci trades: ratchet TP, adverse first
-    const allFib = await ctx.runQuery(api.paperTrading.getFibonacciTrades);
-    const open = allFib.filter((t: any) => t.status === "open");
+    // 1. Resolve open Fibonacci trades: ratchet TP, adverse first.
+    // Reads only OPEN fib rows via the (book, status) index — the old
+    // full-history read re-fetched every closed trade each scan.
+    const open = await ctx.runQuery(api.paperTrading.getOpenFibTrades);
     const resolveK = new Map<string, Kline[]>();
     const resolveK4h = new Map<string, Kline[]>();
     await Promise.all(open.map(async (t: any) => {
@@ -811,8 +899,7 @@ export const getFibonacciOpenPnl = action({
     pnlUsd: number; pnlPct: number; winning: boolean;
     progressPct: number; distToSlPct: number; distToTpPct: number;
   }>; totalUnrealized: number; asOf: number }> => {
-    const all = (await ctx.runQuery(api.paperTrading.getFibonacciTrades)) as any[];
-    const open = all.filter((t) => t.status === "open");
+    const open = (await ctx.runQuery(api.paperTrading.getOpenFibTrades)) as any[];
     if (open.length === 0) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
 
     const positions = await Promise.all(
@@ -1029,11 +1116,13 @@ export const insertTrade = mutation({
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";
+    // Duplicate-open check via the (book, status, coin) index — exact and
+    // O(1), replacing a full-book .filter() scan (brief rule: never .filter()).
     const dup = await ctx.db
       .query("paperTrades")
-      .filter((q) => q.eq(q.field("coin"), args.coin))
-      .filter((q) => q.eq(q.field("status"), "open"))
-      .filter((q) => q.eq(q.field("book"), book))
+      .withIndex("by_book_status_coin", (q) =>
+        q.eq("book", book).eq("status", "open").eq("coin", args.coin),
+      )
       .first();
     if (dup) return false;
     await ctx.db.insert("paperTrades", {
@@ -1045,6 +1134,11 @@ export const insertTrade = mutation({
       confirmedAt: Date.now(),
       dayOfWeek: args.dayOfWeek ?? new Date(args.entryTime).getUTCDay(),
     });
+    // Cooldown tracker: stamp this entry into the single cooldowns document
+    // (layer2 book only) so the strategy tick never re-scans trade history.
+    if (book === "layer2") {
+      await noteCooldown(ctx, args.coin, args.entryTime, args.type);
+    }
     return true;
   },
 });
@@ -1142,6 +1236,11 @@ export const closeTrade = mutation({
     }
     if (acc) {
       await ctx.db.patch(acc._id, { balance: Math.max(0, acc.balance + args.pnlUsd) });
+    }
+    // Cooldown tracker: stamp this exit into the single cooldowns document
+    // (layer2 book only) so the strategy tick never re-scans trade history.
+    if (bookName === "layer2" && trade) {
+      await noteCooldown(ctx, trade.coin, args.exitTime, trade.type);
     }
   },
 });
