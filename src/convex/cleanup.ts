@@ -81,3 +81,21 @@ export const pruneMarketMetrics = internalMutation({
     return { deleted, cutoff };
   },
 });
+
+/**
+ * Cap the strategySignals audit log (logSignal writes on every signal
+ * attempt, blocked or not - the last table that grew without bound).
+ * Indexed by timestamp, so same shape as pruneLayer1Ticks.
+ */
+export const pruneStrategySignals = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const cutoff = Date.now() - MAX_AGE_MS;
+    const old = await ctx.db
+      .query("strategySignals")
+      .withIndex("by_timestamp", (q) => q.lt("timestamp", cutoff))
+      .take(MAX_DELETIONS_PER_RUN);
+    for (const row of old) await ctx.db.delete(row._id);
+    return { deleted: old.length, cutoff };
+  },
+});

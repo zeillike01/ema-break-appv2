@@ -27,7 +27,11 @@ import { buildTradeEnrichment } from "./paperTrading";
 
 const LEVERAGE = 50;
 const RISK_PCT = 0.025; // 2.5% risk per trade
-const STALE_METRICS_MAX_AGE_MS = 5 * 60_000; // metrics older than 5min = stale
+// Metrics freshness gate. Was 5 min — equal to the Layer 1 cadence, so a
+// single jittered tick silently excluded the whole universe (scanned: 0,
+// status still "ok"). 8 min = 1.6× the cadence, so one missed/slow L1 tick
+// can never blank the strategy scan.
+const STALE_METRICS_MAX_AGE_MS = 8 * 60_000;
 const COOLDOWN_MS = 60 * 60_000; // 1 hour cooldown between trades per pair
 // strategyTick run-guard lease: max time a tick may hold the lock before a
 // crashed tick's lease auto-expires (see acquireStrategyTickLock). Set above

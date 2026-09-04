@@ -99,6 +99,14 @@ if (CRONS_ENABLED) {
     internal.cleanup.pruneMarketMetrics,
     {},
   );
+  // Cap the strategySignals audit log (grew unbounded - logSignal writes on
+  // every signal attempt, blocked or not).
+  crons.interval(
+    "cleanup-strategy-signals",
+    { hours: 24 },
+    internal.cleanup.pruneStrategySignals,
+    {},
+  );
 
   // ── FIBONACCI BOOK — PAUSED 2026-09 ──
   // The fib book was paused on request (no cron activity; the fibonacci

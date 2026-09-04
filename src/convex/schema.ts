@@ -192,6 +192,31 @@ const schema = defineSchema(
       ),
     }).index("by_timestamp", ["timestamp"]),
 
+    // ── Layer 1 slow-variable cache (I/O optimization, 2026-09) ──
+    // EXACTLY ONE document. Funding rates change ~every 8h and contract sizes
+    // almost never, yet marketDataTick used to re-fetch both for all 20 pairs
+    // every 5 min (~5.7k wasted MEXC calls/day — 17% of Layer 1's network
+    // meter). The tick reads this one doc once per run, only re-fetches pairs
+    // whose entry is stale (8h funding / 24h contract), then patches the maps
+    // in a single write. The doc also carries scanLockUntil — the Layer 1
+    // run-guard lease (mirrors strategyEngine.acquireStrategyTickLock, so a
+    // slow tick can't self-overlap and double-fetch everything).
+    layer1Cache: defineTable({
+      scanLockUntil: v.optional(v.number()), // run-guard lease expiry (ms epoch)
+      funding: v.optional(
+        v.record(
+          v.string(),
+          v.object({ rate: v.number(), fetchedAt: v.number() }),
+        ),
+      ),
+      contractSize: v.optional(
+        v.record(
+          v.string(),
+          v.object({ size: v.number(), fetchedAt: v.number() }),
+        ),
+      ),
+    }),
+
     // ── Layer 2 cooldown tracker (I/O optimization, 2026-09) ──
     // Exactly ONE document in this table. Per-pair last-signal time lives in
     // a single record<string, ...> field, so the 15-min strategy tick reads

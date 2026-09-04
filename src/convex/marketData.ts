@@ -35,6 +35,7 @@ import {
   computeAtrPct,
   computeCandleRangePct,
 } from "../lib/mexc/metrics";
+import { tryAcquireLease } from "../lib/strategy-utils";
 
 // Layer 1 scans 20 pairs (trimmed from 29 on 2026-09-03 — I/O + pair review).
 // Removed: ARB, ENA (blocklisted — entries banned, scanning was pure I/O cost),
@@ -52,27 +53,50 @@ const LAYER1_PAIRS = [
 const BATCH_SIZE = 4;
 const BATCH_DELAY_MS = 300;
 
+// Slow-variable cache TTLs (2026-09): funding rates change ~every 8h and
+// contract sizes almost never — re-fetching both for all 20 pairs every 5 min
+// was ~40 wasted MEXC calls per tick (~33% of Layer 1's network meter). The
+// singleton layer1Cache doc holds per-pair entries with these TTLs; only stale
+// pairs get re-fetched.
+const FUNDING_TTL_MS = 8 * 60 * 60 * 1000;
+const CONTRACT_TTL_MS = 24 * 60 * 60 * 1000;
+
+// Run-guard lease (2026-09): marketDataTick (~100+ MEXC calls + batch delays)
+// can outlast the 5-min cron cadence on a slow API day, and the next fire
+// would overlap and re-fetch everything. Same lease pattern as strategyTick:
+// TTL above the cadence so at most one cron fire is skipped, and a crashed
+// tick's lease auto-expires (see acquireLayer1TickLock).
+const L1_TICK_LEASE_MS = 8 * 60 * 1000;
+
 // ── Compute Metrics for One Pair ──
 
-async function computeMetricsForPair(coin: string): Promise<{
+async function computeMetricsForPair(
+  coin: string,
+  cachedFunding: number | undefined,
+  cachedContractSize: number | undefined,
+): Promise<{
   pair: string;
   spreadPct: number;
   imbalance: number;
   flowBias: number;
   fundingRate: number;
+  contractSize: number;
   atrPct: number;
   candleRangePct: number;
   vol24h: number;
   fetchedAt: number;
 } | null> {
   try {
+    // Funding + contract size come from the slow-variable cache when fresh
+    // (8h / 24h TTLs); undefined means stale/missing → fetch now. Everything
+    // else is fast-moving and fetched every tick.
     const [depth, trades, klines, ticker, funding, contractSize] = await Promise.all([
       fetchDepth(coin),
       fetchRecentTrades(coin),
       fetchKlines(coin, "1m", 100),
       fetchTicker(coin),
-      fetchFundingRate(coin),
-      fetchContractSize(coin),
+      cachedFunding !== undefined ? Promise.resolve(cachedFunding) : fetchFundingRate(coin),
+      cachedContractSize !== undefined ? Promise.resolve(cachedContractSize) : fetchContractSize(coin),
     ]);
 
     const book = computeBookMetrics(depth.bids, depth.asks, contractSize);
@@ -91,6 +115,7 @@ async function computeMetricsForPair(coin: string): Promise<{
       imbalance: book.imbalance,
       flowBias: flow.bias,
       fundingRate: funding,
+      contractSize,
       atrPct: atrPctVal,
       candleRangePct: rangePct,
       vol24h: ticker.volume24,
@@ -215,6 +240,78 @@ export const recordLayer1Tick = mutation({
   },
 });
 
+// ── Layer 1 slow-variable cache + run-guard lease (2026-09) ──
+// Singleton layer1Cache doc (see schema). The tick reads it once, re-fetches
+// only stale funding/contract entries, patches the maps in one write, and
+// uses scanLockUntil the same way strategyTick uses the layer2 account's
+// scanLockUntil: exactly one tick at a time, lease auto-expires on crash.
+
+export const getLayer1Cache = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("layer1Cache").first();
+  },
+});
+
+/** Run-guard lease for marketDataTick (pure rule in strategy-utils). */
+export const acquireLayer1TickLock = mutation({
+  args: { leaseMs: v.number() },
+  handler: async (ctx, args): Promise<{ locked: boolean; reason?: string }> => {
+    const doc = await ctx.db.query("layer1Cache").first();
+    if (!doc) {
+      // First tick ever — create the singleton already holding the lease.
+      await ctx.db.insert("layer1Cache", {
+        scanLockUntil: Date.now() + args.leaseMs,
+      });
+      return { locked: true };
+    }
+    const expiry = tryAcquireLease(doc.scanLockUntil, Date.now(), args.leaseMs);
+    if (expiry == null) return { locked: false, reason: "in-flight" };
+    await ctx.db.patch(doc._id, { scanLockUntil: expiry });
+    return { locked: true };
+  },
+});
+
+/** Release the Layer 1 run-guard lease (see acquireLayer1TickLock). */
+export const releaseLayer1TickLock = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const doc = await ctx.db.query("layer1Cache").first();
+    if (doc) await ctx.db.patch(doc._id, { scanLockUntil: 0 });
+  },
+});
+
+/**
+ * Merge freshly fetched slow variables into the singleton cache doc — one
+ * write for the whole tick. Only called when a tick actually re-fetched
+ * something; maps are merged (spread), never replaced, so concurrent ticks
+ * can't drop each other's entries (not that the lease allows concurrency).
+ */
+export const saveLayer1Cache = mutation({
+  args: {
+    funding: v.optional(
+      v.record(v.string(), v.object({ rate: v.number(), fetchedAt: v.number() })),
+    ),
+    contractSize: v.optional(
+      v.record(v.string(), v.object({ size: v.number(), fetchedAt: v.number() })),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const doc = await ctx.db.query("layer1Cache").first();
+    const patch: {
+      funding?: Record<string, { rate: number; fetchedAt: number }>;
+      contractSize?: Record<string, { size: number; fetchedAt: number }>;
+    } = {};
+    if (args.funding) patch.funding = { ...doc?.funding, ...args.funding };
+    if (args.contractSize) patch.contractSize = { ...doc?.contractSize, ...args.contractSize };
+    if (doc) {
+      if (patch.funding || patch.contractSize) await ctx.db.patch(doc._id, patch);
+    } else {
+      await ctx.db.insert("layer1Cache", patch);
+    }
+  },
+});
+
 // ── Main Action: Layer 1 Tick ──
 
 export const marketDataTick = action({
@@ -223,75 +320,129 @@ export const marketDataTick = action({
     let successCount = 0;
     let errorCount = 0;
 
-    // I/O optimization (2026-09): ONE layer1Ticks doc per 5-min tick instead
-    // of 20 per-pair marketMetrics upserts. The MEXC network fetches are still
-    // batched exactly the same — only the DB writes collapse from 20
-    // mutations to 1, which is what the free-tier function-call meter was
-    // burning through (~5.7k writes/day → 288 writes/day). No behavior change:
-    // readers (strategyEngine) consume the newest tick, same fields.
-    const metricsMap: Record<
-      string,
-      {
-        spreadPct: number;
-        imbalance: number;
-        flowBias: number;
-        fundingRate: number;
-        atrPct: number;
-        candleRangePct: number;
-        vol24h: number;
-      }
-    > = {};
+    // Run-guard lease (2026-09): mirrors strategyTick. A slow tick (MEXC rate
+    // limiting, ~100+ calls + batch delays) can outlast the 5-min cron cadence;
+    // without the lease the next fire overlaps and re-fetches everything twice.
+    const lease: any = await ctx.runMutation(api.marketData.acquireLayer1TickLock, {
+      leaseMs: L1_TICK_LEASE_MS,
+    });
+    if (!lease.locked) {
+      return { status: "skip", pairs: 0, errors: 0 };
+    }
 
-    // Process pairs in batches to respect MEXC rate limits
-    for (let b = 0; b < LAYER1_PAIRS.length; b += BATCH_SIZE) {
-      const batch = LAYER1_PAIRS.slice(b, b + BATCH_SIZE);
+    try {
+      // I/O optimization (2026-09): ONE layer1Ticks doc per 5-min tick instead
+      // of 20 per-pair marketMetrics upserts (~5.7k writes/day → 288/day), and
+      // funding/contract-size fetched once per TTL instead of every tick. The
+      // fast-moving fetches (depth/trades/klines/ticker) are still batched
+      // exactly the same — only slow variables are cached and only the DB
+      // writes collapse. Readers (strategyEngine) consume the newest tick,
+      // same fields.
+      const metricsMap: Record<
+        string,
+        {
+          spreadPct: number;
+          imbalance: number;
+          flowBias: number;
+          fundingRate: number;
+          atrPct: number;
+          candleRangePct: number;
+          vol24h: number;
+        }
+      > = {};
 
-      const results = await Promise.all(
-        batch.map(async (pair) => {
-          try {
-            const metrics = await computeMetricsForPair(pair);
-            if (metrics) {
-              metricsMap[metrics.pair] = {
-                spreadPct: metrics.spreadPct,
-                imbalance: metrics.imbalance,
-                flowBias: metrics.flowBias,
-                fundingRate: metrics.fundingRate,
-                atrPct: metrics.atrPct,
-                candleRangePct: metrics.candleRangePct,
-                vol24h: metrics.vol24h,
-              };
-              return { ok: true };
+      // Load the slow-variable cache once per tick (single doc read).
+      const cache: any = await ctx.runQuery(api.marketData.getLayer1Cache, {});
+      const fundingCache: Record<string, { rate: number; fetchedAt: number }> =
+        cache?.funding ?? {};
+      const contractCache: Record<string, { size: number; fetchedAt: number }> =
+        cache?.contractSize ?? {};
+      const newFunding: Record<string, { rate: number; fetchedAt: number }> = {};
+      const newContract: Record<string, { size: number; fetchedAt: number }> = {};
+
+      // Process pairs in batches to respect MEXC rate limits
+      for (let b = 0; b < LAYER1_PAIRS.length; b += BATCH_SIZE) {
+        const batch = LAYER1_PAIRS.slice(b, b + BATCH_SIZE);
+
+        const results = await Promise.all(
+          batch.map(async (pair) => {
+            try {
+              const now = Date.now();
+              const funding = fundingCache[pair];
+              const contract = contractCache[pair];
+              const fundingFresh =
+                funding != null && now - funding.fetchedAt < FUNDING_TTL_MS;
+              const contractFresh =
+                contract != null && now - contract.fetchedAt < CONTRACT_TTL_MS;
+
+              const metrics = await computeMetricsForPair(
+                pair,
+                fundingFresh ? funding.rate : undefined,
+                contractFresh ? contract.size : undefined,
+              );
+              if (metrics) {
+                metricsMap[metrics.pair] = {
+                  spreadPct: metrics.spreadPct,
+                  imbalance: metrics.imbalance,
+                  flowBias: metrics.flowBias,
+                  fundingRate: metrics.fundingRate,
+                  atrPct: metrics.atrPct,
+                  candleRangePct: metrics.candleRangePct,
+                  vol24h: metrics.vol24h,
+                };
+                // Record refetches so they're persisted once, after the loop.
+                if (!fundingFresh) {
+                  newFunding[pair] = { rate: metrics.fundingRate, fetchedAt: metrics.fetchedAt };
+                }
+                if (!contractFresh) {
+                  newContract[pair] = { size: metrics.contractSize, fetchedAt: metrics.fetchedAt };
+                }
+                return { ok: true };
+              }
+              return { ok: false };
+            } catch {
+              return { ok: false };
             }
-            return { ok: false };
-          } catch {
-            return { ok: false };
-          }
-        }),
-      );
+          }),
+        );
 
-      for (const r of results) {
-        if (r.ok) successCount++;
-        else errorCount++;
+        for (const r of results) {
+          if (r.ok) successCount++;
+          else errorCount++;
+        }
+
+        // Delay between batches
+        if (b + BATCH_SIZE < LAYER1_PAIRS.length) {
+          await new Promise((r) => setTimeout(r, BATCH_DELAY_MS));
+        }
       }
 
-      // Delay between batches
-      if (b + BATCH_SIZE < LAYER1_PAIRS.length) {
-        await new Promise((r) => setTimeout(r, BATCH_DELAY_MS));
+      // Persist refetched slow variables in ONE write (if any).
+      if (Object.keys(newFunding).length > 0 || Object.keys(newContract).length > 0) {
+        await ctx.runMutation(api.marketData.saveLayer1Cache, {
+          funding: Object.keys(newFunding).length > 0 ? newFunding : undefined,
+          contractSize: Object.keys(newContract).length > 0 ? newContract : undefined,
+        });
       }
-    }
 
-    // Single batched write for the whole tick (skip if every pair failed).
-    if (Object.keys(metricsMap).length > 0) {
-      await ctx.runMutation(api.marketData.recordLayer1Tick, {
-        timestamp: Date.now(),
-        metrics: metricsMap,
-      });
-    }
+      // Single batched write for the whole tick (skip if every pair failed).
+      if (Object.keys(metricsMap).length > 0) {
+        await ctx.runMutation(api.marketData.recordLayer1Tick, {
+          timestamp: Date.now(),
+          metrics: metricsMap,
+        });
+      }
 
-    return {
-      status: errorCount === LAYER1_PAIRS.length ? "all-failed" : "ok",
-      pairs: successCount,
-      errors: errorCount,
-    };
+      return {
+        status: errorCount === LAYER1_PAIRS.length ? "all-failed" : "ok",
+        pairs: successCount,
+        errors: errorCount,
+      };
+    } finally {
+      // Release the run-guard lease so the next cron fire can proceed. On a
+      // hard crash this is skipped; the lease auto-expires after
+      // L1_TICK_LEASE_MS and the following fire steals it.
+      await ctx.runMutation(api.marketData.releaseLayer1TickLock, {}).catch(() => {});
+    }
   },
 });
