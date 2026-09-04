@@ -9,9 +9,10 @@ import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
-  Loader2, Square, Activity, Brain, BarChart3,
+  Loader2, Square, Activity, Brain, BarChart3, CandlestickChart,
 } from "lucide-react";
 import { Layer2DataPanel } from "@/components/Layer2DataPanel";
+import { Layer2Chart } from "@/components/Layer2Chart";
 
 const START_BALANCE = 150;
 
@@ -51,7 +52,7 @@ export function Layer2Panel() {
 
   const [livePnl, setLivePnl] = useState<any>(null);
   const [closing, setClosing] = useState<string | null>(null);
-  const [view, setView] = useState<"trades" | "data">("trades");
+  const [view, setView] = useState<"trades" | "data" | "chart">("trades");
 
   // Poll live PnL every 2 min when there are open positions
   useEffect(() => {
@@ -104,9 +105,26 @@ export function Layer2Panel() {
           <BarChart3 className="size-3" />
           Advanced Data
         </button>
+        <button
+          onClick={() => setView("chart")}
+          className={cn(
+            "flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-all",
+            view === "chart" ? "bg-white/60 text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700",
+          )}
+        >
+          <CandlestickChart className="size-3" />
+          Chart
+        </button>
       </div>
 
       {view === "data" && <Layer2DataPanel />}
+      {view === "chart" && (
+        <Layer2Chart
+          trades={trades ?? []}
+          emaFast={config?.emaFast ?? 7}
+          emaSlow={config?.emaSlow ?? 30}
+        />
+      )}
       {view === "trades" && (
       <>
       {/* ── Header + Status ── */}
