@@ -9,8 +9,11 @@
  *   - pruneFibHistory:  fibonacci book rows older than 7 days (the reads in
  *     getFibonacciTrades are already capped at the most recent 50 via the
  *     by_book_entryTime index; this keeps the table itself from growing).
- *   - pruneLayer1Ticks: legacy per-tick layer1Ticks rows — superseded by the
- *     marketMetrics upserts, kept only during the transition.
+ *   - pruneLayer1Ticks: old layer1Ticks rows — the batched per-tick doc
+ *     (marketData.recordLayer1Tick, 2026-09) is now Layer 1's only write;
+ *     history is capped to MAX_AGE_MS so the table can't grow unbounded.
+ *   - pruneMarketMetrics: legacy per-pair table — the cron no longer writes
+ *     to it after the batched-tick switch, so rows simply age out.
  *
  * Internal-only: nothing in the dashboard calls these directly.
  */
@@ -55,5 +58,26 @@ export const pruneLayer1Ticks = internalMutation({
       .take(MAX_DELETIONS_PER_RUN);
     for (const row of old) await ctx.db.delete(row._id);
     return { deleted: old.length, cutoff };
+  },
+});
+
+/**
+ * Drain the legacy per-pair marketMetrics rows (no longer written since the
+ * batched layer1Ticks switch). No timestamp index exists on that table, so
+ * scan-and-filter with a per-run cap like the other prunes.
+ */
+export const pruneMarketMetrics = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const cutoff = Date.now() - MAX_AGE_MS;
+    const rows = await ctx.db.query("marketMetrics").take(MAX_DELETIONS_PER_RUN);
+    let deleted = 0;
+    for (const row of rows) {
+      if ((row.fetchedAt ?? 0) < cutoff) {
+        await ctx.db.delete(row._id);
+        deleted++;
+      }
+    }
+    return { deleted, cutoff };
   },
 });

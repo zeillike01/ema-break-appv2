@@ -45,9 +45,10 @@ if (CRONS_ENABLED) {
   // Layer 1: Market Data Engine — fetches MEXC data, computes fast metrics
   // Layer 2: Strategy Engine — reads metrics, scores, qualifies signals
   //
-  // Layer 1 at 5min: ~260K calls/month (29 pairs × 8,640 ticks) — slowed from
-  // 2 min to stay inside the free-tier Database I/O budget (2-min upserts
-  // alone would push ~1.5-2.5GB/month of write I/O).
+  // Layer 1 at 5min: the per-pair upsert loop was ~184K calls/month; since
+  // 2026-09 marketDataTick writes ONE layer1Ticks doc per tick instead (288
+  // writes/month — see marketData.recordLayer1Tick), which is what removed
+  // Layer 1 from the top of the function-call meter.
 
   crons.interval(
     "layer1-market-data",
@@ -88,6 +89,14 @@ if (CRONS_ENABLED) {
     "cleanup-layer1-ticks",
     { hours: 24 },
     internal.cleanup.pruneLayer1Ticks,
+    {},
+  );
+  // Drain the legacy per-pair marketMetrics rows (no longer written after the
+  // batched-tick switch) so the old table doesn't linger forever.
+  crons.interval(
+    "cleanup-market-metrics",
+    { hours: 24 },
+    internal.cleanup.pruneMarketMetrics,
     {},
   );
 

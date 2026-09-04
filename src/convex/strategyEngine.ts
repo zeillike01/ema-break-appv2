@@ -20,6 +20,7 @@ import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { ema } from "../lib/mexc/metrics";
 import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import { resolveSignalBarTime, tryAcquireLease } from "../lib/strategy-utils";
 import { buildTradeEnrichment } from "./paperTrading";
 
 // ── Constants ──
@@ -212,9 +213,22 @@ function computeSignal(
 
 // ── Queries ──
 
+// Layer 1 metrics now live in the NEWEST layer1Ticks doc (one write per tick,
+// all pairs — see marketData.recordLayer1Tick). These queries flatten it back
+// to the old per-pair shape so the strategy tick and any panel consume
+// identical data; the legacy marketMetrics table is only a fallback for the
+// window before the first batched tick exists.
 export const getStrategyState = query({
   args: { pair: v.string() },
   handler: async (ctx, args) => {
+    const tick = await ctx.db
+      .query("layer1Ticks")
+      .withIndex("by_timestamp")
+      .order("desc")
+      .first();
+    const m = tick?.metrics?.[args.pair];
+    if (m) return { pair: args.pair, ...m, fetchedAt: tick.timestamp };
+    // Legacy fallback (pre-migration rows)
     return await ctx.db
       .query("marketMetrics")
       .withIndex("by_pair", (q) => q.eq("pair", args.pair))
@@ -225,6 +239,19 @@ export const getStrategyState = query({
 export const getAllStrategyStates = query({
   args: {},
   handler: async (ctx) => {
+    const tick = await ctx.db
+      .query("layer1Ticks")
+      .withIndex("by_timestamp")
+      .order("desc")
+      .first();
+    if (tick) {
+      return Object.entries(tick.metrics).map(([pair, m]) => ({
+        pair,
+        ...m,
+        fetchedAt: tick.timestamp,
+      }));
+    }
+    // Legacy fallback (pre-migration rows)
     return await ctx.db.query("marketMetrics").collect();
   },
 });
@@ -408,24 +435,18 @@ async function processPair(
     const stopDistPrice = entryPrice * slPct;
     const sizeCoin = riskAmount / stopDistPrice;
 
-    // Build full enrichment (same as volume spike book) — anchored to the
-    // signal bar close so session/regime tags describe the signal, not the
-    // fill. klines holds only closed candles (fetchKlines excludes the live
-    // bar), so the last one's closeTime is the deterministic identity of this
-    // signal — insertTrade uses it as the idempotency key so re-firing the
-    // same signal can never open a duplicate trade.
     // Deterministic signal identity = the newest CLOSED 15m bar. fetchKlines
     // excludes the live candle and the EMA_MIN_BARS guard above guarantees a
-    // last element, so this cannot be empty in practice — but there is
-    // deliberately NO wall-clock fallback: two ticks that see the same closed
-    // bars must derive the identical signalTime, or insertTrade's keyed
+    // last element, so this cannot be empty in practice — but resolveSignalBarTime
+    // deliberately has NO wall-clock fallback: two ticks that see the same
+    // closed bars must derive the identical signalTime, or insertTrade's keyed
     // dedupe is silently bypassed and duplicate entries come back. Fail the
-    // pair loudly instead of degrading silently.
-    const signalBar = klines[klines.length - 1];
-    if (!signalBar || !(signalBar.closeTime > 0)) {
+    // pair loudly instead of degrading silently. Rule is unit-tested in
+    // src/lib/__tests__/strategy-utils.test.ts.
+    const signalBarTime = resolveSignalBarTime(klines);
+    if (signalBarTime == null) {
       return { pair, result: `${pair}: skip (no valid closed signal bar for idempotency key)` };
     }
-    const signalBarTime = signalBar.closeTime;
     const enrich = await buildTradeEnrichment(pair, klines, signalBarTime);
 
     // MINING FILTER (2026-09-03, backtested on 115 closed trades): shorts
@@ -515,10 +536,11 @@ export const acquireStrategyTickLock = mutation({
       .withIndex("by_name", (q) => q.eq("name", "layer2"))
       .first();
     if (!acc) return { locked: false, reason: "no-account" };
-    if ((acc.scanLockUntil ?? 0) > Date.now()) {
-      return { locked: false, reason: "in-flight" };
-    }
-    await ctx.db.patch(acc._id, { scanLockUntil: Date.now() + args.leaseMs });
+    // Pure lease rule (tested in src/lib/__tests__/strategy-utils.test.ts):
+    // null = in-flight (another tick holds the lease), number = new expiry.
+    const expiry = tryAcquireLease(acc.scanLockUntil, Date.now(), args.leaseMs);
+    if (expiry == null) return { locked: false, reason: "in-flight" };
+    await ctx.db.patch(acc._id, { scanLockUntil: expiry });
     return { locked: true };
   },
 });

@@ -10,8 +10,10 @@
  *   - Funding rate
  *   - 24h volume
  *
- * Runs every 2 min via cron. Results stored in `marketMetrics` table
- * for Layer 2 (strategyEngine.ts) to read.
+ * Runs every 5 min via cron. Results are stored as ONE `layer1Ticks` doc
+ * per tick (all pairs in a single write — the 20-per-pair marketMetrics
+ * upserts were the biggest function-call line on the free-tier meter).
+ * Layer 2 (strategyEngine.ts) reads the newest layer1Ticks doc.
  *
  * Uses shared fetchers from src/lib/mexc/mexcFetchers.ts.
  */
@@ -100,21 +102,49 @@ async function computeMetricsForPair(coin: string): Promise<{
 }
 
 // ── Queries ──
+// Layer 1 single source of truth is the NEWEST layer1Ticks doc (one write per
+// tick, all pairs). The old per-pair marketMetrics table is legacy — the cron
+// no longer writes there; rows are drained by cleanup:pruneMarketMetrics.
+
+export const getLatestLayer1Tick = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db
+      .query("layer1Ticks")
+      .withIndex("by_timestamp")
+      .order("desc")
+      .first();
+  },
+});
 
 export const getMarketMetrics = query({
   args: { pair: v.string() },
   handler: async (ctx, args) => {
-    return await ctx.db
-      .query("marketMetrics")
-      .withIndex("by_pair", (q) => q.eq("pair", args.pair))
+    const tick = await ctx.db
+      .query("layer1Ticks")
+      .withIndex("by_timestamp")
+      .order("desc")
       .first();
+    const m = tick?.metrics?.[args.pair];
+    if (m) return { pair: args.pair, ...m, fetchedAt: tick.timestamp };
+    return null;
   },
 });
 
 export const getAllMarketMetrics = query({
   args: {},
   handler: async (ctx) => {
-    return await ctx.db.query("marketMetrics").collect();
+    const tick = await ctx.db
+      .query("layer1Ticks")
+      .withIndex("by_timestamp")
+      .order("desc")
+      .first();
+    if (!tick) return [];
+    return Object.entries(tick.metrics).map(([pair, m]) => ({
+      pair,
+      ...m,
+      fetchedAt: tick.timestamp,
+    }));
   },
 });
 
@@ -129,6 +159,11 @@ export const getStaleMetrics = query({
 
 // ── Mutations ──
 
+/**
+ * Legacy (2026-09): one row per pair, called 20× per tick — the big
+ * function-call line. Kept for manual/backfill tooling; the cron no longer
+ * calls it. The batched path is recordLayer1Tick below.
+ */
 export const upsertMarketMetrics = mutation({
   args: {
     pair: v.string(),
@@ -154,6 +189,32 @@ export const upsertMarketMetrics = mutation({
   },
 });
 
+/**
+ * Layer 1 batched write (2026-09): all pairs' metrics in ONE doc per tick.
+ * The strategy engine reads the newest doc, so this single insert replaces
+ * the old 20-upsert loop (~5.7k writes/day → 288 writes/day).
+ */
+export const recordLayer1Tick = mutation({
+  args: {
+    timestamp: v.number(),
+    metrics: v.record(
+      v.string(),
+      v.object({
+        spreadPct: v.number(),
+        imbalance: v.number(),
+        flowBias: v.number(),
+        fundingRate: v.number(),
+        atrPct: v.number(),
+        candleRangePct: v.number(),
+        vol24h: v.number(),
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.insert("layer1Ticks", args);
+  },
+});
+
 // ── Main Action: Layer 1 Tick ──
 
 export const marketDataTick = action({
@@ -161,6 +222,25 @@ export const marketDataTick = action({
   handler: async (ctx): Promise<{ status: string; pairs: number; errors: number }> => {
     let successCount = 0;
     let errorCount = 0;
+
+    // I/O optimization (2026-09): ONE layer1Ticks doc per 5-min tick instead
+    // of 20 per-pair marketMetrics upserts. The MEXC network fetches are still
+    // batched exactly the same — only the DB writes collapse from 20
+    // mutations to 1, which is what the free-tier function-call meter was
+    // burning through (~5.7k writes/day → 288 writes/day). No behavior change:
+    // readers (strategyEngine) consume the newest tick, same fields.
+    const metricsMap: Record<
+      string,
+      {
+        spreadPct: number;
+        imbalance: number;
+        flowBias: number;
+        fundingRate: number;
+        atrPct: number;
+        candleRangePct: number;
+        vol24h: number;
+      }
+    > = {};
 
     // Process pairs in batches to respect MEXC rate limits
     for (let b = 0; b < LAYER1_PAIRS.length; b += BATCH_SIZE) {
@@ -171,7 +251,15 @@ export const marketDataTick = action({
           try {
             const metrics = await computeMetricsForPair(pair);
             if (metrics) {
-              await ctx.runMutation(api.marketData.upsertMarketMetrics, metrics);
+              metricsMap[metrics.pair] = {
+                spreadPct: metrics.spreadPct,
+                imbalance: metrics.imbalance,
+                flowBias: metrics.flowBias,
+                fundingRate: metrics.fundingRate,
+                atrPct: metrics.atrPct,
+                candleRangePct: metrics.candleRangePct,
+                vol24h: metrics.vol24h,
+              };
               return { ok: true };
             }
             return { ok: false };
@@ -190,6 +278,14 @@ export const marketDataTick = action({
       if (b + BATCH_SIZE < LAYER1_PAIRS.length) {
         await new Promise((r) => setTimeout(r, BATCH_DELAY_MS));
       }
+    }
+
+    // Single batched write for the whole tick (skip if every pair failed).
+    if (Object.keys(metricsMap).length > 0) {
+      await ctx.runMutation(api.marketData.recordLayer1Tick, {
+        timestamp: Date.now(),
+        metrics: metricsMap,
+      });
     }
 
     return {
