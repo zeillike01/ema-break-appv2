@@ -47,6 +47,11 @@ export interface StrategyConfig {
   bookWeight: number;
   flowWeight: number;
   fundingWeight: number;
+  // Manual side kill switches (front-end panel toggles). When a side is
+  // disabled the gate in processPair returns BEFORE the price fetch, so it
+  // doubles as an I/O saver while off.
+  allowLong: boolean;
+  allowShort: boolean;
   blocklist: string[];
 }
 
@@ -62,6 +67,11 @@ const DEFAULT_CONFIG: StrategyConfig = {
   spreadWide: 0.12,
   atrSpikeMult: 2.0,
   feePct: 0.06,
+  // Sides enabled by default — existing deployments with no stored config
+  // record behave exactly as before (no behavioral change until a toggle
+  // is explicitly turned off from the panel).
+  allowLong: true,
+  allowShort: true,
   bookWeight: 22,
   flowWeight: 22,
   // MINING FINDING (2026-09-03): negative-funding entries lost $-16.57 at

@@ -21,6 +21,7 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { useTheme } from "@/hooks/use-theme";
 import { cn } from "@/lib/utils";
 import { ema } from "@/lib/mexc/metrics";
+import { CHART_STEP_MS, chartBarTime, fmtPrice } from "@/lib/chart-utils";
 import { Loader2, RefreshCw, CandlestickChart } from "lucide-react";
 import {
   createChart,
@@ -38,17 +39,11 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 
-const STEP_MS: Record<string, number> = { "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000 };
 const INTERVALS = ["15m", "1h", "4h"] as const;
 const BAR_OPTIONS = [400, 800, 1500] as const;
 
 const UP = "#10b981";      // emerald-500 (longs / up candles)
 const DOWN = "#f43f5e";    // rose-500 (shorts / down candles)
-
-function fmtPrice(v: number): string {
-  const d = v < 0.1 ? 5 : v < 1 ? 4 : v < 10 ? 3 : v < 1000 ? 2 : 1;
-  return v.toLocaleString("en-US", { maximumFractionDigits: d });
-}
 
 interface Props {
   /** Layer 2 book trades (book="layer2"), already loaded by the panel. */
@@ -59,9 +54,13 @@ interface Props {
 
 export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
   const { isDark } = useTheme();
-  const palette = isDark
-    ? { text: "#94a3b8", grid: "rgba(148, 163, 184, 0.12)", border: "rgba(148, 163, 184, 0.24)" }
-    : { text: "#475569", grid: "rgba(100, 116, 139, 0.10)", border: "rgba(100, 116, 139, 0.20)" };
+  const palette = useMemo(
+    () =>
+      isDark
+        ? { text: "#94a3b8", grid: "rgba(148, 163, 184, 0.12)", border: "rgba(148, 163, 184, 0.24)" }
+        : { text: "#475569", grid: "rgba(100, 116, 139, 0.10)", border: "rgba(100, 116, 139, 0.20)" },
+    [isDark],
+  );
   const getKlines = useAction(api.chartData.getChartKlines);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -196,11 +195,20 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
     });
   }, [palette]);
 
-  // Push candle + EMA data whenever a fresh fetch lands.
+  // Push candle + EMA data whenever a fresh fetch lands. If a fetch fails or
+  // returns nothing, clear the series so the previous pair's candles are not
+  // left visible under the error/empty overlay.
   useEffect(() => {
     const chart = chartRef.current;
     const cSeries = candleSeriesRef.current;
-    if (!chart || !cSeries || !candles || candles.length === 0) return;
+    if (!chart || !cSeries) return;
+    if (!candles || candles.length === 0) {
+      cSeries.setData([]);
+      fastSeriesRef.current?.setData([]);
+      slowSeriesRef.current?.setData([]);
+      markersPluginRef.current?.setMarkers([]);
+      return;
+    }
 
     const rows = candles
       .filter((k: any) => k.openTime && k.close > 0)
@@ -234,16 +242,14 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
     const cSeries = candleSeriesRef.current;
     if (!cSeries || !candles || candles.length === 0) return;
 
-    const step = STEP_MS[interval] ?? 900_000;
+    const step = CHART_STEP_MS[interval] ?? 900_000;
     const times = candles.map((k: any) => k.openTime).sort((a: number, b: number) => a - b);
     const firstT = times[0];
     const lastT = times[times.length - 1];
     if (!firstT || !lastT) return;
 
-    const toChartTime = (ms: number): Time => {
-      const bucket = Math.floor(ms / step) * step; // bar OPEN time
-      return ((Math.min(Math.max(bucket, firstT), lastT)) / 1000) as UTCTimestamp;
-    };
+    const toChartTime = (ms: number): Time =>
+      (chartBarTime(ms, step, firstT, lastT) / 1000) as UTCTimestamp;
 
     const markers: SeriesMarker<Time>[] = [];
     const myTrades = (trades ?? []).filter((t: any) => t.coin === activePair);
