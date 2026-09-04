@@ -2,6 +2,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { GlassPanel } from "@/components/GlassPanel";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
 import { TrendingUp, LogOut, Layers, GitBranch } from "lucide-react";
@@ -56,6 +57,7 @@ export default function Dashboard() {
             <span className="text-xs text-slate-400">
               {user?.name || "Account"}
             </span>
+            <ThemeToggle />
             <Button
               variant="outline"
               size="sm"

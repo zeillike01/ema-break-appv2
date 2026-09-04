@@ -2,6 +2,7 @@ import { motion } from "framer-motion";
 import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { GlassPanel } from "@/components/GlassPanel";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import {
   TrendingUp,
   Shield,
@@ -81,13 +82,16 @@ export default function Landing() {
               Trading Bots
             </span>
           </div>
-          <Button
-            onClick={() => navigate("/auth")}
-            className="rounded-full bg-slate-900/90 px-5 text-sm font-medium text-white backdrop-blur-sm hover:bg-slate-800 shadow-lg shadow-slate-900/20"
-          >
-            Open Dashboard
-            <ArrowRight className="ml-1.5 size-3.5" />
-          </Button>
+          <div className="flex items-center gap-2">
+            <ThemeToggle />
+            <Button
+              onClick={() => navigate("/auth")}
+              className="rounded-full bg-slate-900/90 px-5 text-sm font-medium text-white backdrop-blur-sm hover:bg-slate-800 shadow-lg shadow-slate-900/20"
+            >
+              Open Dashboard
+              <ArrowRight className="ml-1.5 size-3.5" />
+            </Button>
+          </div>
         </nav>
 
         {/* Hero */}

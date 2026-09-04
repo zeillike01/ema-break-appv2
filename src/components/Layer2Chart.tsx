@@ -17,6 +17,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAction } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { useTheme } from "@/hooks/use-theme";
 import { cn } from "@/lib/utils";
 import { ema } from "@/lib/mexc/metrics";
 import { Loader2, RefreshCw, CandlestickChart } from "lucide-react";
@@ -42,7 +44,6 @@ const BAR_OPTIONS = [400, 800, 1500] as const;
 
 const UP = "#10b981";      // emerald-500 (longs / up candles)
 const DOWN = "#f43f5e";    // rose-500 (shorts / down candles)
-const TEXT = "#475569";
 
 function fmtPrice(v: number): string {
   const d = v < 0.1 ? 5 : v < 1 ? 4 : v < 10 ? 3 : v < 1000 ? 2 : 1;
@@ -57,6 +58,10 @@ interface Props {
 }
 
 export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
+  const { isDark } = useTheme();
+  const palette = isDark
+    ? { text: "#94a3b8", grid: "rgba(148, 163, 184, 0.12)", border: "rgba(148, 163, 184, 0.24)" }
+    : { text: "#475569", grid: "rgba(100, 116, 139, 0.10)", border: "rgba(100, 116, 139, 0.20)" };
   const getKlines = useAction(api.chartData.getChartKlines);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -124,16 +129,16 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
       autoSize: true,
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
-        textColor: TEXT,
+        textColor: palette.text,
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "rgba(100, 116, 139, 0.10)" },
-        horzLines: { color: "rgba(100, 116, 139, 0.10)" },
+        vertLines: { color: palette.grid },
+        horzLines: { color: palette.grid },
       },
-      rightPriceScale: { borderColor: "rgba(100, 116, 139, 0.20)" },
+      rightPriceScale: { borderColor: palette.border },
       timeScale: {
-        borderColor: "rgba(100, 116, 139, 0.20)",
+        borderColor: palette.border,
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 4,
@@ -180,6 +185,16 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
       priceLinesRef.current = [];
     };
   }, []);
+
+  // Follow the light/dark theme for axis text + grid without rebuilding.
+  useEffect(() => {
+    chartRef.current?.applyOptions({
+      layout: { textColor: palette.text },
+      grid: { vertLines: { color: palette.grid }, horzLines: { color: palette.grid } },
+      rightPriceScale: { borderColor: palette.border },
+      timeScale: { borderColor: palette.border },
+    });
+  }, [palette]);
 
   // Push candle + EMA data whenever a fresh fetch lands.
   useEffect(() => {
@@ -314,6 +329,7 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
               : "MEXC exact candles · closed bars only · fetched only while this tab is open"}
           </p>
         </div>
+        <ThemeToggle className="ml-auto" />
       </div>
 
       {/* ── Toolbar ── */}
