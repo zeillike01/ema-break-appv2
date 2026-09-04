@@ -241,6 +241,8 @@ export const updateConfig = mutation({
     spreadWide: v.optional(v.number()),
     atrSpikeMult: v.optional(v.number()),
     feePct: v.optional(v.number()),
+    allowLong: v.optional(v.boolean()),
+    allowShort: v.optional(v.boolean()),
     bookWeight: v.optional(v.number()),
     flowWeight: v.optional(v.number()),
     fundingWeight: v.optional(v.number()),
@@ -358,6 +360,16 @@ async function processPair(
 
     if (!signal.side) {
       return { pair, result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})` };
+    }
+
+    // Side kill switch (manual, from the front-end panel). Checked BEFORE any
+    // extra MEXC call — disabling a side skips the price fetch + enrichment
+    // for it, so the switch doubles as an I/O saver while it is off.
+    if (signal.side === "LONG" && !cfg.allowLong) {
+      return { pair, result: `${pair}: no LONG entry — long side disabled (manual switch)` };
+    }
+    if (signal.side === "SHORT" && !cfg.allowShort) {
+      return { pair, result: `${pair}: no SHORT entry — short side disabled (manual switch)` };
     }
 
     // Get current price for entry
@@ -484,6 +496,8 @@ export const strategyTick = action({
       spreadWide: configRecord.spreadWide ?? DEFAULT_CONFIG.spreadWide,
       atrSpikeMult: configRecord.atrSpikeMult ?? DEFAULT_CONFIG.atrSpikeMult,
       feePct: configRecord.feePct ?? DEFAULT_CONFIG.feePct,
+      allowLong: configRecord.allowLong ?? DEFAULT_CONFIG.allowLong,
+      allowShort: configRecord.allowShort ?? DEFAULT_CONFIG.allowShort,
       bookWeight: configRecord.bookWeight ?? DEFAULT_CONFIG.bookWeight,
       flowWeight: configRecord.flowWeight ?? DEFAULT_CONFIG.flowWeight,
       fundingWeight: configRecord.fundingWeight ?? DEFAULT_CONFIG.fundingWeight,

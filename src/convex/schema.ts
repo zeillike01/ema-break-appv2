@@ -215,6 +215,11 @@ const schema = defineSchema(
       spreadWide: v.number(),                    // spread % above which = wide blocker (default 0.12)
       atrSpikeMult: v.number(),                  // candle range / ATR threshold for spike blocker (default 2.0)
       feePct: v.number(),                        // total fee % per trade (default 0.06)
+      // Side kill switches — manual front-end control. When false the engine
+      // never ENTERS that side (open positions of that side still resolve
+      // normally through the exit cron). Missing on legacy rows = allowed.
+      allowLong: v.optional(v.boolean()),
+      allowShort: v.optional(v.boolean()),
       // Book weight bonuses (added when Layer 1 data available)
       bookWeight: v.number(),                    // max order book imbalance score (default 22)
       flowWeight: v.number(),                    // max trade flow bias score (default 22)
