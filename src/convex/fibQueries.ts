@@ -31,14 +31,17 @@ export const getFibAccount = query({
 export const getFibTrades = query({
   args: {},
   handler: async (ctx) => {
-    // Index-scoped: only fibonacci rows — the old full-table collect() re-read
-    // every book's trades (and re-ran on any book's writes), which is what blew
-    // through the free-tier Database I/O meter.
-    const all = await ctx.db
+    // Index-scoped AND recency-capped: only fibonacci rows, newest 50, via the
+    // by_book_entryTime index. The old full-book collect() re-read every fib
+    // trade on every reactive re-poll (this is what the dashboard panel
+    // subscribes to), which is what blew through the free-tier Database I/O
+    // meter. getFibonacciTrades mirrors this cap for internal readers.
+    const recent = await ctx.db
       .query("paperTrades")
-      .withIndex("by_book", (q) => q.eq("book", "fibonacci"))
-      .collect();
-    return all.sort((a, b) => b.entryTime - a.entryTime);
+      .withIndex("by_book_entryTime", (q) => q.eq("book", "fibonacci"))
+      .order("desc")
+      .take(50);
+    return recent.sort((a, b) => b.entryTime - a.entryTime);
   },
 });
 

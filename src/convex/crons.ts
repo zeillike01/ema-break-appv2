@@ -34,6 +34,7 @@
  */
 import { cronJobs } from "convex/server";
 import { api } from "./_generated/api";
+import { internal } from "./_generated/api";
 
 const CRONS_ENABLED = process.env.CRONS_ENABLED === "1";
 
@@ -68,6 +69,25 @@ if (CRONS_ENABLED) {
     "layer2-exit-tick",
     { minutes: 5 },
     api.strategyEngine.resolveLayer2Exits,
+    {},
+  );
+
+  // ── DAILY DATA PRUNE ──
+  // Convex has no TTL index, so history growth is bounded by an explicit
+  // scheduled mutation: fibonacci rows older than 7 days get deleted (reads
+  // are already capped at the newest 50), and legacy layer1Ticks rows are
+  // cleaned up. This keeps the fib book from replicating the growth pattern
+  // that blew the free-tier I/O meter.
+  crons.interval(
+    "cleanup-fib-history",
+    { hours: 24 },
+    internal.cleanup.pruneFibHistory,
+    {},
+  );
+  crons.interval(
+    "cleanup-layer1-ticks",
+    { hours: 24 },
+    internal.cleanup.pruneLayer1Ticks,
     {},
   );
 
