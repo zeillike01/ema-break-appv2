@@ -1179,6 +1179,15 @@ export const closeTrade = mutation({
   },
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
+    // Idempotency guard (2026-09): never close a trade twice. The 5-min exit
+    // cron, the manual Close button, closeAllFibTrades and the fib ratchet
+    // resolver can all target the same OPEN trade within the same window — two
+    // concurrent closeTrade calls both read status="open", both patch the doc
+    // and both credit the book balance → the P&L is applied twice. The loser
+    // of the write race is retried by Convex, re-reads status="closed" here
+    // and no-ops. This also removes a whole class of "Retried due to write
+    // conflicts in table paperTrades" retries.
+    if (!trade || trade.status !== "open") return;
     // Compute realized R if not provided
     let realizedR = args.realizedR;
     if (realizedR == null && trade) {

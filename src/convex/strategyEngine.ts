@@ -28,6 +28,11 @@ const LEVERAGE = 50;
 const RISK_PCT = 0.025; // 2.5% risk per trade
 const STALE_METRICS_MAX_AGE_MS = 5 * 60_000; // metrics older than 5min = stale
 const COOLDOWN_MS = 60 * 60_000; // 1 hour cooldown between trades per pair
+// strategyTick run-guard lease: max time a tick may hold the lock before a
+// crashed tick's lease auto-expires (see acquireStrategyTickLock). Set above
+// the 15-min cron cadence so a slow tick blocks the next fire, but a dead
+// tick can never deadlock the book.
+const TICK_LEASE_MS = 25 * 60_000;
 const PARALLEL_BATCH_SIZE = 6; // max concurrent MEXC fetch pairs
 const EMA_KLINE_BARS = 400; // 400 × 15m = ~4.2 days of data for EMA warming
 const EMA_MIN_BARS = 60; // need at least 60 candles for EMA 30 to stabilize
@@ -477,6 +482,42 @@ async function processPair(
   }
 }
 
+// ── Tick run-guard lease ──
+// Overlapping strategyTick executions (a cron fire while the previous tick is
+// still running, or the panel's manual "Run Layer 2" while the cron tick is
+// in flight) are what make two insertTrade calls race for the same pair: both
+// dup-checks read "no open trade", both insert, and Convex retries the write
+// conflicts on paperTrades. Exactly one tick at a time is allowed via the
+// layer2 account's scanLockUntil field; the loser aborts before any entry.
+
+export const acquireStrategyTickLock = mutation({
+  args: { leaseMs: v.number() },
+  handler: async (ctx, args): Promise<{ locked: boolean; reason?: string }> => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "layer2"))
+      .first();
+    if (!acc) return { locked: false, reason: "no-account" };
+    if ((acc.scanLockUntil ?? 0) > Date.now()) {
+      return { locked: false, reason: "in-flight" };
+    }
+    await ctx.db.patch(acc._id, { scanLockUntil: Date.now() + args.leaseMs });
+    return { locked: true };
+  },
+});
+
+/** Release the strategyTick run-guard lease (see acquireStrategyTickLock). */
+export const releaseStrategyTickLock = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "layer2"))
+      .first();
+    if (acc) await ctx.db.patch(acc._id, { scanLockUntil: 0 });
+  },
+});
+
 // ── Main Action: Layer 2 Tick ──
 
 export const strategyTick = action({
@@ -521,6 +562,32 @@ export const strategyTick = action({
     const account: any = await ctx.runMutation(api.paperTrading.ensureLayer2Account, {});
     const balance = account?.balance ?? 150; // fallback to $150 if no account exists
 
+    // Run-guard lease (2026-09): strategyTick (15-min cron) and the panel's
+    // manual "Run Layer 2" can overlap when a tick runs past the next cron
+    // fire. Two overlapping ticks both pass processPair's checks and race
+    // identical insertTrade calls for the same pair — each dup-check reads
+    // "no open trade", then both insert → Convex write conflicts on
+    // paperTrades. Convex auto-retries them (surfacing as the "Retried due to
+    // write conflicts in table paperTrades" insight, each retry re-running
+    // the whole mutation and inflating entry-path I/O). The lease below
+    // serializes ticks: the second entrant aborts here before any entry work.
+    // Released on success; if a tick crashes mid-run the lease auto-expires
+    // after TICK_LEASE_MS (25 min), so at most one cron fire is skipped.
+    const lease: any = await ctx.runMutation(api.strategyEngine.acquireStrategyTickLock, {
+      leaseMs: TICK_LEASE_MS,
+    });
+    if (!lease.locked) {
+      return {
+        status: "skip",
+        scanned: 0,
+        signals: 0,
+        entries: 0,
+        results: [
+          "skip: another strategy tick is in flight — lease held (duplicate-entry race prevented)",
+        ],
+      };
+    }
+
     // Get all pairs with fresh Layer 1 metrics
     const allMetrics: any[] = await ctx.runQuery(api.strategyEngine.getAllStrategyStates);
     const now = Date.now();
@@ -550,6 +617,10 @@ export const strategyTick = action({
       }
     }
 
+    // Release the run-guard lease so the next cron fire can proceed. (On a
+    // hard crash mid-tick this is skipped; the lease auto-expires after
+    // TICK_LEASE_MS and the following fire steals it.)
+    await ctx.runMutation(api.strategyEngine.releaseStrategyTickLock, {}).catch(() => {});
     return {
       status: "ok",
       scanned: freshMetrics.length,
