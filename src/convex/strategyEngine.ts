@@ -414,7 +414,18 @@ async function processPair(
     // bar), so the last one's closeTime is the deterministic identity of this
     // signal — insertTrade uses it as the idempotency key so re-firing the
     // same signal can never open a duplicate trade.
-    const signalBarTime = klines[klines.length - 1]?.closeTime ?? now;
+    // Deterministic signal identity = the newest CLOSED 15m bar. fetchKlines
+    // excludes the live candle and the EMA_MIN_BARS guard above guarantees a
+    // last element, so this cannot be empty in practice — but there is
+    // deliberately NO wall-clock fallback: two ticks that see the same closed
+    // bars must derive the identical signalTime, or insertTrade's keyed
+    // dedupe is silently bypassed and duplicate entries come back. Fail the
+    // pair loudly instead of degrading silently.
+    const signalBar = klines[klines.length - 1];
+    if (!signalBar || !(signalBar.closeTime > 0)) {
+      return { pair, result: `${pair}: skip (no valid closed signal bar for idempotency key)` };
+    }
+    const signalBarTime = signalBar.closeTime;
     const enrich = await buildTradeEnrichment(pair, klines, signalBarTime);
 
     // MINING FILTER (2026-09-03, backtested on 115 closed trades): shorts
