@@ -1116,8 +1116,29 @@ export const insertTrade = mutation({
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";
-    // Duplicate-open check via the (book, status, coin) index — exact and
-    // O(1), replacing a full-book .filter() scan (brief rule: never .filter()).
+    // ── Idempotency-key dedupe (2026-09) ──
+    // A strategy signal's natural key is (book, coin, signalTime) — the close
+    // of the 15m bar the signal was computed on, which callers anchor to a
+    // deterministic closed-bar timestamp (strategyEngine.processPair does this
+    // explicitly; fibScan already passes its bar-close signalTime). The key is
+    // checked across ALL statuses (open or already closed) so re-firing the
+    // same signal — an overlapping tick, a manual re-run, or a fib signal
+    // re-scanned after its first entry closed — can never open a second
+    // trade. Convex indexes can't enforce uniqueness, so this is a guarded
+    // check + insert: if two identical calls race, both read empty, one
+    // commits and the other is OCC-retried, then finds the key row here and
+    // returns false. Exactly one row ever exists per key.
+    if (args.signalTime != null) {
+      const sameSignal = await ctx.db
+        .query("paperTrades")
+        .withIndex("by_book_coin_signalTime", (q) =>
+          q.eq("book", book).eq("coin", args.coin).eq("signalTime", args.signalTime),
+        )
+        .first();
+      if (sameSignal) return false;
+    }
+    // Open-position rule — never hold two open trades on the same (book,
+    // coin), even for distinct signals. Index-scoped, O(1), no .filter().
     const dup = await ctx.db
       .query("paperTrades")
       .withIndex("by_book_status_coin", (q) =>

@@ -408,8 +408,14 @@ async function processPair(
     const stopDistPrice = entryPrice * slPct;
     const sizeCoin = riskAmount / stopDistPrice;
 
-    // Build full enrichment (same as volume spike book)
-    const enrich = await buildTradeEnrichment(pair, klines, now);
+    // Build full enrichment (same as volume spike book) — anchored to the
+    // signal bar close so session/regime tags describe the signal, not the
+    // fill. klines holds only closed candles (fetchKlines excludes the live
+    // bar), so the last one's closeTime is the deterministic identity of this
+    // signal — insertTrade uses it as the idempotency key so re-firing the
+    // same signal can never open a duplicate trade.
+    const signalBarTime = klines[klines.length - 1]?.closeTime ?? now;
+    const enrich = await buildTradeEnrichment(pair, klines, signalBarTime);
 
     // MINING FILTER (2026-09-03, backtested on 115 closed trades): shorts
     // taken while the 1H trend is UP collapse to 19% WR / PF 0.27 / -$39.
@@ -442,7 +448,7 @@ async function processPair(
       sizeCoin,
       leverage: LEVERAGE,
       entryTime: now,
-      signalTime: now,
+      signalTime: signalBarTime, // deterministic signal key → idempotent entry
       signalPrice: entryPrice,
       variant: "layer2-v1",
       book: "layer2",

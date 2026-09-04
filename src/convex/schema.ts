@@ -144,7 +144,16 @@ const schema = defineSchema(
       .index("by_book", ["book"])
       .index("by_book_status", ["book", "status"])
       .index("by_book_entryTime", ["book", "entryTime"]) // fib-history cap (recency-bounded reads + prune)
-      .index("by_book_status_coin", ["book", "status", "coin"]), // O(1) open-duplicate check
+      .index("by_book_status_coin", ["book", "status", "coin"]) // O(1) open-duplicate check
+      // Idempotency-key dedupe (2026-09): (book, coin, signalTime) is the
+      // natural key of one strategy signal — the close of the 15m bar the
+      // signal was computed on. insertTrade looks this up across ALL statuses
+      // so a re-fired identical signal (overlapping tick, manual re-run, or a
+      // fib signal re-scanned after its first entry already closed) can never
+      // open a second trade. Not a uniqueness constraint — Convex indexes
+      // cannot enforce uniqueness, so the dedupe is a guarded check inside
+      // the single entry mutation (see paperTrading.insertTrade).
+      .index("by_book_coin_signalTime", ["book", "coin", "signalTime"]),
 
     // ── LAYER 1: Market Data Metrics (real-time computed by marketData cron) ──
     // Only fields the strategy engine reads are persisted (trimmed 2026-09:
