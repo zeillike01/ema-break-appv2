@@ -16,6 +16,12 @@ import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { useLayer2HistoryCache } from "@/hooks/useLayer2HistoryCache";
 
 const START_BALANCE = 150;
+// Closed-trades table paging: 20 rows per page, newest first (the query
+// already returns entryTime-desc). Client-side only: the full book is still
+// fetched once for Balance/Win Rate/Advanced Data, so this reduces DOM work
+// and browsing friction, not Convex reads — server-side paging would need
+// separate aggregate queries and would fight the live-updating list.
+const CLOSED_PAGE_SIZE = 20;
 
 const phtOf = (ms: number) =>
   new Intl.DateTimeFormat("en-PH", {
@@ -62,6 +68,7 @@ export function Layer2Panel() {
   const [livePnl, setLivePnl] = useState<any>(null);
   const [closing, setClosing] = useState<string | null>(null);
   const [view, setView] = useState<"trades" | "data">("trades");
+  const [closedPage, setClosedPage] = useState(0);
   const openTrades = openTradesQuery ?? [];
   // null = history never finished loading (first fetch still in flight or
   // failed) — do NOT treat it as an empty book, or a slow/failed fetch looks
@@ -69,6 +76,14 @@ export function Layer2Panel() {
   const historyLoaded = historyTrades !== null;
   const allTrades = historyTrades ?? [];
   const closedTrades = allTrades.filter((t: any) => t.status === "closed");
+  // Clamp the page without a render-time setState: when new closes arrive
+  // while the user sits on the last page, the derived safe page moves with it.
+  const closedPageCount = Math.max(1, Math.ceil(closedTrades.length / CLOSED_PAGE_SIZE));
+  const safeClosedPage = Math.min(closedPage, closedPageCount - 1);
+  const pagedClosed = closedTrades.slice(
+    safeClosedPage * CLOSED_PAGE_SIZE,
+    safeClosedPage * CLOSED_PAGE_SIZE + CLOSED_PAGE_SIZE,
+  );
 
   // Poll live PnL every 2 min when there are open positions
   useEffect(() => {
@@ -299,9 +314,16 @@ export function Layer2Panel() {
 
       {/* ── Closed Trades ── */}
       <GlassCard className="p-4">
-        <p className="text-xs font-medium text-slate-600">
-          Closed Trades ({historyLoaded ? closedTrades.length : "…"})
-        </p>
+        <div className="flex items-center justify-between">
+          <p className="text-xs font-medium text-slate-600">
+            Closed Trades ({historyLoaded ? closedTrades.length : "…"})
+          </p>
+          {historyLoaded && closedTrades.length > CLOSED_PAGE_SIZE && (
+            <p className="text-[10px] text-slate-400">
+              {safeClosedPage * CLOSED_PAGE_SIZE + 1}–{Math.min(safeClosedPage * CLOSED_PAGE_SIZE + CLOSED_PAGE_SIZE, closedTrades.length)} of {closedTrades.length}
+            </p>
+          )}
+        </div>
         {!historyLoaded ? (
           <p className="inline-flex items-center gap-2 text-[11px] text-slate-400 py-4 w-full justify-center">
             <Loader2 className="size-3 animate-spin" /> Loading closed history…
@@ -309,6 +331,7 @@ export function Layer2Panel() {
         ) : closedTrades.length === 0 ? (
           <p className="text-[11px] text-slate-400 py-4 text-center">No closed trades yet.</p>
         ) : (
+          <>
           <div className="overflow-x-auto max-h-72 overflow-y-auto">
             <table className="w-full text-[11px]">
               <thead>
@@ -328,7 +351,7 @@ export function Layer2Panel() {
                 </tr>
               </thead>
               <tbody>
-                {closedTrades.map((t: any) => {
+                {pagedClosed.map((t: any) => {
                   const r = t.realizedR ?? 0;
                   const isWin = (t.pnlUsd ?? 0) > 0;
                   return (
@@ -372,10 +395,46 @@ export function Layer2Panel() {
                     <td className="py-1 text-[10px] text-slate-500">{t.session ?? "—"}</td>
                   </tr>
                   );
-                })}
+               })}
               </tbody>
             </table>
           </div>
+          {closedPageCount > 1 && (
+            <div className="flex items-center justify-center gap-1.5 mt-2">
+              <button
+                onClick={() => setClosedPage(0)}
+                disabled={safeClosedPage === 0}
+                className="rounded-lg border border-white/40 bg-white/50 px-2 py-0.5 text-[10px] font-medium text-slate-500 backdrop-blur-sm hover:bg-white/70 transition-colors disabled:opacity-40"
+              >
+                «
+              </button>
+              <button
+                onClick={() => setClosedPage((p) => Math.max(0, p - 1))}
+                disabled={safeClosedPage === 0}
+                className="rounded-lg border border-white/40 bg-white/50 px-2 py-0.5 text-[10px] font-medium text-slate-500 backdrop-blur-sm hover:bg-white/70 transition-colors disabled:opacity-40"
+              >
+                ‹ Prev
+              </button>
+              <span className="text-[10px] text-slate-400 px-1">
+                {safeClosedPage + 1} / {closedPageCount}
+              </span>
+              <button
+                onClick={() => setClosedPage((p) => Math.min(closedPageCount - 1, p + 1))}
+                disabled={safeClosedPage >= closedPageCount - 1}
+                className="rounded-lg border border-white/40 bg-white/50 px-2 py-0.5 text-[10px] font-medium text-slate-500 backdrop-blur-sm hover:bg-white/70 transition-colors disabled:opacity-40"
+              >
+                Next ›
+              </button>
+              <button
+                onClick={() => setClosedPage(closedPageCount - 1)}
+                disabled={safeClosedPage >= closedPageCount - 1}
+                className="rounded-lg border border-white/40 bg-white/50 px-2 py-0.5 text-[10px] font-medium text-slate-500 backdrop-blur-sm hover:bg-white/70 transition-colors disabled:opacity-40"
+              >
+                »
+              </button>
+            </div>
+          )}
+          </>
         )}
       </GlassCard>
 
