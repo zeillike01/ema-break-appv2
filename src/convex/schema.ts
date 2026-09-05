@@ -371,6 +371,13 @@ const schema = defineSchema(
       // false/missing the trade is monitor-managed (previous behavior) and
       // the exit tick is its closer.
       exchangeStop: v.optional(v.boolean()),
+      // Dead-bracket backstop (2026-09): when a bracketed row's level is
+      // breached but the exchange stop has not closed it, this records the
+      // first breach time. The exit tick market-closes once the breach
+      // persists past BRACKET_BACKSTOP_MS (the exchange stop is presumed
+      // canceled), instead of letting the position ride past its SL forever.
+      // Cleared when price recovers between the levels.
+      bracketBreachSince: v.optional(v.number()),
     })
       .index("by_status", ["status"])
       .index("by_status_entryTime", ["status", "entryTime"]) // closed list (desc)

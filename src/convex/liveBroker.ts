@@ -56,6 +56,11 @@ const PARALLEL_BATCH_SIZE = 6;
 const EMA_KLINE_BARS = 400;
 const EMA_MIN_BARS = 60;
 const TICK_LEASE_MS = 25 * 60_000;
+// Dead-bracket backstop (2026-09): if a breached exchange-bracket row is
+// still open this long after the level was first crossed, the exchange stop
+// is presumed dead (canceled on the exchange) and the exit tick closes the
+// position at market instead of letting it ride past its SL indefinitely.
+const BRACKET_BACKSTOP_MS = 10 * 60_000;
 // Sizing + exit-estimate arithmetic (incl. the taker-fee / exit-slip
 // constants) lives in src/lib/live-math.ts — pure and unit-tested.
 
@@ -418,7 +423,16 @@ async function processPairLive(
           stopLossPrice: slPrice,
           takeProfitPrice: tpPrice,
         });
-      } catch {
+      } catch (e: any) {
+        // Only degrade to a plain (monitor-managed) open when the exchange
+        // genuinely rejected the TP/SL params. Any other failure — auth,
+        // rate-limit, network timeout — must NOT retry a bare open: the
+        // bracketed request may have reached the exchange, and a plain retry
+        // could place an un-bracketed real order or double-open on a
+        // transient error. The entry then errors out, releases its cap slot,
+        // and is retried on the next tick.
+        const msg = String(e?.message ?? e);
+        if (!/stopLoss|takeProfit|lossProfit/i.test(msg)) throw e;
         exchangeStop = false;
         order = await privateRequest("POST", "/api/v1/private/order/create", {
           symbol: `${pair}_USDT`,
@@ -789,6 +803,12 @@ export const liveExitTick = action({
         else if (tpPrice && price <= tpPrice) trigger = "Take Profit";
       }
       if (!trigger) {
+        // Price recovered between the levels — clear any recorded bracket
+        // breach so a later re-test restarts the backstop clock instead of
+        // inheriting the old one.
+        if (trade.exchangeStop && trade.bracketBreachSince != null) {
+          await ctx.runMutation(api.liveEngine.setLiveBracketBreach, { id: trade._id }).catch(() => {});
+        }
         results.push(`${trade.coin}: holding (${price.toFixed(4)} · SL ${slPrice.toFixed(4)} · TP ${tpPrice?.toFixed(4) ?? "—"})`);
         continue;
       }
@@ -798,11 +818,28 @@ export const liveExitTick = action({
       // error against the now-empty position, and the open bracket side would
       // be canceled). The fill shows up as a missing position on the next
       // check and is reconciled above with its labeled close.
+      let backstopNote: string | null = null;
       if (trade.exchangeStop) {
-        results.push(
-          `${trade.coin}: ${trigger} level hit — exchange bracket is closing the position (ledger reconciles on the next 5-min check)`,
-        );
-        continue;
+        const since = trade.bracketBreachSince;
+        if (since != null && now - since >= BRACKET_BACKSTOP_MS) {
+          // Dead-bracket backstop: a live exchange stop fills within ms of a
+          // trade through the level, so a breach this old means the bracket
+          // orders are gone (canceled on the exchange) — close at market
+          // rather than let the position ride past its SL.
+          backstopNote =
+            `bracket backstop — exchange stop did not close ${trigger} within ${Math.round((now - since) / 60_000)} min`;
+        } else {
+          if (since == null) {
+            await ctx.runMutation(api.liveEngine.setLiveBracketBreach, {
+              id: trade._id,
+              since: now,
+            }).catch(() => {});
+          }
+          results.push(
+            `${trade.coin}: ${trigger} level hit — exchange bracket is closing the position (ledger reconciles on the next 5-min check)`,
+          );
+          continue;
+        }
       }
 
       // Place a real market close: close long = 4, close short = 2.
@@ -852,7 +889,9 @@ export const liveExitTick = action({
         });
         closedCount++;
         results.push(
-          `${trade.coin}: CLOSED ${trigger} @ ${expectedExit.toFixed(4)} (est. ${est.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(est.pnlUsd).toFixed(2)} · close order ${closeOrderId})`,
+          `${trade.coin}: CLOSED ${trigger} @ ${expectedExit.toFixed(4)} (est. ${est.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(est.pnlUsd).toFixed(2)} · close order ${closeOrderId}` +
+            (backstopNote ? ` · ${backstopNote}` : "") +
+            ")",
         );
       } catch (e: any) {
         results.push(`${trade.coin}: ${trigger} close order FAILED — ${e?.message ?? e} (position still open)`);

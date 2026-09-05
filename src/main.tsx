@@ -84,15 +84,14 @@ class RootErrorBoundary extends React.Component<
 // The Convex backend runs ENTIRELY on the project's managed deployment
 // (tacit-cow-15) — that is the deployment `convex dev --once` pushes code to
 // and the one the platform provisions env vars / keys on. The browser client
-// must talk to THAT deployment, or any newly added backend function is
-// missing ("Could not find public function ..."). Trust the platform-injected
-// VITE_CONVEX_URL, falling back to the managed deployment.
-const envConvexUrl = import.meta.env.VITE_CONVEX_URL as string | undefined;
-const convex = new ConvexReactClient(
-  envConvexUrl && envConvexUrl.trim().length > 0
-    ? envConvexUrl
-    : "https://tacit-cow-15.convex.cloud",
-);
+// MUST talk to THAT deployment: any other URL is an older snapshot this
+// environment can no longer reach with code pushes, which shows up as
+// "Could not find public function 'liveEngine:getLiveAccount'" preview
+// crashes. Pinned deliberately — VITE_CONVEX_URL is NOT consulted because it
+// can silently point at one of those stale deployments. If the managed
+// deployment ever changes, update this constant together with the CLI/project
+// config (they must always agree).
+const convex = new ConvexReactClient("https://tacit-cow-15.convex.cloud");
 
 
 
