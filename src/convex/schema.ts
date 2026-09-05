@@ -295,7 +295,7 @@ const schema = defineSchema(
       name: v.string(),                     // "live"
       enabled: v.boolean(),                 // button on/off (start/stop)
       leverage: v.number(),                 // exchange leverage on new entries (default 50, editable in UI)
-      riskPct: v.number(),                  // % of live USDT equity risked per trade (default 2.5)
+      riskPct: v.number(),                  // % of live USDT equity risked per trade (default 1 — or the saved liveDefaults doc; editable in Risk settings)
       maxOpenPositions: v.optional(v.number()), // concurrent live-position cap (default 3 — raised in Risk settings when more funds land)
       scanLockUntil: v.optional(v.number()),// run-guard lease expiry (ms) — mirrors acquireStrategyTickLock
       enabledSince: v.optional(v.number()),
@@ -333,6 +333,20 @@ const schema = defineSchema(
       realizedRSum: v.number(),
       updatedAt: v.number(),
     }),
+
+    // Live bot defaults — EXACTLY ONE optional doc (name="live"). Seeds a
+    // FRESH liveAccount row (leverage / riskPct / maxOpenPositions) whenever
+    // one is created (account reset, brand-new deployment). Edited from the
+    // /live Risk settings card ("Also save as defaults"). When no doc exists,
+    // creation falls back to the built-in constants in liveEngine
+    // (LIVE_DEFAULT_*: risk 1% / 50x / max 3 open).
+    liveDefaults: defineTable({
+      name: v.string(),                 // "live"
+      leverage: v.number(),
+      riskPct: v.number(),
+      maxOpenPositions: v.number(),
+      updatedAt: v.number(),            // when the defaults were last saved
+    }).index("by_name", ["name"]),
 
     // Live trades — REAL positions mirrored for the UI. Book never mixes with
     // paperTrades: the user wanted a brand-new live ledger, so history starts

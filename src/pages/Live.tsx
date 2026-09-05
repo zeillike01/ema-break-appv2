@@ -56,6 +56,13 @@ import {
   usd,
 } from "@/components/ui-kit";
 
+// Display-only fallbacks mirroring liveEngine's built-in LIVE_DEFAULT_* seeds.
+// Real values come from the account row first, then the user-saved
+// liveDefaults doc; these only show in the brief moment before those load.
+const UI_DEFAULT_LEVERAGE = 50;
+const UI_DEFAULT_RISK_PCT = 1;
+const UI_DEFAULT_MAX_OPEN = 3;
+
 function StatTile({
   label,
   value,
@@ -86,8 +93,11 @@ export default function Live() {
   const ensure = useMutation(api.liveEngine.ensureLiveAccount as any);
   const setEnabled = useMutation(api.liveEngine.setLiveEnabled as any);
   const updateSettings = useMutation(api.liveEngine.updateLiveSettings as any);
+  const saveDefaults = useMutation(api.liveEngine.setLiveDefaults as any);
+  const defaultsQuery = useQuery(api.liveEngine.getLiveDefaults as any);
   const probe = useAction(api.liveBroker.probeLiveConnection as any);
   const closeManual = useAction(api.liveBroker.manualCloseLiveTrade as any);
+  const defaults = defaultsQuery ?? null;
 
   const [probing, setProbing] = useState(false);
   const [arming, setArming] = useState(false);
@@ -103,15 +113,16 @@ export default function Live() {
   const [riskResetKey, setRiskResetKey] = useState(0);
   const [riskSaving, setRiskSaving] = useState(false);
   const [riskError, setRiskError] = useState<string | null>(null);
+  const [alsoDefaults, setAlsoDefaults] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [stopping, setStopping] = useState(false);
   const ensureStartedRef = useRef(false);
 
   const ready = account !== undefined && account !== null;
   const enabled = !!account?.enabled;
-  const lev = account?.leverage ?? 50;
-  const riskPct = account?.riskPct ?? 2.5;
-  const maxOpen = account?.maxOpenPositions ?? 3;
+  const lev = account?.leverage ?? defaults?.leverage ?? UI_DEFAULT_LEVERAGE;
+  const riskPct = account?.riskPct ?? defaults?.riskPct ?? UI_DEFAULT_RISK_PCT;
+  const maxOpen = account?.maxOpenPositions ?? defaults?.maxOpenPositions ?? UI_DEFAULT_MAX_OPEN;
 
   // Ensure the liveAccount row exists once (idempotent) before the UI relies
   // on it — mutations never run from render.
@@ -219,10 +230,26 @@ export default function Live() {
     setRiskError(null);
     try {
       await updateSettings({ leverage, riskPct: riskPctNum, maxOpenPositions: maxPosNum });
+      let defaultsSaved = false;
+      if (alsoDefaults) {
+        try {
+          await saveDefaults({ leverage, riskPct: riskPctNum, maxOpenPositions: maxPosNum });
+          defaultsSaved = true;
+        } catch (e2: any) {
+          toast.error("Account saved, but defaults save failed", {
+            description: e2?.message ?? "The new-account defaults were not updated.",
+          });
+        }
+      }
       setRiskDirty(false);
       setRiskResetKey((k) => k + 1);
+      // Uncheck only when everything (including defaults) actually saved, so a
+      // defaults failure can be retried without re-typing.
+      if (!alsoDefaults || defaultsSaved) setAlsoDefaults(false);
       toast.success("Risk settings saved", {
-        description: `Leverage ${leverage ?? lev}x · risk ${riskPctNum ?? riskPct}% per trade · max ${maxPosNum ?? maxOpen} open`,
+        description:
+          `Leverage ${leverage ?? lev}x · risk ${riskPctNum ?? riskPct}% per trade · max ${maxPosNum ?? maxOpen} open` +
+          (defaultsSaved ? " · also saved as new-account defaults" : ""),
       });
     } catch (e: any) {
       const message = e?.message ?? "Unable to save risk settings";
@@ -416,6 +443,18 @@ export default function Live() {
               </div>
               );
             })}
+            <label
+              className="mb-5 flex w-72 cursor-pointer select-none items-start gap-2 rounded-lg border border-white/40 bg-white/30 px-2.5 py-2 text-[10px] leading-snug text-slate-500 transition-colors hover:bg-white/50"
+              title="Also store these values as the seed for a fresh liveAccount row (used only if the account is ever deleted/reset)"
+            >
+              <input
+                type="checkbox"
+                checked={alsoDefaults}
+                onChange={(e) => setAlsoDefaults(e.target.checked)}
+                className="mt-px size-3 shrink-0 accent-sky-600"
+              />
+              Also save as defaults for new accounts (applies if the live account is ever reset)
+            </label>
             <Button
               size="sm"
               variant="outline"
@@ -430,6 +469,19 @@ export default function Live() {
             {enabled
               ? `Live — changes apply on the next 15m entry scan. Open positions keep their entry leverage and SL/TP.`
               : `The bot is stopped — you can still set these now; they take effect when you arm it.`}
+          </p>
+          <p className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-white/40 pt-2 text-[10px] text-slate-400">
+            <span className="font-semibold text-slate-500">New-account defaults:</span>
+            {defaults ? (
+              <span className="rounded bg-white/50 px-1.5 py-0.5 font-medium tabular-nums text-slate-600">
+                risk {defaults.riskPct}% · {defaults.leverage}× · max {defaults.maxOpenPositions} open
+              </span>
+            ) : (
+              <span className="tabular-nums">
+                risk {UI_DEFAULT_RISK_PCT}% · {UI_DEFAULT_LEVERAGE}× · max {UI_DEFAULT_MAX_OPEN} open (built-in seed)
+              </span>
+            )}
+            <span>· used only when a fresh live account is created (e.g. after a reset)</span>
           </p>
         </GlassCard>
 

@@ -43,7 +43,7 @@ import { createHmac } from "node:crypto";
 import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { api } from "./_generated/api";
-import { LIVE_DEFAULT_MAX_OPEN_POSITIONS } from "./liveEngine";
+import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEngine";
 import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { resolveSignalBarTime } from "../lib/strategy-utils";
 import { resolveConfig, computeLayer2Signal, ema } from "../lib/layer2-signal";
@@ -366,7 +366,7 @@ async function processPairLive(
     const size = computeOrderSize({
       side: signal.side as "LONG" | "SHORT",
       entryPrice,
-      riskUsd: balanceUsd * ((account.riskPct ?? 2.5) / 100),
+      riskUsd: balanceUsd * ((account.riskPct ?? LIVE_DEFAULT_RISK_PCT) / 100),
       stopLossPct: cfg.stopLossPct,
       takeProfitPct: cfg.takeProfitPct,
       leverage,

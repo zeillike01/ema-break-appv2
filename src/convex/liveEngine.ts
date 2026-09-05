@@ -16,18 +16,49 @@
  */
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
 import { tryAcquireLease } from "../lib/strategy-utils";
 
-// Defaults mirror the paper Layer 2 engine (LEVERAGE 50 / RISK_PCT 2.5) so
-// live positions behave like the paper book would print.
+// Built-in seeds for a brand-new live account. These are a SAFETY-NET
+// fallback: whenever a liveAccount row is created the engine prefers the
+// user-saved `liveDefaults` doc (editable from the /live Risk settings card —
+// "Also save as defaults"), so a reset account keeps the values the user last
+// chose. Risk seeds at 1% (user requirement) rather than mirroring paper's
+// 2.5% engine risk.
 export const LIVE_DEFAULT_LEVERAGE = 50;
-export const LIVE_DEFAULT_RISK_PCT = 2.5;
+export const LIVE_DEFAULT_RISK_PCT = 1;
 // Concurrent live-position cap. User: "3 for now — we will add more when we
 // get more funds" — stored on the account doc + editable in the /live Risk
 // settings (raise it from the UI later, no code change needed).
 export const LIVE_DEFAULT_MAX_OPEN_POSITIONS = 3;
 export const LIVE_MAX_OPEN_POSITIONS_UPPER = 20; // UI/engine clamp
 export const LIVE_TICK_LEASE_MS = 25 * 60_000; // same run-guard lease as strategyTick
+
+/**
+ * The settings a FRESH liveAccount row should start with: the user-saved
+ * `liveDefaults` doc when one exists, otherwise the built-in LIVE_DEFAULT_*.
+ * Every account-creation path (ensureLiveAccount / setLiveEnabled /
+ * updateLiveSettings) seeds from this so a reset can never silently fall back
+ * to stale constants.
+ */
+async function readLiveDefaults(ctx: MutationCtx) {
+  const doc = await ctx.db
+    .query("liveDefaults")
+    .withIndex("by_name", (q) => q.eq("name", "live"))
+    .first();
+  if (doc) {
+    return {
+      leverage: doc.leverage,
+      riskPct: doc.riskPct,
+      maxOpenPositions: doc.maxOpenPositions,
+    };
+  }
+  return {
+    leverage: LIVE_DEFAULT_LEVERAGE,
+    riskPct: LIVE_DEFAULT_RISK_PCT,
+    maxOpenPositions: LIVE_DEFAULT_MAX_OPEN_POSITIONS,
+  };
+}
 
 // ── Account ──
 
@@ -39,12 +70,13 @@ export const ensureLiveAccount = mutation({
       .withIndex("by_name", (q) => q.eq("name", "live"))
       .first();
     if (existing) return existing;
+    const seed = await readLiveDefaults(ctx);
     const id = await ctx.db.insert("liveAccount", {
       name: "live",
       enabled: false,
-      leverage: LIVE_DEFAULT_LEVERAGE,
-      riskPct: LIVE_DEFAULT_RISK_PCT,
-      maxOpenPositions: LIVE_DEFAULT_MAX_OPEN_POSITIONS,
+      leverage: seed.leverage,
+      riskPct: seed.riskPct,
+      maxOpenPositions: seed.maxOpenPositions,
     });
     const doc = await ctx.db.get(id);
     return doc;
@@ -82,12 +114,13 @@ export const setLiveEnabled = mutation({
       await ctx.db.patch(acc._id, patch);
       return { ok: true, enabled: args.enabled };
     }
+    const seed = await readLiveDefaults(ctx);
     const id = await ctx.db.insert("liveAccount", {
       name: "live",
       enabled: args.enabled,
-      leverage: LIVE_DEFAULT_LEVERAGE,
-      riskPct: LIVE_DEFAULT_RISK_PCT,
-      maxOpenPositions: LIVE_DEFAULT_MAX_OPEN_POSITIONS,
+      leverage: seed.leverage,
+      riskPct: seed.riskPct,
+      maxOpenPositions: seed.maxOpenPositions,
       enabledSince: args.enabled ? now : undefined,
       firstEnabledAt: args.enabled ? now : undefined,
     });
@@ -113,17 +146,69 @@ export const updateLiveSettings = mutation({
       patch.maxOpenPositions = Math.max(1, Math.min(LIVE_MAX_OPEN_POSITIONS_UPPER, Math.round(args.maxOpenPositions)));
     }
     if (!acc) {
+      const seed = await readLiveDefaults(ctx);
       const id = await ctx.db.insert("liveAccount", {
         name: "live",
         enabled: false,
-        leverage: patch.leverage ?? LIVE_DEFAULT_LEVERAGE,
-        riskPct: patch.riskPct ?? LIVE_DEFAULT_RISK_PCT,
-        maxOpenPositions: patch.maxOpenPositions ?? LIVE_DEFAULT_MAX_OPEN_POSITIONS,
+        leverage: patch.leverage ?? seed.leverage,
+        riskPct: patch.riskPct ?? seed.riskPct,
+        maxOpenPositions: patch.maxOpenPositions ?? seed.maxOpenPositions,
       });
       return { ok: true, id };
     }
     if (Object.keys(patch).length > 0) await ctx.db.patch(acc._id, patch);
     return { ok: true };
+  },
+});
+
+// ── New-account defaults (what a FRESH liveAccount row starts with) ──
+// Edited from the /live Risk settings card ("Also save as defaults for new
+// accounts"). No doc = built-in LIVE_DEFAULT_* constants apply (risk 1%).
+
+export const getLiveDefaults = query({
+  args: {},
+  handler: async (ctx) =>
+    await ctx.db
+      .query("liveDefaults")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first(),
+});
+
+export const setLiveDefaults = mutation({
+  args: {
+    leverage: v.optional(v.number()),
+    riskPct: v.optional(v.number()),
+    maxOpenPositions: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const doc = await ctx.db
+      .query("liveDefaults")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    const fallback = await readLiveDefaults(ctx);
+    // Same clamps as updateLiveSettings — nothing stored out of range.
+    const leverage = args.leverage != null
+      ? Math.max(1, Math.min(125, Math.round(args.leverage)))
+      : (doc?.leverage ?? fallback.leverage);
+    const riskPct = args.riskPct != null
+      ? Math.max(0.1, Math.min(10, args.riskPct))
+      : (doc?.riskPct ?? fallback.riskPct);
+    const maxOpenPositions = args.maxOpenPositions != null
+      ? Math.max(1, Math.min(LIVE_MAX_OPEN_POSITIONS_UPPER, Math.round(args.maxOpenPositions)))
+      : (doc?.maxOpenPositions ?? fallback.maxOpenPositions);
+    const now = Date.now();
+    if (doc) {
+      await ctx.db.patch(doc._id, { leverage, riskPct, maxOpenPositions, updatedAt: now });
+    } else {
+      await ctx.db.insert("liveDefaults", {
+        name: "live",
+        leverage,
+        riskPct,
+        maxOpenPositions,
+        updatedAt: now,
+      });
+    }
+    return { ok: true, leverage, riskPct, maxOpenPositions };
   },
 });
 
