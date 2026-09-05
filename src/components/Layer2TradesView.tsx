@@ -62,8 +62,13 @@ export function Layer2TradesView() {
   // user is on. `cursors[k]` = cursor that fetched page k (page 0 = null).
   const [pageIdx, setPageIdx] = useState(0);
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  // Page 0 has no cursor yet. The arg must be OMITTED (not `null`): Convex
+  // validates optional string args against v.optional(v.string()), which
+  // rejects null — the query would fail with ArgumentValidationError before
+  // the handler even runs.
+  const pageCursor = cursors[pageIdx] ?? undefined;
   const pageRes = useQuery((api as any).paperTrading.getLayer2ClosedPage, {
-    cursor: cursors[pageIdx] ?? null,
+    ...(pageCursor ? { cursor: pageCursor } : {}),
     limit: PAGE_SIZE,
   });
   const pageRows: any[] = pageRes?.page ?? [];
