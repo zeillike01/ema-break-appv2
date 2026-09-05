@@ -131,6 +131,16 @@ async function computeMetricsForPair(
 // tick, all pairs). The old per-pair marketMetrics table is legacy — the cron
 // no longer writes there; rows are drained by cleanup:pruneMarketMetrics.
 
+/**
+ * The bot's tracked universe (single source of truth for any pair picker —
+ * the panel's Manual Entry dropdown reads this so it can never drift from
+ * what the crons actually scan).
+ */
+export const getLayer1Pairs = query({
+  args: {},
+  handler: () => [...LAYER1_PAIRS],
+});
+
 export const getLatestLayer1Tick = query({
   args: {},
   handler: async (ctx) => {

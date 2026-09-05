@@ -1085,6 +1085,7 @@ export const insertTrade = mutation({
     entryTime: v.number(),
     signalTime: v.optional(v.number()),
     signalPrice: v.optional(v.number()),
+    confirmedAt: v.optional(v.number()),
     variant: v.optional(v.string()),
     book: v.optional(v.string()),
     session: v.optional(v.string()),
@@ -1283,6 +1284,111 @@ export const getTradeById = query({
   args: { id: v.id("paperTrades") },
   handler: async (ctx, args) => {
     return await ctx.db.get(args.id);
+  },
+});
+
+/**
+ * MANUAL ENTRY — panel LONG/SHORT buttons (2026-09). Opens a paper trade on
+ * the layer2 book with the same entry recipe as strategyEngine.processPair:
+ * current MEXC price, SL/TP % from the live config, size = risk 2.5% of the
+ * layer2 balance / SL distance, 50x leverage. Deliberate overrides (the tap
+ * IS the intent): no momentum scoring, auto side kill-switches bypassed.
+ * Deliberate guards (same as the bot): one open trade per (book, coin)
+ * (inside insertTrade) + the 1h per-pair cooldown below, so a manual entry
+ * can never double the book's exposure on a coin.
+ *
+ * Tap-latency note: the bot's full enrichment (regime, HTF EMAs, BTC
+ * context, order-book depth) is skipped here. Core fields are stamped; the
+ * 2-min exit cron enriches closes exactly as for bot entries.
+ */
+// Mirrors strategyEngine's LEVERAGE 50x / RISK_PCT 2.5% / COOLDOWN_MS 1h
+// without importing that module (it imports buildTradeEnrichment from here —
+// importing back would be a module cycle). Keep in sync if the engine's change.
+const MANUAL_LEVERAGE = 50;
+const MANUAL_RISK_PCT = 0.025;
+const MANUAL_COOLDOWN_MS = 60 * 60_000;
+
+export const openLayer2Manual = action({
+  args: {
+    coin: v.string(),
+    type: v.union(v.literal("LONG"), v.literal("SHORT")),
+  },
+  handler: async (ctx, args) => {
+    const coin = args.coin.toUpperCase().replace(/_USDT$/i, "");
+    if (!/^[A-Z0-9]{2,20}$/.test(coin)) {
+      throw new Error(`Invalid coin: ${args.coin}`);
+    }
+    const now = Date.now();
+
+    // Current entry fill from MEXC (same relay the bot entry + manual close use).
+    let price = 0;
+    try {
+      const res = await fetch(
+        `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${coin}_USDT`,
+      );
+      const json = (await res.json()) as any;
+      price = Number(json?.data?.lastPrice ?? 0);
+    } catch { /* price stays 0 → thrown below */ }
+    if (!(price > 0)) {
+      throw new Error(`No live MEXC price for ${coin} — check the symbol and retry`);
+    }
+
+    // SL/TP % from the live Layer 2 config (what the bot is using right now).
+    const cfg: any = await ctx.runQuery(api.strategyEngine.getConfig, {});
+    const slPct = Number(cfg?.stopLossPct ?? 1.5) / 100;
+    const tpPct = Number(cfg?.takeProfitPct ?? 2.0) / 100;
+
+    // 1h per-pair cooldown, same rule as the bot. Enforced here (not just in
+    // the UI): double-taps race through the panel.
+    const cooldowns: Array<{ coin: string; time: number }> =
+      await ctx.runQuery(api.paperTrading.getLayer2Cooldowns, {});
+    const lastTime = cooldowns.find((c) => c.coin === coin)?.time ?? 0;
+    if (lastTime && now - lastTime < MANUAL_COOLDOWN_MS) {
+      const left = Math.round((MANUAL_COOLDOWN_MS - (now - lastTime)) / 60_000);
+      throw new Error(`${coin}: 1h book cooldown (${left}m left) — last entry/exit was recent`);
+    }
+
+    // Size off the layer2 account balance — the same balance the bot sizes off.
+    const account: any = await ctx.runMutation(api.paperTrading.ensureLayer2Account, {});
+    const balance = Number(account?.balance ?? START_BALANCE);
+    const slPrice = args.type === "LONG" ? price * (1 - slPct) : price * (1 + slPct);
+    const tpPrice = args.type === "LONG" ? price * (1 + tpPct) : price * (1 - tpPct);
+    const riskAmount = balance * MANUAL_RISK_PCT;
+    const sizeCoin = (price * slPct) > 0 ? riskAmount / (price * slPct) : 0;
+    if (!(sizeCoin > 0)) throw new Error("Sizing failed — balance/SL misconfigured");
+
+    const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
+      coin,
+      type: args.type,
+      entryPrice: price,
+      slPrice,
+      tpPrice,
+      sizeCoin,
+      leverage: MANUAL_LEVERAGE,
+      entryTime: now,
+      // Manual taps have no 15m signal bar; anchor to entryTime (a double-tap
+      // still hits the open-dup guard in insertTrade, so exactly one opens).
+      signalTime: now,
+      signalPrice: price,
+      variant: "manual",
+      book: "layer2",
+      session: sessionOf(now),
+      dayOfWeek: new Date(now).getUTCDay(),
+      confirmedAt: now,
+    });
+    if (!inserted) {
+      throw new Error(`${coin}: blocked — a position on ${coin} is already open (one per coin)`);
+    }
+    return {
+      ok: true as const,
+      coin,
+      type: args.type,
+      entryPrice: price,
+      slPrice,
+      tpPrice,
+      sizeCoin,
+      leverage: MANUAL_LEVERAGE,
+    };
   },
 });
 
