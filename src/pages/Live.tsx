@@ -371,7 +371,6 @@ export default function Live() {
                 value={levInput !== "" ? levInput : lev}
                 min={1}
                 max={125}
-                disabled={enabled}
                 onChange={(e) => setLevInput(e.target.value)}
                 className="mt-1 block w-28 rounded-lg border border-white/40 bg-white/50 px-3 py-1.5 text-sm text-slate-700 backdrop-blur-sm outline-none focus:border-sky-300 disabled:opacity-50"
               />
@@ -384,7 +383,6 @@ export default function Live() {
                 step={0.1}
                 min={0.1}
                 max={10}
-                disabled={enabled}
                 onChange={(e) => setRiskInput(e.target.value)}
                 className="mt-1 block w-28 rounded-lg border border-white/40 bg-white/50 px-3 py-1.5 text-sm text-slate-700 backdrop-blur-sm outline-none focus:border-sky-300 disabled:opacity-50"
               />
@@ -396,7 +394,6 @@ export default function Live() {
                 value={maxPosInput !== "" ? maxPosInput : maxOpen}
                 min={1}
                 max={20}
-                disabled={enabled}
                 onChange={(e) => setMaxPosInput(e.target.value)}
                 className="mt-1 block w-28 rounded-lg border border-white/40 bg-white/50 px-3 py-1.5 text-sm text-slate-700 backdrop-blur-sm outline-none focus:border-sky-300 disabled:opacity-50"
               />
@@ -405,14 +402,14 @@ export default function Live() {
               size="sm"
               variant="outline"
               className="rounded-lg border-slate-200/60 bg-white/40 text-slate-600 backdrop-blur-sm"
-              disabled={enabled || (levInput === "" && riskInput === "" && maxPosInput === "")}
+              disabled={levInput === "" && riskInput === "" && maxPosInput === ""}
               onClick={saveRisk}
             >
               Save
             </Button>
             <p className="text-[10px] text-slate-400 w-full md:w-auto md:ml-1">
               {enabled
-                ? "Stop the bot to change risk settings (open positions are unaffected)."
+                ? `Live — changes apply to NEW entries only (next 15m scan); open positions keep their entry leverage and SL/TP. Current: ${lev}x · ${riskPct}% · max ${maxOpen}.`
                 : `Current: ${lev}x leverage · ${riskPct}% of live USDT equity risked per trade · max ${maxOpen} concurrent positions.`}
             </p>
           </div>
