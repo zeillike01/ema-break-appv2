@@ -9,7 +9,7 @@ import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
-  Loader2, Square, Activity, Brain, BarChart3, CandlestickChart, RefreshCw,
+  Loader2, Square, Activity, Brain, BarChart3, CandlestickChart,
 } from "lucide-react";
 import { Layer2DataPanel } from "@/components/Layer2DataPanel";
 import { Layer2Chart } from "@/components/Layer2Chart";
@@ -48,13 +48,12 @@ export function Layer2Panel() {
   // Live section: open-only query (index-scoped, tiny). Closed history loads
   // on demand into a browser-side cache — no permanent full-book subscription.
   const openTradesQuery = useQuery((api as any).paperTrading.getOpenLayer2Trades);
+  // Full book (open + closed) via ONE reactive subscription — the sub-views
+  // (Advanced Data, Chart) receive it as props. Live: entries and closes show
+  // up automatically, so there is no manual Refresh.
   const {
     trades: historyTrades,
-    loadedAt,
     loading: historyLoading,
-    error: historyError,
-    refresh: refreshHistory,
-    ensureFresh,
   } = useLayer2HistoryCache();
   const signals = useQuery((api as any).strategyEngine.getRecentSignals, { limit: 20 });
   const config = useQuery((api as any).strategyEngine.getConfig);
@@ -72,12 +71,6 @@ export function Layer2Panel() {
   const historyLoaded = historyTrades !== null;
   const allTrades = historyTrades ?? [];
   const closedTrades = allTrades.filter((t: any) => t.status === "closed");
-
-  // Load history once on mount, then refresh when a view opens (no-op if the
-  // cached copy is newer than the cache's min age) or via the Refresh button.
-  useEffect(() => {
-    void ensureFresh();
-  }, [view, ensureFresh]);
 
   // Poll live PnL every 2 min when there are open positions
   useEffect(() => {
@@ -321,34 +314,10 @@ export function Layer2Panel() {
 
       {/* ── Closed Trades ── */}
       <GlassCard className="p-4">
-        <div className="flex items-center justify-between mb-2">
-          <p className="text-xs font-medium text-slate-600">
-            Closed Trades ({historyLoaded ? closedTrades.length : "…"})
-          </p>
-          <div className="flex items-center gap-2">
-            {loadedAt > 0 && (
-              <span className="text-[9px] text-slate-400">
-                synced {phtOf(loadedAt)}
-              </span>
-            )}
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-6 px-2 text-[10px]"
-              disabled={historyLoading}
-              onClick={() => void refreshHistory()}
-            >
-              {historyLoading ? <Loader2 className="size-2.5 animate-spin" /> : <RefreshCw className="size-2.5" />}
-              Refresh
-            </Button>
-          </div>
-        </div>
-        {!historyLoaded && historyError && !historyLoading ? (
-          <p className="text-[11px] text-rose-600 py-4 text-center">
-            Failed to load closed history — your trades are not gone. Check the
-            dashboard (or this app's Convex logs) and hit Refresh.
-          </p>
-        ) : !historyLoaded ? (
+        <p className="text-xs font-medium text-slate-600">
+          Closed Trades ({historyLoaded ? closedTrades.length : "…"})
+        </p>
+        {!historyLoaded ? (
           <p className="inline-flex items-center gap-2 text-[11px] text-slate-400 py-4 w-full justify-center">
             <Loader2 className="size-3 animate-spin" /> Loading closed history…
           </p>
