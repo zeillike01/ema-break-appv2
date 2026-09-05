@@ -15,6 +15,18 @@ import { RotateCcw, Save, Play, Loader2, ChevronDown, ChevronUp } from "lucide-r
 import { GlassCard } from "@/components/GlassPanel";
 import { cn } from "@/lib/utils";
 
+// Entry-session taxonomy — the same 5 labels the bot stamps on every trade
+// (sessionOf in strategyEngine.ts) and the Advanced Data Session Breakdown
+// groups by. The filter allowlists these per side.
+const SESSIONS = ["asia", "london", "ldn-ny", "ny", "late"] as const;
+const SESSION_LABEL: Record<string, string> = {
+  asia: "Asia",
+  london: "London",
+  "ldn-ny": "Ldn–NY",
+  ny: "NY",
+  late: "Late",
+};
+
 interface FieldDef {
   key: string;
   label: string;
@@ -55,6 +67,11 @@ export function StrategyConfigPanel() {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastSaved, setLastSaved] = useState<string>("");
+  // Manual session filter state (auto-saved on each toggle).
+  const [longSessions, setLongSessions] = useState<string[]>([]);
+  const [shortSessions, setShortSessions] = useState<string[]>([]);
+  const [sessionSaving, setSessionSaving] = useState(false);
+  const [sessionFlash, setSessionFlash] = useState<string | null>(null);
   const [runOutput, setRunOutput] = useState<string[]>([]);
   const [showOutput, setShowOutput] = useState(false);
   const [running, setRunning] = useState<"layer1" | "layer2" | null>(null);
@@ -70,8 +87,30 @@ export function StrategyConfigPanel() {
         vals[f.key] = (config as any)[f.key] ?? 0;
       }
       setLocal(vals);
+      // EMPTY array = unrestricted (default). Stored docs written before this
+      // feature exist lack the fields, so fall back to [].
+      setLongSessions((config as any).longSessions ?? []);
+      setShortSessions((config as any).shortSessions ?? []);
     }
   }, [config]);
+
+  const toggleSession = async (side: "LONG" | "SHORT", s: string) => {
+    const cur = side === "LONG" ? longSessions : shortSessions;
+    const next = cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s];
+    // Keep display order; empty array = unrestricted.
+    const ordered = SESSIONS.filter((x) => next.includes(x));
+    if (side === "LONG") setLongSessions(ordered);
+    else setShortSessions(ordered);
+    setSessionSaving(true);
+    try {
+      await updateConfig(
+        side === "LONG" ? { longSessions: ordered } : { shortSessions: ordered },
+      );
+      setSessionFlash(`saved ${new Date().toLocaleTimeString()}`);
+    } finally {
+      setSessionSaving(false);
+    }
+  };
 
   const handleChange = (key: string, value: string) => {
     const num = parseFloat(value);
@@ -196,6 +235,39 @@ export function StrategyConfigPanel() {
           </div>
         ))}
 
+        {/* ── Manual session filter (auto-entries only) ── */}
+        <div className="border-t border-white/30 pt-3">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Manual Session Filter
+            </span>
+            {sessionSaving ? (
+              <span className="text-[10px] text-muted-foreground">saving…</span>
+            ) : sessionFlash ? (
+              <span className="text-[10px] text-emerald-600">{sessionFlash}</span>
+            ) : null}
+          </div>
+          <p className="text-[10px] text-muted-foreground mb-2 leading-relaxed">
+            Per-side allowlist of entry sessions (UTC). All OFF on a side = that
+            side is unrestricted. Matches the Advanced Data session labels — e.g.
+            turn OFF SHORT in <b>Ldn–NY</b> if that bucket is losing.
+          </p>
+          <div className="space-y-2">
+            <SessionRow
+              side="LONG"
+              allowed={longSessions}
+              onToggle={toggleSession}
+              busy={sessionSaving}
+            />
+            <SessionRow
+              side="SHORT"
+              allowed={shortSessions}
+              onToggle={toggleSession}
+              busy={sessionSaving}
+            />
+          </div>
+        </div>
+
         {/* Action buttons */}
         <div className="flex items-center gap-2 pt-2">
           <Button
@@ -277,5 +349,66 @@ export function StrategyConfigPanel() {
         </div>
       </div>
     </GlassCard>
+  );
+}
+
+/**
+ * One side's session chips. ON (colored) = that session is ALLOWED for the
+ * side; empty selection = unrestricted (the filter is off for that side).
+ */
+function SessionRow({
+  side,
+  allowed,
+  onToggle,
+  busy,
+}: {
+  side: "LONG" | "SHORT";
+  allowed: string[];
+  onToggle: (side: "LONG" | "SHORT", s: string) => void;
+  busy: boolean;
+}) {
+  const on = side === "LONG";
+  return (
+    <div className="flex items-center gap-2 flex-wrap">
+      <span
+        className={cn(
+          "text-[11px] font-bold w-12",
+          on ? "text-emerald-600" : "text-rose-500",
+        )}
+      >
+        {side}
+      </span>
+      {SESSIONS.map((s) => {
+        const active = allowed.includes(s);
+        return (
+          <button
+            key={s}
+            type="button"
+            disabled={busy}
+            onClick={() => onToggle(side, s)}
+            title={
+              active
+                ? `${side} allowed in ${s} — click to block`
+                : `${side} blocked in ${s} — click to allow`
+            }
+            className={cn(
+              "rounded-full border px-2.5 py-1 text-[10px] font-medium transition-all disabled:opacity-50",
+              active
+                ? on
+                  ? "bg-emerald-500 text-white border-emerald-500 shadow-sm"
+                  : "bg-rose-500 text-white border-rose-500 shadow-sm"
+                : "bg-white/40 text-slate-500 border-white/40 hover:bg-white/70",
+            )}
+          >
+            {SESSION_LABEL[s] ?? s}
+          </button>
+        );
+      })}
+      <span className="text-[10px] text-slate-400">
+        {allowed.length === 0
+          ? "all sessions"
+          : `${allowed.length}/${SESSIONS.length} on`}
+      </span>
+    </div>
   );
 }

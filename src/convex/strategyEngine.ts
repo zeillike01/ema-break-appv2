@@ -62,6 +62,14 @@ export interface StrategyConfig {
   // doubles as an I/O saver while off.
   allowLong: boolean;
   allowShort: boolean;
+  // Manual SESSION filters (front-end panel, 2026-09): per-side allowlists of
+  // entry sessions ("asia" | "london" | "ldn-ny" | "ny" | "late"). EMPTY =
+  // unrestricted (default — zero behavior change). When non-empty, a side only
+  // enters during its allowed sessions. Gates on the closed-bar session the
+  // trade gets tagged with — the same sessionOf label the Advanced Data
+  // Session Breakdown groups by — so the filter matches the analytics exactly.
+  longSessions: string[];
+  shortSessions: string[];
   blocklist: string[];
 }
 
@@ -82,6 +90,8 @@ const DEFAULT_CONFIG: StrategyConfig = {
   // is explicitly turned off from the panel).
   allowLong: true,
   allowShort: true,
+  longSessions: [],
+  shortSessions: [],
   bookWeight: 22,
   flowWeight: 22,
   // MINING FINDING (2026-09-03): negative-funding entries lost $-16.57 at
@@ -289,6 +299,8 @@ export const updateConfig = mutation({
     feePct: v.optional(v.number()),
     allowLong: v.optional(v.boolean()),
     allowShort: v.optional(v.boolean()),
+    longSessions: v.optional(v.array(v.string())),
+    shortSessions: v.optional(v.array(v.string())),
     bookWeight: v.optional(v.number()),
     flowWeight: v.optional(v.number()),
     fundingWeight: v.optional(v.number()),
@@ -391,6 +403,22 @@ async function processPair(
     // Use only completed candles (already handled by shared fetcher, but double-check)
     const closes = klines.map((k) => k.close);
 
+    // Deterministic signal identity = the newest CLOSED 15m bar. fetchKlines
+    // excludes the live candle and the EMA_MIN_BARS guard above guarantees a
+    // last element, so this cannot be empty in practice — but resolveSignalBarTime
+    // deliberately has NO wall-clock fallback: two ticks that see the same
+    // closed bars must derive the identical signalTime, or insertTrade's keyed
+    // dedupe is silently bypassed and duplicate entries come back. Fail the
+    // pair loudly instead of degrading silently. Rule is unit-tested in
+    // src/lib/__tests__/strategy-utils.test.ts. Computed early so the manual
+    // session filter (below) can gate on the exact session the trade would be
+    // tagged with.
+    const signalBarTime = resolveSignalBarTime(klines);
+    if (signalBarTime == null) {
+      return { pair, result: `${pair}: skip (no valid closed signal bar for idempotency key)` };
+    }
+    const entrySession = sessionOf(signalBarTime);
+
     // Run scoring engine
     const signal = computeSignal(
       closes,
@@ -418,6 +446,20 @@ async function processPair(
       return { pair, result: `${pair}: no SHORT entry — short side disabled (manual switch)` };
     }
 
+    // Manual SESSION filter (panel toggles, 2026-09): per-side allowlist of
+    // entry sessions. EMPTY list = unrestricted (default). Checked BEFORE the
+    // price fetch so a blocked session also skips that MEXC call. Gates on
+    // entrySession — the closed-bar session the trade gets tagged with and the
+    // same label the Advanced Data Session Breakdown groups by, so a bucket
+    // you see losing there (e.g. ldn-ny shorts) is exactly what this blocks.
+    const allowedSessions = signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
+    if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) {
+      return {
+        pair,
+        result: `${pair}: no ${signal.side} entry — ${entrySession} session blocked (manual session filter)`,
+      };
+    }
+
     // Get current price for entry
     const entryPrice = await fetchTickerPrice(pair);
     if (!entryPrice || entryPrice <= 0) {
@@ -439,18 +481,6 @@ async function processPair(
     const stopDistPrice = entryPrice * slPct;
     const sizeCoin = riskAmount / stopDistPrice;
 
-    // Deterministic signal identity = the newest CLOSED 15m bar. fetchKlines
-    // excludes the live candle and the EMA_MIN_BARS guard above guarantees a
-    // last element, so this cannot be empty in practice — but resolveSignalBarTime
-    // deliberately has NO wall-clock fallback: two ticks that see the same
-    // closed bars must derive the identical signalTime, or insertTrade's keyed
-    // dedupe is silently bypassed and duplicate entries come back. Fail the
-    // pair loudly instead of degrading silently. Rule is unit-tested in
-    // src/lib/__tests__/strategy-utils.test.ts.
-    const signalBarTime = resolveSignalBarTime(klines);
-    if (signalBarTime == null) {
-      return { pair, result: `${pair}: skip (no valid closed signal bar for idempotency key)` };
-    }
     const enrich = await buildTradeEnrichment(pair, klines, signalBarTime);
 
     // MINING FILTER (2026-09-03, backtested on 115 closed trades): shorts
@@ -592,6 +622,8 @@ export const strategyTick = action({
       feePct: configRecord.feePct ?? DEFAULT_CONFIG.feePct,
       allowLong: configRecord.allowLong ?? DEFAULT_CONFIG.allowLong,
       allowShort: configRecord.allowShort ?? DEFAULT_CONFIG.allowShort,
+      longSessions: configRecord.longSessions ?? DEFAULT_CONFIG.longSessions,
+      shortSessions: configRecord.shortSessions ?? DEFAULT_CONFIG.shortSessions,
       bookWeight: configRecord.bookWeight ?? DEFAULT_CONFIG.bookWeight,
       flowWeight: configRecord.flowWeight ?? DEFAULT_CONFIG.flowWeight,
       fundingWeight: configRecord.fundingWeight ?? DEFAULT_CONFIG.fundingWeight,

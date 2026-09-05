@@ -9,15 +9,11 @@ import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
-  Loader2, Square, Activity, Brain, BarChart3, CandlestickChart, Crosshair,
+  Loader2, Square, Activity, Brain, BarChart3, CandlestickChart,
 } from "lucide-react";
 import { Layer2DataPanel } from "@/components/Layer2DataPanel";
 import { Layer2Chart } from "@/components/Layer2Chart";
 import { useLayer2HistoryCache } from "@/hooks/useLayer2HistoryCache";
-// Tracked-pair universe shared with the backend scanner (marketData.ts) — a
-// client-side const, not a query, so this picker never needs a Convex
-// round-trip and can never break on a backend that lags behind the client.
-import { LAYER1_PAIRS } from "@/lib/tracked-pairs";
 
 const START_BALANCE = 150;
 
@@ -37,21 +33,6 @@ const delayOf = (t: any) => {
   if (ms <= 60_000) return "0m";
   const m = Math.round(ms / 60_000);
   return m < 60 ? `${m}m` : `${(m / 60).toFixed(1)}h`;
-};
-
-const fmtNum = (n: number) =>
-  n.toLocaleString(undefined, { maximumFractionDigits: n >= 100 ? 2 : 6 });
-
-// Surface the actionable server-side rejection (cooldown / already open /
-// no price) instead of an opaque action error.
-const manualErr = (e: any) => {
-  const msg = e?.data?.message ?? e?.message ?? "";
-  if (/public function|could not find|does not exist/i.test(msg)) {
-    return "⚠ The manual-entry action hasn't reached this preview's backend yet — reload the page in a minute and retry.";
-  }
-  if (/cooldown/i.test(msg)) return `⏳ ${msg}`;
-  if (/already open|blocked/i.test(msg)) return `⛔ ${msg}`;
-  return `⚠ Manual entry failed${msg ? ` — ${msg}` : ""}. Retry in a few seconds.`;
 };
 
 const fmtDuration = (ms: number) => {
@@ -77,16 +58,10 @@ export function Layer2Panel() {
   const config = useQuery((api as any).strategyEngine.getConfig);
   const getOpenPnl = useAction((api as any).paperTrading.getLayer2OpenPnl);
   const closeManual = useAction(api.paperTrading.closeTradeManual);
-  const openManual = useAction((api as any).paperTrading.openLayer2Manual);
 
   const [livePnl, setLivePnl] = useState<any>(null);
   const [closing, setClosing] = useState<string | null>(null);
   const [view, setView] = useState<"trades" | "data" | "chart">("trades");
-  // Manual entry (paper, layer2 book) — coin picker + LONG/SHORT taps.
-  const [manualCoin, setManualCoin] = useState("SOL");
-  const [manualBusy, setManualBusy] = useState<null | "LONG" | "SHORT">(null);
-  const [manualMsg, setManualMsg] = useState<{ ok: boolean; text: string } | null>(null);
-
   const openTrades = openTradesQuery ?? [];
   // null = history never finished loading (first fetch still in flight or
   // failed) — do NOT treat it as an empty book, or a slow/failed fetch looks
@@ -229,80 +204,6 @@ export function Layer2Panel() {
               {totalPnl >= 0 ? "+" : "−"}${Math.abs(totalPnl).toFixed(2)}
             </span>
             {avgPnl !== 0 && <span className="ml-2">· avg ${avgPnl.toFixed(2)}/trade</span>}
-          </p>
-        )}
-      </GlassCard>
-
-      {/* ── Manual Entry ── */}
-      <GlassCard className="p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <Crosshair className="size-4 text-emerald-500" />
-          <div>
-            <p className="text-xs font-medium text-slate-600">Manual Entry</p>
-            <p className="text-[10px] text-slate-400">
-              Paper trade on the layer2 book — same SL/TP pct, sizing &amp; 1h cooldown as the bot.
-              No scoring, no filter — your tap is the signal.
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <select
-            value={manualCoin}
-            onChange={(e) => { setManualCoin(e.target.value); setManualMsg(null); }}
-            disabled={manualBusy !== null}
-            className="rounded-xl border border-white/40 bg-white/50 px-3 py-1.5 text-sm font-semibold text-slate-700 backdrop-blur-sm outline-none focus:border-emerald-300 disabled:opacity-50"
-          >
-            {[...new Set([...LAYER1_PAIRS, manualCoin])].map((c: string) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
-          <Button
-            size="sm"
-            disabled={manualBusy !== null || openTrades.some((t: any) => t.coin === manualCoin && t.status === "open")}
-            className="flex-1 bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-40"
-            onClick={async () => {
-              setManualBusy("LONG");
-              setManualMsg(null);
-              try {
-                const r: any = await openManual({ coin: manualCoin, type: "LONG" });
-                setManualMsg({ ok: true, text: `✓ ${r.coin} LONG @ $${fmtNum(r.entryPrice)} · SL $${fmtNum(r.slPrice)} · TP $${fmtNum(r.tpPrice)}` });
-              } catch (e: any) {
-                setManualMsg({ ok: false, text: manualErr(e) });
-              } finally {
-                setManualBusy(null);
-              }
-            }}
-          >
-            {manualBusy === "LONG" ? <Loader2 className="size-3.5 animate-spin" /> : "LONG"}
-          </Button>
-          <Button
-            size="sm"
-            disabled={manualBusy !== null || openTrades.some((t: any) => t.coin === manualCoin && t.status === "open")}
-            className="flex-1 bg-rose-500 text-white hover:bg-rose-600 disabled:opacity-40"
-            onClick={async () => {
-              setManualBusy("SHORT");
-              setManualMsg(null);
-              try {
-                const r: any = await openManual({ coin: manualCoin, type: "SHORT" });
-                setManualMsg({ ok: true, text: `✓ ${r.coin} SHORT @ $${fmtNum(r.entryPrice)} · SL $${fmtNum(r.slPrice)} · TP $${fmtNum(r.tpPrice)}` });
-              } catch (e: any) {
-                setManualMsg({ ok: false, text: manualErr(e) });
-              } finally {
-                setManualBusy(null);
-              }
-            }}
-          >
-            {manualBusy === "SHORT" ? <Loader2 className="size-3.5 animate-spin" /> : "SHORT"}
-          </Button>
-        </div>
-        {openTrades.some((t: any) => t.coin === manualCoin && t.status === "open") && manualBusy === null && (
-          <p className="mt-2 text-[11px] text-slate-400">
-            {manualCoin} already has an open position — close it first (one position per coin).
-          </p>
-        )}
-        {manualMsg && (
-          <p className={cn("mt-2 text-[11px] font-medium", manualMsg.ok ? "text-emerald-600" : "text-rose-600")}>
-            {manualMsg.text}
           </p>
         )}
       </GlassCard>
