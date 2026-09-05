@@ -14,6 +14,10 @@ import {
 import { Layer2DataPanel } from "@/components/Layer2DataPanel";
 import { Layer2Chart } from "@/components/Layer2Chart";
 import { useLayer2HistoryCache } from "@/hooks/useLayer2HistoryCache";
+// Tracked-pair universe shared with the backend scanner (marketData.ts) — a
+// client-side const, not a query, so this picker never needs a Convex
+// round-trip and can never break on a backend that lags behind the client.
+import { LAYER1_PAIRS } from "@/lib/tracked-pairs";
 
 const START_BALANCE = 150;
 
@@ -42,6 +46,9 @@ const fmtNum = (n: number) =>
 // no price) instead of an opaque action error.
 const manualErr = (e: any) => {
   const msg = e?.data?.message ?? e?.message ?? "";
+  if (/public function|could not find|does not exist/i.test(msg)) {
+    return "⚠ The manual-entry action hasn't reached this preview's backend yet — reload the page in a minute and retry.";
+  }
   if (/cooldown/i.test(msg)) return `⏳ ${msg}`;
   if (/already open|blocked/i.test(msg)) return `⛔ ${msg}`;
   return `⚠ Manual entry failed${msg ? ` — ${msg}` : ""}. Retry in a few seconds.`;
@@ -71,7 +78,6 @@ export function Layer2Panel() {
   const getOpenPnl = useAction((api as any).paperTrading.getLayer2OpenPnl);
   const closeManual = useAction(api.paperTrading.closeTradeManual);
   const openManual = useAction((api as any).paperTrading.openLayer2Manual);
-  const trackedPairsQuery = useQuery((api as any).marketData.getLayer1Pairs);
 
   const [livePnl, setLivePnl] = useState<any>(null);
   const [closing, setClosing] = useState<string | null>(null);
@@ -246,7 +252,7 @@ export function Layer2Panel() {
             disabled={manualBusy !== null}
             className="rounded-xl border border-white/40 bg-white/50 px-3 py-1.5 text-sm font-semibold text-slate-700 backdrop-blur-sm outline-none focus:border-emerald-300 disabled:opacity-50"
           >
-            {[...new Set([...(trackedPairsQuery ?? []), manualCoin])].map((c: string) => (
+            {[...new Set([...LAYER1_PAIRS, manualCoin])].map((c: string) => (
               <option key={c} value={c}>{c}</option>
             ))}
           </select>

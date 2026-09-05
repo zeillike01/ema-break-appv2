@@ -37,17 +37,11 @@ import {
 } from "../lib/mexc/metrics";
 import { tryAcquireLease } from "../lib/strategy-utils";
 
-// Layer 1 scans 20 pairs (trimmed from 29 on 2026-09-03 — I/O + pair review).
-// Removed: ARB, ENA (blocklisted — entries banned, scanning was pure I/O cost),
-// PEPE, NEAR, FET, FLOKI (0-for-3 closed), OP (-1.39R/6, PF 0.66),
-// GRASS (-0.69R/3), FARTCOIN (breakeven). Kept every positive-R pair from the
-// Sep 2-3 closed-trade review. The blocklist config still works for any pair
-// you want displayed-but-untradeable; these are gone from the universe.
-const LAYER1_PAIRS = [
-  "SOL", "ADA", "INJ", "JTO", "JASMY", "PYTH", "WIF", "PENDLE",
-  "AVAX", "DOT", "DOGE", "LINK", "SUI", "HYPE", "XRP",
-  "RENDER", "TIA", "APT", "SEI", "WLD",
-];
+// The tracked universe lives in one shared module (src/lib/tracked-pairs.ts)
+// — the backend scanner AND the frontend's Manual Entry picker import it, so
+// the picker can never drift from what the crons scan (and the client never
+// needs a Convex round-trip to learn the list).
+import { LAYER1_PAIRS } from "../lib/tracked-pairs";
 
 // Batch size for MEXC API calls (avoid rate limits)
 const BATCH_SIZE = 4;
@@ -130,16 +124,6 @@ async function computeMetricsForPair(
 // Layer 1 single source of truth is the NEWEST layer1Ticks doc (one write per
 // tick, all pairs). The old per-pair marketMetrics table is legacy — the cron
 // no longer writes there; rows are drained by cleanup:pruneMarketMetrics.
-
-/**
- * The bot's tracked universe (single source of truth for any pair picker —
- * the panel's Manual Entry dropdown reads this so it can never drift from
- * what the crons actually scan).
- */
-export const getLayer1Pairs = query({
-  args: {},
-  handler: () => [...LAYER1_PAIRS],
-});
 
 export const getLatestLayer1Tick = query({
   args: {},
