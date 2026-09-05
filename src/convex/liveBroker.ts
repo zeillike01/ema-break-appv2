@@ -1,0 +1,737 @@
+"use node";
+
+/**
+ * LIVE TRADING — liveBroker (use node). The ONLY module that talks to the
+ * trader's MEXC futures account with real credentials.
+ *
+ *   host     : https://contract.mexc.com (same v1 API family the public
+ *              fetchers in src/lib/mexc already use)
+ *   auth     : header signing — ApiKey / Request-Time / Signature headers,
+ *              Signature = hex(HMAC-SHA256(secret, accessKey + reqTime +
+ *              requestParamString)). For POST the param string is the exact
+ *              JSON body; for GET/DELETE it is the sorted, URL-encoded query
+ *              string ("" when no params). Content-Type must be
+ *              application/json. (Source: official contract_v1 docs.)
+ *   orders   : POST /api/v1/private/order/create — type 5 = market, side
+ *              1 = open long / 3 = open short / 2 = close short /
+ *              4 = close long, openType 1 = isolated, leverage required when
+ *              opening.
+ *
+ * Engine parity: this is the SAME Layer 2 auto-bot as the paper book
+ * (strategyEngine.ts). It consumes the identical strategyConfig doc
+ * ("ema-momentum"), the identical shared scoring module
+ * (src/lib/layer2-signal.ts), the identical Layer 1 metrics (layer1Ticks),
+ * the identical run-guard lease + 1h cooldown rules, and the same 15m-bar
+ * signal-time key for idempotency. The only difference: entries place real
+ * orders and exits are real market closes.
+ *
+ * Safety gates (hard-coded on purpose):
+ *   - liveAccount.enabled must be true before ANY entry order fires.
+ *   - MEXC_API_KEY / MEXC_API_SECRET must exist on the deployment env.
+ *   - Exits ALWAYS run (even when the bot is stopped) so open positions stay
+ *     managed to their SL/TP. Stopping only pauses NEW entries.
+ *   - A per-pair open-position check runs BEFORE the order is submitted, on
+ *     top of the mutation-level dedupe.
+ */
+import { createHmac } from "node:crypto";
+import { v } from "convex/values";
+import { action } from "./_generated/server";
+import { api } from "./_generated/api";
+import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import { resolveSignalBarTime } from "../lib/strategy-utils";
+import { resolveConfig, computeLayer2Signal, ema } from "../lib/layer2-signal";
+
+const MEXC_HOST = "https://contract.mexc.com";
+const COOLDOWN_MS = 60 * 60_000; // 1h cooldown between entries per pair (same as paper)
+const STALE_METRICS_MAX_AGE_MS = 8 * 60_000; // same freshness gate as strategyEngine
+const PARALLEL_BATCH_SIZE = 6;
+const EMA_KLINE_BARS = 400;
+const EMA_MIN_BARS = 60;
+const TICK_LEASE_MS = 25 * 60_000;
+// Estimated taker fee per side from the MEXC contract detail (0.06%). Used
+// only for ledger estimates — the exchange is the source of truth for money.
+const TAKER_FEE = 0.0006;
+// SL market closes get adverse slippage in the recorded estimate, matching
+// the paper engine's EXIT_SLIP_BPS convention.
+const EXIT_SLIP_BPS = 3;
+
+// Module-level contract-detail cache (contract sizes change rarely).
+const metaCache = new Map<string, { meta: ContractMeta; at: number }>();
+const META_TTL_MS = 6 * 60 * 60 * 1000;
+
+interface ContractMeta {
+  contractSize: number;
+  volScale: number; // decimal places for order volume
+  minVol: number;
+  maxVol: number;
+  volUnit: number;
+}
+
+function creds(): { key: string; secret: string } | null {
+  const key = process.env.MEXC_API_KEY;
+  const secret = process.env.MEXC_API_SECRET;
+  return key && secret ? { key, secret } : null;
+}
+
+// ── Signed private request (contract.mexc.com v1 header signing) ──
+
+async function privateRequest(
+  method: "GET" | "POST",
+  path: string,
+  body?: Record<string, unknown>,
+): Promise<any> {
+  const c = creds();
+  if (!c) throw new Error("MEXC credentials missing (set MEXC_API_KEY + MEXC_API_SECRET)");
+  const reqTime = String(Date.now());
+  let paramString = "";
+  let url = `${MEXC_HOST}${path}`;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (method === "POST") {
+    paramString = JSON.stringify(body ?? {}); // exact body string is signed
+  } else if (body && Object.keys(body).length > 0) {
+    const qs = Object.keys(body)
+      .sort()
+      .map((k) => `${k}=${encodeURIComponent(String((body as any)[k]))}`)
+      .join("&");
+    url += `?${qs}`;
+    paramString = qs;
+  }
+  const signInput = c.key + reqTime + paramString;
+  const signature = createHmac("sha256", c.secret).update(signInput).digest("hex");
+  headers["ApiKey"] = c.key;
+  headers["Request-Time"] = reqTime;
+  headers["Signature"] = signature;
+  headers["Recv-Window"] = "30";
+
+  const res = await fetch(url, {
+    method,
+    headers,
+    body: method === "POST" ? (body ? JSON.stringify(body) : undefined) : undefined,
+  });
+  const text = await res.text();
+  let json: any;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`MEXC ${method} ${path} → HTTP ${res.status}: ${text.slice(0, 300)}`);
+  }
+  if (json?.success === false) {
+    throw new Error(`MEXC ${path} error ${json.code ?? "?"}: ${json.message ?? JSON.stringify(json).slice(0, 200)}`);
+  }
+  return json?.data;
+}
+
+// ── Public helpers ──
+
+async function contractMeta(coin: string): Promise<ContractMeta> {
+  const cached = metaCache.get(coin);
+  if (cached && Date.now() - cached.at < META_TTL_MS) return cached.meta;
+  const res = await fetch(`${MEXC_HOST}/api/v1/contract/detail?symbol=${coin}_USDT`);
+  if (!res.ok) throw new Error(`contract detail HTTP ${res.status}`);
+  const json: any = await res.json();
+  const row = Array.isArray(json?.data) ? json.data[0] : json?.data;
+  const meta: ContractMeta = {
+    contractSize: Number(row?.contractSize ?? row?.contSize ?? 1) || 1,
+    volScale: Number(row?.volScale ?? 0) || 0,
+    minVol: Number(row?.minVol ?? 1) || 1,
+    maxVol: Number(row?.maxVol ?? 10_000_000) || 10_000_000,
+    volUnit: Number(row?.volUnit ?? 1) || 1,
+  };
+  metaCache.set(coin, { meta, at: Date.now() });
+  return meta;
+}
+
+/** USDT futures account assets — tolerant of field-name drift. */
+async function fetchAssets(): Promise<{
+  balanceUsd: number;
+  walletBalanceUsd: number;
+  currencies: string[];
+}> {
+  const data = (await privateRequest("GET", "/api/v1/private/account/assets")) ?? [];
+  const rows: any[] = Array.isArray(data) ? data : [data];
+  const usdt = rows.find(
+    (r: any) => String(r?.currency ?? r?.coin ?? "").toUpperCase() === "USDT",
+  );
+  const num = (x: any) => (x == null || isNaN(Number(x)) ? 0 : Number(x));
+  const wallet = usdt ? num(usdt.walletBalance) : 0;
+  const avail = usdt ? num(usdt.availableBalance) : 0;
+  const margin = usdt ? num(usdt.positionMargin) : 0;
+  const balance = wallet > 0 ? wallet : avail + margin;
+  const currencies = rows
+    .map((r: any) => String(r?.currency ?? ""))
+    .filter(Boolean)
+    .slice(0, 30);
+  return { balanceUsd: balance, walletBalanceUsd: wallet, currencies };
+}
+
+/** Current open positions, mapped to a presence key: "SYMBOL_sideNum". */
+async function fetchOpenPositions(): Promise<Map<string, { vol: number; avgPrice: number }>> {
+  const data = (await privateRequest("GET", "/api/v1/private/position/open_positions")) ?? [];
+  const rows: any[] = Array.isArray(data) ? data : [data];
+  const map = new Map<string, { vol: number; avgPrice: number }>();
+  for (const r of rows) {
+    const symbol = String(r?.symbol ?? "");
+    if (!symbol) continue;
+    const vol = Number(r?.holdVol ?? r?.vol ?? r?.volume ?? r?.positionVol ?? 0);
+    if (!(vol > 0)) continue;
+    const sideNum = Number(r?.side ?? r?.positionType ?? 0);
+    const avgPrice = Number(r?.avgPrice ?? r?.averagePrice ?? r?.openPrice ?? 0);
+    map.set(`${symbol}_${sideNum}`, { vol, avgPrice });
+    // Fallback key without side when the field is ambiguous.
+    map.set(`${symbol}_0`, { vol, avgPrice });
+  }
+  return map;
+}
+
+function sessionOf(ms: number): string {
+  const h = new Date(ms).getUTCHours();
+  if (h < 7) return "asia";
+  if (h < 13) return "london";
+  if (h < 17) return "ldn-ny";
+  if (h < 22) return "ny";
+  return "late";
+}
+
+/** Mirror of the paper engine's enrichment gate: coin 1h EMA20 vs prev close. */
+async function htfTrend1h(coin: string): Promise<string | undefined> {
+  try {
+    const k1h = await fetchKlines(coin, "1h", 60);
+    if (!k1h || k1h.length < 20) return undefined;
+    const closes = k1h.map((k) => k.close);
+    const e = ema(closes, 20);
+    const lastEma = e[e.length - 1];
+    const prevClose = closes[closes.length - 2];
+    if (prevClose == null) return undefined;
+    return lastEma > prevClose ? "up" : lastEma < prevClose ? "down" : "flat";
+  } catch {
+    return undefined;
+  }
+}
+
+function roundVol(vol: number, scale: number): number {
+  const f = Math.pow(10, Math.max(0, scale));
+  return Math.floor(vol * f) / f;
+}
+
+function fmtUsd(n: number): string {
+  return `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+}
+
+// ── Probe (Test connection) ──
+
+export const probeLiveConnection = action({
+  args: {},
+  handler: async (ctx) => {
+    try {
+      const account: any = await ctx.runMutation(api.liveEngine.ensureLiveAccount, {});
+      if (!creds()) {
+        await ctx.runMutation(api.liveEngine.setLiveMeta, {
+          lastProbeAt: Date.now(),
+          lastProbeOk: false,
+          lastProbeDetail: "MEXC_API_KEY / MEXC_API_SECRET not configured on this deployment",
+        });
+        return {
+          ok: false,
+          configured: false,
+          detail: "API keys missing — set MEXC_API_KEY and MEXC_API_SECRET, then Test connection again.",
+        };
+      }
+      const [assets, positions] = await Promise.all([fetchAssets(), fetchOpenPositions()]);
+      const detail =
+        `USDT balance ${fmtUsd(assets.balanceUsd)} · wallet ${fmtUsd(assets.walletBalanceUsd)} · ` +
+        `${positions.size} open position row(s) · assets: ${assets.currencies.slice(0, 8).join(", ") || "none"}`;
+      await ctx.runMutation(api.liveEngine.setLiveMeta, {
+        lastProbeAt: Date.now(),
+        lastProbeOk: true,
+        lastProbeDetail: detail,
+        balanceUsd: assets.balanceUsd,
+        walletBalanceUsd: assets.walletBalanceUsd,
+      });
+      return {
+        ok: true,
+        configured: true,
+        balanceUsd: assets.balanceUsd,
+        walletBalanceUsd: assets.walletBalanceUsd,
+        positions: positions.size,
+        detail,
+        account: { enabled: !!account.enabled, leverage: account.leverage, riskPct: account.riskPct },
+      };
+    } catch (e: any) {
+      await ctx.runMutation(api.liveEngine.setLiveMeta, {
+        lastProbeAt: Date.now(),
+        lastProbeOk: false,
+        lastProbeDetail: e?.message ?? "Unknown error",
+      }).catch(() => {});
+      return {
+        ok: false,
+        configured: !!creds(),
+        detail: e?.message ?? "Unknown connection error",
+      };
+    }
+  },
+});
+
+// ── Per-pair scan (parity with strategyEngine.processPair) ──
+
+async function processPairLive(
+  ctx: any,
+  pair: string,
+  metrics: any,
+  cfg: any,
+  account: any,
+  balanceUsd: number,
+  now: number,
+  openCoinSet: Set<string>,
+  recentTimes: Map<string, number>,
+  errors: { count: number; messages: string[] },
+): Promise<{ pair: string; result: string; entered: boolean }> {
+  try {
+    // Cooldown (1h per pair since last live entry on this coin).
+    const lastTime = recentTimes.get(pair);
+    if (lastTime && now - lastTime < COOLDOWN_MS) {
+      const left = Math.round((COOLDOWN_MS - (now - lastTime)) / 60_000);
+      return { pair, result: `${pair}: cooldown (${left}m left)`, entered: false };
+    }
+
+    // Fetch 15m candles for EMA scoring (identical to paper Layer 2).
+    const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
+    if (!klines || klines.length < EMA_MIN_BARS) {
+      return { pair, result: `${pair}: skip (only ${klines?.length ?? 0}/${EMA_MIN_BARS} candles)`, entered: false };
+    }
+    const closes = klines.map((k: any) => k.close);
+
+    // Deterministic signal key = newest CLOSED 15m bar (same rule as paper).
+    const signalBarTime = resolveSignalBarTime(klines);
+    if (signalBarTime == null) {
+      return { pair, result: `${pair}: skip (no valid closed signal bar)`, entered: false };
+    }
+    const entrySession = sessionOf(signalBarTime);
+
+    const signal = computeLayer2Signal(
+      closes,
+      metrics.imbalance,
+      metrics.flowBias,
+      metrics.fundingRate,
+      metrics.atrPct,
+      metrics.candleRangePct,
+      metrics.spreadPct,
+      metrics.vol24h,
+      cfg,
+    );
+    if (!signal.side) {
+      return { pair, result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})`, entered: false };
+    }
+    if (signal.side === "LONG" && !cfg.allowLong) {
+      return { pair, result: `${pair}: no LONG entry — long side disabled (manual switch)`, entered: false };
+    }
+    if (signal.side === "SHORT" && !cfg.allowShort) {
+      return { pair, result: `${pair}: no SHORT entry — short side disabled (manual switch)`, entered: false };
+    }
+    const allowedSessions = signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
+    if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) {
+      return { pair, result: `${pair}: no ${signal.side} entry — ${entrySession} session blocked (manual session filter)`, entered: false };
+    }
+    // HTF gate: shorts while the 1h trend is UP historically collapse (paper finding).
+    if (signal.side === "SHORT") {
+      const htf = await htfTrend1h(pair);
+      if (htf === "up") {
+        return { pair, result: `${pair}: SHORT blocked — 1H HTF trend is UP`, entered: false };
+      }
+    }
+    if ((cfg.blocklist ?? []).includes(pair)) {
+      return { pair, result: `${pair}: blocked — on config blocklist`, entered: false };
+    }
+    if (openCoinSet.has(pair)) {
+      return { pair, result: `${pair}: skip — open live position already exists`, entered: false };
+    }
+    if (!(balanceUsd > 0)) {
+      return { pair, result: `${pair}: skip — no USDT balance on exchange`, entered: false };
+    }
+
+    const entryPrice = await fetchTickerPrice(pair);
+    if (!entryPrice || entryPrice <= 0) {
+      return { pair, result: `${pair}: skip (no price)`, entered: false };
+    }
+    const meta = await contractMeta(pair);
+
+    // Sizing identical to paper: risk RISK_PCT of live equity at the SL distance.
+    const riskUsd = balanceUsd * ((account.riskPct ?? 2.5) / 100);
+    const slPct = cfg.stopLossPct / 100;
+    const tpPct = cfg.takeProfitPct / 100;
+    const slPrice = signal.side === "LONG" ? entryPrice * (1 - slPct) : entryPrice * (1 + slPct);
+    const tpPrice = signal.side === "LONG" ? entryPrice * (1 + tpPct) : entryPrice * (1 - tpPct);
+    const leverage = account.leverage ?? 50;
+
+    const notionalUsd = riskUsd / slPct;
+    const volRaw = notionalUsd / entryPrice / meta.contractSize;
+    const vol = roundVol(volRaw, meta.volScale);
+    if (vol < meta.minVol || vol > meta.maxVol) {
+      return {
+        pair,
+        result: `${pair}: skip — computed ${vol} contracts outside [${meta.minVol}, ${meta.maxVol}] (balance ${fmtUsd(balanceUsd)}, risk ${account.riskPct}%)`,
+        entered: false,
+      };
+    }
+    const marginUsd = notionalUsd / leverage;
+    if (marginUsd > balanceUsd * 0.9) {
+      return { pair, result: `${pair}: skip — margin ${fmtUsd(marginUsd)} > 90% of balance`, entered: false };
+    }
+
+    // Place the real market order (open long = 1 / open short = 3).
+    const externalOid = `lv${signalBarTime}-${pair.toLowerCase()}`;
+    const sideNum = signal.side === "LONG" ? 1 : 3;
+    const order: any = await privateRequest("POST", "/api/v1/private/order/create", {
+      symbol: `${pair}_USDT`,
+      price: 0, // 0 = market price
+      vol,
+      leverage,
+      side: sideNum,
+      type: 5, // market
+      openType: 1, // isolated
+      externalOid,
+    });
+    const orderId = String(order?.orderId ?? "");
+
+    const rec = await ctx.runMutation(api.liveEngine.recordLiveEntry, {
+      coin: pair,
+      type: signal.side,
+      entryTime: now,
+      signalTime: signalBarTime,
+      signalPrice: entryPrice,
+      entryPrice,
+      slPrice,
+      tpPrice,
+      volContracts: vol,
+      notionalUsd,
+      marginUsd,
+      leverage,
+      orderId,
+      externalOid,
+      session: entrySession,
+    });
+
+    if (!rec.inserted) {
+      // Defensive: exchange accepted but the ledger deduped (shouldn't happen
+      // after the openCoinSet pre-check). Log and move on.
+      return { pair, result: `${pair}: order ${orderId} placed but ledger deduped (${rec.reason})`, entered: true };
+    }
+
+    recentTimes.set(pair, signalBarTime);
+    return {
+      pair,
+      result:
+        `${pair}: ENTERED ${signal.side} @ ${entryPrice.toFixed(4)} ${fmtUsd(notionalUsd)} notional ` +
+        `(${vol} contracts · SL ${slPrice.toFixed(4)} · TP ${tpPrice.toFixed(4)} · L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)} · order ${orderId})`,
+      entered: true,
+    };
+  } catch (e: any) {
+    errors.count += 1;
+    if (errors.messages.length < 3) errors.messages.push(e?.message ?? String(e));
+    return { pair, result: `${pair}: ERROR ${e?.message ?? e}`, entered: false };
+  }
+}
+
+// ── Entry tick (mirrors strategyTick, fires every 15 min via cron) ──
+
+export const liveEntryTick = action({
+  args: {},
+  handler: async (ctx): Promise<{ status: string; scanned: number; entries: number; results: string[] }> => {
+    const results: string[] = [];
+    let entryCount = 0;
+
+    const account: any = await ctx.runMutation(api.liveEngine.ensureLiveAccount, {});
+    const now = Date.now();
+    if (!account.enabled) {
+      return { status: "paused", scanned: 0, entries: 0, results: ["live bot is stopped — no entry scan"] };
+    }
+    if (!creds()) {
+      await ctx.runMutation(api.liveEngine.setLiveMeta, {
+        lastScanAt: now,
+        lastScanResult: "SKIPPED — MEXC_API_KEY / MEXC_API_SECRET not configured on this deployment",
+      });
+      return { status: "no-creds", scanned: 0, entries: 0, results: ["credentials missing"] };
+    }
+
+    const lease: any = await ctx.runMutation(api.liveEngine.acquireLiveTickLock, { leaseMs: TICK_LEASE_MS });
+    if (!lease.locked) {
+      return { status: "skip", scanned: 0, entries: 0, results: ["skip: another live tick in flight (lease held)"] };
+    }
+
+    try {
+      // Shared config + Layer 1 metrics — same inputs as the paper engine.
+      const configRecord: any = await ctx.runQuery(api.strategyEngine.getConfig, {});
+      const cfg: any = resolveConfig(configRecord);
+      const allMetrics: any[] = await ctx.runQuery(api.strategyEngine.getAllStrategyStates);
+      const freshMetrics = allMetrics.filter((m: any) => now - m.fetchedAt < STALE_METRICS_MAX_AGE_MS);
+
+      // Live equity from the exchange (never trusted from a stored doc).
+      let balanceUsd = 0;
+      let walletUsd = 0;
+      try {
+        const assets = await fetchAssets();
+        balanceUsd = assets.balanceUsd;
+        walletUsd = assets.walletBalanceUsd;
+      } catch (e: any) {
+        await ctx.runMutation(api.liveEngine.setLiveMeta, {
+          lastScanAt: now,
+          lastScanResult: `BALANCE FETCH FAILED — ${e?.message ?? e}`,
+        });
+        return { status: "error", scanned: 0, entries: 0, results: [String(e?.message ?? e)] };
+      }
+
+      // Open live positions (per-coin re-entry guard) + per-pair cooldowns.
+      const openTrades: any[] = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
+      const openCoinSet = new Set(openTrades.map((t: any) => t.coin));
+      const recentTimes = new Map<string, number>();
+      for (const t of openTrades) {
+        if (t.signalTime != null) recentTimes.set(t.coin, t.signalTime);
+      }
+
+      const errors = { count: 0, messages: [] as string[] };
+      for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
+        const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
+        const out = await Promise.all(
+          batch.map((m: any) =>
+            processPairLive(ctx, m.pair, m, cfg, account, balanceUsd, now, openCoinSet, recentTimes, errors),
+          ),
+        );
+        for (const r of out) {
+          results.push(r.result);
+          if (r.entered) entryCount++;
+        }
+      }
+
+      // Persist cooldown map + diagnostics in one patch.
+      const lastSignalTimes: Record<string, number> = {};
+      for (const [coin, t] of recentTimes) {
+        if (t != null) lastSignalTimes[coin] = t;
+      }
+      const summary =
+        `${results.length} scanned · ${entryCount} entered · ${errors.count} error(s)` +
+        (errors.messages.length ? ` · ${errors.messages.join(" | ")}` : "");
+      await ctx.runMutation(api.liveEngine.setLiveMeta, {
+        lastScanAt: now,
+        lastScanResult: summary,
+        balanceUsd,
+        walletBalanceUsd: walletUsd,
+        lastSignalTimes: Object.keys(lastSignalTimes).length > 0 ? lastSignalTimes : undefined,
+        totalEntryErrors: (account.totalEntryErrors ?? 0) + errors.count,
+      });
+      return { status: "ok", scanned: freshMetrics.length, entries: entryCount, results };
+    } finally {
+      await ctx.runMutation(api.liveEngine.releaseLiveTickLock, {}).catch(() => {});
+    }
+  },
+});
+
+// ── Exit tick (mirrors resolveLayer2Exits; runs every 5 min, ALWAYS — even
+// when the bot is stopped, so open positions stay protected) ──
+
+export const liveExitTick = action({
+  args: {},
+  handler: async (ctx): Promise<{ status: string; checked: number; closed: number; results: string[] }> => {
+    const results: string[] = [];
+    let closedCount = 0;
+
+    await ctx.runMutation(api.liveEngine.ensureLiveAccount, {});
+    const openTrades: any[] = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
+    const now = Date.now();
+    if (openTrades.length === 0) {
+      const account: any = await ctx.runQuery(api.liveEngine.getLiveAccount, {});
+      if (account?.enabled) {
+        await ctx.runMutation(api.liveEngine.setLiveMeta, { lastExitAt: now, lastExitResult: "no open positions" });
+      }
+      return { status: "ok", checked: 0, closed: 0, results: ["no open live positions"] };
+    }
+    if (!creds()) {
+      const account: any = await ctx.runQuery(api.liveEngine.getLiveAccount, {});
+      if (account?.enabled) {
+        await ctx.runMutation(api.liveEngine.setLiveMeta, {
+          lastExitAt: now,
+          lastExitResult: `cannot manage ${openTrades.length} open position(s) — MEXC credentials missing`,
+        });
+      }
+      return { status: "no-creds", checked: openTrades.length, closed: 0, results: ["credentials missing"] };
+    }
+
+    // Exchange truth: current open positions + snapshot balance.
+    let positionMap = new Map<string, { vol: number; avgPrice: number }>();
+    try {
+      positionMap = await fetchOpenPositions();
+    } catch (e: any) {
+      results.push(`open-positions fetch failed: ${e?.message ?? e}`);
+    }
+    let balanceUsd = 0;
+    let walletUsd = 0;
+    try {
+      const assets = await fetchAssets();
+      balanceUsd = assets.balanceUsd;
+      walletUsd = assets.walletBalanceUsd;
+    } catch { /* balance snapshot is best-effort */ }
+
+    const pairs = [...new Set(openTrades.map((t: any) => t.coin))];
+    const priceMap = new Map<string, number>();
+    await Promise.all(
+      pairs.map(async (pair) => {
+        try {
+          const p = await fetchTickerPrice(pair);
+          if (p && p > 0) priceMap.set(pair, p);
+        } catch { /* keep going */ }
+      }),
+    );
+
+    for (const trade of openTrades) {
+      const isLong = trade.type === "LONG";
+      const sym = `${trade.coin}_USDT`;
+      const posKey1 = `${sym}_${isLong ? 1 : 2}`;
+      const posKey0 = `${sym}_0`;
+      const pos = positionMap.get(posKey1) ?? positionMap.get(posKey0);
+      const price = priceMap.get(trade.coin);
+      // Prefer the exchange's average fill for PnL math once known.
+      const bestEntry = pos && pos.avgPrice > 0 ? pos.avgPrice : trade.entryPrice;
+
+      if (!pos) {
+        // No position on the exchange → closed elsewhere (manual close on the
+        // exchange, TP/SL placed manually, or liquidation). Don't fabricate a
+        // PnL — mark it closed and let the trader verify on MEXC.
+        await ctx.runMutation(api.liveEngine.markLiveClosed, {
+          id: trade._id,
+          exitTime: now,
+          reason: "Closed on exchange (manual / TP-SL / liquidation)",
+        }).catch(() => {});
+        closedCount++;
+        results.push(`${trade.coin}: position not found on exchange — ledger marked closed (verify on MEXC)`);
+        continue;
+      }
+
+      // Refine the stored entry with the exchange's average fill when known.
+      if (pos.avgPrice > 0 && (!trade.entryPrice || Math.abs(pos.avgPrice - trade.entryPrice) / trade.entryPrice > 0.0005)) {
+        await ctx.runMutation(api.liveEngine.refineLiveEntry, {
+          id: trade._id,
+          entryPrice: pos.avgPrice,
+        }).catch(() => {});
+      }
+
+      if (!price || price <= 0) {
+        results.push(`${trade.coin}: holding (no ticker — skipped SL/TP check)`);
+        continue;
+      }
+      const slPrice = trade.slPrice;
+      const tpPrice = trade.tpPrice;
+      let trigger: string | null = null;
+      if (isLong) {
+        if (price <= slPrice) trigger = "Stop Loss";
+        else if (tpPrice && price >= tpPrice) trigger = "Take Profit";
+      } else {
+        if (price >= slPrice) trigger = "Stop Loss";
+        else if (tpPrice && price <= tpPrice) trigger = "Take Profit";
+      }
+      if (!trigger) {
+        results.push(`${trade.coin}: holding (${price.toFixed(4)} · SL ${slPrice.toFixed(4)} · TP ${tpPrice?.toFixed(4) ?? "—"})`);
+        continue;
+      }
+
+      // Place a real market close: close long = 4, close short = 2.
+      const closeSide = isLong ? 4 : 2;
+      const expectedExit = isLong
+        ? trigger === "Stop Loss"
+          ? slPrice * (1 - EXIT_SLIP_BPS / 10_000)
+          : tpPrice
+        : trigger === "Stop Loss"
+          ? slPrice * (1 + EXIT_SLIP_BPS / 10_000)
+          : tpPrice;
+      try {
+        // Close min(our recorded size, actual position size) so a partial fill
+        // or a manual downscale on the exchange can never oversize the close.
+        const closeVol = pos.vol > 0 ? Math.min(trade.volContracts, pos.vol) : trade.volContracts;
+        const closeRes: any = await privateRequest("POST", "/api/v1/private/order/create", {
+          symbol: sym,
+          price: 0, // market
+          vol: closeVol,
+          side: closeSide,
+          type: 5,
+          openType: 1,
+        });
+        const closeOrderId = String(closeRes?.orderId ?? "");
+
+        // Ledger estimate (fees at taker both sides) — exchange is truth for cash.
+        const entryPx = bestEntry ?? price;
+        const dir = isLong ? 1 : -1;
+        const risk = Math.abs(entryPx - trade.slPrice);
+        const gross = trade.notionalUsd * ((expectedExit - entryPx) / entryPx) * dir;
+        const fees = trade.notionalUsd * TAKER_FEE * 2;
+        const pnlUsd = gross - fees;
+        const realizedR = risk > 0 ? Math.abs(expectedExit - entryPx) / risk * dir : 0;
+
+        await ctx.runMutation(api.liveEngine.markLiveClosed, {
+          id: trade._id,
+          exitPrice: expectedExit,
+          exitTime: now,
+          reason: trigger,
+          pnlUsd,
+          realizedR,
+          feesUsd: fees,
+          exitOrderId: closeOrderId,
+        });
+        closedCount++;
+        results.push(
+          `${trade.coin}: CLOSED ${trigger} @ ${expectedExit.toFixed(4)} (est. ${pnlUsd >= 0 ? "+" : "−"}$${Math.abs(pnlUsd).toFixed(2)} · close order ${closeOrderId})`,
+        );
+      } catch (e: any) {
+        results.push(`${trade.coin}: ${trigger} close order FAILED — ${e?.message ?? e} (position still open)`);
+      }
+    }
+
+    await ctx.runMutation(api.liveEngine.setLiveMeta, {
+      lastExitAt: now,
+      lastExitResult: `${results.length} checked · ${closedCount} closed` + (balanceUsd ? ` · balance ${fmtUsd(balanceUsd)}` : ""),
+      balanceUsd,
+      walletBalanceUsd: walletUsd,
+    }).catch(() => {});
+    return { status: "ok", checked: openTrades.length, closed: closedCount, results };
+  },
+});
+
+// ── Manual close from the Live page ──
+
+export const manualCloseLiveTrade = action({
+  args: { id: v.id("liveTrades") },
+  handler: async (ctx, args): Promise<{ ok: boolean; reason?: string }> => {
+    const openTrades: any[] = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
+    const trade = openTrades.find((t: any) => t._id === args.id);
+    if (!trade) return { ok: false, reason: "trade not open" };
+    if (!creds()) return { ok: false, reason: "MEXC credentials missing on deployment" };
+    const isLong = trade.type === "LONG";
+    const sym = `${trade.coin}_USDT`;
+    try {
+      const price = await fetchTickerPrice(trade.coin);
+      const closeRes: any = await privateRequest("POST", "/api/v1/private/order/create", {
+        symbol: sym,
+        price: 0,
+        vol: trade.volContracts,
+        side: isLong ? 4 : 2,
+        type: 5,
+        openType: 1,
+      });
+      const exitPx = price > 0 ? price : trade.entryPrice;
+      const entryPx = trade.entryPrice ?? exitPx;
+      const dir = isLong ? 1 : -1;
+      const risk = Math.abs(entryPx - trade.slPrice);
+      const gross = trade.notionalUsd * ((exitPx - entryPx) / entryPx) * dir;
+      const fees = trade.notionalUsd * TAKER_FEE * 2;
+      await ctx.runMutation(api.liveEngine.markLiveClosed, {
+        id: trade._id,
+        exitPrice: exitPx,
+        exitTime: Date.now(),
+        reason: "Manual close",
+        pnlUsd: gross - fees,
+        realizedR: risk > 0 ? Math.abs(exitPx - entryPx) / risk * dir : 0,
+        feesUsd: fees,
+        exitOrderId: String(closeRes?.orderId ?? ""),
+      });
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, reason: e?.message ?? String(e) };
+    }
+  },
+});

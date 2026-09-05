@@ -5,6 +5,10 @@
  *   - layer1-market-data: 5 min (fetches MEXC data for 20 pairs)
  *   - layer2-strategy: 15 min (reads Layer 1 metrics, scores, enters trades)
  *   - layer2-exit-tick: 5 min (checks SL/TP for open Layer 2 trades)
+ *   - live-entry: 15 min (SAME Layer 2 bot, real MEXC orders — only when the
+ *     live bot is armed from the /live page AND MEXC creds are configured)
+ *   - live-exit: 5 min (manages open live positions to SL/TP; ALWAYS runs so
+ *     stopped-bot positions stay protected)
  *   - fibonacci-tick: PAUSED 2026-09 (was 15 min — see block below)
  *   - scalper-tick: DISABLED (paused)
  *
@@ -70,6 +74,24 @@ if (CRONS_ENABLED) {
     "layer2-exit-tick",
     { minutes: 5 },
     api.strategyEngine.resolveLayer2Exits,
+    {},
+  );
+
+  // ── LIVE MEXC ENGINE (separate page/route, same Layer 2 auto-bot) ──
+  // Entries mirror paper layer2-strategy (15m cadence, identical scoring
+  // inputs); exits mirror layer2-exit-tick (5m). Both early-return cheaply
+  // when the live bot is stopped or creds are absent — the tick body gates
+  // itself on liveAccount.enabled before any private API call.
+  crons.interval(
+    "live-entry",
+    { minutes: 15 },
+    api.liveBroker.liveEntryTick,
+    {},
+  );
+  crons.interval(
+    "live-exit",
+    { minutes: 5 },
+    api.liveBroker.liveExitTick,
     {},
   );
 

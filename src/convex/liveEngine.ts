@@ -1,0 +1,345 @@
+/**
+ * LIVE TRADING — liveEngine (queries + mutations, NO node APIs).
+ *
+ * Owns the liveAccount doc + the liveTrades ledger. The engine that actually
+ * talks to MEXC lives in liveBroker.ts ("use node" — private signed API), which
+ * drives everything through the mutations below, mirroring how strategyEngine
+ * (paper Layer 2) drives paperTrading. Separating them keeps the signing code
+ * out of every query/mutation the UI subscribes to.
+ *
+ * Scope (2026-09, per the user): a SEPARATE page/route, SAME Layer 2 auto-bot,
+ * fresh ledger (nothing migrated), started/stopped from a button, running in
+ * parallel with the paper books. Live orders are ONLY placed when the bot is
+ * armed AND MEXC_API_KEY / MEXC_API_SECRET exist on the deployment — the entry
+ * tick refuses to fire without them and surfaces the reason in
+ * liveAccount.lastScanResult.
+ */
+import { v } from "convex/values";
+import { mutation, query } from "./_generated/server";
+import { tryAcquireLease } from "../lib/strategy-utils";
+
+// Defaults mirror the paper Layer 2 engine (LEVERAGE 50 / RISK_PCT 2.5) so
+// live positions behave like the paper book would print.
+export const LIVE_DEFAULT_LEVERAGE = 50;
+export const LIVE_DEFAULT_RISK_PCT = 2.5;
+export const LIVE_TICK_LEASE_MS = 25 * 60_000; // same run-guard lease as strategyTick
+
+// ── Account ──
+
+export const ensureLiveAccount = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const existing = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    if (existing) return existing;
+    const id = await ctx.db.insert("liveAccount", {
+      name: "live",
+      enabled: false,
+      leverage: LIVE_DEFAULT_LEVERAGE,
+      riskPct: LIVE_DEFAULT_RISK_PCT,
+    });
+    const doc = await ctx.db.get(id);
+    return doc;
+  },
+});
+
+export const getLiveAccount = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+  },
+});
+
+/** Start / stop the live bot (the big button on the Live page). */
+export const setLiveEnabled = mutation({
+  args: { enabled: v.boolean() },
+  handler: async (ctx, args) => {
+    const acc = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    const now = Date.now();
+    if (acc) {
+      const patch: Record<string, any> = { enabled: args.enabled };
+      if (args.enabled) {
+        patch.enabledSince = now;
+        patch.firstEnabledAt = acc.firstEnabledAt ?? now;
+      } else if (acc.enabled && acc.enabledSince) {
+        patch.totalEnabledMs = (acc.totalEnabledMs ?? 0) + (now - acc.enabledSince);
+        patch.enabledSince = undefined;
+      }
+      await ctx.db.patch(acc._id, patch);
+      return { ok: true, enabled: args.enabled };
+    }
+    const id = await ctx.db.insert("liveAccount", {
+      name: "live",
+      enabled: args.enabled,
+      leverage: LIVE_DEFAULT_LEVERAGE,
+      riskPct: LIVE_DEFAULT_RISK_PCT,
+      enabledSince: args.enabled ? now : undefined,
+      firstEnabledAt: args.enabled ? now : undefined,
+    });
+    return { ok: true, enabled: args.enabled, id };
+  },
+});
+
+export const updateLiveSettings = mutation({
+  args: {
+    leverage: v.optional(v.number()),
+    riskPct: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const acc = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    const patch: Record<string, any> = {};
+    if (args.leverage != null) patch.leverage = Math.max(1, Math.min(125, Math.round(args.leverage)));
+    if (args.riskPct != null) patch.riskPct = Math.max(0.1, Math.min(10, args.riskPct));
+    if (!acc) {
+      const id = await ctx.db.insert("liveAccount", {
+        name: "live",
+        enabled: false,
+        leverage: patch.leverage ?? LIVE_DEFAULT_LEVERAGE,
+        riskPct: patch.riskPct ?? LIVE_DEFAULT_RISK_PCT,
+      });
+      return { ok: true, id };
+    }
+    if (Object.keys(patch).length > 0) await ctx.db.patch(acc._id, patch);
+    return { ok: true };
+  },
+});
+
+/** Generic account-meta patch used by the liveBroker actions after each run. */
+export const setLiveMeta = mutation({
+  args: {
+    balanceUsd: v.optional(v.number()),
+    walletBalanceUsd: v.optional(v.number()),
+    lastProbeAt: v.optional(v.number()),
+    lastProbeOk: v.optional(v.boolean()),
+    lastProbeDetail: v.optional(v.string()),
+    lastScanAt: v.optional(v.number()),
+    lastScanResult: v.optional(v.string()),
+    lastExitAt: v.optional(v.number()),
+    lastExitResult: v.optional(v.string()),
+    lastSignalTimes: v.optional(v.record(v.string(), v.number())),
+    totalEntryErrors: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const acc = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    if (!acc) return { ok: false, reason: "no-account" };
+    const patch: Record<string, any> = {};
+    for (const [k, val] of Object.entries(args)) {
+      if (val != null) patch[k] = val;
+    }
+    if (Object.keys(patch).length > 0) await ctx.db.patch(acc._id, patch);
+    return { ok: true };
+  },
+});
+
+// ── Run-guard lease (mirrors acquireStrategyTickLock, tested in strategy-utils) ──
+
+export const acquireLiveTickLock = mutation({
+  args: { leaseMs: v.number() },
+  handler: async (ctx, args): Promise<{ locked: boolean; reason?: string }> => {
+    const acc = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    if (!acc) return { locked: false, reason: "no-account" };
+    const expiry = tryAcquireLease(acc.scanLockUntil, Date.now(), args.leaseMs);
+    if (expiry == null) return { locked: false, reason: "in-flight" };
+    await ctx.db.patch(acc._id, { scanLockUntil: expiry });
+    return { locked: true };
+  },
+});
+
+export const releaseLiveTickLock = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const acc = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    if (acc) await ctx.db.patch(acc._id, { scanLockUntil: 0 });
+  },
+});
+
+// ── Trade ledger ──
+
+export const getLiveOpenTrades = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status_entryTime", (q) => q.eq("status", "open"))
+      .order("desc")
+      .take(60);
+  },
+});
+
+export const getLiveClosedTrades = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(200, args.limit ?? 100);
+    return await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status_entryTime", (q) => q.eq("status", "closed"))
+      .order("desc")
+      .take(limit);
+  },
+});
+
+export const getLiveClosedStats = query({
+  args: {},
+  handler: async (ctx) => {
+    const closed = await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status_entryTime", (q) => q.eq("status", "closed"))
+      .order("desc")
+      .take(500);
+    const closedCount = closed.length;
+    const wins = closed.filter((t) => (t.pnlUsd ?? 0) > 0).length;
+    const totalPnl = closed.reduce((s, t) => s + (t.pnlUsd ?? 0), 0);
+    const totalFees = closed.reduce((s, t) => s + (t.feesUsd ?? 0), 0);
+    const rSum = closed.reduce((s, t) => s + (t.realizedR ?? 0), 0);
+    return {
+      closedCount,
+      wins,
+      losses: closedCount - wins,
+      totalPnl,
+      totalFees,
+      avgR: closedCount > 0 ? rSum / closedCount : 0,
+      winRate: closedCount > 0 ? (wins / closedCount) * 100 : 0,
+    };
+  },
+});
+
+/**
+ * Record a REAL exchange entry (called by liveBroker after the order filled).
+ * Dedupe rules mirror paperTrading.insertTrade: same (coin, signalTime) can
+ * never open twice, and a coin with an open live position can't re-enter.
+ */
+export const recordLiveEntry = mutation({
+  args: {
+    coin: v.string(),
+    type: v.string(),
+    entryTime: v.number(),
+    signalTime: v.optional(v.number()),
+    signalPrice: v.optional(v.number()),
+    entryPrice: v.optional(v.number()),
+    slPrice: v.number(),
+    tpPrice: v.number(),
+    volContracts: v.number(),
+    notionalUsd: v.number(),
+    marginUsd: v.number(),
+    leverage: v.number(),
+    orderId: v.optional(v.string()),
+    externalOid: v.optional(v.string()),
+    session: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    // Duplicate signal (same closed-bar key, any status) — identical to the
+    // paper rule that killed duplicate entries.
+    if (args.signalTime != null) {
+      const dup = await ctx.db
+        .query("liveTrades")
+        .withIndex("by_coin_signalTime", (q) =>
+          q.eq("coin", args.coin).eq("signalTime", args.signalTime as any),
+        )
+        .first();
+      if (dup) return { inserted: false, reason: "duplicate-signal" };
+    }
+    // One open live position per coin.
+    const open = await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status", (q) => q.eq("status", "open"))
+      .filter((q) => q.eq(q.field("coin"), args.coin))
+      .first();
+    if (open) return { inserted: false, reason: "open-position" };
+
+    const id = await ctx.db.insert("liveTrades", {
+      coin: args.coin,
+      type: args.type,
+      status: "open",
+      entryTime: args.entryTime,
+      signalTime: args.signalTime,
+      signalPrice: args.signalPrice,
+      entryPrice: args.entryPrice,
+      slPrice: args.slPrice,
+      tpPrice: args.tpPrice,
+      volContracts: args.volContracts,
+      notionalUsd: args.notionalUsd,
+      marginUsd: args.marginUsd,
+      leverage: args.leverage,
+      orderId: args.orderId,
+      externalOid: args.externalOid,
+      session: args.session,
+    });
+
+    // Bump entry counter on the account.
+    const acc = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    if (acc) {
+      await ctx.db.patch(acc._id, { totalEntries: (acc.totalEntries ?? 0) + 1 });
+    }
+    return { inserted: true, id };
+  },
+});
+
+/** Refine a live entry with the exchange's actual average fill price. */
+export const refineLiveEntry = mutation({
+  args: { id: v.id("liveTrades"), entryPrice: v.number(), notionalUsd: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const trade = await ctx.db.get(args.id);
+    if (!trade || trade.status !== "open") return { ok: false };
+    const patch: Record<string, any> = { entryPrice: args.entryPrice };
+    if (args.notionalUsd != null) patch.notionalUsd = args.notionalUsd;
+    await ctx.db.patch(args.id, patch);
+    return { ok: true };
+  },
+});
+
+/** Mark a live trade closed after the exchange close order was accepted. */
+export const markLiveClosed = mutation({
+  args: {
+    id: v.id("liveTrades"),
+    exitPrice: v.optional(v.number()),
+    exitTime: v.number(),
+    reason: v.string(),
+    pnlUsd: v.optional(v.number()),
+    realizedR: v.optional(v.number()),
+    feesUsd: v.optional(v.number()),
+    exitOrderId: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const trade = await ctx.db.get(args.id);
+    if (!trade || trade.status !== "open") return { ok: false, reason: "not-open" };
+    await ctx.db.patch(args.id, {
+      status: "closed",
+      exitPrice: args.exitPrice,
+      exitTime: args.exitTime,
+      reason: args.reason,
+      pnlUsd: args.pnlUsd,
+      realizedR: args.realizedR,
+      feesUsd: args.feesUsd,
+      exitOrderId: args.exitOrderId,
+    });
+    const acc = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    if (acc) await ctx.db.patch(acc._id, { totalCloses: (acc.totalCloses ?? 0) + 1 });
+    return { ok: true };
+  },
+});

@@ -278,6 +278,82 @@ const schema = defineSchema(
       updatedAt: v.number(),                     // last update timestamp
       updatedBy: v.optional(v.string()),         // who updated it
     }).index("by_name", ["name"]),
+    // ────────────────────────────────────────────────────────────────────────
+    // ── LIVE TRADING (separate page/route, 2026-09) ──
+    // The same Layer 2 auto-bot as paper book="layer2", but placing REAL
+    // orders on the trader's MEXC futures account. Fresh ledger — nothing is
+    // migrated from paper. Enabled/stopped from the Live page button; runs in
+    // parallel with paper. Real trades only happen when BOTH the account is
+    // enabled AND the MEXC_API_KEY / MEXC_API_SECRET env vars exist on the
+    // Convex deployment (checked inside the node actions in liveBroker.ts).
+    // ────────────────────────────────────────────────────────────────────────
+
+    // Live bot account — EXACTLY ONE document (name="live"). Mirrors the
+    // paperAccount shape that strategyTick uses so the two engines behave
+    // identically (lease-guarded scans, per-pair signal cooldown, last-scan
+    // diagnostics). Real balance is always read from the exchange on each
+    // tick and snapshotted here for the UI.
+    liveAccount: defineTable({
+      name: v.string(),                     // "live"
+      enabled: v.boolean(),                 // button on/off (start/stop)
+      leverage: v.number(),                 // exchange leverage on new entries (default 50, editable in UI)
+      riskPct: v.number(),                  // % of live USDT equity risked per trade (default 2.5)
+      scanLockUntil: v.optional(v.number()),// run-guard lease expiry (ms) — mirrors acquireStrategyTickLock
+      enabledSince: v.optional(v.number()),
+      firstEnabledAt: v.optional(v.number()),
+      totalEnabledMs: v.optional(v.number()),
+      // Exchange snapshot (fetched by the node actions; surfaced in the UI)
+      balanceUsd: v.optional(v.number()),   // USDT wallet+position equity snapshot
+      walletBalanceUsd: v.optional(v.number()),
+      lastProbeAt: v.optional(v.number()),
+      lastProbeOk: v.optional(v.boolean()),
+      lastProbeDetail: v.optional(v.string()),
+      // Per-pair last ENTERED signal time (1h cooldown, mirrors cooldowns table)
+      lastSignalTimes: v.optional(v.record(v.string(), v.number())),
+      // Diagnostics from the latest engine runs
+      lastScanAt: v.optional(v.number()),
+      lastScanResult: v.optional(v.string()),
+      lastExitAt: v.optional(v.number()),
+      lastExitResult: v.optional(v.string()),
+      totalEntries: v.optional(v.number()),
+      totalCloses: v.optional(v.number()),
+      totalEntryErrors: v.optional(v.number()),
+    }).index("by_name", ["name"]),
+
+    // Live trades — REAL positions mirrored for the UI. Book never mixes with
+    // paperTrades: the user wanted a brand-new live ledger, so history starts
+    // empty the first time the bot is armed.
+    liveTrades: defineTable({
+      coin: v.string(),
+      type: v.string(),             // "LONG" | "SHORT"
+      status: v.string(),           // "open" | "closed"
+      entryTime: v.number(),        // wall-clock ms when the order was submitted
+      signalTime: v.optional(v.number()),   // deterministic idempotency key: closed 15m bar the signal fired on
+      signalPrice: v.optional(v.number()),
+      entryPrice: v.optional(v.number()),   // price the order was sized against (ticker at signal)
+      slPrice: v.number(),
+      tpPrice: v.number(),
+      volContracts: v.number(),     // quantity submitted (MEXC contracts)
+      notionalUsd: v.number(),
+      marginUsd: v.number(),
+      leverage: v.number(),
+      orderId: v.optional(v.string()),      // exchange order id on success
+      externalOid: v.optional(v.string()),  // idempotency external id sent with the order
+      // Close side (filled server-side by liveExitTick / manual close)
+      exitPrice: v.optional(v.number()),
+      exitTime: v.optional(v.number()),
+      exitOrderId: v.optional(v.string()),
+      reason: v.optional(v.string()),       // "Stop Loss" | "Take Profit" | "Exchange TP/SL" | "Manual close"
+      pnlUsd: v.optional(v.number()),
+      realizedR: v.optional(v.number()),
+      feesUsd: v.optional(v.number()),
+      session: v.optional(v.string()),      // asia | london | ldn-ny | ny | late (same labels as paper)
+      entryError: v.optional(v.string()),   // set when the exchange rejected the order
+    })
+      .index("by_status", ["status"])
+      .index("by_status_entryTime", ["status", "entryTime"]) // closed list (desc)
+      .index("by_coin_signalTime", ["coin", "signalTime"]), // entry dedupe key (same rule as paper)
+
     // ── Layer 2: Signal Log (every signal for audit trail) ──
     strategySignals: defineTable({
       pair: v.string(),

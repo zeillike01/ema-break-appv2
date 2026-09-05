@@ -1,11 +1,11 @@
 import { useAuth } from "@/hooks/use-auth";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { GlassPanel } from "@/components/GlassPanel";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
-import { TrendingUp, LogOut, Layers, GitBranch } from "lucide-react";
+import { TrendingUp, LogOut, Layers, Radio } from "lucide-react";
 
 /**
  * Dashboard — the authenticated workspace.
@@ -50,9 +50,16 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <Link
+              to="/live"
+              className="inline-flex items-center gap-1.5 rounded-full border border-rose-200/60 bg-rose-50/70 px-3 py-1 text-[10px] font-semibold text-rose-600 backdrop-blur-sm hover:bg-rose-100/80 transition-colors"
+            >
+              <Radio className="size-3" />
+              Live (real MEXC)
+            </Link>
             <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/40 bg-white/40 px-3 py-1 text-[10px] font-medium text-slate-500 backdrop-blur-sm">
-              <GitBranch className="size-3 text-blue-500" />
-              fib-v1 · layer2-v1
+              <Layers className="size-3 text-blue-500" />
+              paper-only workspace
             </span>
             <span className="text-xs text-slate-400">
               {user?.name || "Account"}
