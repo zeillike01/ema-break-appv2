@@ -9,10 +9,9 @@ import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
-  Loader2, Square, Activity, Brain, BarChart3, CandlestickChart,
+  Loader2, Square, Activity, Brain, BarChart3,
 } from "lucide-react";
 import { Layer2DataPanel } from "@/components/Layer2DataPanel";
-import { Layer2Chart } from "@/components/Layer2Chart";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { useLayer2HistoryCache } from "@/hooks/useLayer2HistoryCache";
 
@@ -62,7 +61,7 @@ export function Layer2Panel() {
 
   const [livePnl, setLivePnl] = useState<any>(null);
   const [closing, setClosing] = useState<string | null>(null);
-  const [view, setView] = useState<"trades" | "data" | "chart">("trades");
+  const [view, setView] = useState<"trades" | "data">("trades");
   const openTrades = openTradesQuery ?? [];
   // null = history never finished loading (first fetch still in flight or
   // failed) — do NOT treat it as an empty book, or a slow/failed fetch looks
@@ -119,30 +118,11 @@ export function Layer2Panel() {
           <BarChart3 className="size-3" />
           Advanced Data
         </button>
-        <button
-          onClick={() => setView("chart")}
-          className={cn(
-            "flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-all",
-            view === "chart" ? "bg-white/60 text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700",
-          )}
-        >
-          <CandlestickChart className="size-3" />
-          Chart
-        </button>
       </div>
 
       {view === "data" && (
         <InlineErrorBoundary label="Advanced Data">
           <Layer2DataPanel trades={historyTrades} loading={historyLoading} />
-        </InlineErrorBoundary>
-      )}
-      {view === "chart" && (
-        <InlineErrorBoundary label="Chart">
-          <Layer2Chart
-            trades={historyTrades}
-            emaFast={config?.emaFast ?? 7}
-            emaSlow={config?.emaSlow ?? 30}
-          />
         </InlineErrorBoundary>
       )}
       {view === "trades" && (
