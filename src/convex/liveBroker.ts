@@ -40,6 +40,7 @@ import { api } from "./_generated/api";
 import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { resolveSignalBarTime } from "../lib/strategy-utils";
 import { resolveConfig, computeLayer2Signal, ema } from "../lib/layer2-signal";
+import { computeOrderSize, expectedExitPrice, estimateExit } from "../lib/live-math";
 
 const MEXC_HOST = "https://contract.mexc.com";
 const COOLDOWN_MS = 60 * 60_000; // 1h cooldown between entries per pair (same as paper)
@@ -48,12 +49,8 @@ const PARALLEL_BATCH_SIZE = 6;
 const EMA_KLINE_BARS = 400;
 const EMA_MIN_BARS = 60;
 const TICK_LEASE_MS = 25 * 60_000;
-// Estimated taker fee per side from the MEXC contract detail (0.06%). Used
-// only for ledger estimates — the exchange is the source of truth for money.
-const TAKER_FEE = 0.0006;
-// SL market closes get adverse slippage in the recorded estimate, matching
-// the paper engine's EXIT_SLIP_BPS convention.
-const EXIT_SLIP_BPS = 3;
+// Sizing + exit-estimate arithmetic (incl. the taker-fee / exit-slip
+// constants) lives in src/lib/live-math.ts — pure and unit-tested.
 
 // Module-level contract-detail cache (contract sizes change rarely).
 const metaCache = new Map<string, { meta: ContractMeta; at: number }>();
@@ -208,11 +205,6 @@ async function htfTrend1h(coin: string): Promise<string | undefined> {
   }
 }
 
-function roundVol(vol: number, scale: number): number {
-  const f = Math.pow(10, Math.max(0, scale));
-  return Math.floor(vol * f) / f;
-}
-
 function fmtUsd(n: number): string {
   return `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
@@ -354,28 +346,31 @@ async function processPairLive(
     }
     const meta = await contractMeta(pair);
 
-    // Sizing identical to paper: risk RISK_PCT of live equity at the SL distance.
-    const riskUsd = balanceUsd * ((account.riskPct ?? 2.5) / 100);
-    const slPct = cfg.stopLossPct / 100;
-    const tpPct = cfg.takeProfitPct / 100;
-    const slPrice = signal.side === "LONG" ? entryPrice * (1 - slPct) : entryPrice * (1 + slPct);
-    const tpPrice = signal.side === "LONG" ? entryPrice * (1 + tpPct) : entryPrice * (1 - tpPct);
+    // Sizing identical to paper: risk RISK_PCT of live equity at the SL
+    // distance, in MEXC contracts. Pure math lives in src/lib/live-math.ts
+    // (unit-tested — this is real-money arithmetic).
     const leverage = account.leverage ?? 50;
-
-    const notionalUsd = riskUsd / slPct;
-    const volRaw = notionalUsd / entryPrice / meta.contractSize;
-    const vol = roundVol(volRaw, meta.volScale);
-    if (vol < meta.minVol || vol > meta.maxVol) {
+    const size = computeOrderSize({
+      side: signal.side as "LONG" | "SHORT",
+      entryPrice,
+      riskUsd: balanceUsd * ((account.riskPct ?? 2.5) / 100),
+      stopLossPct: cfg.stopLossPct,
+      takeProfitPct: cfg.takeProfitPct,
+      leverage,
+      balanceUsd,
+      contractSize: meta.contractSize,
+      volScale: meta.volScale,
+      minVol: meta.minVol,
+      maxVol: meta.maxVol,
+    });
+    if (!size.ok) {
       return {
         pair,
-        result: `${pair}: skip — computed ${vol} contracts outside [${meta.minVol}, ${meta.maxVol}] (balance ${fmtUsd(balanceUsd)}, risk ${account.riskPct}%)`,
+        result: `${pair}: skip — ${size.reason} (balance ${fmtUsd(balanceUsd)}, risk ${account.riskPct}%)`,
         entered: false,
       };
     }
-    const marginUsd = notionalUsd / leverage;
-    if (marginUsd > balanceUsd * 0.9) {
-      return { pair, result: `${pair}: skip — margin ${fmtUsd(marginUsd)} > 90% of balance`, entered: false };
-    }
+    const { slPrice, tpPrice, vol, notionalUsd, marginUsd } = size;
 
     // Place the real market order (open long = 1 / open short = 3).
     const externalOid = `lv${signalBarTime}-${pair.toLowerCase()}`;
@@ -661,13 +656,12 @@ export const liveExitTick = action({
 
       // Place a real market close: close long = 4, close short = 2.
       const closeSide = isLong ? 4 : 2;
-      const expectedExit = isLong
-        ? trigger === "Stop Loss"
-          ? slPrice * (1 - EXIT_SLIP_BPS / 10_000)
-          : tpPrice
-        : trigger === "Stop Loss"
-          ? slPrice * (1 + EXIT_SLIP_BPS / 10_000)
-          : tpPrice;
+      const expectedExit = expectedExitPrice({
+        trigger: trigger as "Stop Loss" | "Take Profit",
+        side: trade.type as "LONG" | "SHORT",
+        slPrice,
+        tpPrice,
+      });
       try {
         // Close min(our recorded size, actual position size) so a partial fill
         // or a manual downscale on the exchange can never oversize the close.
@@ -682,28 +676,32 @@ export const liveExitTick = action({
         });
         const closeOrderId = String(closeRes?.orderId ?? "");
 
-        // Ledger estimate (fees at taker both sides) — exchange is truth for cash.
+        // Ledger estimate — shared pure math (src/lib/live-math.ts), signed R
+        // included. Scaled by the fraction actually closed when a partial or
+        // downscaled position exists; exchange is truth for cash.
         const entryPx = bestEntry ?? price;
-        const dir = isLong ? 1 : -1;
-        const risk = Math.abs(entryPx - trade.slPrice);
-        const gross = trade.notionalUsd * ((expectedExit - entryPx) / entryPx) * dir;
-        const fees = trade.notionalUsd * TAKER_FEE * 2;
-        const pnlUsd = gross - fees;
-        const realizedR = risk > 0 ? Math.abs(expectedExit - entryPx) / risk * dir : 0;
+        const closeRatio = trade.volContracts > 0 ? Math.min(1, closeVol / trade.volContracts) : 1;
+        const est = estimateExit({
+          notionalUsd: trade.notionalUsd * closeRatio,
+          entryPrice: entryPx,
+          exitPrice: expectedExit,
+          side: trade.type as "LONG" | "SHORT",
+          slPrice: trade.slPrice,
+        });
 
         await ctx.runMutation(api.liveEngine.markLiveClosed, {
           id: trade._id,
           exitPrice: expectedExit,
           exitTime: now,
           reason: trigger,
-          pnlUsd,
-          realizedR,
-          feesUsd: fees,
+          pnlUsd: est.pnlUsd,
+          realizedR: est.realizedR,
+          feesUsd: est.fees,
           exitOrderId: closeOrderId,
         });
         closedCount++;
         results.push(
-          `${trade.coin}: CLOSED ${trigger} @ ${expectedExit.toFixed(4)} (est. ${pnlUsd >= 0 ? "+" : "−"}$${Math.abs(pnlUsd).toFixed(2)} · close order ${closeOrderId})`,
+          `${trade.coin}: CLOSED ${trigger} @ ${expectedExit.toFixed(4)} (est. ${est.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(est.pnlUsd).toFixed(2)} · close order ${closeOrderId})`,
         );
       } catch (e: any) {
         results.push(`${trade.coin}: ${trigger} close order FAILED — ${e?.message ?? e} (position still open)`);
@@ -737,29 +735,55 @@ export const manualCloseLiveTrade = action({
     const isLong = trade.type === "LONG";
     const sym = `${trade.coin}_USDT`;
     try {
+      // Actual exchange position FIRST — never submit more volume than the
+      // exchange holds (mirrors the exit tick's min() guard): a partial fill
+      // or a manual downscale must not produce an oversized close order. If a
+      // successful fetch shows the position is already gone (manual close on
+      // MEXC, TP/SL placed there, liquidation), reconcile the ledger instead
+      // of erroring. If the fetch itself fails, nothing is touched.
+      const positionMap = await fetchOpenPositions();
+      const pos =
+        positionMap.get(`${sym}_${isLong ? 1 : 2}`) ?? positionMap.get(`${sym}_0`);
+      if (!pos) {
+        await ctx.runMutation(api.liveEngine.markLiveClosed, {
+          id: trade._id,
+          exitTime: Date.now(),
+          reason: "Closed on exchange (manual / TP-SL / liquidation)",
+        }).catch(() => {});
+        return {
+          ok: true,
+          reason: "Position already gone on the exchange — ledger reconciled (no PnL recorded).",
+        };
+      }
+
       const price = await fetchTickerPrice(trade.coin);
+      const closeVol = pos.vol > 0 ? Math.min(trade.volContracts, pos.vol) : trade.volContracts;
       const closeRes: any = await privateRequest("POST", "/api/v1/private/order/create", {
         symbol: sym,
         price: 0,
-        vol: trade.volContracts,
+        vol: closeVol,
         side: isLong ? 4 : 2,
         type: 5,
         openType: 1,
       });
       const exitPx = price > 0 ? price : trade.entryPrice;
-      const entryPx = trade.entryPrice ?? exitPx;
-      const dir = isLong ? 1 : -1;
-      const risk = Math.abs(entryPx - trade.slPrice);
-      const gross = trade.notionalUsd * ((exitPx - entryPx) / entryPx) * dir;
-      const fees = trade.notionalUsd * TAKER_FEE * 2;
+      const entryPx = pos.avgPrice > 0 ? pos.avgPrice : trade.entryPrice ?? exitPx;
+      const closeRatio = trade.volContracts > 0 ? Math.min(1, closeVol / trade.volContracts) : 1;
+      const est = estimateExit({
+        notionalUsd: trade.notionalUsd * closeRatio,
+        entryPrice: entryPx,
+        exitPrice: exitPx,
+        side: trade.type as "LONG" | "SHORT",
+        slPrice: trade.slPrice,
+      });
       await ctx.runMutation(api.liveEngine.markLiveClosed, {
         id: trade._id,
         exitPrice: exitPx,
         exitTime: Date.now(),
         reason: "Manual close",
-        pnlUsd: gross - fees,
-        realizedR: risk > 0 ? Math.abs(exitPx - entryPx) / risk * dir : 0,
-        feesUsd: fees,
+        pnlUsd: est.pnlUsd,
+        realizedR: est.realizedR,
+        feesUsd: est.fees,
         exitOrderId: String(closeRes?.orderId ?? ""),
       });
       return { ok: true };
