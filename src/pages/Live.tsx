@@ -12,7 +12,7 @@
  * MEXC_API_KEY / MEXC_API_SECRET env vars exist on the deployment. Exits keep
  * running while stopped so open positions stay managed to their SL/TP.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -71,10 +71,17 @@ function StatTile({
 }
 
 export default function Live() {
-  const account = useQuery(api.liveEngine.getLiveAccount as any);
-  const openTrades = useQuery(api.liveEngine.getLiveOpenTrades as any) ?? [];
-  const closedTrades = useQuery(api.liveEngine.getLiveClosedTrades as any, { limit: 100 }) ?? [];
-  const stats = useQuery(api.liveEngine.getLiveClosedStats as any) ?? null;
+  const accountQuery = useQuery(api.liveEngine.getLiveAccount as any);
+  const openTradesQuery = useQuery(api.liveEngine.getLiveOpenTrades as any);
+  const closedTradesQuery = useQuery(api.liveEngine.getLiveClosedTrades as any, { limit: 100 });
+  const statsQuery = useQuery(api.liveEngine.getLiveClosedStats as any);
+  const account = accountQuery;
+  const openTrades = openTradesQuery ?? [];
+  const closedTrades = closedTradesQuery ?? [];
+  const stats = statsQuery ?? null;
+  const openTradesLoading = openTradesQuery === undefined;
+  const closedTradesLoading = closedTradesQuery === undefined;
+  const statsLoading = statsQuery === undefined;
 
   const ensure = useMutation(api.liveEngine.ensureLiveAccount as any);
   const setEnabled = useMutation(api.liveEngine.setLiveEnabled as any);
@@ -92,6 +99,8 @@ export default function Live() {
   const [riskSaving, setRiskSaving] = useState(false);
   const [riskError, setRiskError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [stopping, setStopping] = useState(false);
+  const ensureStartedRef = useRef(false);
 
   const ready = account !== undefined && account !== null;
   const enabled = !!account?.enabled;
@@ -102,7 +111,11 @@ export default function Live() {
   // Ensure the liveAccount row exists once (idempotent) before the UI relies
   // on it — mutations never run from render.
   useEffect(() => {
-    if (!ready) void ensure({}).catch(() => {});
+    if (ready || ensureStartedRef.current) return;
+    ensureStartedRef.current = true;
+    void ensure({}).catch(() => {
+      ensureStartedRef.current = false;
+    });
   }, [ready, ensure]);
   const balanceUsd = account?.balanceUsd;
   const walletUsd = account?.walletBalanceUsd;
@@ -141,6 +154,7 @@ export default function Live() {
   };
 
   const handleStop = async () => {
+    setStopping(true);
     try {
       await setEnabled({ enabled: false });
       toast("Live bot stopped", {
@@ -150,6 +164,8 @@ export default function Live() {
       toast.error("Could not stop live bot", {
         description: e?.message ?? "The enable state was not changed.",
       });
+    } finally {
+      setStopping(false);
     }
   };
 
@@ -277,9 +293,8 @@ export default function Live() {
                 size="sm"
                 variant="outline"
                 className="h-8 rounded-full border-slate-200/60 bg-white/40 text-[11px] text-slate-600 backdrop-blur-sm"
-                onClick={handleProbe}
-                disabled={probing}
-              >
+                onClick={handleProbe}                  disabled={probing || stopping}
+                >
                 {probing ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}
                 Test connection
               </Button>
@@ -298,10 +313,11 @@ export default function Live() {
                   size="sm"
                   variant="outline"
                   onClick={handleStop}
+                  disabled={stopping}
                   className="h-8 rounded-full border-rose-200/60 bg-rose-50/60 text-[11px] text-rose-600 backdrop-blur-sm hover:bg-rose-100/70"
                 >
-                  <Square className="mr-1 size-3" />
-                  Stop (keeps SL/TP running)
+                  {stopping ? <Loader2 className="mr-1 size-3 animate-spin" /> : <Square className="mr-1 size-3" />}
+                  {stopping ? "Stopping…" : "Stop (keeps SL/TP running)"}
                 </Button>
               )}
             </div>
@@ -340,12 +356,12 @@ export default function Live() {
             icon={<Wallet className="size-3.5 text-sky-500" />}
           />
           <Stat label="Open positions" value={`${openTrades.length} / ${maxOpen}`} sub={`cap ${maxOpen} concurrent`} />
-          <Stat label="Closed (fetched)" value={closedTrades.length} sub={netStats !== closedTrades.length ? `${netStats} total on ledger` : undefined} />
-          <Stat label="Wins / Losses" value={closed > 0 ? `${wins} / ${closed - wins}` : "—"} />
-          <Stat label="Win rate" value={closed > 0 ? `${winRate.toFixed(0)}%` : "—"} />
+          <Stat label="Closed (fetched)" value={closedTradesLoading ? "…" : closedTrades.length} sub={netStats !== closedTrades.length && !closedTradesLoading ? `${netStats} total on ledger` : undefined} />
+          <Stat label="Wins / Losses" value={statsLoading ? "…" : closed > 0 ? `${wins} / ${closed - wins}` : "—"} />
+          <Stat label="Win rate" value={statsLoading ? "…" : closed > 0 ? `${winRate.toFixed(0)}%` : "—"} />
           <Stat
             label="Realized PnL"
-            value={pnl !== 0 ? signedUsd(pnl) : "$0.00"}
+            value={statsLoading ? "…" : pnl !== 0 ? signedUsd(pnl) : "$0.00"}
             tone={pnl >= 0 ? "up" : pnl < 0 ? "down" : "flat"}
             sub={fees > 0 ? `est. fees ${signedUsd(fees)}` : undefined}
           />
@@ -410,7 +426,11 @@ export default function Live() {
           subtitle="Exit cron runs every 5 min — even while the bot is stopped — and reconciles against the exchange"
           className="mb-4"
         >
-          {openTrades.length === 0 ? (
+          {openTradesLoading ? (
+            <p className="flex items-center justify-center gap-2 py-10 text-xs text-slate-400">
+              <Loader2 className="size-3.5 animate-spin" /> Loading open positions…
+            </p>
+          ) : openTrades.length === 0 ? (
             <p className="py-10 text-center text-xs text-slate-400">
               No open live positions. When armed, the engine places real orders the moment a signal qualifies.
             </p>
@@ -533,7 +553,11 @@ export default function Live() {
           }
           className="mb-4"
         >
-          {closedTrades.length === 0 ? (
+          {closedTradesLoading ? (
+            <p className="flex items-center justify-center gap-2 py-10 text-xs text-slate-400">
+              <Loader2 className="size-3.5 animate-spin" /> Loading closed history…
+            </p>
+          ) : closedTrades.length === 0 ? (
             <p className="py-10 text-center text-xs text-slate-400">
               No closed live trades yet. Nothing is migrated from paper — this book only records real fills from this page.
             </p>

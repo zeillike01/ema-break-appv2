@@ -12,6 +12,7 @@
  * on demand.
  */
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useAction, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
@@ -40,6 +41,13 @@ const ageLabel = (at: number | undefined, now: number) => {
   if (!at) return "not seen";
   const minutes = Math.max(0, Math.floor((now - at) / 60_000));
   return minutes < 1 ? "just now" : `${minutes}m ago`;
+};
+
+const price = (value: unknown, digits = 4) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0
+    ? `$${n.toLocaleString("en-US", { maximumFractionDigits: digits })}`
+    : "—";
 };
 
 const delayOf = (t: any) => {
@@ -84,6 +92,8 @@ export function Layer2TradesView() {
 
   const openTrades = openTradesQuery ?? [];
   const stats = statsQuery ?? null;
+  const openTradesLoading = openTradesQuery === undefined;
+  const signalsLoading = signals === undefined;
   // undefined = first fetch in flight; null = doc missing (seeding) — neither
   // must ever be rendered as "0 closed trades / wiped history".
   const statsReady = statsQuery !== undefined;
@@ -254,7 +264,7 @@ export function Layer2TradesView() {
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <HealthItem label="Layer 1 metrics" value={latestLayer1At ? ageLabel(latestLayer1At, now) : "not seen"} detail={strategyStates ? `${strategyStates.length} pairs in latest tick` : "loading…"} />
           <HealthItem label="Latest signal" value={ageLabel(latestSignalAt, now)} detail={signals ? `${signals.length} recent events` : "loading…"} />
-          <HealthItem label="Trade activity" value={ageLabel(latestTradeAt, now)} detail={`${openTrades.length} open · ${closedCount} closed`} />
+          <HealthItem label="Visible activity" value={ageLabel(latestTradeAt, now)} detail={`${openTrades.length} open · ${closedCount} closed`} />
           <HealthItem label="Entry cadence" value="15m" detail="closed-candle scans" />
         </div>
       </GlassCard>
@@ -272,12 +282,17 @@ export function Layer2TradesView() {
           ) : undefined
         }
       >
-        {openTrades.length === 0 ? (
+        {openTradesLoading ? (
+          <p className="flex items-center justify-center gap-2 py-8 text-xs text-slate-400">
+            <Loader2 className="size-3.5 animate-spin" /> Loading open positions…
+          </p>
+        ) : openTrades.length === 0 ? (
           <p className="py-8 text-center text-xs text-slate-400">
             No open positions — the bot is scanning 29 pairs every 15 minutes.
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full border-separate border-spacing-0">
               <FrostHead>
                 <Th>Coin</Th>
@@ -301,21 +316,21 @@ export function Layer2TradesView() {
                   const progress = live?.progressPct ?? 0;
                   return (
                     <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/15", "transition-colors hover:bg-white/30")}>
-                      <Td className="font-semibold text-slate-700">{t.coin}</Td>
-                      <Td>
-                        <SidePill side={t.type} />
+                    <Td className="font-semibold text-slate-700">{t.coin ?? "Unknown"}</Td>
+                    <Td>
+                      <SidePill side={t.type ?? "SHORT"} />
                       </Td>
-                      <Td right className="tabular-nums">${t.entryPrice.toLocaleString()}</Td>
+                      <Td right className="tabular-nums">{price(t.entryPrice)}</Td>
                       <Td right className="tabular-nums">
-                        {live?.currentPrice ? `$${live.currentPrice.toLocaleString()}` : "—"}
+                        {live?.currentPrice ? price(live.currentPrice) : "—"}
                       </Td>
                       <Td right className="tabular-nums text-red-500">
-                        {t.slPrice.toLocaleString(undefined, { maximumFractionDigits: 6 })}
-                        {live && <div className="text-[9px] font-medium text-slate-400">{live.distToSlPct.toFixed(2)}%</div>}
+                        {price(t.slPrice, 6)}
+                        {live && <div className="text-[9px] font-medium text-slate-400">{Number(live.distToSlPct).toFixed(2)}%</div>}
                       </Td>
                       <Td right className="tabular-nums text-emerald-600">
-                        {t.tpPrice.toLocaleString(undefined, { maximumFractionDigits: 6 })}
-                        {live && <div className="text-[9px] font-medium text-slate-400">{live.distToTpPct.toFixed(2)}%</div>}
+                        {price(t.tpPrice, 6)}
+                        {live && <div className="text-[9px] font-medium text-slate-400">{Number(live.distToTpPct).toFixed(2)}%</div>}
                       </Td>
                       <Td className="text-[11px] text-slate-500">{t.signalTime ? pht(t.signalTime) : "—"}</Td>
                       <Td>
@@ -376,6 +391,56 @@ export function Layer2TradesView() {
               </tbody>
             </table>
           </div>
+          <div className="space-y-2 md:hidden">
+            {openTrades.map((t: any) => {
+              const live = pnlFor(t._id);
+              const pnlUsd = Number(live?.pnlUsd ?? 0);
+              return (
+                <div key={t._id} className="rounded-xl border border-white/50 bg-white/35 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-700">{t.coin ?? "Unknown"}</span>
+                      <SidePill side={t.type ?? "SHORT"} />
+                    </div>
+                    <span className={cn("text-sm font-bold tabular-nums", pnlUsd >= 0 ? "text-emerald-600" : "text-rose-600")}>
+                      {live ? signedUsd(pnlUsd) : "—"}
+                    </span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                    <MobileValue label="Entry" value={price(t.entryPrice)} />
+                    <MobileValue label="Mark" value={live?.currentPrice ? price(live.currentPrice) : "—"} />
+                    <MobileValue label="Stop loss" value={price(t.slPrice, 6)} tone="down" />
+                    <MobileValue label="Take profit" value={price(t.tpPrice, 6)} tone="up" />
+                    <MobileValue label="Held" value={t.entryTime ? dur(Math.max(0, now - t.entryTime)) : "—"} />
+                    <MobileValue label="Progress" value={live ? `${Number(live.progressPct ?? 0).toFixed(0)}% → TP` : "—"} />
+                  </div>
+                  <div className="mt-3 flex items-center justify-end border-t border-white/40 pt-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 border-rose-200/70 bg-rose-50/60 px-2.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-100/80"
+                      disabled={closing === t._id}
+                      onClick={async () => {
+                        setClosing(t._id);
+                        try {
+                          await closeManual({ tradeId: t._id });
+                          toast.success(`${t.coin ?? "Position"} close requested`);
+                        } catch (e: any) {
+                          toast.error("Paper close failed", { description: e?.message ?? "Unable to close this position." });
+                        } finally {
+                          setClosing(null);
+                        }
+                      }}
+                    >
+                      {closing === t._id ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-3" />}
+                      Close
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          </>
         )}
       </GlassCard>
 
@@ -400,7 +465,7 @@ export function Layer2TradesView() {
           <p className="py-8 text-center text-xs text-slate-400">No closed trades yet.</p>
         ) : (
           <>
-            <div className="overflow-x-auto max-h-[28rem] overflow-y-auto rounded-xl border border-white/30">
+            <div className="hidden max-h-[28rem] overflow-x-auto overflow-y-auto rounded-xl border border-white/30 md:block">
               <table className="w-full border-separate border-spacing-0">
                 <FrostHead>
                   <Th>Coin</Th>
@@ -419,16 +484,17 @@ export function Layer2TradesView() {
                 </FrostHead>
                 <tbody>
                   {pageRows.map((t: any, i: number) => {
-                    const r = t.realizedR ?? 0;
-                    const isWin = (t.pnlUsd ?? 0) > 0;
+                    const r = Number(t.realizedR ?? 0);
+                    const pnlUsd = Number(t.pnlUsd ?? 0);
+                    const isWin = Number.isFinite(pnlUsd) && pnlUsd > 0;
                     return (
                       <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/15", "transition-colors hover:bg-white/30")}>
                         <Td className="font-semibold text-slate-700">{t.coin}</Td>
                         <Td>
                           <SidePill side={t.type} />
                         </Td>
-                        <Td right>${t.entryPrice.toLocaleString()}</Td>
-                        <Td right>{t.exitPrice?.toLocaleString() ?? "—"}</Td>
+                        <Td right>{price(t.entryPrice)}</Td>
+                        <Td right>{price(t.exitPrice)}</Td>
                         <Td>
                           <Chip
                             tone={
@@ -447,7 +513,7 @@ export function Layer2TradesView() {
                           {r.toFixed(1)}R
                         </Td>
                         <Td right className={cn("font-semibold", isWin ? "text-emerald-600" : "text-red-500")}>
-                          {signedUsd(t.pnlUsd ?? 0)}
+                          {signedUsd(pnlUsd)}
                         </Td>
                         <Td right className="text-[11px] text-slate-500">
                           {t.totalFeesUsd != null ? `$${Number(t.totalFeesUsd).toFixed(2)}` : "—"}
@@ -473,6 +539,35 @@ export function Layer2TradesView() {
                 </tbody>
               </table>
             </div>
+            <div className="space-y-2 md:hidden">
+              {pageRows.map((t: any) => {
+                const pnlUsd = Number(t.pnlUsd ?? 0);
+                const isWin = pnlUsd > 0;
+                return (
+                  <div key={t._id} className="rounded-xl border border-white/50 bg-white/35 p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-slate-700">{t.coin ?? "Unknown"}</span>
+                        <SidePill side={t.type ?? "SHORT"} />
+                      </div>
+                      <span className={cn("text-sm font-bold tabular-nums", isWin ? "text-emerald-600" : "text-rose-600")}>
+                        {signedUsd(pnlUsd)}
+                      </span>
+                    </div>
+                    <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                      <MobileValue label="Entry" value={price(t.entryPrice)} />
+                      <MobileValue label="Exit" value={price(t.exitPrice)} />
+                      <MobileValue label="Result" value={t.reason ?? "—"} />
+                      <MobileValue label="R multiple" value={t.realizedR != null ? `${Number(t.realizedR) >= 0 ? "+" : ""}${Number(t.realizedR).toFixed(1)}R` : "—"} tone={isWin ? "up" : "down"} />
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/40 pt-2 text-[10px] text-slate-400">
+                      {t.session && <Chip tone="brand">{t.session}</Chip>}
+                      <span>closed {t.exitTime ? pht(t.exitTime) : "—"}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
             {(pageCount != null ? pageCount > 1 : pageRows.length >= PAGE_SIZE) && (
               <div className="mt-3 flex items-center justify-center gap-1.5">
                 <PagerBtn onClick={() => setPageIdx(0)} disabled={!canPrev} label="«" />
@@ -495,11 +590,15 @@ export function Layer2TradesView() {
       {/* ── Recent signals ── */}
       <GlassCard
         icon={<Activity className="size-4" />}
-        title={`Recent signals (${signals?.length ?? 0})`}
+        title={`Recent signals (${signalsLoading ? "…" : signals?.length ?? 0})`}
         subtitle="Every 15m strategy scan logs a row per qualified pair — entered vs blocked"
         action={<Chip tone="violet">L / S scores</Chip>}
       >
-        {!signals || signals.length === 0 ? (
+        {signalsLoading ? (
+          <p className="flex items-center justify-center gap-2 py-8 text-xs text-slate-400">
+            <Loader2 className="size-3.5 animate-spin" /> Loading signals…
+          </p>
+        ) : !signals || signals.length === 0 ? (
           <p className="py-8 text-center text-xs text-slate-400">
             No signals logged yet — first Layer 2 tick will populate this.
           </p>
@@ -519,9 +618,9 @@ export function Layer2TradesView() {
               <tbody>
                 {signals.map((s: any, i: number) => (
                   <tr key={s._id} className={cn(i % 2 === 1 && "bg-white/15", "transition-colors hover:bg-white/30")}>
-                    <Td className="font-semibold text-slate-700">{s.pair}</Td>
+                    <Td className="font-semibold text-slate-700">{s.pair ?? "Unknown"}</Td>
                     <Td>{s.side ? <SidePill side={s.side} /> : "—"}</Td>
-                    <Td right>${s.entryPrice?.toLocaleString() ?? "—"}</Td>
+                    <Td right>{price(s.entryPrice)}</Td>
                     <Td right className="tabular-nums text-emerald-600">{Number(s.longScore).toFixed(0)}</Td>
                     <Td right className="tabular-nums text-red-500">{Number(s.shortScore).toFixed(0)}</Td>
                     <Td>
@@ -548,6 +647,31 @@ export function Layer2TradesView() {
           </div>
         )}
       </GlassCard>
+    </div>
+  );
+}
+
+function MobileValue({
+  label,
+  value,
+  tone = "flat",
+}: {
+  label: string;
+  value: ReactNode;
+  tone?: "up" | "down" | "flat";
+}) {
+  return (
+    <div className="min-w-0 rounded-lg border border-white/40 bg-white/30 px-2.5 py-2">
+      <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
+      <p
+        className={cn(
+          "mt-0.5 truncate text-xs font-semibold tabular-nums",
+          tone === "up" ? "text-emerald-600" : tone === "down" ? "text-rose-600" : "text-slate-600",
+        )}
+        title={typeof value === "string" ? value : undefined}
+      >
+        {value}
+      </p>
     </div>
   );
 }

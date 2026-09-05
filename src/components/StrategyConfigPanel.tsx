@@ -110,7 +110,7 @@ export function StrategyConfigPanel() {
   // Sync server state without clobbering a numeric edit already in progress.
   // Convex refreshes this query after every mutation, including session toggles.
   useEffect(() => {
-    if (!config || dirty || saving) return;
+    if (!config || dirty || saving || sessionSaving) return;
     const vals: Record<string, number> = {};
     for (const f of FIELDS) {
       vals[f.key] = (config as any)[f.key] ?? 0;
