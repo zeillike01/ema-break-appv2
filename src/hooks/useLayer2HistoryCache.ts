@@ -24,6 +24,8 @@ export function useLayer2HistoryCache(minAgeMs = DEFAULT_MIN_AGE_MS) {
   const [trades, setTrades] = useState<any[] | null>(null);
   const [loadedAt, setLoadedAt] = useState(0);
   const [loading, setLoading] = useState(false);
+  /** Last fetch failure message — null when the last fetch succeeded. */
+  const [error, setError] = useState<string | null>(null);
   // Coalesce concurrent refreshes so two views opening at once share one fetch.
   const inFlight = useRef<Promise<any[] | null> | null>(null);
 
@@ -35,8 +37,12 @@ export function useLayer2HistoryCache(minAgeMs = DEFAULT_MIN_AGE_MS) {
         const data = await fetchHistory();
         setTrades(data ?? []);
         setLoadedAt(Date.now());
+        setError(null);
         return data ?? [];
-      } catch {
+      } catch (e: any) {
+        // Keep any previously loaded rows (stale beats fake-empty); record
+        // the failure so the panel can show an error instead of "no trades".
+        setError(e?.message ?? "history fetch failed");
         return null;
       } finally {
         setLoading(false);
@@ -53,5 +59,5 @@ export function useLayer2HistoryCache(minAgeMs = DEFAULT_MIN_AGE_MS) {
     return refresh();
   }, [trades, loadedAt, minAgeMs, refresh]);
 
-  return { trades, loadedAt, loading, refresh, ensureFresh };
+  return { trades, loadedAt, loading, error, refresh, ensureFresh };
 }

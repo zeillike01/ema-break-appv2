@@ -47,7 +47,7 @@ const DOWN = "#f43f5e";    // rose-500 (shorts / down candles)
 
 interface Props {
   /** Layer 2 book trades (book="layer2"), already loaded by the panel. */
-  trades: any[];
+  trades: any[] | null;
   emaFast?: number;
   emaSlow?: number;
 }

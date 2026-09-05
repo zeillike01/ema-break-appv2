@@ -8,7 +8,7 @@ import { GlassCard } from "@/components/GlassPanel";
 import { cn } from "@/lib/utils";
 import {
   BarChart3, TrendingUp, TrendingDown, Clock,
-  Target, Shield, Zap, Layers,
+  Target, Shield, Zap, Layers, Loader2,
 } from "lucide-react";
 
 const phtOf = (ms: number) =>
@@ -63,14 +63,16 @@ interface TradeRow {
   dayOfWeek: number;
 }
 
-export function Layer2DataPanel({ trades }: { trades: any[] }) {
+export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | null; loading?: boolean }) {
   // History is passed in from Layer2Panel's on-demand cache — this panel
   // no longer keeps its own full-book subscription (was a duplicate of the
   // panel's, re-reading 400+ rows on every trade change).
+  // trades === null means "not loaded yet" — never render the empty state
+  // for it, or a slow fetch looks exactly like wiped history.
   const closed = useMemo(() => {
-    return trades.filter(
+    return ((trades ?? []).filter(
       (t: any) => t.status === "closed" && t.pnlUsd != null,
-    ) as TradeRow[];
+    )) as TradeRow[];
   }, [trades]);
 
   const data = useMemo(() => {
@@ -256,6 +258,19 @@ export function Layer2DataPanel({ trades }: { trades: any[] }) {
       },
     };
   }, [closed]);
+
+  // History still loading (trades === null): show a spinner, NOT the empty
+  // state — an empty-state here reads as "all records deleted".
+  if (trades === null || loading) {
+    return (
+      <GlassCard className="p-6 text-center">
+        <Loader2 className="size-6 text-slate-300 mx-auto mb-2 animate-spin" />
+        <p className="text-xs text-slate-400">
+          Loading Layer 2 history…
+        </p>
+      </GlassCard>
+    );
+  }
 
   if (!data) {
     return (

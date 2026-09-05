@@ -52,6 +52,7 @@ export function Layer2Panel() {
     trades: historyTrades,
     loadedAt,
     loading: historyLoading,
+    error: historyError,
     refresh: refreshHistory,
     ensureFresh,
   } = useLayer2HistoryCache();
@@ -65,6 +66,10 @@ export function Layer2Panel() {
   const [view, setView] = useState<"trades" | "data" | "chart">("trades");
 
   const openTrades = openTradesQuery ?? [];
+  // null = history never finished loading (first fetch still in flight or
+  // failed) — do NOT treat it as an empty book, or a slow/failed fetch looks
+  // exactly like the closed-history records were deleted.
+  const historyLoaded = historyTrades !== null;
   const allTrades = historyTrades ?? [];
   const closedTrades = allTrades.filter((t: any) => t.status === "closed");
 
@@ -134,10 +139,10 @@ export function Layer2Panel() {
         </button>
       </div>
 
-      {view === "data" && <Layer2DataPanel trades={allTrades} />}
+      {view === "data" && <Layer2DataPanel trades={historyTrades} loading={historyLoading} />}
       {view === "chart" && (
         <Layer2Chart
-          trades={allTrades}
+          trades={historyTrades}
           emaFast={config?.emaFast ?? 7}
           emaSlow={config?.emaSlow ?? 30}
         />
@@ -170,15 +175,19 @@ export function Layer2Panel() {
         <div className="grid grid-cols-5 gap-2 mb-3">
           <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
             <p className="text-[9px] text-slate-400 uppercase">Balance</p>
-            <p className={cn("text-sm font-bold", balance >= START_BALANCE ? "text-emerald-600" : "text-red-500")}>
-              ${balance.toFixed(2)}
-            </p>
+            {historyLoaded
+              ? <p className={cn("text-sm font-bold", balance >= START_BALANCE ? "text-emerald-600" : "text-red-500")}>
+                  ${balance.toFixed(2)}
+                </p>
+              : <p className="text-sm font-bold text-slate-300">…</p>}
           </div>
           <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
             <p className="text-[9px] text-slate-400 uppercase">Return</p>
-            <p className={cn("text-sm font-bold", ret >= 0 ? "text-emerald-600" : "text-red-500")}>
-              {ret >= 0 ? "+" : ""}{ret.toFixed(1)}%
-            </p>
+            {historyLoaded
+              ? <p className={cn("text-sm font-bold", ret >= 0 ? "text-emerald-600" : "text-red-500")}>
+                  {ret >= 0 ? "+" : ""}{ret.toFixed(1)}%
+                </p>
+              : <p className="text-sm font-bold text-slate-300">…</p>}
           </div>
           <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
             <p className="text-[9px] text-slate-400 uppercase">Open</p>
@@ -186,13 +195,15 @@ export function Layer2Panel() {
           </div>
           <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
             <p className="text-[9px] text-slate-400 uppercase">Closed</p>
-            <p className="text-sm font-bold text-slate-700">{closedTrades.length}</p>
+            {historyLoaded
+              ? <p className="text-sm font-bold text-slate-700">{closedTrades.length}</p>
+              : <p className="text-sm font-bold text-slate-300">…</p>}
           </div>
           <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
             <p className="text-[9px] text-slate-400 uppercase">Win Rate</p>
-            <p className="text-sm font-bold text-slate-700">
-              {closedTrades.length > 0 ? `${winRate.toFixed(0)}%` : "—"}
-            </p>
+            {historyLoaded
+              ? <p className="text-sm font-bold text-slate-700">{closedTrades.length > 0 ? `${winRate.toFixed(0)}%` : "—"}</p>
+              : <p className="text-sm font-bold text-slate-300">…</p>}
           </div>
         </div>
 
@@ -312,7 +323,7 @@ export function Layer2Panel() {
       <GlassCard className="p-4">
         <div className="flex items-center justify-between mb-2">
           <p className="text-xs font-medium text-slate-600">
-            Closed Trades ({closedTrades.length})
+            Closed Trades ({historyLoaded ? closedTrades.length : "…"})
           </p>
           <div className="flex items-center gap-2">
             {loadedAt > 0 && (
@@ -332,7 +343,16 @@ export function Layer2Panel() {
             </Button>
           </div>
         </div>
-        {closedTrades.length === 0 ? (
+        {!historyLoaded && historyError && !historyLoading ? (
+          <p className="text-[11px] text-rose-600 py-4 text-center">
+            Failed to load closed history — your trades are not gone. Check the
+            dashboard (or this app's Convex logs) and hit Refresh.
+          </p>
+        ) : !historyLoaded ? (
+          <p className="inline-flex items-center gap-2 text-[11px] text-slate-400 py-4 w-full justify-center">
+            <Loader2 className="size-3 animate-spin" /> Loading closed history…
+          </p>
+        ) : closedTrades.length === 0 ? (
           <p className="text-[11px] text-slate-400 py-4 text-center">No closed trades yet.</p>
         ) : (
           <div className="overflow-x-auto max-h-72 overflow-y-auto">
