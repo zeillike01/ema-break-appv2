@@ -32,6 +32,12 @@
  *     managed to their SL/TP. Stopping only pauses NEW entries.
  *   - A per-pair open-position check runs BEFORE the order is submitted, on
  *     top of the mutation-level dedupe.
+ *   - Entries attach an EXCHANGE-SIDE TP/SL bracket (stopLossPrice +
+ *     takeProfitPrice on the open order) so stops are enforced by MEXC the
+ *     instant price trades through them — protective even when the 5-min exit
+ *     monitor hasn't fired (black-swan gaps). If the exchange rejects the
+ *     bracket params the open is retried without them and the trade is marked
+ *     monitor-managed instead.
  */
 import { createHmac } from "node:crypto";
 import { v } from "convex/values";
@@ -387,17 +393,44 @@ async function processPairLive(
     }
     cap.used++;
     let order: any;
+    // Protective bracket (2026-09): MEXC's order/create accepts
+    // stopLossPrice + takeProfitPrice ON THE OPEN ORDER, so the exchange
+    // enforces the stop the instant price trades through it — the 5-min
+    // monitor can no longer be outrun by a gap (the user's liquidation
+    // concern on black swans: at 50x leverage liquidation sits ~2% behind
+    // entry, ~0.5% past the 1.5% SL). lossTrend/profitTrend default to 1
+    // (latest price) and priceProtect to "0" (no trigger protection), so the
+    // stop fires immediately. If MEXC rejects the bracket params for this
+    // symbol, fall back to a plain open — the 5-min exit monitor manages the
+    // position instead (previous behavior, still safe, just gap-exposed).
+    let exchangeStop = true;
     try {
-      order = await privateRequest("POST", "/api/v1/private/order/create", {
-        symbol: `${pair}_USDT`,
-        price: 0, // 0 = market price
-        vol,
-        leverage,
-        side: sideNum,
-        type: 5, // market
-        openType: 1, // isolated
-        externalOid,
-      });
+      try {
+        order = await privateRequest("POST", "/api/v1/private/order/create", {
+          symbol: `${pair}_USDT`,
+          price: 0, // 0 = market price
+          vol,
+          leverage,
+          side: sideNum,
+          type: 5, // market
+          openType: 1, // isolated
+          externalOid,
+          stopLossPrice: slPrice,
+          takeProfitPrice: tpPrice,
+        });
+      } catch {
+        exchangeStop = false;
+        order = await privateRequest("POST", "/api/v1/private/order/create", {
+          symbol: `${pair}_USDT`,
+          price: 0,
+          vol,
+          leverage,
+          side: sideNum,
+          type: 5,
+          openType: 1,
+          externalOid,
+        });
+      }
     } catch (e: any) {
       cap.used--; // release the claimed slot — the order never filled
       throw e;
@@ -420,6 +453,7 @@ async function processPairLive(
       orderId,
       externalOid,
       session: entrySession,
+      exchangeStop,
     });
 
     if (!rec.inserted) {
@@ -433,7 +467,9 @@ async function processPairLive(
       pair,
       result:
         `${pair}: ENTERED ${signal.side} @ ${entryPrice.toFixed(4)} ${fmtUsd(notionalUsd)} notional ` +
-        `(${vol} contracts · SL ${slPrice.toFixed(4)} · TP ${tpPrice.toFixed(4)} · L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)} · order ${orderId})`,
+        `(${vol} contracts · SL ${slPrice.toFixed(4)} · TP ${tpPrice.toFixed(4)} · ` +
+        `${exchangeStop ? "bracket SL/TP attached on exchange" : "NO exchange bracket — 5-min monitor backstop"} · ` +
+        `L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)} · order ${orderId})`,
       entered: true,
     };
   } catch (e: any) {
@@ -673,9 +709,53 @@ export const liveExitTick = action({
           );
           continue;
         }
-        // Confirmed absent after a SUCCESSFUL fetch → closed elsewhere (manual
-        // close on the exchange, TP/SL placed manually, or liquidation). Don't
-        // fabricate a PnL — mark it closed and let the trader verify on MEXC.
+        // Confirmed absent after a SUCCESSFUL fetch → closed somewhere. If this
+        // row carried an exchange bracket and current price is past a level,
+        // the bracket almost certainly fired it: label the close and record the
+        // same ledger estimate the monitor path uses (exchange is still truth
+        // for cash). Without breach evidence (manual close, liquidation,
+        // price recovered) keep the generic reconciliation — no fabricated PnL.
+        if (trade.exchangeStop && price && price > 0) {
+          const tSl = trade.slPrice;
+          const tTp = trade.tpPrice;
+          let bracketTrigger: string | null = null;
+          if (isLong) {
+            if (price <= tSl) bracketTrigger = "Stop Loss";
+            else if (tTp && price >= tTp) bracketTrigger = "Take Profit";
+          } else {
+            if (price >= tSl) bracketTrigger = "Stop Loss";
+            else if (tTp && price <= tTp) bracketTrigger = "Take Profit";
+          }
+          if (bracketTrigger) {
+            const expectedExit = expectedExitPrice({
+              trigger: bracketTrigger as "Stop Loss" | "Take Profit",
+              side: trade.type as "LONG" | "SHORT",
+              slPrice: tSl,
+              tpPrice: tTp,
+            });
+            const est = estimateExit({
+              notionalUsd: trade.notionalUsd,
+              entryPrice: trade.entryPrice ?? price,
+              exitPrice: expectedExit,
+              side: trade.type as "LONG" | "SHORT",
+              slPrice: tSl,
+            });
+            await ctx.runMutation(api.liveEngine.markLiveClosed, {
+              id: trade._id,
+              exitPrice: expectedExit,
+              exitTime: now,
+              reason: bracketTrigger,
+              pnlUsd: est.pnlUsd,
+              realizedR: est.realizedR,
+              feesUsd: est.fees,
+            }).catch(() => {});
+            closedCount++;
+            results.push(
+              `${trade.coin}: closed by exchange ${bracketTrigger} bracket @ ~${expectedExit.toFixed(4)} (est. ${est.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(est.pnlUsd).toFixed(2)} · verify on MEXC)`,
+            );
+            continue;
+          }
+        }
         await ctx.runMutation(api.liveEngine.markLiveClosed, {
           id: trade._id,
           exitTime: now,
@@ -710,6 +790,18 @@ export const liveExitTick = action({
       }
       if (!trigger) {
         results.push(`${trade.coin}: holding (${price.toFixed(4)} · SL ${slPrice.toFixed(4)} · TP ${tpPrice?.toFixed(4) ?? "—"})`);
+        continue;
+      }
+
+      // Bracket rows: the exchange's own stop/TP order is the closer — never
+      // race it with a second market close (one would fill, the other would
+      // error against the now-empty position, and the open bracket side would
+      // be canceled). The fill shows up as a missing position on the next
+      // check and is reconciled above with its labeled close.
+      if (trade.exchangeStop) {
+        results.push(
+          `${trade.coin}: ${trigger} level hit — exchange bracket is closing the position (ledger reconciles on the next 5-min check)`,
+        );
         continue;
       }
 

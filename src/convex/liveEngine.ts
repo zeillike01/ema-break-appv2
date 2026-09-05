@@ -276,6 +276,7 @@ export const recordLiveEntry = mutation({
     orderId: v.optional(v.string()),
     externalOid: v.optional(v.string()),
     session: v.optional(v.string()),
+    exchangeStop: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     // Duplicate signal (same closed-bar key, any status) — identical to the
@@ -314,6 +315,7 @@ export const recordLiveEntry = mutation({
       orderId: args.orderId,
       externalOid: args.externalOid,
       session: args.session,
+      exchangeStop: args.exchangeStop,
     });
 
     // Bump entry counter on the account.

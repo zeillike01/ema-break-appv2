@@ -365,6 +365,12 @@ const schema = defineSchema(
       feesUsd: v.optional(v.number()),
       session: v.optional(v.string()),      // asia | london | ldn-ny | ny | late (same labels as paper)
       entryError: v.optional(v.string()),   // set when the exchange rejected the order
+      // Exchange-side protective bracket (2026-09): stopLossPrice +
+      // takeProfitPrice attached to the OPEN order so the exchange enforces
+      // the stop instantly — the 5-min monitor can't be outrun by a gap. When
+      // false/missing the trade is monitor-managed (previous behavior) and
+      // the exit tick is its closer.
+      exchangeStop: v.optional(v.boolean()),
     })
       .index("by_status", ["status"])
       .index("by_status_entryTime", ["status", "entryTime"]) // closed list (desc)
