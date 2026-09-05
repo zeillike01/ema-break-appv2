@@ -16,16 +16,16 @@ import {
 
 const features = [
   {
-    icon: <Activity className="size-5" />,
-    title: "Fibonacci Pullback Entries",
+    icon: <TrendingUp className="size-5" />,
+    title: "EMA Break + Structure Entries",
     description:
-      "Longs and shorts trigger at the 38.2% / 50% / 61.8% retracement of the last swing with rejection-candle confirmation — no discretion.",
+      "Longs need a close above the fast EMA and a confirmed Higher Low; shorts mirror with a Lower High. No retest required — structure alone confirms the entry.",
   },
   {
     icon: <Shield className="size-5" />,
-    title: "4H MACD Trend Filter",
+    title: "Higher-Timeframe Trend Filter",
     description:
-      "Every fibonacci signal is validated against the higher-timeframe MACD. Counter-trend entries are blocked before they happen.",
+      "A 4H EMA gate blocks every counter-trend signal before it fires — no longs below the higher-timeframe EMA, no shorts above it.",
   },
   {
     icon: <Layers className="size-5" />,
@@ -121,10 +121,10 @@ export default function Landing() {
               transition={{ delay: 0.3 }}
               className="mx-auto mt-5 max-w-xl text-base text-slate-500 leading-relaxed md:text-lg"
             >
-              Two simulated books trade live MEXC USDT-perpetual data around
-              the clock — a fibonacci retracement pullback book and an EMA
-              momentum book. Every rule is coded. No funds are at risk. Watch
-              the signals, review the trades, tune the parameters.
+              Two engines — paper and live — trade live MEXC USDT-perpetual
+              data around the clock with the same coded rules. Paper risks no
+              funds while you watch the signals and tune the parameters; the
+              live engine is ready to place real orders from its own page.
             </motion.p>
 
             <motion.div
@@ -165,7 +165,7 @@ export default function Landing() {
                   <span className="size-2 rounded-full bg-amber-400" />
                   <span className="size-2 rounded-full bg-emerald-400" />
                   <span className="ml-2 text-[11px] font-medium text-slate-400">
-                    Fibonacci Book · SOL · Live MEXC data
+                    Layer 2 Book · SOL · Live MEXC data
                   </span>
                 </div>
 
@@ -186,10 +186,10 @@ export default function Landing() {
                       Entry Signal
                     </p>
                     <p className="text-lg font-bold text-slate-800 mt-1">
-                      50.0% fib
+                      EMA 7×30
                     </p>
                     <span className="text-[10px] text-violet-600 font-medium">
-                      Rejection candle
+                      Momentum + flow confirm
                     </span>
                   </div>
                   <div className="rounded-lg bg-emerald-50/80 border border-emerald-200/50 p-3">
@@ -200,7 +200,7 @@ export default function Landing() {
                       LONG
                     </p>
                     <span className="text-[10px] text-emerald-600 font-medium">
-                      4H MACD confirms
+                      4H EMA confirms
                     </span>
                   </div>
                 </div>

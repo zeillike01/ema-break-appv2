@@ -2,9 +2,11 @@
  * ANALYTICS — runs the 4-part trade analytics pipeline on live trade data.
  *
  * Usage:
- *   bun convex run analytics:analyzeFibonacci
  *   bun convex run analytics:analyzeLayer2
  *   bun convex run analytics:analyze {"book":"all"}
+ *
+ * The main book and the Fibonacci book were removed 2026-09 (analyzeMain and
+ * analyzeFibonacci deleted).
  *
  * Fetches a book's closed trades, converts them to TradeRecord[] and
  * MistakeTradeRecord[] format, then runs:
@@ -13,7 +15,6 @@
  *   3. Best-split rule extraction (single feature + threshold, train vs test)
  *
  * No cron cost — runs on demand, pure computation, zero API calls.
- * The main book was removed 2026-09 (analyzeMain deleted).
  */
 import { v } from "convex/values";
 import { action } from "./_generated/server";
@@ -71,7 +72,6 @@ export const FEATURE_NAMES = [
   "regime",
   "volPct",
   "spreadPct",
-  "fibLevel",
   "volRatioAtEntry",
   "atrPctAtEntry",
   "btcTrend",
@@ -98,7 +98,6 @@ function toFeatures(trade: any): Record<string, number> {
     regime: REGIME_MAP[trade.regime] ?? 0,
     volPct: trade.volPct ?? 0,
     spreadPct: trade.spreadPct ?? 0,
-    fibLevel: trade.fibLevel ?? 0,
     volRatioAtEntry: trade.volRatioAtEntry ?? 0,
     atrPctAtEntry: trade.atrPctAtEntry ?? 0,
     btcTrend: BTC_TREND_MAP[trade.btcTrendAtEntry] ?? 0,
@@ -229,12 +228,6 @@ async function analyzeBook(ctx: any, bookFilter: (t: any) => boolean, bookLabel:
 
 // ── Public actions: one per book + one for all ──
 
-export const analyzeFibonacci = action({
-  args: {},
-  handler: async (ctx) =>
-    analyzeBook(ctx, (t: any) => t.book === "fibonacci", "fibonacci"),
-});
-
 export const analyzeLayer2 = action({
   args: {},
   handler: async (ctx) =>
@@ -246,7 +239,7 @@ export const analyze = action({
   args: { book: v.string() },
   handler: async (ctx, args) => {
     if (args.book === "all") {
-      const books = ["fibonacci", "layer2"];
+      const books = ["layer2"];
       const results: Record<string, any> = {};
       for (const b of books) {
         results[b] = await analyzeBook(ctx, (t: any) => t.book === b, b);

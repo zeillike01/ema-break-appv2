@@ -1,13 +1,13 @@
 /**
  * Paper trading on LIVE MEXC futures data.
  *
- * Two active books, both simulated (no orders ever placed):
- *   - fibonacci book: fib retracement pullback + 4H MACD (fib-v1)
- *   - layer2 book:    EMA momentum + order flow (layer2-v1)
+ * One active simulated book (no orders ever placed):
+ *   - layer2 book: EMA momentum + order flow (layer2-v1)
  * Shared: trade lifecycle mutations, kline fetches, enrichment logging.
  *
- * The former main book (VWAP pullback v2) and the live MEXC engine were
- * removed 2026-09; book="main" / liveAccount / liveTrades data was purged.
+ * The former main book (VWAP pullback v2), the Fibonacci book (fib-v1, incl.
+ * its fibLevel context tag) and the live MEXC engine were removed 2026-09;
+ * book="main" / "fibonacci" / liveAccount / liveTrades data was purged.
  */
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
@@ -17,12 +17,6 @@ import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { latestTradeTimeByCoin, bookSeedBalance } from "../lib/trade-utils";
 import { duplicateRejection } from "../lib/strategy-utils";
-import {
-  detectFibSignal,
-  FIB_RISK_PCT,
-  FIB_LEVERAGE,
-  FIB_COOLDOWN_MS,
-} from "./fibonacciStrategy";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
 // Real MEXC futures fees (standard tier):
@@ -32,8 +26,6 @@ const MEXC_MAKER_FEE_PCT = 0.02;
 const MEXC_TAKER_FEE_PCT = 0.06;
 const MAX_MARGIN_FRACTION = 0.85; // never commit more than 85% of balance as margin
 const START_BALANCE = 150;
-
-// ── Fibonacci constants imported from ./fibonacciStrategy ──
 
 // ── Simulated frictions (PAPER BOT ONLY — live fills carry the real costs) ──
 const DEFAULT_SLIPPAGE_BPS = 3;            // 0.03% — typical MEXC perp fill at these sizes
@@ -416,8 +408,13 @@ export const ensureLayer2Stats = mutation({
  * skips or duplicates rows even when multiple trades share the same bar time.
  */
 export const getLayer2ClosedPage = query({
+  // `cursor` must ACCEPT null, not just omit it: older cached client bundles
+  // send `cursor: null` on the first page, and v.optional(v.string()) rejects
+  // null with ArgumentValidationError before the handler runs (the handler
+  // below already treats null as "start at the beginning"). Same shape as
+  // Convex's own paginationOptsValidator.
   args: {
-    cursor: v.optional(v.string()),
+    cursor: v.union(v.string(), v.null()),
     limit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -585,320 +582,6 @@ export const getAllTradesRaw = query({
   },
 });
 
-export const getFibonacciAccount = query({
-  args: {},
-  handler: async (ctx) => {
-    return ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
-      .first();
-  },
-});
-
-export const getFibonacciTrades = query({
-  args: {},
-  handler: async (ctx) => {
-    // History cap (I/O fix 2): index-ordered, most-recent 50 rows only.
-    // Fib history no longer re-reads (or grows) unbounded — a daily prune
-    // (cleanup:pruneFibHistory) deletes rows older than 7 days.
-    const recent = await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book_entryTime", (q) => q.eq("book", "fibonacci"))
-      .order("desc")
-      .take(50);
-    return recent.sort((a, b) => b.entryTime - a.entryTime);
-  },
-});
-
-/** Fibonacci book: only OPEN trades (index-scoped — used by fibScan resolution). */
-export const getOpenFibTrades = query({
-  args: {},
-  handler: async (ctx) => {
-    return await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book_status", (q) => q.eq("book", "fibonacci").eq("status", "open"))
-      .collect();
-  },
-});
-
-export const ensureFibonacciAccount = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const existing = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
-      .first();
-    if (existing) return existing;
-    const id = await ctx.db.insert("paperAccount", {
-      name: "fibonacci",
-      balance: START_BALANCE,
-      startBalance: START_BALANCE,
-      enabled: true,
-      pairs: Object.keys(PAIR_CONFIGS),
-      strategyVersion: "sweep-v1",
-      lastSignalTimes: {},
-      totalScans: 0,
-    });
-    return await ctx.db.get(id);
-  },
-});
-
-export const setFibonacciEnabled = mutation({
-  args: { enabled: v.boolean() },
-  handler: async (ctx, args) => {
-    const acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
-      .first();
-    if (acc) await ctx.db.patch(acc._id, { enabled: args.enabled });
-  },
-});
-
-export const updateFibonacciSignals = mutation({
-  args: {
-    lastSignalTimes: v.record(v.string(), v.number()),
-    lastScanTime: v.number(),
-    lastScanResult: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const acc = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "fibonacci"))
-      .first();
-    if (!acc) return;
-    const dayKey = new Date().toISOString().slice(0, 10);
-    await ctx.db.patch(acc._id, {
-      lastSignalTimes: args.lastSignalTimes,
-      lastScanTime: args.lastScanTime,
-      lastScanResult: args.lastScanResult,
-      totalScans: (acc.totalScans ?? 0) + 1,
-      scansToday: acc.scansDate === dayKey ? (acc.scansToday ?? 0) + 1 : 1,
-      scansDate: dayKey,
-    });
-  },
-});
-
-
-
-// ── FIBONACCI BOOK: Fibonacci retracement pullback engine (fib-v1) ──
-
-async function runFibScan(ctx: any) {
-  const acc = await ctx.runMutation(api.paperTrading.ensureFibonacciAccount);
-    if (!acc?.enabled) return { status: "disabled" };
-  // RACE FIX: skip if another scan ran within 90s — prevents duplicate entries
-  if ((acc.lastScanTime ?? 0) > Date.now() - 90_000) return { status: "skip", detail: "cooldown" };
-
-    const pairs = (acc.pairs ?? Object.keys(PAIR_CONFIGS)).filter((p: string) => p in PAIR_CONFIGS);
-    const results: Array<{ pair: string; action: string; detail?: string }> = [];
-    const lastSignalTimes: Record<string, number> = { ...(acc.lastSignalTimes ?? {}) };
-
-    // 1. Resolve open Fibonacci trades: ratchet TP, adverse first.
-    // Reads only OPEN fib rows via the (book, status) index — the old
-    // full-history read re-fetched every closed trade each scan.
-    const open = await ctx.runQuery(api.paperTrading.getOpenFibTrades);
-    const resolveK = new Map<string, Kline[]>();
-    const resolveK4h = new Map<string, Kline[]>();
-    await Promise.all(open.map(async (t: any) => {
-      try {
-        resolveK.set(t.coin, await fetchMexcKlines(t.coin, "15m", 300));
-        resolveK4h.set(t.coin, await fetchMexcKlines(t.coin, "4h", 100));
-      } catch { /* handled in loop */ }
-    }));
-    for (const trade of open) {
-      try {
-        const k15 = resolveK.get(trade.coin);
-        const k4h = resolveK4h.get(trade.coin);
-        if (!k15 || !k4h) throw new Error("kline fetch failed");
-        const relevant = k15.filter((k) => k.closeTime > trade.entryTime);
-        const riskDist = Math.abs(trade.entryPrice - trade.slPrice);
-        let mfeR = 0, maeR = 0;
-        let peakR = trade.peakR ?? 0;
-        let lockPrice = trade.lockPrice ?? 0;
-        for (const bar of relevant) {
-          if (riskDist > 0) {
-            const fav = trade.type === "LONG" ? (bar.high - trade.entryPrice) / riskDist : (trade.entryPrice - bar.low) / riskDist;
-            const adv = trade.type === "LONG" ? (trade.entryPrice - bar.low) / riskDist : (bar.high - trade.entryPrice) / riskDist;
-            if (fav > mfeR) mfeR = fav;
-            if (adv > maeR) maeR = adv;
-            if (fav > peakR) peakR = fav;
-          }
-          const isLong = trade.type === "LONG";
-          // Check SL FIRST (adverse-first: if both SL and ratchet hit on same bar, SL wins)
-          if (isLong && bar.low <= trade.slPrice) {
-            await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR);
-            break;
-          } else if (!isLong && bar.high >= trade.slPrice) {
-            await closePaperTrade(ctx, trade, trade.slPrice, bar.closeTime, "Stop Loss", mfeR, maeR);
-            break;
-          }
-          // Check ratchet exit
-          if (peakR >= 2) {
-            const lockR = 2 + Math.floor((peakR - 2) / 1) * 1;
-            const newLock = isLong
-              ? trade.entryPrice + lockR * riskDist
-              : trade.entryPrice - lockR * riskDist;
-            if (newLock > lockPrice) lockPrice = newLock;
-          }
-          // Exit on lock price
-          if (lockPrice > 0) {
-            if (isLong && bar.low <= lockPrice) {
-              await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Ratchet Lock", mfeR, maeR);
-              break;
-            } else if (!isLong && bar.high >= lockPrice) {
-              await closePaperTrade(ctx, trade, lockPrice, bar.closeTime, "Ratchet Lock", mfeR, maeR);
-              break;
-            }
-          }
-        }
-      } catch (e: any) {
-        results.push({ pair: trade.coin, action: "resolve-error", detail: e.message });
-      }
-    }
-
-    // 2. No position limit — scan all pairs, valid signals fire freely
-    const openAfter = (await ctx.runQuery(api.paperTrading.getFibonacciTrades)).filter((t: any) => t.status === "open");
-
-    // 3. Fresh balance after any closes
-    const accAfter = await ctx.runQuery(api.paperTrading.getFibonacciAccount);
-    const balance = accAfter?.balance ?? acc.balance;
-
-    // 4. Scan for fresh Fibonacci signals
-    // Batch kline fetches to avoid MEXC rate limits (29 pairs × 2 TFs = 58 calls)
-    const klineCache = new Map<string, Kline[]>();
-    const klineCache4h = new Map<string, Kline[]>();
-    const BATCH = 4;
-    for (let b = 0; b < pairs.length; b += BATCH) {
-      const batch = pairs.slice(b, b + BATCH);
-      await Promise.all(batch.map(async (pair: string) => {
-        try {
-          klineCache.set(pair, await fetchMexcKlines(pair, "15m", 300));
-          klineCache4h.set(pair, await fetchMexcKlines(pair, "4h", 100));
-        } catch { /* handled in loop */ }
-      }));
-      if (b + BATCH < pairs.length) await new Promise(r => setTimeout(r, 300));
-    }
-    for (const pair of pairs) {
-      try {
-        const k15 = klineCache.get(pair);
-        const k4h = klineCache4h.get(pair);
-        if (!k15 || !k4h) throw new Error("kline fetch failed");
-        if (k15.length < 60) { results.push({ pair, action: "skip", detail: "insufficient data" }); continue; }
-
-        const sig = detectFibSignal(k15, k4h);
-        if (!sig) { results.push({ pair, action: "no-signal" }); continue; }
-
-        const last = lastSignalTimes[pair];
-        if (last && sig.signalTime - last < FIB_COOLDOWN_MS) { results.push({ pair, action: "cooldown" }); continue; }
-        // Only enter fresh signals — max 15 min delay to avoid poisoned data
-        if (Date.now() - sig.signalTime > 15 * 60_000) { results.push({ pair, action: "stale", detail: `signal age ${(Date.now() - sig.signalTime) / 60_000}min` }); continue; }
-
-        // NEXT-BAR: fetch current market price as entry (skip initial pullback)
-        let entryPrice: number;
-        try {
-          const tickerRes = await fetch(`${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${pair}_USDT`);
-          const tickerJson = (await tickerRes.json()) as any;
-          entryPrice = Number(tickerJson?.data?.lastPrice ?? 0);
-          if (!(entryPrice > 0)) throw new Error("no ticker");
-        } catch {
-          results.push({ pair, action: "skip", detail: "next-bar ticker failed" });
-          continue;
-        }
-        const stopDist = Math.abs(sig.entryPrice - sig.slPrice);
-        const slPrice = sig.type === "LONG"
-          ? entryPrice - stopDist
-          : entryPrice + stopDist;
-        const FIB_MAX_R = 8; // max target R for fib strategy
-        const tpPrice = sig.type === "LONG"
-          ? entryPrice + FIB_MAX_R * stopDist
-          : entryPrice - FIB_MAX_R * stopDist;
-
-        const riskDist = Math.abs(entryPrice - slPrice);
-        if (riskDist <= 0) continue;
-        // Size from available balance (account for margin locked by open positions)
-        const usedMargin = openAfter.reduce((sum: number, t: any) => sum + (t.entryPrice * t.sizeCoin / t.leverage), 0);
-        const availableBalance = Math.max(0, balance - usedMargin);
-        let sizeCoin = (availableBalance * FIB_RISK_PCT) / riskDist;
-        const maxNotional = availableBalance * MAX_MARGIN_FRACTION * FIB_LEVERAGE;
-        if (sizeCoin * entryPrice > maxNotional) sizeCoin = maxNotional / entryPrice;
-
-        const enrich = await buildTradeEnrichment(pair, k15, sig.signalTime);
-
-        // Tier 4: portfolio risk metrics
-        const allFibTrades = (await ctx.runQuery(api.paperTrading.getFibonacciTrades)) as any[];
-        const closedFib = allFibTrades.filter((t: any) => t.status === 'closed').slice(-30);
-        let consecutiveStreak = 0;
-        if (closedFib.length > 0) {
-          const lastResult = (closedFib[closedFib.length - 1].pnlUsd ?? 0) > 0;
-          let count = 0;
-          for (let i = closedFib.length - 1; i >= 0; i--) {
-            const w = (closedFib[i].pnlUsd ?? 0) > 0;
-            if (w === lastResult) count++; else break;
-          }
-          consecutiveStreak = lastResult ? count : -count;
-        }
-        const last20Fib = closedFib.slice(-20);
-        const rollingWr20 = last20Fib.length > 0
-          ? +(last20Fib.filter((t: any) => (t.pnlUsd ?? 0) > 0).length / last20Fib.length * 100).toFixed(1)
-          : undefined;
-        let peak = 150, equity = 150, maxDd = 0;
-        for (const t of closedFib) {
-          equity += (t.pnlUsd ?? 0);
-          if (equity > peak) peak = equity;
-          const dd = (peak - equity) / peak * 100;
-          if (dd > maxDd) maxDd = dd;
-        }
-        const openCount = allFibTrades.filter((t: any) => t.status === 'open').length;
-
-        const ok = await ctx.runMutation(api.paperTrading.insertTrade, {
-          coin: pair,
-          type: sig.type,
-          entryPrice,
-          slPrice,
-          tpPrice,
-          sizeCoin,
-          leverage: FIB_LEVERAGE,
-          entryTime: Date.now(),
-          signalTime: sig.signalTime,
-          signalPrice: sig.entryPrice,
-          variant: "fib-v1",
-          book: "fibonacci",
-          ...enrich,
-          fibLevel: sig.fibLevel,
-          volRatioAtEntry: (() => {
-            // Compute volRatio from klines at signal time (same as volume-spike)
-            const closed = k15.filter((k: any) => k.isClosed !== false && k.closeTime <= sig.signalTime);
-            if (closed.length < 21) return undefined;
-            let volSum = 0;
-            for (let j = closed.length - 21; j < closed.length - 1; j++) volSum += closed[j].volume;
-            const volSma = volSum / 20;
-            return volSma > 0 ? closed[closed.length - 1].volume / volSma : undefined;
-          })(),
-        });
-        if (ok) {
-          lastSignalTimes[pair] = sig.signalTime;
-          results.push({ pair, action: "entered", detail: `${sig.type} @ ${entryPrice.toPrecision(6)} tp ${sig.tpPrice.toPrecision(6)} fib ${sig.fibLevel}` });
-        }
-      } catch (e: any) {
-        results.push({ pair, action: "error", detail: e.message });
-      }
-    }
-
-    const entered = results.filter((r) => r.action === "entered").length;
-    await ctx.runMutation(api.paperTrading.updateFibonacciSignals, {
-      lastSignalTimes,
-      lastScanTime: Date.now(),
-      lastScanResult: `${entered} entered · ${results.filter((r) => r.action === "no-signal").length} no-signal`,
-    });
-  return { status: "ok", results };
-}
-
-export const fibScan = action({
-  args: {},
-  handler: async (ctx) => runFibScan(ctx),
-});
-
-
-
 /**
  * Live PnL for Layer 2 book open positions.
  */
@@ -916,83 +599,6 @@ export const getLayer2OpenPnl = action({
     // 5 MB/hour of Database I/O while the app tab is visible. Only open
     // trades are needed for unrealized PnL, and closed docs never change.
     const open = (await ctx.runQuery(api.paperTrading.getOpenLayer2Trades)) as any[];
-    if (open.length === 0) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
-
-    const positions = await Promise.all(
-      open.map(async (t: any): Promise<{
-        id: string; coin: string; type: string;
-        entryPrice: number; currentPrice: number;
-        pnlUsd: number; pnlPct: number; winning: boolean;
-        progressPct: number; distToSlPct: number; distToTpPct: number;
-      }> => {
-        try {
-          const res = await fetch(
-            `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${t.coin}_USDT`,
-          );
-          const json = (await res.json()) as any;
-          const price = Number(json?.data?.lastPrice ?? 0);
-          if (!(price > 0)) throw new Error("no ticker price");
-          const side = t.type === "LONG" ? 1 : -1;
-          const notional = t.entryPrice * t.sizeCoin;
-          const grossUsd = (price - t.entryPrice) * t.sizeCoin * side;
-          const estFees = notional * ((MEXC_TAKER_FEE_PCT * 2) / 100);
-          const pnlUsd = grossUsd - estFees;
-          const marginUsd = notional / t.leverage;
-          const distToSl = Math.abs((price - t.slPrice) / price) * 100;
-          const distToTp = Math.abs((t.tpPrice - price) / price) * 100;
-          return {
-            id: t._id as string,
-            coin: t.coin as string,
-            type: t.type as string,
-            entryPrice: t.entryPrice as number,
-            currentPrice: price,
-            pnlUsd,
-            pnlPct: (pnlUsd / marginUsd) * 100,
-            winning: pnlUsd > 0,
-            progressPct: Math.max(0, Math.min(100,
-              t.type === "LONG"
-                ? ((price - t.entryPrice) / (t.tpPrice - t.entryPrice)) * 100
-                : ((t.entryPrice - price) / (t.entryPrice - t.tpPrice)) * 100,
-            )),
-            distToSlPct: distToSl,
-            distToTpPct: distToTp,
-          };
-        } catch {
-          return {
-            id: t._id as string,
-            coin: t.coin as string,
-            type: t.type as string,
-            entryPrice: t.entryPrice as number,
-            currentPrice: 0,
-            pnlUsd: 0,
-            pnlPct: 0,
-            winning: false,
-            progressPct: 0,
-            distToSlPct: 0,
-            distToTpPct: 0,
-          };
-        }
-      }),
-    );
-
-    const totalUnrealized: number = positions.reduce((s: number, p) => s + p.pnlUsd, 0);
-    return { positions, totalUnrealized, asOf: Date.now() };
-  },
-});
-
-/**
- * Live PnL for fibonacci book open positions.
- */
-export const getFibonacciOpenPnl = action({
-  args: {},
-
-  handler: async (ctx): Promise<{ positions: Array<{
-    id: string; coin: string; type: string;
-    entryPrice: number; currentPrice: number;
-    pnlUsd: number; pnlPct: number; winning: boolean;
-    progressPct: number; distToSlPct: number; distToTpPct: number;
-  }>; totalUnrealized: number; asOf: number }> => {
-    const open = (await ctx.runQuery(api.paperTrading.getOpenFibTrades)) as any[];
     if (open.length === 0) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
 
     const positions = await Promise.all(
@@ -1184,7 +790,6 @@ export const insertTrade = mutation({
     regime: v.optional(v.string()),
     volPct: v.optional(v.number()),
     spreadPct: v.optional(v.number()),
-    fibLevel: v.optional(v.number()),
     volRatioAtEntry: v.optional(v.number()),
     atrPctAtEntry: v.optional(v.number()),
     btcTrendAtEntry: v.optional(v.string()),
@@ -1214,11 +819,10 @@ export const insertTrade = mutation({
     // A strategy signal's natural key is (book, coin, signalTime) — the close
     // of the 15m bar the signal was computed on, which callers anchor to a
     // deterministic closed-bar timestamp (strategyEngine.processPair does this
-    // explicitly; fibScan already passes its bar-close signalTime). The key is
-    // checked across ALL statuses (open or already closed) so re-firing the
-    // same signal — an overlapping tick, a manual re-run, or a fib signal
-    // re-scanned after its first entry closed — can never open a second
-    // trade. Convex indexes can't enforce uniqueness, so this is a guarded
+    // explicitly). The key is checked across ALL statuses (open or already
+    // closed) so re-firing the same signal — an overlapping tick or a manual
+    // re-run — can never open a second trade. Convex indexes can't enforce
+    // uniqueness, so this is a guarded
     // check + insert: if two identical calls race, both read empty, one
     // commits and the other is OCC-retried, then finds the key row here and
     // returns false. Exactly one row ever exists per key. The precedence rule
@@ -1306,8 +910,8 @@ export const closeTrade = mutation({
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
     // Idempotency guard (2026-09): never close a trade twice. The 5-min exit
-    // cron, the manual Close button, closeAllFibTrades and the fib ratchet
-    // resolver can all target the same OPEN trade within the same window — two
+    // cron, the manual Close button and the layer2 exit resolver can all
+    // target the same OPEN trade within the same window — two
     // concurrent closeTrade calls both read status="open", both patch the doc
     // and both credit the book balance → the P&L is applied twice. The loser
     // of the write race is retried by Convex, re-reads status="closed" here
@@ -1355,20 +959,12 @@ export const closeTrade = mutation({
       pairVsBtc1h: args.pairVsBtc1h,
     });
     // BUGFIX: patch the trade's OWN book's balance — previously every close
-    // (fibonacci/volume-spike included) patched the MAIN account, leaking all
-    // books' P&L into the main balance.
+    // patched the MAIN account, leaking all books' P&L into the main balance.
     const bookName = trade?.book ?? "main";
     let acc = await ctx.db
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", bookName))
       .first();
-    // Fallback: legacy trades use account name "shadow" (pre-migration)
-    if (!acc && bookName === "fibonacci") {
-      acc = await ctx.db
-        .query("paperAccount")
-        .withIndex("by_name", (q) => q.eq("name", "shadow"))
-        .first();
-    }
     if (acc) {
       await ctx.db.patch(acc._id, { balance: Math.max(0, acc.balance + args.pnlUsd) });
     }
@@ -1531,146 +1127,6 @@ export const closeTradeManual = action({
   },
 });
 
-/** Query: return trades missing fibLevel (for backfill action). */
-export const getMissingFibTrades = query({
-  args: {},
-  handler: async (ctx) => {
-    const all = await ctx.db.query("paperTrades").collect();
-    return all
-      .filter((t: any) => t.fibLevel == null)
-      .map((t: any) => ({
-        _id: t._id,
-        coin: t.coin,
-        entryTime: t.entryTime ?? t._creationTime,
-        entryPrice: t.entryPrice,
-        book: t.book,
-      }));
-  },
-});
-
-/** Patch a single trade's fibLevel (called from the backfill action). */
-export const patchTradeFibLevel = mutation({
-  args: { tradeId: v.id("paperTrades"), fibLevel: v.number() },
-  handler: async (ctx, args) => {
-    await ctx.db.patch(args.tradeId, { fibLevel: args.fibLevel });
-    return { ok: true };
-  },
-});
-
-/** Backfill action: add fibLevel to all trades missing it using fetch() + ctx.runMutation(). */
-export const backfillFibLevel = action({
-  args: {},
-  handler: async (ctx): Promise<{ patched: number; skipped: number; total: number }> => {
-    const missing = await ctx.runQuery(api.paperTrading.getMissingFibTrades);
-    let patched = 0;
-    let skipped = 0;
-    const STEP_SEC = 900;
-    const SWING_LOOKBACK = 12;
-    const FIB_LEVELS = [0.382, 0.5, 0.618];
-    const LOOKBACK_DAYS = 30;
-
-    for (const trade of missing) {
-      try {
-        const entrySec = Math.floor(trade.entryTime / 1000);
-        const allKlines: any[] = [];
-        let end = entrySec + STEP_SEC;
-        const cutoff = entrySec - LOOKBACK_DAYS * 86_400;
-        let fetchCount = 0;
-        while (allKlines.length < LOOKBACK_DAYS * 96 + 100 && fetchCount < 8) {
-          const start = end - 999 * STEP_SEC;
-          const url = `${MEXC_FUTURES_BASE}/api/v1/contract/kline/${trade.coin}_USDT?interval=Min15&start=${Math.max(start, cutoff)}&end=${end}`;
-          const res = await fetch(url);
-          if (!res.ok) break;
-          const json = (await res.json()) as any;
-          if (!json.success || !json.data) break;
-          const d = json.data;
-          const n = d.time?.length ?? 0;
-          if (n === 0) break;
-          for (let i = 0; i < n; i++) {
-            allKlines.push({
-              openTime: d.time[i] * 1000, open: d.open[i], high: d.high[i],
-              low: d.low[i], close: d.close[i], volume: d.vol[i],
-              closeTime: d.time[i] * 1000 + STEP_SEC * 1000,
-              quoteVolume: 0, trades: 0, isClosed: true,
-            });
-          }
-          end = start - 1;
-          fetchCount++;
-          if (n < 900) break;
-          await new Promise(r => setTimeout(r, 150));
-        }
-        if (allKlines.length < SWING_LOOKBACK * 2 + 2) { skipped++; continue; }
-
-        allKlines.sort((a: any, b: any) => a.openTime - b.openTime);
-        const deduped: any[] = [];
-        const seen = new Set<number>();
-        for (const k of allKlines) {
-          if (!seen.has(k.openTime)) { seen.add(k.openTime); deduped.push(k); }
-        }
-        const entryMs = trade.entryTime;
-        const klines = deduped.filter((k: any) => k.openTime <= entryMs + STEP_SEC * 1000);
-        if (klines.length < SWING_LOOKBACK * 2 + 2) { skipped++; continue; }
-
-        const highs: { idx: number; price: number }[] = [];
-        const lows: { idx: number; price: number }[] = [];
-        for (let i = SWING_LOOKBACK; i < klines.length - SWING_LOOKBACK; i++) {
-          let isHigh = true, isLow = true;
-          for (let j = i - SWING_LOOKBACK; j <= i + SWING_LOOKBACK; j++) {
-            if (j === i) continue;
-            if (klines[j].high >= klines[i].high) isHigh = false;
-            if (klines[j].low <= klines[i].low) isLow = false;
-          }
-          if (isHigh) highs.push({ idx: i, price: klines[i].high });
-          if (isLow) lows.push({ idx: i, price: klines[i].low });
-        }
-
-        let bestLevel: number | null = null;
-        let bestDist = Infinity;
-        const recentHighs = highs.slice(-5);
-        const recentLows = lows.slice(-5);
-        for (const h of recentHighs) {
-          for (const l of recentLows) {
-            if (h.price <= l.price) continue;
-            const range = h.price - l.price;
-            if (range / l.price < 0.003) continue;
-            if (trade.entryPrice < l.price * 0.97 || trade.entryPrice > h.price * 1.02) continue;
-            for (const fib of FIB_LEVELS) {
-              const fibPrice = h.price - range * fib;
-              const distPct = Math.abs(trade.entryPrice - fibPrice) / fibPrice;
-              if (distPct < bestDist) { bestDist = distPct; bestLevel = fib; }
-            }
-          }
-        }
-        for (const h of recentHighs) {
-          for (const l of recentLows) {
-            if (h.price <= l.price) continue;
-            const range = h.price - l.price;
-            if (range / l.price < 0.003) continue;
-            if (trade.entryPrice < l.price * 0.97 || trade.entryPrice > h.price * 1.02) continue;
-            for (const fib of FIB_LEVELS) {
-              const fibPrice = l.price + range * fib;
-              const distPct = Math.abs(trade.entryPrice - fibPrice) / fibPrice;
-              if (distPct < bestDist) { bestDist = distPct; bestLevel = fib; }
-            }
-          }
-        }
-
-        if (bestLevel != null && bestDist <= 0.03) {
-          await ctx.runMutation(api.paperTrading.patchTradeFibLevel, {
-            tradeId: trade._id,
-            fibLevel: bestLevel,
-          });
-          patched++;
-        } else {
-          skipped++;
-        }
-      } catch { skipped++; }
-    }
-    return { patched, skipped, total: missing.length };
-  },
-});
-
-
 /** Clear BTC trend fields for re-backfill with percentile thresholds. */
 export const clearBtcFields = mutation({
   args: {},
@@ -1757,7 +1213,6 @@ export const patchTradeFields = mutation({
     regime: v.optional(v.string()),
     volPct: v.optional(v.number()),
     spreadPct: v.optional(v.number()),
-    fibLevel: v.optional(v.number()),
     durationBucket: v.optional(v.string()),
     mfeCaptureRatio: v.optional(v.number()),
   },

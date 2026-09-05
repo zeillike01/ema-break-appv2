@@ -10,10 +10,10 @@ import { TrendingUp, LogOut, Layers, Radio } from "lucide-react";
 /**
  * Dashboard — the authenticated workspace.
  *
- * The analyzer tabs (overview / backtest / signals), the live MEXC engine
- * and the main (VWAP) book were removed 2026-09. What remains is the
- * paper-trading workspace: the Fibonacci book, the Layer 2 book and the
- * Layer 2 strategy config.
+ * The analyzer tabs (overview / backtest / signals), the live MEXC engine,
+ * the main (VWAP) book and the Fibonacci book were removed 2026-09. What
+ * remains is the paper-trading workspace: the Layer 2 book and its strategy
+ * config.
  */
 export default function Dashboard() {
   const { user, signOut } = useAuth();
@@ -45,7 +45,7 @@ export default function Dashboard() {
                 Trading Bots
               </h1>
               <p className="text-[11px] text-slate-400">
-                Paper trading on live MEXC data · Fibonacci + Layer 2 books
+                Paper trading on live MEXC data · Layer 2 book
               </p>
             </div>
           </div>

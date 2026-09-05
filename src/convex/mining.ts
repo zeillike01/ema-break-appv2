@@ -1,13 +1,13 @@
 /**
- * MINING EXPORT — one-call dump of all active books' live trade data
- * (fibonacci, layer2).
+ * MINING EXPORT — one-call dump of the active book's live trade data
+ * (layer2).
  *
  * Run anytime with:
  *   bun convex run mining:exportTrades > /tmp/live-trades.json
  *
  * 2026-09: the main book and the live MEXC engine were removed; their data
  * was purged once via mining.purgeRemovedBooks (main/shadow accounts +
- * non-(fibonacci|layer2) trades + all liveAccount/liveTrades rows) and the
+ * non-layer2 trades + all liveAccount/liveTrades rows) and the
  * live tables were dropped from the schema.
  *
  * Returns:
@@ -33,7 +33,6 @@ type Trade = {
   exitPrice?: number; exitTime?: number; pnlUsd?: number; pnlPercent?: number;
   reason?: string; session?: string; regime?: string; volPct?: number;
   spreadPct?: number; mfeR?: number; maeR?: number;
-  fibLevel?: number;
   volRatioAtEntry?: number; atrPctAtEntry?: number;
   btcTrendAtEntry?: string; btcChange1h?: number; btcSlopeRaw?: number;
   dayOfWeek?: number; realizedR?: number; barsHeld?: number;
@@ -107,7 +106,7 @@ export const reconcileBalances = mutation({
     // session-spike kept for legacy reconciliation; layer2 was previously
     // missing from this list (and had no account at all) so its P&L was never
     // tracked in any balance.
-    const books = ["fibonacci", "layer2"];
+    const books = ["layer2"];
     const results: Record<string, { before: number; after: number; closedPnl: number }> = {};
 
     for (const book of books) {
@@ -170,9 +169,8 @@ export const exportTrades = action({
       regime: r.regime ?? r.tags?.regime,
       volPct: r.volPct ?? r.tags?.volPct,
       spreadPct: r.spreadPct ?? r.tags?.spreadPct,
-      fibLevel: r.fibLevel ?? r.tags?.fibLevel,
     }));
-    const books = ["fibonacci", "layer2"];
+    const books = ["layer2"];
 
     const perBook: Record<string, any> = {};
     for (const b of books) {
@@ -183,7 +181,6 @@ export const exportTrades = action({
         bySession: groupBy(bt, (t) => t.session),
         byRegime: groupBy(bt, (t) => t.regime),
         byCoin: groupBy(bt, (t) => t.coin),
-        byFibLevel: groupBy(bt, (t) => t.fibLevel != null ? String(t.fibLevel) : null),
         byBtcTrend: groupBy(bt, (t) => t.btcTrendAtEntry ?? null),
         byDayOfWeek: groupBy(bt, (t) => t.dayOfWeek != null ? ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][t.dayOfWeek] : null),
         byVolRatio: groupBy(bt, (t) => {
@@ -239,25 +236,12 @@ export const exportTrades = action({
       if ((t.pnlUsd ?? 0) > 0) byVol[k].wins++;
     }
 
-    // Fibonacci level breakdown: per-book performance by fib level
-    const byFib: Record<string, { trades: number; wins: number; pnl: number }> = {};
-    for (const t of all) {
-      const fb = t.fibLevel;
-      if (fb == null) continue;
-      const k = `${t.book ?? "main"}|${fb}`;
-      (byFib[k] ??= { trades: 0, wins: 0, pnl: 0 });
-      byFib[k].trades++;
-      byFib[k].pnl = +(byFib[k].pnl + (t.pnlUsd ?? 0)).toFixed(2);
-      if ((t.pnlUsd ?? 0) > 0) byFib[k].wins++;
-    }
-
     return {
       exportedAt: Date.now(),
       totalTrades: all.length,
       perBook,
       winnerProfiles,
       byVolatility: byVol,
-      byFibLevel: byFib,
       trades: all, // full dump — every tag, every trade
     };
   },
@@ -299,7 +283,6 @@ export const getAllTrades = query({
       regime: r.regime ?? r.tags?.regime,
       volPct: r.volPct ?? r.tags?.volPct,
       spreadPct: r.spreadPct ?? r.tags?.spreadPct,
-      fibLevel: r.fibLevel ?? r.tags?.fibLevel,
       volRatioAtEntry: r.volRatioAtEntry,
       btcTrendAtEntry: r.btcTrendAtEntry,
       totalFeesUsd: r.totalFeesUsd,
@@ -324,7 +307,7 @@ export const getAllTrades = query({
       entrySlippageBps: r.entrySlippageBps,
       barsHeld: r.barsHeld,
       realizedR: r.realizedR,
-      tags: { session: r.session ?? r.tags?.session, regime: r.regime ?? r.tags?.regime, volPct: r.volPct ?? r.tags?.volPct, spreadPct: r.spreadPct ?? r.tags?.spreadPct, fibLevel: r.fibLevel ?? r.tags?.fibLevel },
+      tags: { session: r.session ?? r.tags?.session, regime: r.regime ?? r.tags?.regime, volPct: r.volPct ?? r.tags?.volPct, spreadPct: r.spreadPct ?? r.tags?.spreadPct },
     }));
   },
 });

@@ -81,7 +81,7 @@ const schema = defineSchema(
       signalPrice: v.optional(v.number()),   // price at signal time (for slippage calc)
       confirmedAt: v.optional(v.number()),
       variant: v.optional(v.string()),   // e.g. "reversal-v1" | "sweep-v1"
-      book: v.optional(v.string()),      // "main" (default) | "fibonacci" — fib retracement pullback strategy
+      book: v.optional(v.string()),      // "layer2" — the EMA momentum strategy book
       exitPrice: v.optional(v.number()),
       exitTime: v.optional(v.number()),
       pnlUsd: v.optional(v.number()),
@@ -92,7 +92,6 @@ const schema = defineSchema(
       regime: v.optional(v.string()),    // "trend-up" | "trend-down" | "chop" (4H EMA50 slope)
       volPct: v.optional(v.number()),    // 15m ATR(14) as % of price at signal
       spreadPct: v.optional(v.number()), // MEXC bid/ask spread % at entry fill
-      fibLevel: v.optional(v.number()),   // Fibonacci level that triggered entry (0.382, 0.5, 0.618)
       // Excursion profile at close (retrace tuning data):
       mfeR: v.optional(v.number()),      // max favorable excursion in R (best R reached)
       maeR: v.optional(v.number()),      // max adverse excursion in R (worst pullback)
@@ -143,15 +142,14 @@ const schema = defineSchema(
       .index("by_status", ["status"])
       .index("by_book", ["book"])
       .index("by_book_status", ["book", "status"])
-      .index("by_book_entryTime", ["book", "entryTime"]) // fib-history cap (recency-bounded reads + prune)
+      .index("by_book_entryTime", ["book", "entryTime"]) // recency-bounded history reads (cooldown seed + prune)
       .index("by_book_status_entryTime", ["book", "status", "entryTime"]) // closed-list keyset paging (desc)
       .index("by_book_status_coin", ["book", "status", "coin"]) // O(1) open-duplicate check
       // Idempotency-key dedupe (2026-09): (book, coin, signalTime) is the
       // natural key of one strategy signal — the close of the 15m bar the
       // signal was computed on. insertTrade looks this up across ALL statuses
-      // so a re-fired identical signal (overlapping tick, manual re-run, or a
-      // fib signal re-scanned after its first entry already closed) can never
-      // open a second trade. Not a uniqueness constraint — Convex indexes
+      // so a re-fired identical signal (overlapping tick or manual re-run)
+      // can never open a second trade. Not a uniqueness constraint — Convex indexes
       // cannot enforce uniqueness, so the dedupe is a guarded check inside
       // the single entry mutation (see paperTrading.insertTrade).
       .index("by_book_coin_signalTime", ["book", "coin", "signalTime"]),
@@ -176,7 +174,7 @@ const schema = defineSchema(
     // One document per 5-min tick holding ALL pairs' metrics, replacing 20
     // per-pair marketMetrics upserts per tick. layer2 reads the newest tick
     // and indexes into .metrics[pair]. Old marketMetrics rows stay readable
-    // during the transition and are pruned daily alongside fib history.
+    // during the transition and are pruned daily.
     layer1Ticks: defineTable({
       timestamp: v.number(),              // wall-clock ms of the tick
       metrics: v.record(

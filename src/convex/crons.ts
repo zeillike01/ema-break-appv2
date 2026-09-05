@@ -9,16 +9,13 @@
  *     live bot is armed from the /live page AND MEXC creds are configured)
  *   - live-exit: 5 min (manages open live positions to SL/TP; ALWAYS runs so
  *     stopped-bot positions stay protected)
- *   - fibonacci-tick: PAUSED 2026-09 (was 15 min — see block below)
  *   - scalper-tick: DISABLED (paused)
  *
- * Removed: meanrev, ravs, session-spike, volume-spike
+ * Removed: meanrev, ravs, session-spike, volume-spike, fibonacci (2026-09)
  *
  * Free tier: 1M calls/month. Rough monthly estimate (see the 2026-09 I/O
  * audit in the git history / conversation): L1 at 5 min × 20 pairs ≈ 184K
- * function calls, strategy tick ≈ 15K, exit tick ≈ 18K. Fibonacci tick was
- * ≈ 20K calls + ~0.2GB Database I/O per month at its row count — paused
- * 2026-09, so those are gone until the block below is uncommented.
+ * function calls, strategy tick ≈ 15K, exit tick ≈ 18K.
  *
  * I/O: exit tick slowed from 2 min → 5 min (2026-09) because re-reading
  * ~25 open trades every 2 min was ~650MB/month of Database I/O — the single
@@ -92,16 +89,8 @@ if (CRONS_ENABLED) {
 
   // ── DAILY DATA PRUNE ──
   // Convex has no TTL index, so history growth is bounded by an explicit
-  // scheduled mutation: fibonacci rows older than 7 days get deleted (reads
-  // are already capped at the newest 50), and legacy layer1Ticks rows are
-  // cleaned up. This keeps the fib book from replicating the growth pattern
-  // that blew the free-tier I/O meter.
-  crons.interval(
-    "cleanup-fib-history",
-    { hours: 24 },
-    internal.cleanup.pruneFibHistory,
-    {},
-  );
+  // scheduled mutation: legacy layer1Ticks rows and other recurring tables
+  // are cleaned up daily.
   crons.interval(
     "cleanup-layer1-ticks",
     { hours: 24 },
@@ -124,19 +113,6 @@ if (CRONS_ENABLED) {
     internal.cleanup.pruneStrategySignals,
     {},
   );
-
-  // ── FIBONACCI BOOK — PAUSED 2026-09 ──
-  // The fib book was paused on request (no cron activity; the fibonacci
-  // paperAccount was also set enabled=false). The engine (api.paperTrading
-  // fibScan + the FibonacciBookPanel) is kept intact — to resume, uncomment
-  // this block, then re-enable the account from the panel ("Run") or via
-  // `bun convex run fibQueries:setFibEnabled '{"enabled": true}'`.
-  // crons.interval(
-  //   "mexc-fibonacci-tick",
-  //   { minutes: 15 },
-  //   api.paperTrading.fibScan,
-  //   {},
-  // );
 
   // SCALPER — DISABLED
   // crons.interval(

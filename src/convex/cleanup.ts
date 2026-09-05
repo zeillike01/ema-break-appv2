@@ -6,9 +6,6 @@
  * CRONS_ENABLED gate) and keep recurring tables from replicating the growth
  * pattern that blew the free-tier Database I/O meter.
  *
- *   - pruneFibHistory:  fibonacci book rows older than 7 days (the reads in
- *     getFibonacciTrades are already capped at the most recent 50 via the
- *     by_book_entryTime index; this keeps the table itself from growing).
  *   - pruneLayer1Ticks: old layer1Ticks rows — the batched per-tick doc
  *     (marketData.recordLayer1Tick, 2026-09) is now Layer 1's only write;
  *     history is capped to MAX_AGE_MS so the table can't grow unbounded.
@@ -24,29 +21,6 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Safety cap per run — a very large backlog gets drained over a few days. */
 const MAX_DELETIONS_PER_RUN = 2_000;
-
-export const pruneFibHistory = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const cutoff = Date.now() - MAX_AGE_MS;
-    const candidates = await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book_entryTime", (q) =>
-        q.eq("book", "fibonacci").lt("entryTime", cutoff),
-      )
-      .take(MAX_DELETIONS_PER_RUN);
-
-    // Never delete a trade that is still open — only exit history expires.
-    let deleted = 0;
-    for (const row of candidates) {
-      if (row.status === "closed") {
-        await ctx.db.delete(row._id);
-        deleted++;
-      }
-    }
-    return { deleted, cutoff };
-  },
-});
 
 export const pruneLayer1Ticks = internalMutation({
   args: {},
