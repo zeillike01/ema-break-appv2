@@ -18,6 +18,7 @@ import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { LAYER1_PAIRS } from "@/lib/tracked-pairs";
 import { toast } from "sonner";
 import {
   Chip,
@@ -291,7 +292,7 @@ export function Layer2TradesView() {
           </p>
         ) : openTrades.length === 0 ? (
           <p className="py-8 text-center text-xs text-slate-400">
-            No open positions — the bot is scanning 29 pairs every 15 minutes.
+            No open positions — the bot is scanning {LAYER1_PAIRS.length} pairs every 15 minutes.
           </p>
         ) : (
           <>

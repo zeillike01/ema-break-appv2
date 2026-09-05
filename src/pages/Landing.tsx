@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { GlassPanel } from "@/components/GlassPanel";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { LAYER1_PAIRS } from "@/lib/tracked-pairs";
 import {
   TrendingUp,
   Shield,
@@ -43,7 +44,9 @@ const features = [
     icon: <Zap className="size-5" />,
     title: "Live MEXC Market Data",
     description:
-      "Real USDT-perpetual order books, trades, funding and candles across 29 pairs — server-side, refreshed continuously by crons.",
+      `Real USDT-perpetual order books, trades, funding and candles across ${LAYER1_PAIRS.length} pairs — server-side, refreshed continuously by crons.`,
+      // NOTE: the tracked universe (LAYER1_PAIRS) is the single source of truth
+      // for this count — trimmed 29 → 20 on 2026-09-03.
   },
   {
     icon: <BarChart3 className="size-5" />,
