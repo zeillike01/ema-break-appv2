@@ -85,7 +85,10 @@ export function Layer2Panel() {
     safeClosedPage * CLOSED_PAGE_SIZE + CLOSED_PAGE_SIZE,
   );
 
-  // Poll live PnL every 2 min when there are open positions
+  // Poll live PnL every 5 min when there are open positions (aligned with the
+  // bot's own exit-tick cadence — positions only close on that 5-min cron, so a
+  // 2-min poll only burned function calls + MEXC HTTP fetches with no fresher
+  // signal. 5 min cuts ~60% of that I/O; price staleness is invisible).
   useEffect(() => {
     const hasOpen = openTrades.length > 0;
     if (!hasOpen) { setLivePnl(null); return; }
@@ -97,7 +100,7 @@ export function Layer2Panel() {
       } catch {}
     };
     if (!document.hidden) void poll();
-    const id = setInterval(() => { if (!document.hidden) void poll(); }, 120_000);
+    const id = setInterval(() => { if (!document.hidden) void poll(); }, 300_000);
     return () => { active = false; clearInterval(id); };
   }, [openTrades.length, getOpenPnl]);
   const wins = closedTrades.filter((t: any) => (t.pnlUsd ?? 0) > 0).length;
