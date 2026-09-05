@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { chartBarTime, fmtPrice, CHART_STEP_MS } from "./chart-utils";
+import { chartBarTime, fmtPrice, toChartRows, CHART_STEP_MS } from "./chart-utils";
 
 const H = 3_600_000;
+
+const k = (openTime: number, over: Partial<Record<"open" | "high" | "low" | "close", number>> = {}) => ({
+  openTime,
+  open: over.open ?? 100,
+  high: over.high ?? 110,
+  low: over.low ?? 90,
+  close: over.close ?? 105,
+});
 
 describe("chartBarTime", () => {
   // 15m bars: every open at :00, :15, :30, :45
@@ -55,3 +63,52 @@ describe("fmtPrice", () => {
     expect(fmtPrice(0.001234)).toBe("0.00123");
   });
 });
+
+describe("toChartRows", () => {
+  it("keeps valid candles and converts openTime ms → epoch seconds", () => {
+    const t = 1_700_000_000_000;
+    const rows = toChartRows([k(t), k(t + 900_000)]);
+    expect(rows).toEqual([
+      { time: 1_700_000_000, open: 100, high: 110, low: 90, close: 105 },
+      { time: 1_700_000_900, open: 100, high: 110, low: 90, close: 105 },
+    ]);
+  });
+
+  it("sorts descending / shuffled input into ascending bar order", () => {
+    const t = 1_700_000_000_000;
+    const rows = toChartRows([k(t + 900_000), k(t), k(t + 1_800_000)]);
+    expect(rows.map((r) => r.time as number)).toEqual([
+      1_700_000_000,
+      1_700_000_900,
+      1_700_001_800,
+    ]);
+  });
+
+  it("drops duplicate bar opens (keeps the first seen)", () => {
+    const t = 1_700_000_000_000;
+    const rows = toChartRows([k(t, { close: 101 }), k(t, { close: 999 })]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.close).toBe(101);
+  });
+
+  it("drops rows with non-finite / zero / inverted OHLC values", () => {
+    const t = 1_700_000_000_000;
+    const rows = toChartRows([
+      k(t, { open: Number.NaN }),
+      k(t + 900_000, { high: Number.POSITIVE_INFINITY }),
+      k(t + 1_800_000, { close: 0 }),
+      k(t + 2_700_000, { high: 80, low: 90 }), // high < low
+      k(t + 3_600_000),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.time as number).toBe(1_700_003_600);
+  });
+
+  it("ignores non-object entries, null, and empty input", () => {
+    expect(toChartRows(null)).toEqual([]);
+    expect(toChartRows([])).toEqual([]);
+    expect(toChartRows(undefined)).toEqual([]);
+    expect(toChartRows([null, "junk", 42, {}])).toEqual([]);
+  });
+});
+

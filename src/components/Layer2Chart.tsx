@@ -21,7 +21,13 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { useTheme } from "@/hooks/use-theme";
 import { cn } from "@/lib/utils";
 import { ema } from "@/lib/mexc/metrics";
-import { CHART_STEP_MS, chartBarTime, fmtPrice } from "@/lib/chart-utils";
+import {
+  CHART_STEP_MS,
+  chartBarTime,
+  fmtPrice,
+  toChartRows,
+  type ChartRow,
+} from "@/lib/chart-utils";
 import { Loader2, RefreshCw, CandlestickChart } from "lucide-react";
 import {
   createChart,
@@ -88,29 +94,42 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
   const [bars, setBars] = useState<number>(800);
   const [refreshTick, setRefreshTick] = useState(0);
 
-  const [candles, setCandles] = useState<any[] | null>(null);
+  const [candles, setCandles] = useState<ChartRow[] | null>(null);
+  const [loaded, setLoaded] = useState<{ pair: string; interval: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
 
   const activePair = pair || tradedPairs[0];
+  // The painting on screen matches the state only when the loaded config equals
+  // the selected one — after a pair/interval switch, stale bars must not be
+  // re-labeled as the new selection before its fetch lands.
+  const configReady = loaded?.pair === activePair && loaded?.interval === interval;
 
   // Fetch candles — only on mount / pair / interval / bars / manual refresh.
+  // Normalize right here so every consumer (series, markers, legend) sees the
+  // exact same validated, ascending, deduped bar set.
   useEffect(() => {
     let alive = true;
+    const cfg = { pair: activePair, interval };
     setLoading(true);
     setError(null);
     getKlines({ pair: activePair, interval, bars })
       .then((data: any) => {
         if (!alive) return;
-        setCandles(Array.isArray(data) ? data : []);
+        const rows = toChartRows(Array.isArray(data) ? data : []);
+        setCandles(rows);
+        setLoaded(cfg);
         setFetchedAt(Date.now());
       })
       .catch((e: any) => {
         if (!alive) return;
-        setError(e?.message ?? "Failed to load MEXC candles");
+        // Mark this config as loaded-but-empty so the draw effect clears the
+        // previous painting instead of leaving stale bars under the error.
         setCandles([]);
+        setLoaded(cfg);
+        setError(e?.message ?? "Failed to load MEXC candles");
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -208,56 +227,65 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
 
   // Push candle + EMA data whenever a fresh fetch lands. If a fetch fails or
   // returns nothing, clear the series so the previous pair's candles are not
-  // left visible under the error/empty overlay.
+  // left visible under the error/empty overlay. Every engine call is contained:
+  // a draw failure degrades to the inline error overlay, never a blank page.
   useEffect(() => {
     const chart = chartRef.current;
     const cSeries = candleSeriesRef.current;
     if (!chart || !cSeries) return;
-    if (!candles || candles.length === 0) {
-      cSeries.setData([]);
-      fastSeriesRef.current?.setData([]);
-      slowSeriesRef.current?.setData([]);
-      markersPluginRef.current?.setMarkers([]);
+    if (!configReady || !candles || candles.length === 0) {
+      // Stale frame (config switched) or empty/failed fetch → clear surface.
+      try {
+        cSeries.setData([]);
+        fastSeriesRef.current?.setData([]);
+        slowSeriesRef.current?.setData([]);
+        markersPluginRef.current?.setMarkers([]);
+        priceLinesRef.current.forEach((l) => cSeries.removePriceLine(l));
+        priceLinesRef.current = [];
+      } catch (e: any) {
+        console.error("[Layer2Chart] clearing series failed:", e);
+      }
       return;
     }
 
-    const rows = candles
-      .filter((k: any) => k.openTime && k.close > 0)
-      .map((k: any) => ({
-        time: (k.openTime / 1000) as UTCTimestamp,
-        open: k.open,
-        high: k.high,
-        low: k.low,
-        close: k.close,
-      }));
+    const rows = candles; // already validated + sorted by toChartRows
+    try {
+      cSeries.setData(rows);
 
-    cSeries.setData(rows);
+      const closes = rows.map((r) => r.close);
+      const toLine = (values: number[]) =>
+        values.map((v, i) => ({ time: rows[i].time, value: v }));
+      fastSeriesRef.current?.setData(toLine(ema(closes, emaFast)));
+      slowSeriesRef.current?.setData(toLine(ema(closes, emaSlow)));
 
-    const closes = rows.map((r) => r.close);
-    const toLine = (values: number[]) =>
-      values.map((v, i) => ({ time: rows[i].time, value: v }));
-    fastSeriesRef.current?.setData(toLine(ema(closes, emaFast)));
-    slowSeriesRef.current?.setData(toLine(ema(closes, emaSlow)));
-
-    // Show the most recent ~150 bars, right edge at the latest candle.
-    const len = rows.length;
-    if (len > 150) {
-      chart.timeScale().setVisibleLogicalRange({ from: len - 150, to: len + 4 });
-    } else {
-      chart.timeScale().fitContent();
+      // Show the most recent ~150 bars, right edge at the latest candle.
+      const len = rows.length;
+      if (len > 150) {
+        chart.timeScale().setVisibleLogicalRange({ from: len - 150, to: len + 4 });
+      } else {
+        chart.timeScale().fitContent();
+      }
+    } catch (e: any) {
+      console.error("[Layer2Chart] drawing data failed:", e);
+      setError(e?.message ?? "Failed to draw candles");
+      try {
+        cSeries.setData([]);
+        fastSeriesRef.current?.setData([]);
+        slowSeriesRef.current?.setData([]);
+      } catch { /* ignore */ }
     }
-  }, [candles, interval, emaFast, emaSlow]);
+  }, [candles, configReady, interval, emaFast, emaSlow, loaded]);
 
   // Markers (entries/exits) + price lines (open SL/TP) for the active pair.
+  // Markers must be ascending by time and land exactly on a loaded bar, or the
+  // plugin can throw; sorting + clamping + a full try/catch keep this contained.
   useEffect(() => {
     const cSeries = candleSeriesRef.current;
-    if (!cSeries || !candles || candles.length === 0) return;
+    if (!cSeries || !configReady || !candles || candles.length === 0) return;
 
     const step = CHART_STEP_MS[interval] ?? 900_000;
-    const times = candles.map((k: any) => k.openTime).sort((a: number, b: number) => a - b);
-    const firstT = times[0];
-    const lastT = times[times.length - 1];
-    if (!firstT || !lastT) return;
+    const firstT = (candles[0].time as number) * 1000;
+    const lastT = (candles[candles.length - 1].time as number) * 1000;
 
     const toChartTime = (ms: number): Time =>
       (chartBarTime(ms, step, firstT, lastT) / 1000) as UTCTimestamp;
@@ -267,69 +295,80 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
 
     for (const t of myTrades) {
       const long = t.type === "LONG";
-      const entryTime = t.signalTime ?? t.entryTime;
-      if (entryTime && entryTime >= firstT - step && entryTime <= lastT + step) {
+      const entryTime = Number(t.signalTime ?? t.entryTime);
+      if (Number.isFinite(entryTime) && entryTime >= firstT - step && entryTime <= lastT + step) {
+        const price = Number(t.entryPrice);
         markers.push({
           time: toChartTime(entryTime),
           position: long ? "belowBar" : "aboveBar",
           color: long ? UP : DOWN,
           shape: long ? "arrowUp" : "arrowDown",
-          text: `${long ? "L" : "S"} ${fmtPrice(t.entryPrice)}`,
+          text: `${long ? "L" : "S"} ${Number.isFinite(price) ? fmtPrice(price) : ""}`,
           size: 1,
         });
       }
-      if (t.status === "closed" && t.exitTime && t.exitTime >= firstT - step && t.exitTime <= lastT + step) {
+      const exitTime = Number(t.exitTime);
+      if (t.status === "closed" && Number.isFinite(exitTime) && exitTime >= firstT - step && exitTime <= lastT + step) {
         const win = (t.pnlUsd ?? 0) > 0;
-        const r = t.realizedR ?? 0;
+        const r = Number(t.realizedR ?? 0);
         markers.push({
-          time: toChartTime(t.exitTime),
+          time: toChartTime(exitTime),
           position: win ? "aboveBar" : "belowBar",
           color: win ? UP : DOWN,
           shape: "circle",
-          text: `${win ? "TP" : "SL"} ${r >= 0 ? "+" : ""}${r.toFixed(1)}R`,
+          text: `${win ? "TP" : "SL"} ${r >= 0 ? "+" : ""}${Number.isFinite(r) ? r.toFixed(1) : "0.0"}R`,
           size: 1,
         });
       }
     }
-    markersPluginRef.current?.setMarkers(markers);
+    markers.sort((a, b) => (a.time as number) - (b.time as number));
 
-    // Dashed SL/TP lines for the (at most one) open position on this pair.
-    for (const line of priceLinesRef.current) cSeries.removePriceLine(line);
-    priceLinesRef.current = [];
-    const open = myTrades.find((t: any) => t.status === "open");
-    if (open && open.slPrice > 0) {
-      priceLinesRef.current.push(
-        cSeries.createPriceLine({
-          price: open.slPrice,
-          color: DOWN,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: "SL",
-        }),
-      );
-    }
-    if (open && open.tpPrice > 0) {
-      priceLinesRef.current.push(
-        cSeries.createPriceLine({
-          price: open.tpPrice,
-          color: UP,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: "TP",
-        }),
-      );
-    }
-  }, [candles, trades, activePair, interval]);
+    try {
+      markersPluginRef.current?.setMarkers(markers);
 
-  const lastCandle = candles?.[candles.length - 1];
+      // Dashed SL/TP lines for the (at most one) open position on this pair.
+      for (const line of priceLinesRef.current) cSeries.removePriceLine(line);
+      priceLinesRef.current = [];
+      const open = myTrades.find((t: any) => t.status === "open");
+      const sl = Number(open?.slPrice);
+      const tp = Number(open?.tpPrice);
+      if (open && Number.isFinite(sl) && sl > 0) {
+        priceLinesRef.current.push(
+          cSeries.createPriceLine({
+            price: sl,
+            color: DOWN,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: "SL",
+          }),
+        );
+      }
+      if (open && Number.isFinite(tp) && tp > 0) {
+        priceLinesRef.current.push(
+          cSeries.createPriceLine({
+            price: tp,
+            color: UP,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: "TP",
+          }),
+        );
+      }
+    } catch (e: any) {
+      // Markers are cosmetic — never let them take the chart (or app) down.
+      console.error("[Layer2Chart] markers/price-lines failed:", e);
+    }
+  }, [candles, configReady, trades, activePair, interval, loaded]);
+
+  const lastCandle = configReady ? candles?.[(candles?.length ?? 1) - 1] : undefined;
   const lastClose = lastCandle?.close as number | undefined;
-  const emaArr = candles && candles.length > 0 ? ema(candles.map((k: any) => k.close), emaFast) : undefined;
-  const emaFastVal = emaArr ? emaArr[emaArr.length - 1] : undefined;
-  const emaSlowArr = candles && candles.length > 0 ? ema(candles.map((k: any) => k.close), emaSlow) : undefined;
-  const emaSlowVal = emaSlowArr ? emaSlowArr[emaSlowArr.length - 1] : undefined;
+  const closesAll = candles && configReady && candles.length > 0 ? candles.map((r) => r.close) : undefined;
+  const emaFastVal = closesAll ? ema(closesAll, emaFast)[closesAll.length - 1] : undefined;
+  const emaSlowVal = closesAll ? ema(closesAll, emaSlow)[closesAll.length - 1] : undefined;
   const openOnPair = (trades ?? []).find((t: any) => t.coin === activePair && t.status === "open");
+  const shownCount = configReady && candles ? candles.length : 0;
 
   return (
     <GlassCard className="p-4">
@@ -341,8 +380,8 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
             Chart — {activePair}USDT Perp
           </p>
           <p className="text-[10px] text-slate-400">
-            {fetchedAt
-              ? `MEXC exact candles · ${interval} · ${candles?.length ?? 0} closed bars · fetched ${new Date(fetchedAt).toLocaleTimeString("en-PH", { timeZone: "Asia/Manila", hour: "2-digit", minute: "2-digit", second: "2-digit" })}`
+            {fetchedAt && configReady
+              ? `MEXC exact candles · ${interval} · ${shownCount} closed bars · fetched ${new Date(fetchedAt).toLocaleTimeString("en-PH", { timeZone: "Asia/Manila", hour: "2-digit", minute: "2-digit", second: "2-digit" })}`
               : "MEXC exact candles · closed bars only · fetched only while this tab is open"}
           </p>
         </div>
@@ -393,7 +432,7 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
 
       {/* ── Legend chips ── */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-2 text-[10px] text-slate-500">
-        {lastClose != null && (
+        {lastClose != null && lastCandle && (
           <span>
             Close{" "}
             <b className={cn("text-xs", lastCandle.close >= lastCandle.open ? "text-emerald-600" : "text-rose-500")}>
@@ -449,7 +488,7 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
             </p>
           </div>
         )}
-        {!loading && !error && (!candles || candles.length === 0) && (
+        {!loading && !error && configReady && (!candles || candles.length === 0) && (
           <div className="absolute inset-0 z-10 flex items-center justify-center">
             <p className="text-xs text-slate-400">No closed candles returned for {activePair}/USDT.</p>
           </div>
