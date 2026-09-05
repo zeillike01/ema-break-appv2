@@ -81,17 +81,21 @@ class RootErrorBoundary extends React.Component<
   }
 }
 
-// The bot lives on the migrated zz12-team deployment (handsome-seal-923); the
-// retired tacit-cow-15 deployment is frozen (no crons) and only makes the book
-// look alive because the UI fetches live MEXC tickers itself. The platform can
-// still re-inject the old URL via VITE_CONVEX_URL at dev-server start, so pin
-// to the live deployment whenever the env var is missing or stale.
-const LIVE_CONVEX_URL = "https://handsome-seal-923.convex.cloud";
+// The Freebuff platform deploys Convex code to the project's managed
+// deployment (the one `convex dev --once` pushes to: tacit-cow-15). The
+// browser client must talk to THAT deployment or every new backend function is
+// missing — "Could not find public function ..." — because code only ever
+// lands on the deployment the CLI targets. The earlier zz12 migration
+// (handsome-seal-923) cannot receive pushes from this environment (no valid
+// CLI token for that team), so pinning to it leaves the preview stuck on a
+// stale snapshot that predates liveEngine. Trust the platform-injected
+// VITE_CONVEX_URL (it matches the managed deployment), with the managed
+// deployment as fallback.
 const envConvexUrl = import.meta.env.VITE_CONVEX_URL as string | undefined;
 const convex = new ConvexReactClient(
-  envConvexUrl && !envConvexUrl.includes("tacit-cow-15")
+  envConvexUrl && envConvexUrl.trim().length > 0
     ? envConvexUrl
-    : LIVE_CONVEX_URL,
+    : "https://tacit-cow-15.convex.cloud",
 );
 
 
