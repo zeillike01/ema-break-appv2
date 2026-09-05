@@ -84,10 +84,11 @@ const FIELDS: FieldDef[] = [
 
 export function StrategyConfigPanel() {
   const config = useQuery(api.strategyEngine.getConfig);
+  const liveAccount = useQuery(api.liveEngine.getLiveAccount as any);
   const updateConfig = useMutation(api.strategyEngine.updateConfig);
   const resetConfig = useMutation(api.strategyEngine.resetConfig);
 
-  const [local, setLocal] = useState<Record<string, number>>({});
+  const [local, setLocal] = useState<Record<string, number | string>>({});
   const [allowLong, setAllowLong] = useState(true);
   const [allowShort, setAllowShort] = useState(true);
   const [dirty, setDirty] = useState(false);
@@ -106,24 +107,32 @@ export function StrategyConfigPanel() {
   const runLayer1 = useAction(api.marketData.marketDataTick);
   const runLayer2 = useAction(api.strategyEngine.strategyTick);
 
-  // Sync local state when config loads
+  // Sync server state without clobbering a numeric edit already in progress.
+  // Convex refreshes this query after every mutation, including session toggles.
   useEffect(() => {
-    if (config) {
-      const vals: Record<string, number> = {};
-      for (const f of FIELDS) {
-        vals[f.key] = (config as any)[f.key] ?? 0;
-      }
-      setLocal(vals);
-      setAllowLong((config as any).allowLong !== false);
-      setAllowShort((config as any).allowShort !== false);
-      // EMPTY array = unrestricted (default). Stored docs written before this
-      // feature exist lack the fields, so fall back to [].
-      setLongSessions((config as any).longSessions ?? []);
-      setShortSessions((config as any).shortSessions ?? []);
+    if (!config || dirty || saving) return;
+    const vals: Record<string, number> = {};
+    for (const f of FIELDS) {
+      vals[f.key] = (config as any)[f.key] ?? 0;
     }
-  }, [config]);
+    setLocal(vals);
+    setAllowLong((config as any).allowLong !== false);
+    setAllowShort((config as any).allowShort !== false);
+    // EMPTY array = unrestricted (default). Stored docs written before this
+    // feature exist lack the fields, so fall back to [].
+    setLongSessions((config as any).longSessions ?? []);
+    setShortSessions((config as any).shortSessions ?? []);
+  }, [config, dirty, saving]);
+
+  const confirmLiveImpact = (description: string) => {
+    if (!liveAccount?.enabled || typeof window === "undefined") return true;
+    return window.confirm(
+      `The Live bot is armed. ${description} This can affect the next real entry. Continue?`,
+    );
+  };
 
   const toggleSession = async (side: "LONG" | "SHORT", s: string) => {
+    if (!confirmLiveImpact(`Changing the ${side} session filter`)) return;
     const cur = side === "LONG" ? longSessions : shortSessions;
     const next = cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s];
     // Keep display order; empty array = unrestricted.
@@ -144,6 +153,7 @@ export function StrategyConfigPanel() {
   };
 
   const toggleSide = async (side: "LONG" | "SHORT") => {
+    if (!confirmLiveImpact(`Changing the ${side} direction switch`)) return;
     const next = side === "LONG" ? !allowLong : !allowShort;
     if (side === "LONG") setAllowLong(next);
     else setAllowShort(next);
@@ -153,23 +163,37 @@ export function StrategyConfigPanel() {
       setSessionFlash(
         `${side} ${next ? "allowed" : "blocked"} · ${new Date().toLocaleTimeString()}`,
       );
-    } catch {
-      // revert optimistic state on failure
+    } catch (e: any) {
+      // revert optimistic state on failure and make the failure visible
       if (side === "LONG") setAllowLong(!next);
       else setAllowShort(!next);
+      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setSessionSaving(false);
     }
   };
 
   const handleChange = (key: string, value: string) => {
-    const num = parseFloat(value);
-    if (isNaN(num)) return;
-    setLocal((prev) => ({ ...prev, [key]: num }));
+    setLocal((prev) => ({ ...prev, [key]: value === "" ? "" : Number(value) }));
     setDirty(true);
+    setSaveError(null);
   };
 
   const handleSave = async () => {
+    const invalid = FIELDS.find((field) => {
+      const value = local[field.key];
+      return value === "" || value == null || !Number.isFinite(Number(value));
+    });
+    if (invalid) {
+      setSaveError(`${invalid.label} needs a valid number before saving.`);
+      return;
+    }
+    if (liveAccount?.enabled && typeof window !== "undefined") {
+      const confirmed = window.confirm(
+        "The Live bot is armed. Save these shared strategy changes? They can affect the next real entry.",
+      );
+      if (!confirmed) return;
+    }
     setSaving(true);
     setSaveError(null);
     try {
@@ -184,6 +208,7 @@ export function StrategyConfigPanel() {
   };
 
   const handleReset = async () => {
+    if (!confirmLiveImpact("Resetting the shared strategy configuration")) return;
     setSaveError(null);
     try {
       const result = await resetConfig();
@@ -274,6 +299,12 @@ export function StrategyConfigPanel() {
       }
     >
       <div className="space-y-5">
+        {liveAccount?.enabled && (
+          <div className="flex items-start gap-2 rounded-xl border border-rose-200/70 bg-rose-50/70 p-3 text-[11px] leading-relaxed text-rose-700">
+            <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
+            <span><strong>Live bot armed.</strong> Numeric strategy changes and direction/session filters can affect the next real entry. Existing positions are unchanged.</span>
+          </div>
+        )}
         <div className="flex items-start gap-2 rounded-xl border border-amber-200/60 bg-amber-50/60 p-3 text-[11px] leading-relaxed text-amber-700">
           <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
           <span>Shared controls: changes affect paper immediately and can affect new live entries when the Live bot is armed.</span>
@@ -350,7 +381,9 @@ export function StrategyConfigPanel() {
             {sessionSaving ? (
               <span className="text-[10px] text-slate-400">saving…</span>
             ) : sessionFlash ? (
-              <span className="text-[10px] text-emerald-600">{sessionFlash}</span>
+              <span className={cn("text-[10px]", sessionFlash.startsWith("save failed") ? "text-red-500" : "text-emerald-600")}>
+              {sessionFlash}
+            </span>
             ) : null}
           </div>
           <p className="mb-2 text-[10px] leading-relaxed text-slate-400">

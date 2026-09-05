@@ -34,6 +34,13 @@ import { Activity, ArrowUpRight, Brain, ListOrdered, Loader2, Square, Zap } from
 
 const START_BALANCE = 150;
 const PAGE_SIZE = 20;
+const FRESH_METRICS_MAX_AGE_MS = 8 * 60_000;
+
+const ageLabel = (at: number | undefined, now: number) => {
+  if (!at) return "not seen";
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  return minutes < 1 ? "just now" : `${minutes}m ago`;
+};
 
 const delayOf = (t: any) => {
   if (t.signalTime == null) return null;
@@ -47,6 +54,7 @@ export function Layer2TradesView() {
   const openTradesQuery = useQuery((api as any).paperTrading.getOpenLayer2Trades);
   const statsQuery = useQuery((api as any).paperTrading.getLayer2Stats);
   const signals = useQuery((api as any).strategyEngine.getRecentSignals, { limit: 20 });
+  const strategyStates = useQuery((api as any).strategyEngine.getAllStrategyStates);
   const config = useQuery((api as any).strategyEngine.getConfig);
   const ensureStats = useAction((api as any).paperTrading.ensureLayer2Stats);
   const getOpenPnl = useAction((api as any).paperTrading.getLayer2OpenPnl);
@@ -101,10 +109,9 @@ export function Layer2TradesView() {
   }, [statsQuery, ensureStats]);
 
   useEffect(() => {
-    if (openTrades.length === 0) return;
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(id);
-  }, [openTrades.length]);
+  }, []);
 
   // Poll live PnL every 5 min when there are open positions (aligned with the
   // bot's exit-tick cadence — positions only close on that 5-min cron).
@@ -150,6 +157,21 @@ export function Layer2TradesView() {
   };
 
   const unrealized = livePnl?.totalUnrealized ?? 0;
+  const latestLayer1At = strategyStates?.reduce(
+    (latest: number, state: any) => Math.max(latest, Number(state?.fetchedAt ?? 0)),
+    0,
+  ) || undefined;
+  const latestSignalAt = signals?.reduce(
+    (latest: number, signal: any) => Math.max(latest, Number(signal?.timestamp ?? 0)),
+    0,
+  ) || undefined;
+  const latestTradeAt = [...openTrades, ...pageRows].reduce(
+    (latest: number, trade: any) =>
+      Math.max(latest, Number(trade?.exitTime ?? trade?.entryTime ?? 0)),
+    0,
+  ) || undefined;
+  const layer1Age = latestLayer1At ? now - latestLayer1At : null;
+  const layer1Fresh = layer1Age != null && layer1Age <= FRESH_METRICS_MAX_AGE_MS;
 
   return (
     <div className="space-y-4">
@@ -204,6 +226,36 @@ export function Layer2TradesView() {
             tone={totalPnl >= 0 ? "up" : "down"}
             sub={totalFees > 0 ? `fees ${signedUsd(totalFees)}` : avgPnl !== 0 ? `avg ${signedUsd(avgPnl)}/trade` : undefined}
           />
+        </div>
+      </GlassCard>
+
+      {/* ── Operational freshness ── */}
+      <GlassCard className="border-sky-200/50 bg-sky-50/20">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-start gap-2.5">
+            <span className={cn(
+              "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl",
+              layer1Fresh ? "bg-emerald-100 text-emerald-600" : "bg-amber-100 text-amber-600",
+            )}>
+              <Activity className="size-4" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-slate-800">Paper engine health</p>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                This is a frontend freshness readout from existing Layer 1, signal, and ledger data — not a claim that a cron is currently running.
+              </p>
+            </div>
+          </div>
+          <Chip tone={layer1Fresh ? "up" : latestLayer1At ? "amber" : "neutral"}>
+            <span className={cn("size-1.5 rounded-full", layer1Fresh ? "bg-emerald-500" : latestLayer1At ? "bg-amber-500" : "bg-slate-300")} />
+            {latestLayer1At ? (layer1Fresh ? "data fresh" : "data stale") : "waiting for data"}
+          </Chip>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <HealthItem label="Layer 1 metrics" value={latestLayer1At ? ageLabel(latestLayer1At, now) : "not seen"} detail={strategyStates ? `${strategyStates.length} pairs in latest tick` : "loading…"} />
+          <HealthItem label="Latest signal" value={ageLabel(latestSignalAt, now)} detail={signals ? `${signals.length} recent events` : "loading…"} />
+          <HealthItem label="Trade activity" value={ageLabel(latestTradeAt, now)} detail={`${openTrades.length} open · ${closedCount} closed`} />
+          <HealthItem label="Entry cadence" value="15m" detail="closed-candle scans" />
         </div>
       </GlassCard>
 
@@ -496,6 +548,24 @@ export function Layer2TradesView() {
           </div>
         )}
       </GlassCard>
+    </div>
+  );
+}
+
+function HealthItem({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+}) {
+  return (
+    <div className="rounded-xl border border-white/50 bg-white/35 px-3 py-2.5">
+      <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
+      <p className="mt-0.5 text-xs font-bold text-slate-700">{value}</p>
+      <p className="mt-0.5 truncate text-[10px] text-slate-400">{detail}</p>
     </div>
   );
 }
