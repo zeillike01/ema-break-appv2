@@ -13,7 +13,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { useAction, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
@@ -64,7 +64,10 @@ export function Layer2TradesView() {
   const signals = useQuery((api as any).strategyEngine.getRecentSignals, { limit: 20 });
   const strategyStates = useQuery((api as any).strategyEngine.getAllStrategyStates);
   const config = useQuery((api as any).strategyEngine.getConfig);
-  const ensureStats = useAction((api as any).paperTrading.ensureLayer2Stats);
+  // ensureLayer2Stats is a MUTATION (seeds the bookStats doc) — must be called
+  // through useMutation, not useAction; the wrong hook makes the call fail
+  // server-side whenever the stats doc is missing.
+  const ensureStats = useMutation((api as any).paperTrading.ensureLayer2Stats);
   const getOpenPnl = useAction((api as any).paperTrading.getLayer2OpenPnl);
   const closeManual = useAction(api.paperTrading.closeTradeManual);
 
@@ -72,13 +75,13 @@ export function Layer2TradesView() {
   // user is on. `cursors[k]` = cursor that fetched page k (page 0 = null).
   const [pageIdx, setPageIdx] = useState(0);
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
-  // Page 0 has no cursor yet. The arg must be OMITTED (not `null`): Convex
-  // validates optional string args against v.optional(v.string()), which
-  // rejects null — the query would fail with ArgumentValidationError before
-  // the handler even runs. (The server now also accepts null outright.)
-  const pageCursor = cursors[pageIdx] ?? undefined;
+  // Page 0 has no cursor yet — pass `cursor: null` EXPLICITLY. The deployed
+  // validator is v.union(v.string(), v.null()): it accepts null but rejects a
+  // MISSING field with ArgumentValidationError, so omitting the arg made the
+  // very first page fail and take the whole trades tab (open + closed) down.
+  const pageCursor = cursors[pageIdx] ?? null;
   const pageRes = useQuery((api as any).paperTrading.getLayer2ClosedPage, {
-    ...(pageCursor ? { cursor: pageCursor } : {}),
+    cursor: pageCursor,
     limit: PAGE_SIZE,
   });
   const pageRows: any[] = pageRes?.page ?? [];

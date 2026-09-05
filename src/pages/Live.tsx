@@ -93,9 +93,14 @@ export default function Live() {
   const [arming, setArming] = useState(false);
   const [confirmStart, setConfirmStart] = useState(false);
   const [closing, setClosing] = useState<string | null>(null);
-  const [levInput, setLevInput] = useState<string>("");
-  const [riskInput, setRiskInput] = useState<string>("");
-  const [maxPosInput, setMaxPosInput] = useState<string>("");
+  // Risk inputs are UNCONTROLLED (defaultValue = current account value) behind
+  // a dirty flag, so a field can be cleared and retyped freely — a controlled
+  // fallback used to snap cleared fields back to the stored value, making the
+  // Save button unreliable. `riskResetKey` remounts the inputs after a
+  // successful save so placeholders reflect the new account values.
+  const riskInputs = useRef<Record<string, HTMLInputElement | null>>({});
+  const [riskDirty, setRiskDirty] = useState(false);
+  const [riskResetKey, setRiskResetKey] = useState(0);
   const [riskSaving, setRiskSaving] = useState(false);
   const [riskError, setRiskError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -192,9 +197,12 @@ export default function Live() {
   }, [openTrades.length]);
 
   const saveRisk = async () => {
-    const leverage = levInput !== "" ? Number(levInput) : undefined;
-    const riskPctNum = riskInput !== "" ? Number(riskInput) : undefined;
-    const maxPosNum = maxPosInput !== "" ? Number(maxPosInput) : undefined;
+    const rawLev = riskInputs.current.lev?.value ?? "";
+    const rawRisk = riskInputs.current.risk?.value ?? "";
+    const rawMax = riskInputs.current.max?.value ?? "";
+    const leverage = rawLev !== "" ? Number(rawLev) : undefined;
+    const riskPctNum = rawRisk !== "" ? Number(rawRisk) : undefined;
+    const maxPosNum = rawMax !== "" ? Number(rawMax) : undefined;
     if (leverage != null && (isNaN(leverage) || leverage < 1 || leverage > 125)) {
       toast.error("Leverage must be between 1 and 125");
       return;
@@ -211,9 +219,8 @@ export default function Live() {
     setRiskError(null);
     try {
       await updateSettings({ leverage, riskPct: riskPctNum, maxOpenPositions: maxPosNum });
-      setLevInput("");
-      setRiskInput("");
-      setMaxPosInput("");
+      setRiskDirty(false);
+      setRiskResetKey((k) => k + 1);
       toast.success("Risk settings saved", {
         description: `Leverage ${leverage ?? lev}x · risk ${riskPctNum ?? riskPct}% per trade · max ${maxPosNum ?? maxOpen} open`,
       });
@@ -384,29 +391,36 @@ export default function Live() {
           )}
           <div className="flex flex-wrap items-end gap-3">
             {[
-              { label: "Leverage", value: levInput !== "" ? levInput : String(lev), set: setLevInput, min: 1, max: 125, step: 1, hint: "×" },
-              { label: "Risk per trade %", value: riskInput !== "" ? riskInput : String(riskPct), set: setRiskInput, min: 0.1, max: 10, step: 0.1, hint: "% of live equity at the SL distance" },
-              { label: "Max open positions", value: maxPosInput !== "" ? maxPosInput : String(maxOpen), set: setMaxPosInput, min: 1, max: 20, step: 1, hint: "positions" },
-            ].map((f) => (
-              <div key={f.label}>
+              { key: "lev", label: "Leverage", min: 1, max: 125, step: 1, hint: "×" },
+              { key: "risk", label: "Risk per trade %", min: 0.1, max: 10, step: 0.1, hint: "% of live equity at the SL distance" },
+              { key: "max", label: "Max open positions", min: 1, max: 20, step: 1, hint: "positions" },
+            ].map((f) => {
+              const current = f.key === "lev" ? lev : f.key === "risk" ? riskPct : maxOpen;
+              return (
+              <div key={f.key}>
                 <label className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{f.label}</label>
                 <input
+                  ref={(el) => {
+                    riskInputs.current[f.key] = el;
+                  }}
+                  key={`${f.key}-${riskResetKey}-${current}`}
                   type="number"
-                  value={f.value}
+                  defaultValue={String(current)}
                   min={f.min}
                   max={f.max}
                   step={f.step}
-                  onChange={(e) => f.set(e.target.value)}
+                  onChange={() => setRiskDirty(true)}
                   className="mt-1 block w-32 rounded-lg border border-white/50 bg-white/50 px-3 py-1.5 text-sm tabular-nums text-slate-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] outline-none backdrop-blur-sm focus:border-sky-300"
                 />
                 <p className="mt-1 text-[9px] text-slate-400">{f.hint}</p>
               </div>
-            ))}
+              );
+            })}
             <Button
               size="sm"
               variant="outline"
               className="mb-5 rounded-lg border-slate-200/60 bg-white/40 text-slate-600 backdrop-blur-sm"
-              disabled={riskSaving || (levInput === "" && riskInput === "" && maxPosInput === "")}
+              disabled={riskSaving || !riskDirty}
               onClick={saveRisk}
             >
               {riskSaving ? "Saving…" : "Save"}
