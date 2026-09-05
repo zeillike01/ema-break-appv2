@@ -346,6 +346,98 @@ export const getOpenLayer2Trades = query({
   },
 });
 
+// ── Layer 2 closed-book summary (I/O optimization, 2026-09) ──
+// The trades tab's header stats (Balance / Closed / Win Rate) used to be
+// computed from a live subscription to the WHOLE layer2 book — a 239+ row
+// collect re-run on every layer2 write while the dashboard was open. Now the
+// close path maintains ONE `bookStats` doc and the tab reads that doc.
+//
+// Cost: the closed subset is re-scanned only when a layer2 trade actually
+// closes (a few times a day), and deep analytics still reads full history on
+// demand from the Advanced Data tab.
+async function recomputeLayer2Stats(ctx: MutationCtx) {
+  const closed = await ctx.db
+    .query("paperTrades")
+    .withIndex("by_book_status", (q) =>
+      q.eq("book", "layer2").eq("status", "closed"),
+    )
+    .collect();
+  let wins = 0;
+  let realizedPnl = 0;
+  let totalFeesUsd = 0;
+  for (const t of closed) {
+    const pnl = t.pnlUsd ?? 0;
+    if (pnl > 0) wins++;
+    realizedPnl += pnl;
+    totalFeesUsd += t.totalFeesUsd ?? 0;
+  }
+  const payload = {
+    book: "layer2" as const,
+    closedCount: closed.length,
+    wins,
+    realizedPnl,
+    totalFeesUsd,
+    updatedAt: Date.now(),
+  };
+  const doc = await ctx.db
+    .query("bookStats")
+    .withIndex("by_book", (q) => q.eq("book", "layer2"))
+    .first();
+  if (doc) await ctx.db.patch(doc._id, payload);
+  else await ctx.db.insert("bookStats", payload);
+}
+
+/** Layer 2 header stats (Balance / Closed / Win Rate) — one doc, not the book. */
+export const getLayer2Stats = query({
+  args: {},
+  handler: async (ctx) =>
+    await ctx.db
+      .query("bookStats")
+      .withIndex("by_book", (q) => q.eq("book", "layer2"))
+      .first(),
+});
+
+/** Seed/refresh the layer2 stats doc (idempotent). The dashboard fires this
+ *  once per open if the doc is missing; the close path keeps it fresh after. */
+export const ensureLayer2Stats = mutation({
+  args: {},
+  handler: async (ctx) => {
+    await recomputeLayer2Stats(ctx);
+    return true;
+  },
+});
+
+/**
+ * Closed-trades list, newest first, keyset-paginated.
+ *
+ * Returns one page of CLOSED layer2 trades via Convex's built-in cursor
+ * pagination over the (book, status, entryTime) index (desc). Cursors are
+ * opaque and stay valid as newer trades land on page 1, so "Next page" never
+ * skips or duplicates rows even when multiple trades share the same bar time.
+ */
+export const getLayer2ClosedPage = query({
+  args: {
+    cursor: v.optional(v.string()),
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const limit = Math.min(Math.max(args.limit ?? 20, 1), 100);
+    const base = ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_entryTime", (q) =>
+        q.eq("book", "layer2").eq("status", "closed"),
+      );
+    const result = await base
+      .order("desc")
+      .paginate({ numItems: limit, cursor: args.cursor ?? null });
+    return {
+      page: result.page,
+      continueCursor: result.continueCursor,
+      isDone: result.isDone,
+    };
+  },
+});
+
 // ── Cooldown tracker — I/O optimization (2026-09) ──
 // Replaces the getLayer2Cooldowns history re-scan: all 20 symbols' last
 // signal times live in ONE `cooldowns` document. Read cost per strategy tick
@@ -1171,7 +1263,16 @@ export const insertTrade = mutation({
 export const deleteTrade = mutation({
   args: { id: v.id("paperTrades") },
   handler: async (ctx, args) => {
+    const trade = await ctx.db.get(args.id);
     await ctx.db.delete(args.id);
+    // Deleted closed layer2 rows would silently skew the summary doc.
+    if (trade?.book === "layer2" && trade.status === "closed") {
+      try {
+        await recomputeLayer2Stats(ctx);
+      } catch (e) {
+        console.error("[paperTrading] stats refresh failed after delete:", e);
+      }
+    }
     return true;
   },
 });
@@ -1275,6 +1376,15 @@ export const closeTrade = mutation({
     // (layer2 book only) so the strategy tick never re-scans trade history.
     if (bookName === "layer2" && trade) {
       await noteCooldown(ctx, trade.coin, args.exitTime, trade.type);
+    }
+    // Keep the closed-book summary doc in sync. Guarded: a stats failure must
+    // never block the close itself — this mutation is on the bot's exit path.
+    if (bookName === "layer2") {
+      try {
+        await recomputeLayer2Stats(ctx);
+      } catch (e) {
+        console.error("[paperTrading] stats refresh failed after close:", e);
+      }
     }
   },
 });

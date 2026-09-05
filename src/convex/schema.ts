@@ -144,6 +144,7 @@ const schema = defineSchema(
       .index("by_book", ["book"])
       .index("by_book_status", ["book", "status"])
       .index("by_book_entryTime", ["book", "entryTime"]) // fib-history cap (recency-bounded reads + prune)
+      .index("by_book_status_entryTime", ["book", "status", "entryTime"]) // closed-list keyset paging (desc)
       .index("by_book_status_coin", ["book", "status", "coin"]) // O(1) open-duplicate check
       // Idempotency-key dedupe (2026-09): (book, coin, signalTime) is the
       // natural key of one strategy signal — the close of the 15m bar the
@@ -230,6 +231,21 @@ const schema = defineSchema(
         }),
       ),
     }),
+
+    // ── Layer 2: precomputed book summary (I/O optimization, 2026-09) ──
+    // ONE doc per book holding aggregate stats of its CLOSED trades. The
+    // trades tab reads this single doc instead of subscribing to the whole
+    // book (239+ rows) — recomputed server-side whenever a layer2 trade
+    // closes. Deep analytics still reads full history on demand (Advanced
+    // Data tab), so this table never needs to be large.
+    bookStats: defineTable({
+      book: v.string(),          // "layer2"
+      closedCount: v.number(),
+      wins: v.number(),
+      realizedPnl: v.number(),   // sum of closed pnlUsd
+      totalFeesUsd: v.number(),
+      updatedAt: v.number(),
+    }).index("by_book", ["book"]),
 
     // ── Layer 2: Configurable Strategy Parameters ──
     strategyConfig: defineTable({
