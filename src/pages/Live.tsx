@@ -89,6 +89,9 @@ export default function Live() {
   const [levInput, setLevInput] = useState<string>("");
   const [riskInput, setRiskInput] = useState<string>("");
   const [maxPosInput, setMaxPosInput] = useState<string>("");
+  const [riskSaving, setRiskSaving] = useState(false);
+  const [riskError, setRiskError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   const ready = account !== undefined && account !== null;
   const enabled = !!account?.enabled;
@@ -157,6 +160,12 @@ export default function Live() {
     }
   };
 
+  useEffect(() => {
+    if (openTrades.length === 0) return;
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [openTrades.length]);
+
   const saveRisk = async () => {
     const leverage = levInput !== "" ? Number(levInput) : undefined;
     const riskPctNum = riskInput !== "" ? Number(riskInput) : undefined;
@@ -173,15 +182,23 @@ export default function Live() {
       toast.error("Max open positions must be a whole number between 1 and 20");
       return;
     }
-    await updateSettings({ leverage, riskPct: riskPctNum, maxOpenPositions: maxPosNum }).catch((e: any) =>
-      toast.error("Save failed", { description: e?.message }),
-    );
-    setLevInput("");
-    setRiskInput("");
-    setMaxPosInput("");
-    toast.success("Risk settings saved", {
-      description: `Leverage ${leverage ?? lev}x · risk ${riskPctNum ?? riskPct}% per trade · max ${maxPosNum ?? maxOpen} open`,
-    });
+    setRiskSaving(true);
+    setRiskError(null);
+    try {
+      await updateSettings({ leverage, riskPct: riskPctNum, maxOpenPositions: maxPosNum });
+      setLevInput("");
+      setRiskInput("");
+      setMaxPosInput("");
+      toast.success("Risk settings saved", {
+        description: `Leverage ${leverage ?? lev}x · risk ${riskPctNum ?? riskPct}% per trade · max ${maxPosNum ?? maxOpen} open`,
+      });
+    } catch (e: any) {
+      const message = e?.message ?? "Unable to save risk settings";
+      setRiskError(message);
+      toast.error("Save failed", { description: message });
+    } finally {
+      setRiskSaving(false);
+    }
   };
 
   const handleClose = async (id: string) => {
@@ -331,6 +348,15 @@ export default function Live() {
           subtitle="Applied to every NEW live entry — open positions keep their entry leverage and SL/TP"
           className="mb-4"
         >
+          {enabled && (
+            <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-200/60 bg-amber-50/60 p-3 text-[11px] text-amber-700">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <span>Live is armed. These values affect new real entries on the next 15-minute scan; existing positions are unchanged.</span>
+            </div>
+          )}
+          {riskError && (
+            <p className="mb-2 text-[11px] font-medium text-red-500" role="alert">{riskError}</p>
+          )}
           <div className="flex flex-wrap items-end gap-3">
             {[
               { label: "Leverage", value: levInput !== "" ? levInput : String(lev), set: setLevInput, min: 1, max: 125, step: 1, hint: "×" },
@@ -355,10 +381,10 @@ export default function Live() {
               size="sm"
               variant="outline"
               className="mb-5 rounded-lg border-slate-200/60 bg-white/40 text-slate-600 backdrop-blur-sm"
-              disabled={levInput === "" && riskInput === "" && maxPosInput === ""}
+              disabled={riskSaving || (levInput === "" && riskInput === "" && maxPosInput === "")}
               onClick={saveRisk}
             >
-              Save
+              {riskSaving ? "Saving…" : "Save"}
             </Button>
           </div>
           <p className="text-[10px] text-slate-400">
@@ -423,7 +449,7 @@ export default function Live() {
                       <Td right>{usd(t.marginUsd)}</Td>
                       <Td right>{t.leverage}x</Td>
                       <Td>{t.session ? <Chip tone="brand">{t.session}</Chip> : "—"}</Td>
-                      <Td className="text-[11px] text-slate-500">{dur(Date.now() - t.entryTime)}</Td>
+                      <Td className="text-[11px] text-slate-500">{dur(now - t.entryTime)}</Td>
                       <Td className="text-right">
                         <Button
                           size="sm"

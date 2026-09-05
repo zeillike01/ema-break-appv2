@@ -101,6 +101,7 @@ export function StrategyConfigPanel() {
   const [runOutput, setRunOutput] = useState<string[]>([]);
   const [showOutput, setShowOutput] = useState(false);
   const [running, setRunning] = useState<"layer1" | "layer2" | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const runLayer1 = useAction(api.marketData.marketDataTick);
   const runLayer2 = useAction(api.strategyEngine.strategyTick);
@@ -133,6 +134,10 @@ export function StrategyConfigPanel() {
     try {
       await updateConfig(side === "LONG" ? { longSessions: ordered } : { shortSessions: ordered });
       setSessionFlash(`saved ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      if (side === "LONG") setLongSessions(cur);
+      else setShortSessions(cur);
+      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setSessionSaving(false);
     }
@@ -146,7 +151,7 @@ export function StrategyConfigPanel() {
     try {
       await updateConfig(side === "LONG" ? { allowLong: next } : { allowShort: next });
       setSessionFlash(
-        `LONG ${next ? "allowed" : "blocked"} · ${new Date().toLocaleTimeString()}`,
+        `${side} ${next ? "allowed" : "blocked"} · ${new Date().toLocaleTimeString()}`,
       );
     } catch {
       // revert optimistic state on failure
@@ -166,17 +171,22 @@ export function StrategyConfigPanel() {
 
   const handleSave = async () => {
     setSaving(true);
+    setSaveError(null);
     try {
       await updateConfig(local as any);
       setDirty(false);
       setLastSaved(new Date().toLocaleTimeString());
+    } catch (e: any) {
+      setSaveError(e?.message ?? "Unable to save strategy settings");
     } finally {
       setSaving(false);
     }
   };
 
   const handleReset = async () => {
-    const result = await resetConfig();
+    setSaveError(null);
+    try {
+      const result = await resetConfig();
     if (result?.config) {
       const vals: Record<string, number> = {};
       for (const f of FIELDS) {
@@ -189,6 +199,9 @@ export function StrategyConfigPanel() {
       setShortSessions(result.config.shortSessions ?? []);
       setDirty(false);
       setLastSaved("reset");
+      }
+    } catch (e: any) {
+      setSaveError(e?.message ?? "Unable to reset strategy settings");
     }
   };
 
@@ -261,6 +274,10 @@ export function StrategyConfigPanel() {
       }
     >
       <div className="space-y-5">
+        <div className="flex items-start gap-2 rounded-xl border border-amber-200/60 bg-amber-50/60 p-3 text-[11px] leading-relaxed text-amber-700">
+          <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
+          <span>Shared controls: changes affect paper immediately and can affect new live entries when the Live bot is armed.</span>
+        </div>
         {/* Engine readout */}
         <div className="flex items-center justify-between rounded-xl border border-white/50 bg-white/35 px-3 py-2 text-[11px] text-slate-500">
           <span>EMA {local.emaFast ?? "?"}/{local.emaSlow ?? "?"}</span>
@@ -346,6 +363,7 @@ export function StrategyConfigPanel() {
         </section>
 
         {/* ── Save / reset ── */}
+        {saveError && <p className="text-[11px] font-medium text-red-500" role="alert">{saveError}</p>}
         <div className="flex items-center gap-2">
           <Button size="sm" onClick={handleSave} disabled={!dirty || saving} className="gap-1.5">
             <Save className="h-3.5 w-3.5" />
