@@ -213,6 +213,25 @@ export const getLiveClosedTrades = query({
 export const getLiveClosedStats = query({
   args: {},
   handler: async (ctx) => {
+    // I/O optimization (mirrors paper's bookStats): the /live header stats
+    // read ONE aggregated liveStats doc instead of collecting up to 500
+    // closed liveTrades rows on every subscription invalidation. Fallback to
+    // the raw scan only if the doc doesn't exist yet (e.g. rows closed before
+    // this aggregation shipped) — once markLiveClosed writes the doc, the
+    // fallback is never hit again.
+    const doc = await ctx.db.query("liveStats").first();
+    if (doc) {
+      const { closedCount, wins, totalPnl, totalFeesUsd, realizedRSum } = doc;
+      return {
+        closedCount,
+        wins,
+        losses: closedCount - wins,
+        totalPnl,
+        totalFees: totalFeesUsd,
+        avgR: closedCount > 0 ? realizedRSum / closedCount : 0,
+        winRate: closedCount > 0 ? (wins / closedCount) * 100 : 0,
+      };
+    }
     const closed = await ctx.db
       .query("liveTrades")
       .withIndex("by_status_entryTime", (q) => q.eq("status", "closed"))
@@ -352,6 +371,24 @@ export const markLiveClosed = mutation({
       .withIndex("by_name", (q) => q.eq("name", "live"))
       .first();
     if (acc) await ctx.db.patch(acc._id, { totalCloses: (acc.totalCloses ?? 0) + 1 });
+
+    // Maintain the aggregated liveStats doc (single read-modify-write on one
+    // doc — closes are rare and Convex retries write conflicts). Without it
+    // the /live header stats fall back to scanning closed history.
+    const pnl = args.pnlUsd ?? 0;
+    const fees = args.feesUsd ?? 0;
+    const r = args.realizedR ?? 0;
+    const stats = await ctx.db.query("liveStats").first();
+    const payload = {
+      closedCount: (stats?.closedCount ?? 0) + 1,
+      wins: (stats?.wins ?? 0) + (pnl > 0 ? 1 : 0),
+      totalPnl: (stats?.totalPnl ?? 0) + pnl,
+      totalFeesUsd: (stats?.totalFeesUsd ?? 0) + fees,
+      realizedRSum: (stats?.realizedRSum ?? 0) + r,
+      updatedAt: Date.now(),
+    };
+    if (stats) await ctx.db.patch(stats._id, payload);
+    else await ctx.db.insert("liveStats", payload);
     return { ok: true };
   },
 });

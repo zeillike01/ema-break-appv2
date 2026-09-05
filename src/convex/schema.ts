@@ -321,6 +321,21 @@ const schema = defineSchema(
       totalEntryErrors: v.optional(v.number()),
     }).index("by_name", ["name"]),
 
+    // Live closed-book summary (I/O optimization — mirrors bookStats for
+    // paper). The /live header stats (Closed / Win Rate / Realized PnL) used
+    // to be computed from a live subscription collecting up to 500 closed
+    // liveTrades rows — re-run on EVERY live write once history grows, the
+    // same whole-book pattern that blew paper's Database I/O meter (fixed
+    // there via bookStats). ONE doc, patched inside markLiveClosed.
+    liveStats: defineTable({
+      closedCount: v.number(),
+      wins: v.number(),
+      totalPnl: v.number(),
+      totalFeesUsd: v.number(),
+      realizedRSum: v.number(),
+      updatedAt: v.number(),
+    }),
+
     // Live trades — REAL positions mirrored for the UI. Book never mixes with
     // paperTrades: the user wanted a brand-new live ledger, so history starts
     // empty the first time the bot is armed.
