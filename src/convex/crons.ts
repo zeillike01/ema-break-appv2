@@ -26,16 +26,10 @@
  * the same 15m-bar logic.
  *
  * ── CRON GATE ──
- * The 2026-09 migration tried to move the live bot to a fresh Convex team
- * (zz12/ema-break-bot, deployment handsome-seal-923) to escape the old team's
- * exhausted free-tier meter, and the frontend briefly pinned to it. That
- * migration is unreachable from this environment (no valid CLI token for the
- * zz12 team — the CLI gets AccessTokenInvalid), so the platform's code pushes
- * only ever land on the managed deployment (ayo-kana:trading-bot →
- * tacit-cow-15), which is where the browser client now points. Crons are
- * registered ONLY on deployments where the CRONS_ENABLED env var is set to
- * "1" so a stale deployment receiving a push can't run its own engine in
- * parallel; tacit-cow-15 has CRONS_ENABLED=1 and is the single active engine.
+ * Paper + live engines run on the single managed deployment (tacit-cow-15),
+ * which has CRONS_ENABLED=1. The gate registers crons ONLY where
+ * CRONS_ENABLED == "1", so a stale deployment that happens to receive a push
+ * can't run its own engine in parallel.
  */
 import { cronJobs } from "convex/server";
 import { api } from "./_generated/api";
