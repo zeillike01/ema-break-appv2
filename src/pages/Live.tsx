@@ -110,7 +110,10 @@ export default function Live() {
   const lastScan = account?.lastScanAt ? pht(account.lastScanAt, false) : null;
   const lastExit = account?.lastExitAt ? pht(account.lastExitAt, false) : null;
 
-  const closed = closedTrades.length;
+  // Stats are aggregated across the entire live ledger; the table is only a
+  // bounded recent slice. Use the aggregate count for win/loss math so the
+  // headline never compares total wins with only the first 100 rows.
+  const closed = stats?.closedCount ?? closedTrades.length;
   const wins = stats?.wins ?? 0;
   const pnl = stats?.totalPnl ?? 0;
   const fees = stats?.totalFees ?? 0;
@@ -138,10 +141,16 @@ export default function Live() {
   };
 
   const handleStop = async () => {
-    await setEnabled({ enabled: false }).catch(() => {});
-    toast("Live bot stopped", {
-      description: "No new entries. Open positions are still managed to their SL/TP by the exit cron.",
-    });
+    try {
+      await setEnabled({ enabled: false });
+      toast("Live bot stopped", {
+        description: "No new entries. Open positions are still managed to their SL/TP by the exit cron.",
+      });
+    } catch (e: any) {
+      toast.error("Could not stop live bot", {
+        description: e?.message ?? "The enable state was not changed.",
+      });
+    }
   };
 
   const handleProbe = async () => {
@@ -406,7 +415,49 @@ export default function Live() {
               No open live positions. When armed, the engine places real orders the moment a signal qualifies.
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              <div className="space-y-2 md:hidden">
+                {openTrades.map((t: any) => (
+                  <div key={t._id} className="rounded-xl border border-white/50 bg-white/35 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-slate-700">{t.coin}</span>
+                          <SidePill side={t.type} />
+                        </div>
+                        <p className="mt-1 text-[10px] text-slate-400">{t.session ? `${t.session} · ` : ""}{dur(now - t.entryTime)} held</p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 shrink-0 border-rose-200/70 bg-rose-50/60 px-2.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-100/80"
+                        disabled={closing === t._id}
+                        onClick={() => handleClose(t._id)}
+                      >
+                        {closing === t._id ? <Loader2 className="size-3 animate-spin" /> : <Power className="size-3" />}
+                        Close
+                      </Button>
+                    </div>
+                    <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                      <MobileValue label="Entry" value={t.entryPrice ? usd(t.entryPrice, 4) : "—"} />
+                      <MobileValue label="Margin" value={usd(t.marginUsd)} />
+                      <MobileValue label="Stop loss" value={usd(t.slPrice, 4)} tone="down" />
+                      <MobileValue label="Take profit" value={usd(t.tpPrice, 4)} tone="up" />
+                      <MobileValue label="Size" value={`${t.volContracts ?? "—"} contracts`} />
+                      <MobileValue label="Leverage" value={`${t.leverage ?? "—"}x`} />
+                    </div>
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/40 pt-2">
+                      {t.exchangeStop === false || t.exchangeStop == null ? (
+                        <Chip tone="amber">monitor-managed</Chip>
+                      ) : (
+                        <Chip tone="up">exchange stop</Chip>
+                      )}
+                      <span className="text-[10px] text-slate-400">SL/TP protection</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden overflow-x-auto md:block">
               <table className="w-full border-separate border-spacing-0">
                 <FrostHead>
                   <Th>Coin</Th>
@@ -466,7 +517,8 @@ export default function Live() {
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </GlassCard>
 
@@ -486,7 +538,36 @@ export default function Live() {
               No closed live trades yet. Nothing is migrated from paper — this book only records real fills from this page.
             </p>
           ) : (
-            <div className="max-h-96 overflow-x-auto overflow-y-auto rounded-xl border border-white/30">
+            <>
+              <div className="space-y-2 md:hidden">
+                {closedTrades.map((t: any) => {
+                  const isWin = (t.pnlUsd ?? 0) > 0;
+                  return (
+                    <div key={t._id} className="rounded-xl border border-white/50 bg-white/35 p-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-slate-700">{t.coin}</span>
+                          <SidePill side={t.type} />
+                        </div>
+                        <span className={cn("text-sm font-bold tabular-nums", isWin ? "text-emerald-600" : "text-red-500")}>
+                          {t.pnlUsd != null ? signedUsd(t.pnlUsd) : "—"}
+                        </span>
+                      </div>
+                      <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                        <MobileValue label="Entry" value={t.entryPrice ? usd(t.entryPrice, 4) : "—"} />
+                        <MobileValue label="Exit" value={t.exitPrice ? usd(t.exitPrice, 4) : "—"} />
+                        <MobileValue label="Result" value={t.reason ?? "—"} />
+                        <MobileValue label="R multiple" value={t.realizedR != null ? `${t.realizedR >= 0 ? "+" : ""}${Number(t.realizedR).toFixed(1)}R` : "—"} tone={isWin ? "up" : "down"} />
+                      </div>
+                      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/40 pt-2 text-[10px] text-slate-400">
+                        {t.session && <Chip tone="brand">{t.session}</Chip>}
+                        <span>closed {pht(t.exitTime)}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="hidden max-h-96 overflow-x-auto overflow-y-auto rounded-xl border border-white/30 md:block">
               <table className="w-full border-separate border-spacing-0">
                 <FrostHead>
                   <Th>Coin</Th>
@@ -531,14 +612,14 @@ export default function Live() {
                           {t.pnlUsd != null ? signedUsd(t.pnlUsd) : "n/a"}
                         </Td>
                         <Td right className="text-[11px] text-slate-500">{t.feesUsd ? usd(t.feesUsd) : "—"}</Td>
-                        <Td>{t.session ? <Chip tone="brand">{t.session}</Chip> : "—"}</Td>
-                        <Td className="text-[11px] text-slate-500">{pht(t.entryTime)}</Td>
+                        <Td>{t.session ? <Chip tone="brand">{t.session}</Chip> : "—"}</Td>                          <Td className="text-[11px] text-slate-500">{pht(t.exitTime)}</Td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </GlassCard>
 
@@ -640,5 +721,30 @@ export default function Live() {
         </AlertDialogContent>
       </AlertDialog>
     </main>
+  );
+}
+
+function MobileValue({
+  label,
+  value,
+  tone = "flat",
+}: {
+  label: string;
+  value: ReactNode;
+  tone?: "up" | "down" | "flat";
+}) {
+  return (
+    <div className="min-w-0 rounded-lg border border-white/40 bg-white/30 px-2.5 py-2">
+      <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
+      <p
+        className={cn(
+          "mt-0.5 truncate text-xs font-semibold tabular-nums",
+          tone === "up" ? "text-emerald-600" : tone === "down" ? "text-rose-600" : "text-slate-600",
+        )}
+        title={typeof value === "string" ? value : undefined}
+      >
+        {value}
+      </p>
+    </div>
   );
 }

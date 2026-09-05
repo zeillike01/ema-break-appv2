@@ -17,6 +17,7 @@ import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 import {
   Chip,
   FrostHead,
@@ -70,6 +71,7 @@ export function Layer2TradesView() {
 
   const [livePnl, setLivePnl] = useState<any>(null);
   const [closing, setClosing] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const ensuredRef = useRef(false);
 
   const openTrades = openTradesQuery ?? [];
@@ -97,6 +99,12 @@ export function Layer2TradesView() {
       });
     }
   }, [statsQuery, ensureStats]);
+
+  useEffect(() => {
+    if (openTrades.length === 0) return;
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [openTrades.length]);
 
   // Poll live PnL every 5 min when there are open positions (aligned with the
   // bot's exit-tick cadence — positions only close on that 5-min cron).
@@ -235,7 +243,7 @@ export function Layer2TradesView() {
               <tbody>
                 {openTrades.map((t: any, i: number) => {
                   const live = pnlFor(t._id);
-                  const holdMs = Date.now() - t.entryTime;
+                  const holdMs = Math.max(0, now - t.entryTime);
                   const winning = live?.winning ?? false;
                   const pnlUsd = live?.pnlUsd ?? 0;
                   const progress = live?.progressPct ?? 0;
@@ -294,8 +302,16 @@ export function Layer2TradesView() {
                             setClosing(t._id);
                             try {
                               await closeManual({ tradeId: t._id });
-                            } catch {}
-                            setClosing(null);
+                              toast.success(`${t.coin} close requested`, {
+                                description: "The paper ledger will update when the close is applied.",
+                              });
+                            } catch (e: any) {
+                              toast.error("Paper close failed", {
+                                description: e?.message ?? "Unable to close this position.",
+                              });
+                            } finally {
+                              setClosing(null);
+                            }
                           }}
                         >
                           {closing === t._id ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-3" />}
