@@ -108,11 +108,13 @@ export default function Live() {
   const [closing, setClosing] = useState<string | null>(null);
   const [levInput, setLevInput] = useState<string>("");
   const [riskInput, setRiskInput] = useState<string>("");
+  const [maxPosInput, setMaxPosInput] = useState<string>("");
 
   const ready = account !== undefined && account !== null;
   const enabled = !!account?.enabled;
   const lev = account?.leverage ?? 50;
   const riskPct = account?.riskPct ?? 2.5;
+  const maxOpen = account?.maxOpenPositions ?? 3;
 
   // Ensure the liveAccount row exists once (idempotent) before the UI relies
   // on it — mutations never run from render.
@@ -176,6 +178,7 @@ export default function Live() {
   const saveRisk = async () => {
     const leverage = levInput !== "" ? Number(levInput) : undefined;
     const riskPctNum = riskInput !== "" ? Number(riskInput) : undefined;
+    const maxPosNum = maxPosInput !== "" ? Number(maxPosInput) : undefined;
     if (leverage != null && (isNaN(leverage) || leverage < 1 || leverage > 125)) {
       toast.error("Leverage must be between 1 and 125");
       return;
@@ -184,13 +187,18 @@ export default function Live() {
       toast.error("Risk % must be between 0.1 and 10");
       return;
     }
-    await updateSettings({ leverage, riskPct: riskPctNum }).catch((e: any) =>
+    if (maxPosNum != null && (isNaN(maxPosNum) || !Number.isInteger(maxPosNum) || maxPosNum < 1 || maxPosNum > 20)) {
+      toast.error("Max open positions must be a whole number between 1 and 20");
+      return;
+    }
+    await updateSettings({ leverage, riskPct: riskPctNum, maxOpenPositions: maxPosNum }).catch((e: any) =>
       toast.error("Save failed", { description: e?.message }),
     );
     setLevInput("");
     setRiskInput("");
+    setMaxPosInput("");
     toast.success("Risk settings saved", {
-      description: `Leverage ${leverage ?? lev}x · risk ${riskPctNum ?? riskPct}% per trade`,
+      description: `Leverage ${leverage ?? lev}x · risk ${riskPctNum ?? riskPct}% per trade · max ${maxPosNum ?? maxOpen} open`,
     });
   };
 
@@ -381,11 +389,23 @@ export default function Live() {
                 className="mt-1 block w-28 rounded-lg border border-white/40 bg-white/50 px-3 py-1.5 text-sm text-slate-700 backdrop-blur-sm outline-none focus:border-sky-300 disabled:opacity-50"
               />
             </div>
+            <div>
+              <label className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Max open positions</label>
+              <input
+                type="number"
+                value={maxPosInput !== "" ? maxPosInput : maxOpen}
+                min={1}
+                max={20}
+                disabled={enabled}
+                onChange={(e) => setMaxPosInput(e.target.value)}
+                className="mt-1 block w-28 rounded-lg border border-white/40 bg-white/50 px-3 py-1.5 text-sm text-slate-700 backdrop-blur-sm outline-none focus:border-sky-300 disabled:opacity-50"
+              />
+            </div>
             <Button
               size="sm"
               variant="outline"
               className="rounded-lg border-slate-200/60 bg-white/40 text-slate-600 backdrop-blur-sm"
-              disabled={enabled || (levInput === "" && riskInput === "")}
+              disabled={enabled || (levInput === "" && riskInput === "" && maxPosInput === "")}
               onClick={saveRisk}
             >
               Save
@@ -393,7 +413,7 @@ export default function Live() {
             <p className="text-[10px] text-slate-400 w-full md:w-auto md:ml-1">
               {enabled
                 ? "Stop the bot to change risk settings (open positions are unaffected)."
-                : `Current: ${lev}x leverage · ${riskPct}% of live USDT equity risked per trade.`}
+                : `Current: ${lev}x leverage · ${riskPct}% of live USDT equity risked per trade · max ${maxOpen} concurrent positions.`}
             </p>
           </div>
         </GlassCard>
@@ -419,7 +439,7 @@ export default function Live() {
         {/* ── Stats ── */}
         <div className="grid grid-cols-2 lg:grid-cols-6 gap-2 mb-4">
           <StatTile label="Exchange balance" value={usd(balanceUsd)} tone={(balanceUsd ?? 0) > 0 ? "up" : "flat"} />
-          <StatTile label="Open positions" value={openTrades.length} />
+          <StatTile label="Open positions" value={`${openTrades.length} / ${maxOpen}`} />
           <StatTile label="Closed" value={closed} />
           <StatTile label="Wins / Losses" value={closed > 0 ? `${wins} / ${closed - wins}` : "—"} />
           <StatTile label="Win rate" value={closed > 0 ? `${winRate.toFixed(0)}%` : "—"} />
@@ -575,6 +595,11 @@ export default function Live() {
               <span className="font-medium text-slate-600">Exits:</span> the 5-min exit check closes positions at your SL/TP
               (isolated margin, market close). If a position disappears on the exchange another way, the ledger is marked
               closed without inventing a PnL.
+            </li>
+            <li>
+              <span className="font-medium text-slate-600">Position cap:</span> never more than{" "}
+              {maxOpen} concurrent live positions — counted on the exchange itself, not just the ledger. Entry scans are
+              skipped while the cap is full; raise it in Risk settings once more funds are in.
             </li>
             <li>
               <span className="font-medium text-slate-600">Safety:</span> nothing is placed unless you press Start live bot,

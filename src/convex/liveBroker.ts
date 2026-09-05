@@ -37,6 +37,7 @@ import { createHmac } from "node:crypto";
 import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { api } from "./_generated/api";
+import { LIVE_DEFAULT_MAX_OPEN_POSITIONS } from "./liveEngine";
 import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { resolveSignalBarTime } from "../lib/strategy-utils";
 import { resolveConfig, computeLayer2Signal, ema } from "../lib/layer2-signal";
@@ -275,6 +276,7 @@ async function processPairLive(
   now: number,
   openCoinSet: Set<string>,
   recentTimes: Map<string, number>,
+  cap: { max: number; used: number }, // shared per-tick position-cap state
   errors: { count: number; messages: string[] },
 ): Promise<{ pair: string; result: string; entered: boolean }> {
   try {
@@ -373,18 +375,33 @@ async function processPairLive(
     const { slPrice, tpPrice, vol, notionalUsd, marginUsd } = size;
 
     // Place the real market order (open long = 1 / open short = 3).
+    // Position-cap claim: the check + increment are two synchronous
+    // statements (no await between them), so sibling pairs in the same
+    // parallel batch cannot both pass the cap. A failed order releases the
+    // claimed slot so a rejection can't leak capacity for the rest of the
+    // tick.
     const externalOid = `lv${signalBarTime}-${pair.toLowerCase()}`;
     const sideNum = signal.side === "LONG" ? 1 : 3;
-    const order: any = await privateRequest("POST", "/api/v1/private/order/create", {
-      symbol: `${pair}_USDT`,
-      price: 0, // 0 = market price
-      vol,
-      leverage,
-      side: sideNum,
-      type: 5, // market
-      openType: 1, // isolated
-      externalOid,
-    });
+    if (cap.used >= cap.max) {
+      return { pair, result: `${pair}: skip — position cap reached (${cap.used}/${cap.max})`, entered: false };
+    }
+    cap.used++;
+    let order: any;
+    try {
+      order = await privateRequest("POST", "/api/v1/private/order/create", {
+        symbol: `${pair}_USDT`,
+        price: 0, // 0 = market price
+        vol,
+        leverage,
+        side: sideNum,
+        type: 5, // market
+        openType: 1, // isolated
+        externalOid,
+      });
+    } catch (e: any) {
+      cap.used--; // release the claimed slot — the order never filled
+      throw e;
+    }
     const orderId = String(order?.orderId ?? "");
 
     const rec = await ctx.runMutation(api.liveEngine.recordLiveEntry, {
@@ -474,9 +491,49 @@ export const liveEntryTick = action({
         return { status: "error", scanned: 0, entries: 0, results: [String(e?.message ?? e)] };
       }
 
-      // Open live positions (per-coin re-entry guard) + per-pair cooldowns.
+      // Open live positions + max-open-position cap. Exposure is counted on
+      // EXCHANGE TRUTH: real open positions from MEXC (union with the ledger,
+      // which can briefly lag a manual close on the exchange). The exchange
+      // fetch is best-effort — on failure we fall back to ledger-only guards
+      // and say so in the diagnostics. Cap is "3 for now — raise with funds".
       const openTrades: any[] = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
       const openCoinSet = new Set(openTrades.map((t: any) => t.coin));
+      let exchangeCount = 0;
+      let exchangeOk = false;
+      try {
+        const exchangePositions = await fetchOpenPositions();
+        exchangeOk = true;
+        const seenSyms = new Set<string>();
+        for (const key of exchangePositions.keys()) {
+          // Keys are `${coin}_USDT_${sideNum}` plus a `${coin}_USDT_0`
+          // fallback per row — count each underlying symbol once.
+          const sym = key.replace(/_\d+$/, "");
+          if (seenSyms.has(sym)) continue;
+          seenSyms.add(sym);
+          exchangeCount++;
+          openCoinSet.add(sym.replace(/_USDT$/, ""));
+        }
+      } catch { /* ledger-only fallback below */ }
+
+      // Conservative pressure = whichever count is higher; entries only ever
+      // ADD to it, so starting at the max of the two can't under-guard.
+      const maxOpen = account.maxOpenPositions ?? LIVE_DEFAULT_MAX_OPEN_POSITIONS;
+      const cap = { max: maxOpen, used: Math.max(openTrades.length, exchangeCount) };
+      if (cap.used >= cap.max) {
+        const note = exchangeOk ? "" : " · exchange count unknown — ledger only";
+        await ctx.runMutation(api.liveEngine.setLiveMeta, {
+          lastScanAt: now,
+          lastScanResult: `POSITION CAP REACHED — ${cap.used} of ${cap.max} open · no entry scan this tick${note}`,
+          balanceUsd,
+          walletBalanceUsd: walletUsd,
+        });
+        return {
+          status: "ok",
+          scanned: 0,
+          entries: 0,
+          results: [`position cap reached (${cap.used}/${cap.max}) — no new entries this tick`],
+        };
+      }
       // Per-pair cooldowns (1h since last live ENTRY — mirrors the paper
       // cooldowns doc). The persisted account.lastSignalTimes map is the ONLY
       // record that survives a close — open-trade rows vanish when the exit
@@ -499,7 +556,7 @@ export const liveEntryTick = action({
         const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
         const out = await Promise.all(
           batch.map((m: any) =>
-            processPairLive(ctx, m.pair, m, cfg, account, balanceUsd, now, openCoinSet, recentTimes, errors),
+            processPairLive(ctx, m.pair, m, cfg, account, balanceUsd, now, openCoinSet, recentTimes, cap, errors),
           ),
         );
         for (const r of out) {
@@ -515,7 +572,9 @@ export const liveEntryTick = action({
       }
       const summary =
         `${results.length} scanned · ${entryCount} entered · ${errors.count} error(s)` +
-        (errors.messages.length ? ` · ${errors.messages.join(" | ")}` : "");
+        (errors.messages.length ? ` · ${errors.messages.join(" | ")}` : "") +
+        ` · positions ${cap.used}/${cap.max}` +
+        (exchangeOk ? "" : " · exchange position count unknown — ledger-only cap");
       await ctx.runMutation(api.liveEngine.setLiveMeta, {
         lastScanAt: now,
         lastScanResult: summary,

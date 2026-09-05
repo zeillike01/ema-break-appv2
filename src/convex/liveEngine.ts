@@ -22,6 +22,11 @@ import { tryAcquireLease } from "../lib/strategy-utils";
 // live positions behave like the paper book would print.
 export const LIVE_DEFAULT_LEVERAGE = 50;
 export const LIVE_DEFAULT_RISK_PCT = 2.5;
+// Concurrent live-position cap. User: "3 for now — we will add more when we
+// get more funds" — stored on the account doc + editable in the /live Risk
+// settings (raise it from the UI later, no code change needed).
+export const LIVE_DEFAULT_MAX_OPEN_POSITIONS = 3;
+export const LIVE_MAX_OPEN_POSITIONS_UPPER = 20; // UI/engine clamp
 export const LIVE_TICK_LEASE_MS = 25 * 60_000; // same run-guard lease as strategyTick
 
 // ── Account ──
@@ -39,6 +44,7 @@ export const ensureLiveAccount = mutation({
       enabled: false,
       leverage: LIVE_DEFAULT_LEVERAGE,
       riskPct: LIVE_DEFAULT_RISK_PCT,
+      maxOpenPositions: LIVE_DEFAULT_MAX_OPEN_POSITIONS,
     });
     const doc = await ctx.db.get(id);
     return doc;
@@ -81,6 +87,7 @@ export const setLiveEnabled = mutation({
       enabled: args.enabled,
       leverage: LIVE_DEFAULT_LEVERAGE,
       riskPct: LIVE_DEFAULT_RISK_PCT,
+      maxOpenPositions: LIVE_DEFAULT_MAX_OPEN_POSITIONS,
       enabledSince: args.enabled ? now : undefined,
       firstEnabledAt: args.enabled ? now : undefined,
     });
@@ -92,6 +99,7 @@ export const updateLiveSettings = mutation({
   args: {
     leverage: v.optional(v.number()),
     riskPct: v.optional(v.number()),
+    maxOpenPositions: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const acc = await ctx.db
@@ -101,12 +109,16 @@ export const updateLiveSettings = mutation({
     const patch: Record<string, any> = {};
     if (args.leverage != null) patch.leverage = Math.max(1, Math.min(125, Math.round(args.leverage)));
     if (args.riskPct != null) patch.riskPct = Math.max(0.1, Math.min(10, args.riskPct));
+    if (args.maxOpenPositions != null) {
+      patch.maxOpenPositions = Math.max(1, Math.min(LIVE_MAX_OPEN_POSITIONS_UPPER, Math.round(args.maxOpenPositions)));
+    }
     if (!acc) {
       const id = await ctx.db.insert("liveAccount", {
         name: "live",
         enabled: false,
         leverage: patch.leverage ?? LIVE_DEFAULT_LEVERAGE,
         riskPct: patch.riskPct ?? LIVE_DEFAULT_RISK_PCT,
+        maxOpenPositions: patch.maxOpenPositions ?? LIVE_DEFAULT_MAX_OPEN_POSITIONS,
       });
       return { ok: true, id };
     }

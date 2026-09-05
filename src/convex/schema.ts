@@ -298,6 +298,7 @@ const schema = defineSchema(
       enabled: v.boolean(),                 // button on/off (start/stop)
       leverage: v.number(),                 // exchange leverage on new entries (default 50, editable in UI)
       riskPct: v.number(),                  // % of live USDT equity risked per trade (default 2.5)
+      maxOpenPositions: v.optional(v.number()), // concurrent live-position cap (default 3 — raised in Risk settings when more funds land)
       scanLockUntil: v.optional(v.number()),// run-guard lease expiry (ms) — mirrors acquireStrategyTickLock
       enabledSince: v.optional(v.number()),
       firstEnabledAt: v.optional(v.number()),
