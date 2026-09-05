@@ -482,7 +482,19 @@ export const liveEntryTick = action({
       // Open live positions (per-coin re-entry guard) + per-pair cooldowns.
       const openTrades: any[] = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
       const openCoinSet = new Set(openTrades.map((t: any) => t.coin));
+      // Per-pair cooldowns (1h since last live ENTRY — mirrors the paper
+      // cooldowns doc). The persisted account.lastSignalTimes map is the ONLY
+      // record that survives a close — open-trade rows vanish when the exit
+      // tick closes them, so a map rebuilt from open trades alone lets a pair
+      // re-enter minutes after a stop-loss. Seed from the persisted map first
+      // (pruning entries older than the cooldown so the map self-trims), then
+      // let still-open trades override with their fresher signal times.
       const recentTimes = new Map<string, number>();
+      if (account.lastSignalTimes) {
+        for (const [coin, t] of Object.entries(account.lastSignalTimes)) {
+          if (typeof t === "number" && now - t < COOLDOWN_MS) recentTimes.set(coin, t);
+        }
+      }
       for (const t of openTrades) {
         if (t.signalTime != null) recentTimes.set(t.coin, t.signalTime);
       }
@@ -555,9 +567,16 @@ export const liveExitTick = action({
     }
 
     // Exchange truth: current open positions + snapshot balance.
+    // positionsFetchOk is load-bearing: when the fetch FAILS the map stays
+    // empty, and an empty map is indistinguishable from "no positions". Only a
+    // SUCCESSFUL fetch may conclude a position is gone — a failed fetch must
+    // leave every ledger row open or the bot would mark real positions closed
+    // (and stop managing them) on a transient MEXC error.
+    let positionsFetchOk = false;
     let positionMap = new Map<string, { vol: number; avgPrice: number }>();
     try {
       positionMap = await fetchOpenPositions();
+      positionsFetchOk = true;
     } catch (e: any) {
       results.push(`open-positions fetch failed: ${e?.message ?? e}`);
     }
@@ -591,9 +610,18 @@ export const liveExitTick = action({
       const bestEntry = pos && pos.avgPrice > 0 ? pos.avgPrice : trade.entryPrice;
 
       if (!pos) {
-        // No position on the exchange → closed elsewhere (manual close on the
-        // exchange, TP/SL placed manually, or liquidation). Don't fabricate a
-        // PnL — mark it closed and let the trader verify on MEXC.
+        if (!positionsFetchOk) {
+          // Position status UNKNOWN — the exchange fetch failed this run.
+          // Never fabricate a close on missing data: keep the ledger row open
+          // (and managed) and retry on the next 5-min exit check.
+          results.push(
+            `${trade.coin}: holding (exchange positions fetch FAILED — not closed; will retry next exit check)`,
+          );
+          continue;
+        }
+        // Confirmed absent after a SUCCESSFUL fetch → closed elsewhere (manual
+        // close on the exchange, TP/SL placed manually, or liquidation). Don't
+        // fabricate a PnL — mark it closed and let the trader verify on MEXC.
         await ctx.runMutation(api.liveEngine.markLiveClosed, {
           id: trade._id,
           exitTime: now,
@@ -684,7 +712,12 @@ export const liveExitTick = action({
 
     await ctx.runMutation(api.liveEngine.setLiveMeta, {
       lastExitAt: now,
-      lastExitResult: `${results.length} checked · ${closedCount} closed` + (balanceUsd ? ` · balance ${fmtUsd(balanceUsd)}` : ""),
+      lastExitResult:
+        `${results.length} checked · ${closedCount} closed` +
+        (balanceUsd ? ` · balance ${fmtUsd(balanceUsd)}` : "") +
+        (positionsFetchOk
+          ? ""
+          : " · ⚠ open-positions fetch failed — no positions closed (next 5-min check retries)"),
       balanceUsd,
       walletBalanceUsd: walletUsd,
     }).catch(() => {});
