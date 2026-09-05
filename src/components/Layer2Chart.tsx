@@ -91,6 +91,7 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
   const [candles, setCandles] = useState<any[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [initError, setInitError] = useState<string | null>(null);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
 
   const activePair = pair || tradedPairs[0];
@@ -124,26 +125,31 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
     const el = containerRef.current;
     if (!el) return;
 
-    const chart = createChart(el, {
-      autoSize: true,
-      layout: {
-        background: { type: ColorType.Solid, color: "transparent" },
-        textColor: palette.text,
-        fontSize: 11,
-      },
-      grid: {
-        vertLines: { color: palette.grid },
-        horzLines: { color: palette.grid },
-      },
-      rightPriceScale: { borderColor: palette.border },
-      timeScale: {
-        borderColor: palette.border,
-        timeVisible: true,
-        secondsVisible: false,
-        rightOffset: 4,
-      },
-      crosshair: { mode: 0 as const }, // CrosshairMode.Normal
-    });
+    // Defensive init: if the chart engine throws (zero-size container, canvas
+    // limits, plugin hiccup...) it must NOT take down the whole app — surface
+    // it as an inline error on this tab instead. See InlineErrorBoundary.
+    let chart: IChartApi | null = null;
+    try {
+      chart = createChart(el, {
+        autoSize: true,
+        layout: {
+          background: { type: ColorType.Solid, color: "transparent" },
+          textColor: palette.text,
+          fontSize: 11,
+        },
+        grid: {
+          vertLines: { color: palette.grid },
+          horzLines: { color: palette.grid },
+        },
+        rightPriceScale: { borderColor: palette.border },
+        timeScale: {
+          borderColor: palette.border,
+          timeVisible: true,
+          secondsVisible: false,
+          rightOffset: 4,
+        },
+        crosshair: { mode: 0 as const }, // CrosshairMode.Normal
+      });
 
     const candlesSeries = chart.addSeries(CandlestickSeries, {
       upColor: UP,
@@ -173,10 +179,15 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
     fastSeriesRef.current = fastSeries;
     slowSeriesRef.current = slowSeries;
     markersPluginRef.current = markersPlugin;
+    } catch (e: any) {
+      console.error("[Layer2Chart] engine init failed:", e);
+      try { chart?.remove(); } catch { /* ignore */ }
+      setInitError(e?.message ?? "chart engine failed to start");
+    }
 
     return () => {
       markersPluginRef.current = null;
-      chart.remove();
+      chartRef.current?.remove();
       chartRef.current = null;
       candleSeriesRef.current = null;
       fastSeriesRef.current = null;
@@ -417,6 +428,13 @@ export function Layer2Chart({ trades, emaFast = 7, emaSlow = 30 }: Props) {
       {/* ── Chart surface ── */}
       <div className="relative rounded-xl border border-white/40 bg-white/25 overflow-hidden">
         <div ref={containerRef} className="h-[420px] w-full" />
+        {initError && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/40 backdrop-blur-[2px]">
+            <p className="text-xs font-medium text-rose-600 max-w-sm text-center px-4">
+              Chart engine failed to start: {initError}
+            </p>
+          </div>
+        )}
         {loading && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/40 backdrop-blur-[2px]">
             <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-500">

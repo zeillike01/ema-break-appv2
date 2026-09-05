@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Layer2DataPanel } from "@/components/Layer2DataPanel";
 import { Layer2Chart } from "@/components/Layer2Chart";
+import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { useLayer2HistoryCache } from "@/hooks/useLayer2HistoryCache";
 
 const START_BALANCE = 150;
@@ -130,13 +131,19 @@ export function Layer2Panel() {
         </button>
       </div>
 
-      {view === "data" && <Layer2DataPanel trades={historyTrades} loading={historyLoading} />}
+      {view === "data" && (
+        <InlineErrorBoundary label="Advanced Data">
+          <Layer2DataPanel trades={historyTrades} loading={historyLoading} />
+        </InlineErrorBoundary>
+      )}
       {view === "chart" && (
-        <Layer2Chart
-          trades={historyTrades}
-          emaFast={config?.emaFast ?? 7}
-          emaSlow={config?.emaSlow ?? 30}
-        />
+        <InlineErrorBoundary label="Chart">
+          <Layer2Chart
+            trades={historyTrades}
+            emaFast={config?.emaFast ?? 7}
+            emaSlow={config?.emaSlow ?? 30}
+          />
+        </InlineErrorBoundary>
       )}
       {view === "trades" && (
       <>
