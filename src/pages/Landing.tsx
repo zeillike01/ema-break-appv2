@@ -268,9 +268,10 @@ export default function Landing() {
               Watch the bots trade
             </h2>
             <p className="mt-2 text-sm text-slate-500 max-w-md mx-auto">
-              Sign in to see both books in action: open positions, closed
-              trades, realized PnL and every logged signal — all simulated on
-              live market data.
+              Sign in to watch the Layer 2 paper bot trade live MEXC data —
+              open positions, closed trades, realized PnL and every logged
+              signal — then arm the same bot on the Live page when you are
+              ready for real orders.
             </p>
             <Button
               onClick={() => navigate("/auth")}

@@ -160,7 +160,9 @@ html.dark {
 
 /* ── Surfaces: white-glass → navy glass (same translucency stack) ── */
 .dark .bg-white\/5   { background-color: rgba(148, 163, 184, 0.08); }
+.dark .bg-white\/15  { background-color: rgba(148, 163, 184, 0.12); }
 .dark .bg-white\/20  { background-color: rgba(30, 41, 59, 0.35); }
+.dark .bg-white\/35  { background-color: rgba(30, 41, 59, 0.52); }
 .dark .bg-white\/25  { background-color: rgba(30, 41, 59, 0.42); }
 .dark .bg-white\/30  { background-color: rgba(30, 41, 59, 0.48); }
 .dark .bg-white\/40  { background-color: rgba(30, 41, 59, 0.55); }
@@ -172,6 +174,7 @@ html.dark {
 
 /* ── Borders: white edges → soft slate edges ── */
 .dark .border-white\/20 { border-color: rgba(148, 163, 184, 0.14); }
+.dark .border-white\/60 { border-color: rgba(148, 163, 184, 0.42); }
 .dark .border-white\/30 { border-color: rgba(148, 163, 184, 0.20); }
 .dark .border-white\/40 { border-color: rgba(148, 163, 184, 0.26); }
 .dark .border-white\/50 { border-color: rgba(148, 163, 184, 0.34); }

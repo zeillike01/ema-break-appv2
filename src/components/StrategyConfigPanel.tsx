@@ -1,19 +1,35 @@
 /**
- * Strategy Config Panel — editable EMA strategy parameters.
+ * Strategy Config Console — the single shared tuning surface for the Layer 2
+ * engine (paper AND live read this same strategyConfig doc).
  *
- * Reads from `strategyConfig` table via Convex queries/mutations.
- * Allows real-time tuning of all scoring and risk parameters.
+ * What it edits (all fields the backend actually gates on):
+ *   - EMA / scoring / risk / filter numbers → strategyEngine.updateConfig
+ *   - LONG / SHORT master kill switches (allowLong / allowShort)
+ *   - per-side entry-session allowlists (longSessions / shortSessions)
+ *   - manual "run now" for Layer 1 (data) and Layer 2 (scan)
  */
-
 import { useQuery, useMutation, useAction } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { RotateCcw, Save, Play, Loader2, ChevronDown, ChevronUp } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 import { GlassCard } from "@/components/GlassPanel";
 import { cn } from "@/lib/utils";
+import { Chip } from "@/components/ui-kit";
+import {
+  RotateCcw,
+  Save,
+  Play,
+  Loader2,
+  ChevronDown,
+  ChevronUp,
+  Gauge,
+  SlidersHorizontal,
+  ShieldAlert,
+  Filter,
+} from "lucide-react";
 
 // Entry-session taxonomy — the same 5 labels the bot stamps on every trade
 // (sessionOf in strategyEngine.ts) and the Advanced Data Session Breakdown
@@ -34,28 +50,36 @@ interface FieldDef {
   min?: number;
   max?: number;
   step?: number;
-  group: string;
+  group: "EMA" | "Scoring" | "Risk" | "Filters";
+  suffix?: string;
 }
 
+const GROUPS: Record<FieldDef["group"], { icon: typeof Gauge; blurb: string }> = {
+  EMA: { icon: Gauge, blurb: "Fast/slow EMA cross on closed 15m candles" },
+  Scoring: { icon: SlidersHorizontal, blurb: "Min score + conviction gap, and order-flow weights" },
+  Risk: { icon: ShieldAlert, blurb: "SL / TP distance and fee model applied to every entry" },
+  Filters: { icon: Filter, blurb: "Liquidity & volatility gates that block entries" },
+};
+
 const FIELDS: FieldDef[] = [
-  // EMA Settings
+  // EMA
   { key: "emaFast", label: "Fast EMA", type: "number", min: 2, max: 50, step: 1, group: "EMA" },
   { key: "emaSlow", label: "Slow EMA", type: "number", min: 5, max: 100, step: 1, group: "EMA" },
-  { key: "gapThreshold", label: "Gap Threshold %", type: "number", min: 0, max: 1, step: 0.01, group: "EMA" },
+  { key: "gapThreshold", label: "Gap threshold", type: "number", min: 0, max: 1, step: 0.01, group: "EMA", suffix: "%" },
   // Scoring
-  { key: "minScore", label: "Min Score", type: "number", min: 0, max: 100, step: 1, group: "Scoring" },
-  { key: "minGap", label: "Min Gap", type: "number", min: 0, max: 50, step: 1, group: "Scoring" },
-  { key: "bookWeight", label: "Book Weight", type: "number", min: 0, max: 50, step: 1, group: "Scoring" },
-  { key: "flowWeight", label: "Flow Weight", type: "number", min: 0, max: 50, step: 1, group: "Scoring" },
-  { key: "fundingWeight", label: "Funding Weight", type: "number", min: 0, max: 20, step: 1, group: "Scoring" },
+  { key: "minScore", label: "Min score", type: "number", min: 0, max: 100, step: 1, group: "Scoring" },
+  { key: "minGap", label: "Min score gap", type: "number", min: 0, max: 50, step: 1, group: "Scoring" },
+  { key: "bookWeight", label: "Book weight", type: "number", min: 0, max: 50, step: 1, group: "Scoring" },
+  { key: "flowWeight", label: "Flow weight", type: "number", min: 0, max: 50, step: 1, group: "Scoring" },
+  { key: "fundingWeight", label: "Funding weight", type: "number", min: 0, max: 20, step: 1, group: "Scoring" },
   // Risk
-  { key: "stopLossPct", label: "Stop Loss %", type: "number", min: 0.1, max: 10, step: 0.1, group: "Risk" },
-  { key: "takeProfitPct", label: "Take Profit %", type: "number", min: 0.1, max: 20, step: 0.1, group: "Risk" },
-  { key: "feePct", label: "Fee %", type: "number", min: 0, max: 1, step: 0.01, group: "Risk" },
+  { key: "stopLossPct", label: "Stop loss", type: "number", min: 0.1, max: 10, step: 0.1, group: "Risk", suffix: "%" },
+  { key: "takeProfitPct", label: "Take profit", type: "number", min: 0.1, max: 20, step: 0.1, group: "Risk", suffix: "%" },
+  { key: "feePct", label: "Fees (round trip)", type: "number", min: 0, max: 1, step: 0.01, group: "Risk", suffix: "%" },
   // Filters
-  { key: "spreadTight", label: "Spread Tight %", type: "number", min: 0, max: 0.5, step: 0.01, group: "Filters" },
-  { key: "spreadWide", label: "Spread Wide %", type: "number", min: 0, max: 1, step: 0.01, group: "Filters" },
-  { key: "atrSpikeMult", label: "ATR Spike Mult", type: "number", min: 1, max: 5, step: 0.1, group: "Filters" },
+  { key: "spreadTight", label: "Spread tight", type: "number", min: 0, max: 0.5, step: 0.01, group: "Filters", suffix: "%" },
+  { key: "spreadWide", label: "Spread wide block", type: "number", min: 0, max: 1, step: 0.01, group: "Filters", suffix: "%" },
+  { key: "atrSpikeMult", label: "ATR spike blocker", type: "number", min: 1, max: 5, step: 0.1, group: "Filters", suffix: "×" },
 ];
 
 export function StrategyConfigPanel() {
@@ -64,6 +88,8 @@ export function StrategyConfigPanel() {
   const resetConfig = useMutation(api.strategyEngine.resetConfig);
 
   const [local, setLocal] = useState<Record<string, number>>({});
+  const [allowLong, setAllowLong] = useState(true);
+  const [allowShort, setAllowShort] = useState(true);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastSaved, setLastSaved] = useState<string>("");
@@ -87,6 +113,8 @@ export function StrategyConfigPanel() {
         vals[f.key] = (config as any)[f.key] ?? 0;
       }
       setLocal(vals);
+      setAllowLong((config as any).allowLong !== false);
+      setAllowShort((config as any).allowShort !== false);
       // EMPTY array = unrestricted (default). Stored docs written before this
       // feature exist lack the fields, so fall back to [].
       setLongSessions((config as any).longSessions ?? []);
@@ -103,10 +131,27 @@ export function StrategyConfigPanel() {
     else setShortSessions(ordered);
     setSessionSaving(true);
     try {
-      await updateConfig(
-        side === "LONG" ? { longSessions: ordered } : { shortSessions: ordered },
-      );
+      await updateConfig(side === "LONG" ? { longSessions: ordered } : { shortSessions: ordered });
       setSessionFlash(`saved ${new Date().toLocaleTimeString()}`);
+    } finally {
+      setSessionSaving(false);
+    }
+  };
+
+  const toggleSide = async (side: "LONG" | "SHORT") => {
+    const next = side === "LONG" ? !allowLong : !allowShort;
+    if (side === "LONG") setAllowLong(next);
+    else setAllowShort(next);
+    setSessionSaving(true);
+    try {
+      await updateConfig(side === "LONG" ? { allowLong: next } : { allowShort: next });
+      setSessionFlash(
+        `LONG ${next ? "allowed" : "blocked"} · ${new Date().toLocaleTimeString()}`,
+      );
+    } catch {
+      // revert optimistic state on failure
+      if (side === "LONG") setAllowLong(!next);
+      else setAllowShort(!next);
     } finally {
       setSessionSaving(false);
     }
@@ -138,6 +183,10 @@ export function StrategyConfigPanel() {
         vals[f.key] = (result.config as any)[f.key] ?? 0;
       }
       setLocal(vals);
+      setAllowLong(result.config.allowLong !== false);
+      setAllowShort(result.config.allowShort !== false);
+      setLongSessions(result.config.longSessions ?? []);
+      setShortSessions(result.config.shortSessions ?? []);
       setDirty(false);
       setLastSaved("reset");
     }
@@ -185,120 +234,133 @@ export function StrategyConfigPanel() {
   };
 
   if (!config) {
-    return (      <GlassCard title="Strategy Config">
-        <div className="animate-pulse text-muted-foreground text-sm">Loading config...</div>
+    return (
+      <GlassCard>
+        <div className="animate-pulse py-6 text-center text-xs text-slate-400">
+          Loading config…
+        </div>
       </GlassCard>
     );
   }
 
-  // Group fields
-  const groups = [...new Set(FIELDS.map((f) => f.group))];
+  const groups = (Object.keys(GROUPS) as FieldDef["group"][]).filter((g) =>
+    FIELDS.some((f) => f.group === g),
+  );
 
   return (
-    <GlassCard title="Strategy Config">
-      <div className="space-y-4">
-        {/* Status bar */}
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
-          <span>
-            {dirty ? "● Unsaved changes" : "✓ Saved"}
-            {lastSaved && !dirty && ` — ${lastSaved}`}
-          </span>
-          <span>
-            EMA {local.emaFast ?? "?"}/{local.emaSlow ?? "?"} · SL {local.stopLossPct ?? "?"}% · TP {local.takeProfitPct ?? "?"}%
+    <GlassCard
+      icon={<SlidersHorizontal className="size-4" />}
+      title="Strategy Config"
+      subtitle="Shared by the paper bot AND the live bot — both engines read this one doc"
+      action={
+        dirty ? (
+          <Chip tone="amber">unsaved</Chip>
+        ) : (
+          <Chip tone="up">✓ saved{lastSaved ? ` ${lastSaved}` : ""}</Chip>
+        )
+      }
+    >
+      <div className="space-y-5">
+        {/* Engine readout */}
+        <div className="flex items-center justify-between rounded-xl border border-white/50 bg-white/35 px-3 py-2 text-[11px] text-slate-500">
+          <span>EMA {local.emaFast ?? "?"}/{local.emaSlow ?? "?"}</span>
+          <span className="font-semibold text-slate-600">
+            SL {local.stopLossPct ?? "?"}% · TP {local.takeProfitPct ?? "?"}%
           </span>
         </div>
 
-        {/* Fields by group */}
-        {groups.map((group) => (
-          <div key={group}>
-            <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-              {group}
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {FIELDS.filter((f) => f.group === group).map((field) => (
-                <div key={field.key} className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">
-                    {field.label}
-                  </Label>
-                  <Input
-                    type="number"
-                    value={local[field.key] ?? ""}
-                    onChange={(e) => handleChange(field.key, e.target.value)}
-                    min={field.min}
-                    max={field.max}
-                    step={field.step}
-                    className="h-8 text-xs bg-white/50 dark:bg-white/5 border-white/20"
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
+        {/* ── Direction kill switches ── */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <SideSwitch
+            side="LONG"
+            on={allowLong}
+            busy={sessionSaving}
+            onToggle={() => toggleSide("LONG")}
+          />
+          <SideSwitch
+            side="SHORT"
+            on={allowShort}
+            busy={sessionSaving}
+            onToggle={() => toggleSide("SHORT")}
+          />
+        </div>
 
-        {/* ── Manual session filter (auto-entries only) ── */}
-        <div className="border-t border-white/30 pt-3">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Manual Session Filter
-            </span>
+        {/* ── Number groups ── */}
+        {groups.map((group) => {
+          const meta = GROUPS[group];
+          const Icon = meta.icon;
+          const fields = FIELDS.filter((f) => f.group === group);
+          return (
+            <section key={group} className="rounded-xl border border-white/40 bg-white/25 p-3">
+              <div className="mb-2 flex items-center gap-1.5">
+                <Icon className="size-3.5 text-sky-600" />
+                <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{group}</h4>
+                <span className="ml-auto hidden truncate text-[9px] text-slate-400 sm:block">{meta.blurb}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {fields.map((field) => (
+                  <div key={field.key} className="space-y-1">
+                    <Label className="text-[10px] font-medium text-slate-400">{field.label}</Label>
+                    <div className="relative">
+                      <Input
+                        type="number"
+                        value={local[field.key] ?? ""}
+                        onChange={(e) => handleChange(field.key, e.target.value)}
+                        min={field.min}
+                        max={field.max}
+                        step={field.step}
+                        className="h-8 pr-6 text-xs"
+                      />
+                      {field.suffix && (
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
+                          {field.suffix}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          );
+        })}
+
+        {/* ── Manual session filter ── */}
+        <section className="rounded-xl border border-white/40 bg-white/25 p-3">
+          <div className="mb-1 flex items-center justify-between">
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              Session filter
+            </h4>
             {sessionSaving ? (
-              <span className="text-[10px] text-muted-foreground">saving…</span>
+              <span className="text-[10px] text-slate-400">saving…</span>
             ) : sessionFlash ? (
               <span className="text-[10px] text-emerald-600">{sessionFlash}</span>
             ) : null}
           </div>
-          <p className="text-[10px] text-muted-foreground mb-2 leading-relaxed">
-            Per-side allowlist of entry sessions (UTC). All OFF on a side = that
-            side is unrestricted. Matches the Advanced Data session labels — e.g.
-            turn OFF SHORT in <b>Ldn–NY</b> if that bucket is losing.
+          <p className="mb-2 text-[10px] leading-relaxed text-slate-400">
+            Per-side allowlist of entry sessions (UTC hours). Nothing selected on a side = unrestricted.
           </p>
-          <div className="space-y-2">
-            <SessionRow
-              side="LONG"
-              allowed={longSessions}
-              onToggle={toggleSession}
-              busy={sessionSaving}
-            />
-            <SessionRow
-              side="SHORT"
-              allowed={shortSessions}
-              onToggle={toggleSession}
-              busy={sessionSaving}
-            />
+          <div className="space-y-2.5">
+            <SessionRow side="LONG" allowed={longSessions} onToggle={toggleSession} busy={sessionSaving} />
+            <SessionRow side="SHORT" allowed={shortSessions} onToggle={toggleSession} busy={sessionSaving} />
           </div>
-        </div>
+        </section>
 
-        {/* Action buttons */}
-        <div className="flex items-center gap-2 pt-2">
-          <Button
-            size="sm"
-            onClick={handleSave}
-            disabled={!dirty || saving}
-            className={cn(
-              "gap-1.5",
-              dirty && "bg-emerald-600 hover:bg-emerald-700 text-white",
-            )}
-          >
+        {/* ── Save / reset ── */}
+        <div className="flex items-center gap-2">
+          <Button size="sm" onClick={handleSave} disabled={!dirty || saving} className="gap-1.5">
             <Save className="h-3.5 w-3.5" />
-            {saving ? "Saving..." : "Save"}
+            {saving ? "Saving…" : "Save changes"}
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleReset}
-            className="gap-1.5"
-          >
+          <Button size="sm" variant="outline" onClick={handleReset} className="gap-1.5">
             <RotateCcw className="h-3.5 w-3.5" />
-            Reset to Default
+            Reset
           </Button>
         </div>
 
-        {/* Run Now buttons */}
-        <div className="border-t border-white/30 pt-3">
-          <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-            Run Now
-          </div>
-          <div className="flex items-center gap-2">
+        {/* ── Run now console ── */}
+        <section className="border-t border-white/40 pt-3">
+          <h4 className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Run now</h4>
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="outline"
@@ -306,12 +368,8 @@ export function StrategyConfigPanel() {
               disabled={running !== null}
               className="gap-1.5 border-sky-200/60 bg-sky-50/40 text-sky-700 hover:bg-sky-100/60"
             >
-              {running === "layer1" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Play className="h-3.5 w-3.5" />
-              )}
-              Layer 1 (Data)
+              {running === "layer1" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+              Layer 1 · data
             </Button>
             <Button
               size="sm"
@@ -320,19 +378,15 @@ export function StrategyConfigPanel() {
               disabled={running !== null}
               className="gap-1.5 border-violet-200/60 bg-violet-50/40 text-violet-700 hover:bg-violet-100/60"
             >
-              {running === "layer2" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Play className="h-3.5 w-3.5" />
-              )}
-              Layer 2 (Scan)
+              {running === "layer2" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+              Layer 2 · scan
             </Button>
             {runOutput.length > 0 && (
               <Button
                 size="sm"
                 variant="ghost"
                 onClick={() => setShowOutput(!showOutput)}
-                className="gap-1 text-xs text-muted-foreground"
+                className="gap-1 text-xs text-slate-400"
               >
                 {showOutput ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                 Output
@@ -340,22 +394,55 @@ export function StrategyConfigPanel() {
             )}
           </div>
           {showOutput && runOutput.length > 0 && (
-            <div className="mt-2 rounded-lg bg-slate-50/80 border border-slate-200/50 p-3 max-h-48 overflow-y-auto">
-              <pre className="text-[11px] text-slate-600 whitespace-pre-wrap font-mono leading-relaxed">
-                {runOutput.join("\n")}
-              </pre>
-            </div>
+            <pre className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg border border-white/40 bg-white/35 p-3 font-mono text-[11px] leading-relaxed text-slate-600">
+              {runOutput.join("\n")}
+            </pre>
           )}
-        </div>
+        </section>
       </div>
     </GlassCard>
   );
 }
 
-/**
- * One side's session chips. ON (colored) = that session is ALLOWED for the
- * side; empty selection = unrestricted (the filter is off for that side).
- */
+/* ── Side kill switch ── */
+function SideSwitch({
+  side,
+  on,
+  busy,
+  onToggle,
+}: {
+  side: "LONG" | "SHORT";
+  on: boolean;
+  busy: boolean;
+  onToggle: () => void;
+}) {
+  const long = side === "LONG";
+  return (
+    <div
+      className={cn(
+        "flex items-center justify-between gap-2 rounded-xl border p-3 transition-colors",
+        on
+          ? long
+            ? "border-emerald-200/70 bg-emerald-50/60"
+            : "border-rose-200/70 bg-rose-50/60"
+          : "border-white/40 bg-white/25",
+      )}
+    >
+      <div>
+        <p className={cn("text-xs font-bold", long ? "text-emerald-700" : "text-rose-600")}>{side}</p>
+        <p className="text-[10px] text-slate-400">{on ? "entries allowed" : "entries BLOCKED"}</p>
+      </div>
+      <Switch
+        checked={on}
+        disabled={busy}
+        onCheckedChange={onToggle}
+        aria-label={`Allow ${side} entries`}
+      />
+    </div>
+  );
+}
+
+/* ── Session chips row ── */
 function SessionRow({
   side,
   allowed,
@@ -369,15 +456,8 @@ function SessionRow({
 }) {
   const on = side === "LONG";
   return (
-    <div className="flex items-center gap-2 flex-wrap">
-      <span
-        className={cn(
-          "text-[11px] font-bold w-12",
-          on ? "text-emerald-600" : "text-rose-500",
-        )}
-      >
-        {side}
-      </span>
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className={cn("w-12 text-[11px] font-bold", on ? "text-emerald-600" : "text-rose-500")}>{side}</span>
       {SESSIONS.map((s) => {
         const active = allowed.includes(s);
         return (
@@ -386,18 +466,14 @@ function SessionRow({
             type="button"
             disabled={busy}
             onClick={() => onToggle(side, s)}
-            title={
-              active
-                ? `${side} allowed in ${s} — click to block`
-                : `${side} blocked in ${s} — click to allow`
-            }
+            title={active ? `${side} allowed in ${s} — click to block` : `${side} blocked in ${s} — click to allow`}
             className={cn(
-              "rounded-full border px-2.5 py-1 text-[10px] font-medium transition-all disabled:opacity-50",
+              "rounded-full border px-2.5 py-1 text-[10px] font-semibold transition-all disabled:opacity-50",
               active
                 ? on
-                  ? "bg-emerald-500 text-white border-emerald-500 shadow-sm"
-                  : "bg-rose-500 text-white border-rose-500 shadow-sm"
-                : "bg-white/40 text-slate-500 border-white/40 hover:bg-white/70",
+                  ? "border-emerald-500 bg-emerald-500 text-white shadow-sm"
+                  : "border-rose-500 bg-rose-500 text-white shadow-sm"
+                : "border-white/50 bg-white/40 text-slate-500 hover:bg-white/70",
             )}
           >
             {SESSION_LABEL[s] ?? s}
@@ -405,9 +481,7 @@ function SessionRow({
         );
       })}
       <span className="text-[10px] text-slate-400">
-        {allowed.length === 0
-          ? "all sessions"
-          : `${allowed.length}/${SESSIONS.length} on`}
+        {allowed.length === 0 ? "all sessions" : `${allowed.length}/${SESSIONS.length} on`}
       </span>
     </div>
   );

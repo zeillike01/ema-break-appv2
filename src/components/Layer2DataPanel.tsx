@@ -333,13 +333,13 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2">
           <div className="rounded-lg bg-emerald-50/50 border border-emerald-200/40 px-3 py-2">
-            <p className="text-[9px] text-emerald-500 uppercase">Avg Win MFE</p>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600">Avg Win MFE</p>
             <p className="text-sm font-bold text-emerald-700">
               {avg(closed.filter((t) => t.realizedR > 0).map((t) => t.mfeR ?? 0)).toFixed(2)}R
             </p>
           </div>
           <div className="rounded-lg bg-red-50/50 border border-red-200/40 px-3 py-2">
-            <p className="text-[9px] text-red-500 uppercase">Avg Loss MAE</p>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-red-500">Avg Loss MAE</p>
             <p className="text-sm font-bold text-red-600">
               {avg(closed.filter((t) => t.realizedR <= 0).map((t) => t.maeR ?? 0)).toFixed(2)}R
             </p>
@@ -498,7 +498,7 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
                   : "bg-slate-50/50 border-slate-200/40",
               )}
             >
-              <p className="text-[9px] text-slate-400 uppercase">{r.reason}</p>
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{r.reason}</p>
               <p className="text-lg font-bold text-slate-700">{r.count}</p>
               <p className="text-[10px] text-slate-500">
                 WR: {r.winRate.toFixed(0)}% · PnL: {r.pnl >= 0 ? "+" : ""}${r.pnl.toFixed(2)} · Avg R: {r.avgR.toFixed(2)}
@@ -515,7 +515,7 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
           <div className="grid grid-cols-3 gap-2">
             {data.perDuration.map((d) => (
               <div key={d.bucket} className="rounded-lg bg-white/40 border border-white/50 px-3 py-2">
-                <p className="text-[9px] text-slate-400 uppercase">{d.bucket}</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{d.bucket}</p>
                 <p className="text-lg font-bold text-slate-700">{d.count} trades</p>
                 <p className="text-[10px] text-slate-500">
                   WR: {d.winRate.toFixed(0)}% · PnL: {d.pnl >= 0 ? "+" : ""}${d.pnl.toFixed(2)}
@@ -563,7 +563,7 @@ function Stat({
       : "text-slate-700";
   return (
     <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
-      <p className="text-[9px] text-slate-400 uppercase">{label}</p>
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
       <p className={cn("text-sm font-bold", colorClass)}>{value}</p>
     </div>
   );
@@ -616,7 +616,7 @@ function CoverageBar({
   const pct = total > 0 ? (have / total) * 100 : 0;
   return (
     <div className="rounded-lg bg-white/40 border border-white/50 px-3 py-2">
-      <p className="text-[9px] text-slate-400 uppercase">{label}</p>
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
       <p className="text-sm font-bold text-slate-700">{have}/{total}</p>
       <div className="mt-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
         <div

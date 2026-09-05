@@ -1,95 +1,46 @@
-import { useAuth } from "@/hooks/use-auth";
-import { Link, useNavigate } from "react-router";
-import { Button } from "@/components/ui/button";
-import { GlassPanel } from "@/components/GlassPanel";
-import { ThemeToggle } from "@/components/ThemeToggle";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
-import { TrendingUp, LogOut, Layers, Radio } from "lucide-react";
 
 /**
- * Dashboard — the authenticated workspace.
+ * Dashboard — the paper workspace ("/dashboard", protected).
  *
- * The analyzer tabs (overview / backtest / signals), the live MEXC engine,
- * the main (VWAP) book and the Fibonacci book were removed 2026-09. What
- * remains is the paper-trading workspace: the Layer 2 book and its strategy
- * config.
+ * What the backend actually runs here (2026-09+):
+ *   - the Layer 2 paper book (layer2-v1): EMA momentum + order flow scoring
+ *     on live MEXC 15m data, entered/exited by server-side crons, simulated
+ *     orders only — nothing can touch real funds;
+ *   - one shared strategyConfig doc that the SAME live engine also reads, so
+ *     tuning here tunes both bots.
+ * Layout: trades/analytics on the left, the strategy console (config + kill
+ * switches + session filter + run-now) on the right.
  */
 export default function Dashboard() {
-  const { user, signOut } = useAuth();
-  const navigate = useNavigate();
-
-  const handleSignOut = async () => {
-    await signOut();
-    navigate("/");
-  };
-
   return (
     <main className="min-h-screen relative">
-      {/* Background */}
+      {/* Luminous backdrop */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-32 -right-32 size-[400px] rounded-full bg-gradient-to-br from-sky-200/30 to-cyan-100/15 blur-3xl" />
-        <div className="absolute top-1/2 -left-20 size-[300px] rounded-full bg-gradient-to-tr from-indigo-200/20 to-blue-100/10 blur-3xl" />
-        <div className="absolute bottom-0 right-1/3 size-[250px] rounded-full bg-gradient-to-tl from-emerald-200/15 to-teal-100/8 blur-3xl" />
+        <div className="absolute -top-40 -right-24 size-[520px] rounded-full bg-gradient-to-br from-sky-200/40 to-cyan-100/20 blur-3xl" />
+        <div className="absolute top-1/3 -left-28 size-[420px] rounded-full bg-gradient-to-tr from-indigo-200/30 to-blue-100/15 blur-3xl" />
+        <div className="absolute bottom-0 right-1/4 size-[320px] rounded-full bg-gradient-to-tl from-emerald-200/20 to-teal-100/10 blur-3xl" />
       </div>
 
-      <div className="relative z-10 mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-        {/* Header */}
-        <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between mb-6">
-          <div className="flex items-center gap-3">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 shadow-lg shadow-sky-500/25">
-              <TrendingUp className="size-5 text-white" />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-slate-800">
-                Trading Bots
-              </h1>
-              <p className="text-[11px] text-slate-400">
-                Paper trading on live MEXC data · Layer 2 book
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link
-              to="/live"
-              className="inline-flex items-center gap-1.5 rounded-full border border-rose-200/60 bg-rose-50/70 px-3 py-1 text-[10px] font-semibold text-rose-600 backdrop-blur-sm hover:bg-rose-100/80 transition-colors"
-            >
-              <Radio className="size-3" />
-              Live (real MEXC)
-            </Link>
-            <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/40 bg-white/40 px-3 py-1 text-[10px] font-medium text-slate-500 backdrop-blur-sm">
-              <Layers className="size-3 text-blue-500" />
-              paper-only workspace
-            </span>
-            <span className="text-xs text-slate-400">
-              {user?.name || "Account"}
-            </span>
-            <ThemeToggle />
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleSignOut}
-              className="rounded-full border-slate-200/60 bg-white/40 text-slate-600 backdrop-blur-sm text-xs"
-            >
-              <LogOut className="size-3 mr-1" />
-              Sign out
-            </Button>
-          </div>
-        </header>
+      <div className="relative z-10 mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
+        <WorkspaceHeader
+          accent="paper"
+          title="Paper Workspace"
+          subtitle="Layer 2 bot · simulated orders on real MEXC futures prices — no funds at risk"
+        />
 
-        {/* Paper-trading workspace */}
-        <GlassPanel className="p-4 mb-4 flex items-center gap-2">
-          <Layers className="size-4 text-blue-500" />
-          <p className="text-xs text-slate-500">
-            <span className="font-semibold text-slate-700">Paper Trading</span>{" "}
-            — simulated orders on real MEXC futures prices. Nothing here can
-            touch real funds. Both books are driven by server-side crons.
-          </p>
-        </GlassPanel>
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+          {/* Trading surface */}
+          <div className="min-w-0">
+            <PaperTradingPanel />
+          </div>
 
-        <div className="space-y-4">
-          <PaperTradingPanel />
-          <StrategyConfigPanel />
+          {/* Strategy console (right rail) */}
+          <aside className="min-w-0 xl:sticky xl:top-4 xl:self-start">
+            <StrategyConfigPanel />
+          </aside>
         </div>
       </div>
     </main>

@@ -14,28 +14,23 @@
  */
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { Link } from "react-router";
-import { useAuth } from "@/hooks/use-auth";
-import { useNavigate } from "react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { GlassCard, GlassPanel } from "@/components/GlassPanel";
-import { ThemeToggle } from "@/components/ThemeToggle";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
-  Activity,
   AlertTriangle,
-  ArrowLeft,
+  ArrowUpRight,
+  ExternalLink,
   Loader2,
   Play,
   Power,
-  Radio,
   RefreshCw,
   ShieldCheck,
   Square,
-  TrendingUp,
   Wallet,
 } from "lucide-react";
 import {
@@ -48,49 +43,34 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  Chip,
+  FrostHead,
+  SidePill,
+  Stat,
+  Th,
+  Td,
+  dur,
+  pht,
+  signedUsd,
+  usd,
+} from "@/components/ui-kit";
 
-const phtOf = (ms: number) =>
-  new Intl.DateTimeFormat("en-PH", {
-    timeZone: "Asia/Manila",
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(new Date(ms));
-
-const fmtDur = (ms: number) => {
-  if (!(ms > 0)) return "—";
-  const s = Math.floor(ms / 1000);
-  const d = Math.floor(s / 86_400);
-  const h = Math.floor((s % 86_400) / 3_600);
-  const m = Math.floor((s % 3_600) / 60);
-  return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
-};
-
-const usd = (n: number | undefined, digits = 2) =>
-  n == null || isNaN(n) ? "—" : `$${n.toLocaleString("en-US", { maximumFractionDigits: digits })}`;
-
-function StatTile({ label, value, tone }: { label: string; value: ReactNode; tone?: "up" | "down" | "flat" }) {
-  return (
-    <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
-      <p className="text-[9px] text-slate-400 uppercase tracking-wide">{label}</p>
-      <p
-        className={cn(
-          "text-sm font-bold truncate",
-          tone === "up" ? "text-emerald-600" : tone === "down" ? "text-red-500" : "text-slate-700",
-        )}
-      >
-        {value}
-      </p>
-    </div>
-  );
+function StatTile({
+  label,
+  value,
+  sub,
+  tone = "flat",
+}: {
+  label: string;
+  value: ReactNode;
+  sub?: ReactNode;
+  tone?: "up" | "down" | "flat";
+}) {
+  return <Stat label={label} value={value} sub={sub} tone={tone} />;
 }
 
 export default function Live() {
-  const { user, signOut } = useAuth();
-  const navigate = useNavigate();
-
   const account = useQuery(api.liveEngine.getLiveAccount as any);
   const openTrades = useQuery(api.liveEngine.getLiveOpenTrades as any) ?? [];
   const closedTrades = useQuery(api.liveEngine.getLiveClosedTrades as any, { limit: 100 }) ?? [];
@@ -122,15 +102,17 @@ export default function Live() {
     if (!ready) void ensure({}).catch(() => {});
   }, [ready, ensure]);
   const balanceUsd = account?.balanceUsd;
-  const lastProbe = account?.lastProbeAt ? phtOf(account.lastProbeAt) : null;
-  const lastScan = account?.lastScanAt ? phtOf(account.lastScanAt) : null;
-  const lastExit = account?.lastExitAt ? phtOf(account.lastExitAt) : null;
+  const walletUsd = account?.walletBalanceUsd;
+  const lastProbe = account?.lastProbeAt ? pht(account.lastProbeAt) : null;
+  const lastScan = account?.lastScanAt ? pht(account.lastScanAt, false) : null;
+  const lastExit = account?.lastExitAt ? pht(account.lastExitAt, false) : null;
 
   const closed = closedTrades.length;
   const wins = stats?.wins ?? 0;
   const pnl = stats?.totalPnl ?? 0;
   const fees = stats?.totalFees ?? 0;
   const winRate = stats && stats.closedCount > 0 ? stats.winRate : 0;
+  const netStats = stats?.closedCount ?? closed;
 
   const handleStart = async () => {
     setConfirmStart(false);
@@ -210,11 +192,6 @@ export default function Live() {
     setClosing(null);
   };
 
-  const handleSignOut = async () => {
-    await signOut();
-    navigate("/");
-  };
-
   if (!ready) {
     // account row not created yet; useEffect ensures it above. Render a light
     // placeholder instead of flashing empty tables.
@@ -231,82 +208,49 @@ export default function Live() {
     <main className="min-h-screen relative">
       {/* Background */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-32 -right-32 size-[400px] rounded-full bg-gradient-to-br from-rose-200/25 to-orange-100/10 blur-3xl" />
-        <div className="absolute top-1/2 -left-20 size-[300px] rounded-full bg-gradient-to-tr from-sky-200/20 to-cyan-100/10 blur-3xl" />
-        <div className="absolute bottom-0 right-1/3 size-[250px] rounded-full bg-gradient-to-tl from-emerald-200/15 to-teal-100/8 blur-3xl" />
+        <div className="absolute -top-40 -right-24 size-[520px] rounded-full bg-gradient-to-br from-rose-200/35 to-orange-100/15 blur-3xl" />
+        <div className="absolute top-1/3 -left-28 size-[420px] rounded-full bg-gradient-to-tr from-sky-200/30 to-cyan-100/15 blur-3xl" />
+        <div className="absolute bottom-0 right-1/4 size-[320px] rounded-full bg-gradient-to-tl from-emerald-200/20 to-teal-100/10 blur-3xl" />
       </div>
 
-      <div className="relative z-10 mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-        {/* ── Header ── */}
-        <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-6">
-          <div className="flex items-center gap-3">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-orange-500 shadow-lg shadow-rose-500/20">
-              <Radio className="size-5 text-white" />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-slate-800">
-                Live Trading <span className="text-rose-500">· Real MEXC</span>
-              </h1>
-              <p className="text-[11px] text-slate-400">
-                Same Layer 2 auto-bot as paper — real USDT futures orders · fresh ledger
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              to="/dashboard"
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/60 bg-white/40 px-3 py-1.5 text-[11px] font-medium text-slate-600 backdrop-blur-sm hover:bg-white/60 transition-colors"
-            >
-              <ArrowLeft className="size-3" />
-              Paper workspace
-            </Link>
-            <span className="hidden md:inline text-xs text-slate-400">{user?.name || "Account"}</span>
-            <ThemeToggle />
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleSignOut}
-              className="rounded-full border-slate-200/60 bg-white/40 text-slate-600 backdrop-blur-sm text-xs"
-            >
-              Sign out
-            </Button>
-          </div>
-        </header>
+      <div className="relative z-10 mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
+        <WorkspaceHeader
+          accent="live"
+          title="Live Trading"
+          subtitle="Real USDT futures orders · same Layer 2 bot as paper · runs in parallel"
+        />
 
-        {/* ── Status strip ── */}
-        <GlassPanel className="p-4 mb-4">
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div className="flex items-center gap-2">
+        {/* ── Command strip: status + arm/stop ── */}
+        <GlassPanel className="mb-4 p-4">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
               <span
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold",
                   enabled ? "bg-rose-100 text-rose-700" : "bg-slate-100 text-slate-500",
                 )}
               >
-                <span
-                  className={cn(
-                    "size-2 rounded-full",
-                    enabled ? "bg-rose-500 animate-pulse" : "bg-slate-300",
-                  )}
-                />
-                {enabled ? "BOT ARMED — LIVE ORDERS ACTIVE" : "BOT STOPPED"}
+                <span className={cn("size-2 rounded-full", enabled ? "animate-pulse bg-rose-500" : "bg-slate-300")} />
+                {enabled ? "ARMED — LIVE ORDERS ACTIVE" : "BOT STOPPED"}
               </span>
               {account?.lastProbeOk === true && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-medium text-emerald-700">
+                <Chip tone="up">
                   <ShieldCheck className="size-3" /> API connected
-                </span>
+                </Chip>
               )}
               {account?.lastProbeOk === false && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-medium text-amber-700">
+                <Chip tone="amber">
                   <AlertTriangle className="size-3" /> API needs attention
-                </span>
+                </Chip>
               )}
+              <Chip tone="neutral">risk {riskPct}% · {lev}× · max {maxOpen} open</Chip>
             </div>
+
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
                 variant="outline"
-                className="h-8 rounded-full border-slate-200/60 bg-white/40 text-slate-600 backdrop-blur-sm text-[11px]"
+                className="h-8 rounded-full border-slate-200/60 bg-white/40 text-[11px] text-slate-600 backdrop-blur-sm"
                 onClick={handleProbe}
                 disabled={probing}
               >
@@ -318,9 +262,9 @@ export default function Live() {
                   size="sm"
                   onClick={() => setConfirmStart(true)}
                   disabled={arming}
-                  className="h-8 rounded-full bg-gradient-to-r from-rose-500 to-orange-500 text-white shadow-lg shadow-rose-500/25 text-[11px] hover:from-rose-600 hover:to-orange-600"
+                  className="h-8 rounded-full bg-gradient-to-r from-rose-500 to-orange-500 text-[11px] text-white shadow-lg shadow-rose-500/25 hover:from-rose-600 hover:to-orange-600"
                 >
-                  {arming ? <Loader2 className="size-3 animate-spin mr-1" /> : <Play className="size-3 mr-1" />}
+                  {arming ? <Loader2 className="mr-1 size-3 animate-spin" /> : <Play className="mr-1 size-3" />}
                   Start live bot
                 </Button>
               ) : (
@@ -328,172 +272,170 @@ export default function Live() {
                   size="sm"
                   variant="outline"
                   onClick={handleStop}
-                  className="h-8 rounded-full border-rose-200/60 bg-rose-50/60 text-rose-600 backdrop-blur-sm text-[11px] hover:bg-rose-100/70"
+                  className="h-8 rounded-full border-rose-200/60 bg-rose-50/60 text-[11px] text-rose-600 backdrop-blur-sm hover:bg-rose-100/70"
                 >
-                  <Square className="size-3 mr-1" />
-                  Stop (keeps SL/TP on open positions)
+                  <Square className="mr-1 size-3" />
+                  Stop (keeps SL/TP running)
                 </Button>
               )}
             </div>
           </div>
         </GlassPanel>
 
-        {/* ── Connection / probe detail ── */}
-        <GlassPanel className="p-4 mb-4">
-          <div className="flex flex-col gap-2 text-[11px] text-slate-500 md:flex-row md:items-center md:justify-between">
-            <div className="flex items-center gap-2 min-w-0">
-              <Wallet className="size-4 text-sky-500 shrink-0" />
+        {/* ── Connection detail ── */}
+        <GlassPanel className="mb-4 p-4">
+          <div className="flex flex-col gap-2 text-[11px] text-slate-500 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex min-w-0 items-center gap-2">
+              <Wallet className="size-4 shrink-0 text-sky-600" />
               <p className="truncate">
                 {account?.lastProbeDetail ? (
                   account.lastProbeDetail
                 ) : (
                   <>
                     Not tested yet — credentials live in the project Keys tab as{" "}
-                    <code className="rounded bg-white/60 px-1 font-mono text-[10px] text-slate-600">MEXC_API_KEY</code>{" "}
-                    and{" "}
-                    <code className="rounded bg-white/60 px-1 font-mono text-[10px] text-slate-600">MEXC_API_SECRET</code>
-                    {" "}(futures key with read + order-placing permission; bind your server IP).
+                    <code className="rounded bg-white/60 px-1 font-mono text-[10px] text-slate-600">MEXC_API_KEY</code> and{" "}
+                    <code className="rounded bg-white/60 px-1 font-mono text-[10px] text-slate-600">MEXC_API_SECRET</code>{" "}
+                    (futures key with read + order-placing permission; bind your server IP).
                   </>
                 )}
               </p>
             </div>
-            {lastProbe && <span className="text-slate-400 shrink-0">probed {lastProbe} PHT</span>}
+            {lastProbe && <span className="shrink-0 text-slate-400">probed {lastProbe}</span>}
           </div>
         </GlassPanel>
 
-        {/* ── Risk config ── */}
-        <GlassCard title="Risk settings" subtitle="Applied to every live entry · paper Layer 2 sizing mirrors this (risk % of live equity at the SL distance)">
+        {/* ── Account stats ── */}
+        <div className="mb-4 grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-6">
+          <Stat
+            label="Exchange equity"
+            value={usd(balanceUsd)}
+            tone={(balanceUsd ?? 0) > 0 ? "up" : "flat"}
+            sub={walletUsd != null ? `wallet ${usd(walletUsd)}` : undefined}
+            icon={<Wallet className="size-3.5 text-sky-500" />}
+          />
+          <Stat label="Open positions" value={`${openTrades.length} / ${maxOpen}`} sub={`cap ${maxOpen} concurrent`} />
+          <Stat label="Closed (fetched)" value={closedTrades.length} sub={netStats !== closedTrades.length ? `${netStats} total on ledger` : undefined} />
+          <Stat label="Wins / Losses" value={closed > 0 ? `${wins} / ${closed - wins}` : "—"} />
+          <Stat label="Win rate" value={closed > 0 ? `${winRate.toFixed(0)}%` : "—"} />
+          <Stat
+            label="Realized PnL"
+            value={pnl !== 0 ? signedUsd(pnl) : "$0.00"}
+            tone={pnl >= 0 ? "up" : pnl < 0 ? "down" : "flat"}
+            sub={fees > 0 ? `est. fees ${signedUsd(fees)}` : undefined}
+          />
+        </div>
+
+        {/* ── Risk settings ── */}
+        <GlassCard
+          title="Risk settings"
+          subtitle="Applied to every NEW live entry — open positions keep their entry leverage and SL/TP"
+          className="mb-4"
+        >
           <div className="flex flex-wrap items-end gap-3">
-            <div>
-              <label className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Leverage</label>
-              <input
-                type="number"
-                value={levInput !== "" ? levInput : lev}
-                min={1}
-                max={125}
-                onChange={(e) => setLevInput(e.target.value)}
-                className="mt-1 block w-28 rounded-lg border border-white/40 bg-white/50 px-3 py-1.5 text-sm text-slate-700 backdrop-blur-sm outline-none focus:border-sky-300 disabled:opacity-50"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Risk per trade %</label>
-              <input
-                type="number"
-                value={riskInput !== "" ? riskInput : riskPct}
-                step={0.1}
-                min={0.1}
-                max={10}
-                onChange={(e) => setRiskInput(e.target.value)}
-                className="mt-1 block w-28 rounded-lg border border-white/40 bg-white/50 px-3 py-1.5 text-sm text-slate-700 backdrop-blur-sm outline-none focus:border-sky-300 disabled:opacity-50"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Max open positions</label>
-              <input
-                type="number"
-                value={maxPosInput !== "" ? maxPosInput : maxOpen}
-                min={1}
-                max={20}
-                onChange={(e) => setMaxPosInput(e.target.value)}
-                className="mt-1 block w-28 rounded-lg border border-white/40 bg-white/50 px-3 py-1.5 text-sm text-slate-700 backdrop-blur-sm outline-none focus:border-sky-300 disabled:opacity-50"
-              />
-            </div>
+            {[
+              { label: "Leverage", value: levInput !== "" ? levInput : String(lev), set: setLevInput, min: 1, max: 125, step: 1, hint: "×" },
+              { label: "Risk per trade %", value: riskInput !== "" ? riskInput : String(riskPct), set: setRiskInput, min: 0.1, max: 10, step: 0.1, hint: "% of live equity at the SL distance" },
+              { label: "Max open positions", value: maxPosInput !== "" ? maxPosInput : String(maxOpen), set: setMaxPosInput, min: 1, max: 20, step: 1, hint: "positions" },
+            ].map((f) => (
+              <div key={f.label}>
+                <label className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{f.label}</label>
+                <input
+                  type="number"
+                  value={f.value}
+                  min={f.min}
+                  max={f.max}
+                  step={f.step}
+                  onChange={(e) => f.set(e.target.value)}
+                  className="mt-1 block w-32 rounded-lg border border-white/50 bg-white/50 px-3 py-1.5 text-sm tabular-nums text-slate-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] outline-none backdrop-blur-sm focus:border-sky-300"
+                />
+                <p className="mt-1 text-[9px] text-slate-400">{f.hint}</p>
+              </div>
+            ))}
             <Button
               size="sm"
               variant="outline"
-              className="rounded-lg border-slate-200/60 bg-white/40 text-slate-600 backdrop-blur-sm"
+              className="mb-5 rounded-lg border-slate-200/60 bg-white/40 text-slate-600 backdrop-blur-sm"
               disabled={levInput === "" && riskInput === "" && maxPosInput === ""}
               onClick={saveRisk}
             >
               Save
             </Button>
-            <p className="text-[10px] text-slate-400 w-full md:w-auto md:ml-1">
-              {enabled
-                ? `Live — changes apply to NEW entries only (next 15m scan); open positions keep their entry leverage and SL/TP. Current: ${lev}x · ${riskPct}% · max ${maxOpen}.`
-                : `Current: ${lev}x leverage · ${riskPct}% of live USDT equity risked per trade · max ${maxOpen} concurrent positions.`}
-            </p>
           </div>
+          <p className="text-[10px] text-slate-400">
+            {enabled
+              ? `Live — changes apply on the next 15m entry scan. Open positions keep their entry leverage and SL/TP.`
+              : `The bot is stopped — you can still set these now; they take effect when you arm it.`}
+          </p>
         </GlassCard>
 
-        {/* ── Engine diagnostics ── */}
-        <GlassPanel className="p-4 mb-4">
-          <div className="flex items-center gap-2 mb-2">
-            <Activity className="size-4 text-violet-500" />
-            <p className="text-xs font-medium text-slate-600">Engine diagnostics</p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[10px] text-slate-500">
-            <div className="rounded-lg bg-white/40 border border-white/50 px-3 py-2">
-              <p className="text-slate-400 uppercase tracking-wide mb-0.5">Last entry scan {lastScan ? `· ${lastScan} PHT` : ""}</p>
-              <p className="break-words text-slate-600">{account?.lastScanResult ?? "No scan yet — runs every 15 min while armed."}</p>
-            </div>
-            <div className="rounded-lg bg-white/40 border border-white/50 px-3 py-2">
-              <p className="text-slate-400 uppercase tracking-wide mb-0.5">Last exit check {lastExit ? `· ${lastExit} PHT` : ""}</p>
-              <p className="break-words text-slate-600">{account?.lastExitResult ?? "No exit check yet — runs every 5 min."}</p>
-            </div>
-          </div>
-        </GlassPanel>
-
-        {/* ── Stats ── */}
-        <div className="grid grid-cols-2 lg:grid-cols-6 gap-2 mb-4">
-          <StatTile label="Exchange balance" value={usd(balanceUsd)} tone={(balanceUsd ?? 0) > 0 ? "up" : "flat"} />
-          <StatTile label="Open positions" value={`${openTrades.length} / ${maxOpen}`} />
-          <StatTile label="Closed" value={closed} />
-          <StatTile label="Wins / Losses" value={closed > 0 ? `${wins} / ${closed - wins}` : "—"} />
-          <StatTile label="Win rate" value={closed > 0 ? `${winRate.toFixed(0)}%` : "—"} />
-          <StatTile label="Realized PnL" value={usd(pnl)} tone={pnl >= 0 ? "up" : "down"} />
-        </div>
-
         {/* ── Open positions ── */}
-        <GlassCard title={`Open positions (${openTrades.length})`} subtitle="Exits are managed every 5 min against your SL/TP — independent of the Start/Stop button">
+        <GlassCard
+          icon={<ShieldCheck className="size-4" />}
+          title={`Open positions (${openTrades.length})`}
+          subtitle="Exit cron runs every 5 min — even while the bot is stopped — and reconciles against the exchange"
+          className="mb-4"
+        >
           {openTrades.length === 0 ? (
-            <p className="text-[11px] text-slate-400 py-6 text-center">
+            <p className="py-10 text-center text-xs text-slate-400">
               No open live positions. When armed, the engine places real orders the moment a signal qualifies.
             </p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-[11px]">
-                <thead>
-                  <tr className="text-slate-400 text-left">
-                    <th className="pb-1 pr-2">Coin</th>
-                    <th className="pb-1 pr-2">Side</th>
-                    <th className="pb-1 pr-2">Entry est.</th>
-                    <th className="pb-1 pr-2">SL</th>
-                    <th className="pb-1 pr-2">TP</th>
-                    <th className="pb-1 pr-2">Contracts</th>
-                    <th className="pb-1 pr-2">Notional</th>
-                    <th className="pb-1 pr-2">Margin</th>
-                    <th className="pb-1 pr-2">Leverage</th>
-                    <th className="pb-1 pr-2">Session</th>
-                    <th className="pb-1 pr-2">Held</th>
-                    <th className="pb-1"></th>
-                  </tr>
-                </thead>
+              <table className="w-full border-separate border-spacing-0">
+                <FrostHead>
+                  <Th>Coin</Th>
+                  <Th>Side</Th>
+                  <Th right>Entry est.</Th>
+                  <Th right>SL</Th>
+                  <Th right>TP</Th>
+                  <Th>Protection</Th>
+                  <Th right>Contracts</Th>
+                  <Th right>Notional</Th>
+                  <Th right>Margin</Th>
+                  <Th right>Lev</Th>
+                  <Th>Session</Th>
+                  <Th>Held</Th>
+                  <Th></Th>
+                </FrostHead>
                 <tbody>
-                  {openTrades.map((t: any) => (
-                    <tr key={t._id} className="border-t border-white/40">
-                      <td className="py-1.5 pr-2 font-semibold text-slate-700">{t.coin}</td>
-                      <td className={cn("py-1.5 pr-2 font-medium", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>{t.type}</td>
-                      <td className="py-1.5 pr-2">{t.entryPrice ? usd(t.entryPrice, 4) : "—"}</td>
-                      <td className="py-1.5 pr-2 text-red-500">{usd(t.slPrice, 4)}</td>
-                      <td className="py-1.5 pr-2 text-emerald-600">{usd(t.tpPrice, 4)}</td>
-                      <td className="py-1.5 pr-2">{t.volContracts}</td>
-                      <td className="py-1.5 pr-2">{usd(t.notionalUsd)}</td>
-                      <td className="py-1.5 pr-2">{usd(t.marginUsd)}</td>
-                      <td className="py-1.5 pr-2">{t.leverage}x</td>
-                      <td className="py-1.5 pr-2 text-[10px] text-slate-400">{t.session ?? "—"}</td>
-                      <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{fmtDur(Date.now() - t.entryTime)}</td>
-                      <td className="py-1.5">
+                  {openTrades.map((t: any, i: number) => (
+                    <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/15", "transition-colors hover:bg-white/30")}>
+                      <Td className="font-semibold text-slate-700">{t.coin}</Td>
+                      <Td>
+                        <SidePill side={t.type} />
+                      </Td>
+                      <Td right>{t.entryPrice ? usd(t.entryPrice, 4) : "—"}</Td>
+                      <Td right className="text-red-500">{usd(t.slPrice, 4)}</Td>
+                      <Td right className="text-emerald-600">{usd(t.tpPrice, 4)}</Td>
+                      <Td>
+                        {t.exchangeStop === false || t.exchangeStop == null ? (
+                          <Chip tone="amber" title="No exchange-side bracket — the 5-min monitor closes this position">
+                            monitor-managed
+                          </Chip>
+                        ) : (
+                          <Chip tone="up" title="SL/TP attached on the exchange — it closes the position instantly at the level">
+                            exchange stop
+                          </Chip>
+                        )}
+                      </Td>
+                      <Td right>{t.volContracts}</Td>
+                      <Td right>{usd(t.notionalUsd)}</Td>
+                      <Td right>{usd(t.marginUsd)}</Td>
+                      <Td right>{t.leverage}x</Td>
+                      <Td>{t.session ? <Chip tone="brand">{t.session}</Chip> : "—"}</Td>
+                      <Td className="text-[11px] text-slate-500">{dur(Date.now() - t.entryTime)}</Td>
+                      <Td className="text-right">
                         <Button
                           size="sm"
-                          variant="destructive"
-                          className="h-6 px-2 text-[10px]"
+                          variant="outline"
+                          className="h-7 border-rose-200/70 bg-rose-50/60 px-2.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-100/80"
                           disabled={closing === t._id}
                           onClick={() => handleClose(t._id)}
                         >
-                          {closing === t._id ? <Loader2 className="size-2.5 animate-spin" /> : <Power className="size-2.5" />}
+                          {closing === t._id ? <Loader2 className="size-3 animate-spin" /> : <Power className="size-3" />}
                           Close now
                         </Button>
-                      </td>
+                      </Td>
                     </tr>
                   ))}
                 </tbody>
@@ -504,61 +446,67 @@ export default function Live() {
 
         {/* ── Closed trades ── */}
         <GlassCard
-          title={`Closed trades (${closedTrades.length}${closed > closedTrades.length ? `+ · ${closed} total` : ""})`}
-          subtitle={pnl !== 0 ? `Realized PnL ${pnl >= 0 ? "+" : "−"}${usd(Math.abs(pnl))}${fees > 0 ? ` · est. fees ${usd(fees)}` : ""}` : "Live ledger starts empty until the first real trade closes."}
-          className="mt-4"
+          icon={<ArrowUpRight className="size-4" />}
+          title={`Closed trades (${closedTrades.length}${netStats > closedTrades.length ? ` · ${netStats} on ledger` : ""})`}
+          subtitle={
+            pnl !== 0
+              ? `Realized PnL ${signedUsd(pnl)}${fees > 0 ? ` · est. fees ${signedUsd(fees)}` : ""}`
+              : "Live ledger starts empty until the first real trade closes"
+          }
+          className="mb-4"
         >
           {closedTrades.length === 0 ? (
-            <p className="text-[11px] text-slate-400 py-6 text-center">
+            <p className="py-10 text-center text-xs text-slate-400">
               No closed live trades yet. Nothing is migrated from paper — this book only records real fills from this page.
             </p>
           ) : (
-            <div className="overflow-x-auto max-h-80 overflow-y-auto">
-              <table className="w-full text-[11px]">
-                <thead>
-                  <tr className="text-slate-400 text-left sticky top-0 bg-white/70 backdrop-blur">
-                    <th className="pb-1 pr-2">Coin</th>
-                    <th className="pb-1 pr-2">Side</th>
-                    <th className="pb-1 pr-2">Entry</th>
-                    <th className="pb-1 pr-2">Exit</th>
-                    <th className="pb-1 pr-2">Reason</th>
-                    <th className="pb-1 pr-2">R</th>
-                    <th className="pb-1 pr-2">PnL</th>
-                    <th className="pb-1 pr-2">Fees</th>
-                    <th className="pb-1 pr-2">Session</th>
-                    <th className="pb-1 pr-2">Entered (PHT)</th>
-                  </tr>
-                </thead>
+            <div className="max-h-96 overflow-x-auto overflow-y-auto rounded-xl border border-white/30">
+              <table className="w-full border-separate border-spacing-0">
+                <FrostHead>
+                  <Th>Coin</Th>
+                  <Th>Side</Th>
+                  <Th right>Entry</Th>
+                  <Th right>Exit</Th>
+                  <Th>Exit</Th>
+                  <Th right>R</Th>
+                  <Th right>PnL</Th>
+                  <Th right>Fees</Th>
+                  <Th>Session</Th>
+                  <Th>Closed (PHT)</Th>
+                </FrostHead>
                 <tbody>
-                  {closedTrades.map((t: any) => {
+                  {closedTrades.map((t: any, i: number) => {
                     const isWin = (t.pnlUsd ?? 0) > 0;
                     return (
-                      <tr key={t._id} className="border-t border-white/40">
-                        <td className="py-1 pr-2 font-semibold text-slate-700">{t.coin}</td>
-                        <td className={cn("py-1 pr-2 font-medium", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>{t.type}</td>
-                        <td className="py-1 pr-2">{t.entryPrice ? usd(t.entryPrice, 4) : "—"}</td>
-                        <td className="py-1 pr-2">{t.exitPrice ? usd(t.exitPrice, 4) : "—"}</td>
-                        <td className="py-1 pr-2">
-                          <span
-                            className={cn(
-                              "px-1.5 rounded text-[9px]",
-                              (t.reason ?? "").includes("Take Profit") ? "bg-emerald-100 text-emerald-700"
-                                : (t.reason ?? "").includes("Stop Loss") ? "bg-red-100 text-red-600"
-                                  : "bg-slate-100 text-slate-500",
-                            )}
+                      <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/15", "transition-colors hover:bg-white/30")}>
+                        <Td className="font-semibold text-slate-700">{t.coin}</Td>
+                        <Td>
+                          <SidePill side={t.type} />
+                        </Td>
+                        <Td right>{t.entryPrice ? usd(t.entryPrice, 4) : "—"}</Td>
+                        <Td right>{t.exitPrice ? usd(t.exitPrice, 4) : "—"}</Td>
+                        <Td>
+                          <Chip
+                            tone={
+                              (t.reason ?? "").includes("Take Profit")
+                                ? "up"
+                                : (t.reason ?? "").includes("Stop Loss")
+                                  ? "down"
+                                  : "neutral"
+                            }
                           >
                             {t.reason ?? "—"}
-                          </span>
-                        </td>
-                        <td className={cn("py-1 pr-2 font-medium", isWin ? "text-emerald-600" : "text-red-500")}>
+                          </Chip>
+                        </Td>
+                        <Td right className={cn("font-semibold", isWin ? "text-emerald-600" : "text-red-500")}>
                           {t.realizedR != null ? `${t.realizedR >= 0 ? "+" : ""}${t.realizedR.toFixed(1)}R` : "—"}
-                        </td>
-                        <td className={cn("py-1 pr-2 font-medium", isWin ? "text-emerald-600" : "text-red-500")}>
-                          {t.pnlUsd != null ? `${t.pnlUsd >= 0 ? "+" : "−"}${usd(Math.abs(t.pnlUsd))}` : "n/a"}
-                        </td>
-                        <td className="py-1 pr-2 text-[10px] text-slate-500">{t.feesUsd ? usd(t.feesUsd) : "—"}</td>
-                        <td className="py-1 pr-2 text-[10px] text-slate-400">{t.session ?? "—"}</td>
-                        <td className="py-1 text-[10px] text-slate-500">{phtOf(t.entryTime)}</td>
+                        </Td>
+                        <Td right className={cn("font-semibold", isWin ? "text-emerald-600" : "text-red-500")}>
+                          {t.pnlUsd != null ? signedUsd(t.pnlUsd) : "n/a"}
+                        </Td>
+                        <Td right className="text-[11px] text-slate-500">{t.feesUsd ? usd(t.feesUsd) : "—"}</Td>
+                        <Td>{t.session ? <Chip tone="brand">{t.session}</Chip> : "—"}</Td>
+                        <Td className="text-[11px] text-slate-500">{pht(t.entryTime)}</Td>
                       </tr>
                     );
                   })}
@@ -568,41 +516,75 @@ export default function Live() {
           )}
         </GlassCard>
 
-        {/* ── How the engine behaves (parity note) ── */}
-        <GlassPanel className="p-4 mt-4">
-          <div className="flex items-center gap-2 mb-2">
-            <TrendingUp className="size-4 text-sky-500" />
-            <p className="text-xs font-medium text-slate-600">How this bot runs</p>
+        {/* ── Engine diagnostics ── */}
+        <GlassPanel className="mb-4 p-4">
+          <div className="mb-2 flex items-center gap-2">
+            <span className="flex size-7 items-center justify-center rounded-lg border border-white/60 bg-slate-100/60 text-slate-500">
+              <RefreshCw className="size-3.5" />
+            </span>
+            <p className="text-sm font-semibold tracking-tight text-slate-800">Engine diagnostics</p>
+            <span className="ml-auto hidden gap-1.5 sm:flex">
+              {lastScan && <Chip tone="neutral">entry scan {lastScan}</Chip>}
+              {lastExit && <Chip tone="neutral">exit check {lastExit}</Chip>}
+            </span>
           </div>
-          <ul className="text-[10px] text-slate-500 space-y-1 list-disc pl-4">
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            <div className="rounded-xl border border-white/50 bg-white/35 p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Last entry scan</p>
+              <p className="mt-0.5 break-words text-xs text-slate-600">
+                {account?.lastScanResult ?? "No scan yet — runs every 15 min while armed."}
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/50 bg-white/35 p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Last exit check</p>
+              <p className="mt-0.5 break-words text-xs text-slate-600">
+                {account?.lastExitResult ?? "No exit check yet — runs every 5 min."}
+              </p>
+            </div>
+          </div>
+        </GlassPanel>
+
+        {/* ── Parity notes ── */}
+        <GlassPanel className="p-4">
+          <p className="mb-2 text-sm font-semibold tracking-tight text-slate-800">How this bot runs</p>
+          <ul className="space-y-1.5 pl-4 text-[11px] leading-relaxed text-slate-500 list-disc">
             <li>
               <span className="font-medium text-slate-600">Same engine as paper Layer 2:</span> identical EMA Momentum +
-              Order Flow scoring, the same strategyConfig doc the Paper workspace edits, the same Layer 1 metrics, and the
+              order-flow scoring, the same strategyConfig doc the Paper workspace edits, the same Layer 1 metrics, and the
               same 15m signal rules (closed candles only).
             </li>
             <li>
-              <span className="font-medium text-slate-600">Fresh book:</span> no Layer 1 / Layer 2 / exit history is copied
-              here. The live ledger starts empty when you arm it.
+              <span className="font-medium text-slate-600">Protective stops live on the exchange:</span> every entry places
+              its SL/TP bracket with the open order, so MEXC closes the position the instant a level trades — no waiting for
+              the next poll. Positions that had no bracket are monitor-managed by the 5-min exit check.
             </li>
             <li>
-              <span className="font-medium text-slate-600">Runs in parallel with paper:</span> the paper books on the Paper
-              workspace keep scanning while this bot trades.
+              <span className="font-medium text-slate-600">Fresh book:</span> no paper history is copied here. The live
+              ledger starts empty when you arm it.
             </li>
             <li>
-              <span className="font-medium text-slate-600">Exits:</span> the 5-min exit check closes positions at your SL/TP
-              (isolated margin, market close). If a position disappears on the exchange another way, the ledger is marked
-              closed without inventing a PnL.
+              <span className="font-medium text-slate-600">Runs in parallel with paper:</span> the paper bot keeps scanning
+              on the Paper workspace while this one trades.
             </li>
             <li>
-              <span className="font-medium text-slate-600">Position cap:</span> never more than{" "}
-              {maxOpen} concurrent live positions — counted on the exchange itself, not just the ledger. Entry scans are
-              skipped while the cap is full; raise it in Risk settings once more funds are in.
+              <span className="font-medium text-slate-600">Exits:</span> the 5-min check reconciles the ledger with the
+              exchange. If a position closes on the exchange (TP/SL/manual/liquidation), the ledger is marked closed without
+              inventing a PnL.
+            </li>
+            <li>
+              <span className="font-medium text-slate-600">Position cap:</span> never more than {maxOpen} concurrent live
+              positions — counted on the exchange itself. Entry scans are skipped while the cap is full; raise it in Risk
+              settings once more funds are in.
             </li>
             <li>
               <span className="font-medium text-slate-600">Safety:</span> nothing is placed unless you press Start live bot,
               the API keys exist, and an entry signal passes every filter. Stopping only pauses new entries.
             </li>
           </ul>
+          <p className="mt-3 flex items-center gap-1.5 text-[10px] text-slate-400">
+            <ExternalLink className="size-3" />
+            Paper config changes in the workspace strategy console tune both engines.
+          </p>
         </GlassPanel>
       </div>
 

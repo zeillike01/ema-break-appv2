@@ -1,6 +1,5 @@
 /**
- * Layer 2 Panel — EMA Momentum + Order Flow + Order Book strategy.
- * Reads from book="layer2" trades. Cron-driven, always-on.
+ * Layer 2 Panel — EMA Momentum + Order Flow strategy (book="layer2").
  *
  * Tab orchestrator only. I/O contract (2026-09):
  *   - Trades tab → Layer2TradesView: header stats from the ONE precomputed
@@ -18,33 +17,38 @@ import { Layer2TradesView } from "@/components/Layer2TradesView";
 import { Layer2AdvancedView } from "@/components/Layer2AdvancedView";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 
+const TABS = [
+  { key: "trades", label: "Trades", icon: ListOrdered },
+  { key: "data", label: "Advanced Data", icon: BarChart3 },
+] as const;
+
+type TabKey = (typeof TABS)[number]["key"];
+
 export function Layer2Panel() {
-  const [view, setView] = useState<"trades" | "data">("trades");
+  const [view, setView] = useState<TabKey>("trades");
 
   return (
     <div className="space-y-4">
-      {/* ── View Toggle ── */}
-      <div className="flex gap-1 bg-white/20 backdrop-blur-sm rounded-xl p-1 border border-white/30 w-fit">
-        <button
-          onClick={() => setView("trades")}
-          className={cn(
-            "flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-all",
-            view === "trades" ? "bg-white/60 text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700",
-          )}
-        >
-          <ListOrdered className="size-3" />
-          Trades
-        </button>
-        <button
-          onClick={() => setView("data")}
-          className={cn(
-            "flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-all",
-            view === "data" ? "bg-white/60 text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700",
-          )}
-        >
-          <BarChart3 className="size-3" />
-          Advanced Data
-        </button>
+      {/* Segmented view switch */}
+      <div className="flex w-fit items-center gap-1 rounded-2xl border border-white/50 bg-white/25 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] backdrop-blur-md">
+        {TABS.map(({ key, label, icon: Icon }) => {
+          const active = view === key;
+          return (
+            <button
+              key={key}
+              onClick={() => setView(key)}
+              className={cn(
+                "flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-all",
+                active
+                  ? "bg-white/70 text-slate-800 shadow-sm"
+                  : "text-slate-500 hover:text-slate-700",
+              )}
+            >
+              <Icon className="size-3.5" />
+              {label}
+            </button>
+          );
+        })}
       </div>
 
       {view === "trades" && (

@@ -1,15 +1,15 @@
 /**
- * Layer2TradesView — the "Trades" tab of the Layer 2 panel.
+ * Layer2TradesView — the "Trades" surface of the Layer 2 workspace.
  *
  * I/O model (2026-09): this view never subscribes to the full layer2 book.
  *   - Header stats (Balance / Return / Closed / Win Rate) come from ONE
  *     precomputed `bookStats` doc, maintained server-side on every close.
  *   - The Closed Trades table is keyset-paginated server-side (20/page) via
- *     Convex's opaque cursors over (book, status, entryTime) — the tab only
- *     reads the page it is showing, not all 239+ rows.
+ *     Convex's opaque cursors over (book, status, entryTime).
  *   - Open positions stay on the small index-scoped open-only query.
- * The full book is only ever fetched by the Advanced Data tab (see
- * Layer2AdvancedView), which mounts on demand.
+ *   - Open PnL is a 5-min action poll that only runs with open positions.
+ * The full book is only ever fetched by the Advanced Data tab, which mounts
+ * on demand.
  */
 import { useEffect, useRef, useState } from "react";
 import { useAction, useQuery } from "convex/react";
@@ -17,20 +17,22 @@ import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Loader2, Square, Activity, Brain } from "lucide-react";
+import {
+  Chip,
+  FrostHead,
+  Meter,
+  SidePill,
+  Stat,
+  Th,
+  Td,
+  dur,
+  pht,
+  signedUsd,
+} from "@/components/ui-kit";
+import { Activity, ArrowUpRight, Brain, ListOrdered, Loader2, Square, Zap } from "lucide-react";
 
 const START_BALANCE = 150;
 const PAGE_SIZE = 20;
-
-const phtOf = (ms: number) =>
-  new Intl.DateTimeFormat("en-PH", {
-    timeZone: "Asia/Manila",
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(new Date(ms));
 
 const delayOf = (t: any) => {
   if (t.signalTime == null) return null;
@@ -38,15 +40,6 @@ const delayOf = (t: any) => {
   if (ms <= 60_000) return "0m";
   const m = Math.round(ms / 60_000);
   return m < 60 ? `${m}m` : `${(m / 60).toFixed(1)}h`;
-};
-
-const fmtDuration = (ms: number) => {
-  if (ms <= 0) return "—";
-  const s = Math.floor(ms / 1000);
-  const d = Math.floor(s / 86_400);
-  const h = Math.floor((s % 86_400) / 3_600);
-  const m = Math.floor((s % 3_600) / 60);
-  return d > 0 ? `${d}d ${h}h ${m}m` : h > 0 ? `${h}h ${m}m` : `${m}m`;
 };
 
 export function Layer2TradesView() {
@@ -65,7 +58,7 @@ export function Layer2TradesView() {
   // Page 0 has no cursor yet. The arg must be OMITTED (not `null`): Convex
   // validates optional string args against v.optional(v.string()), which
   // rejects null — the query would fail with ArgumentValidationError before
-  // the handler even runs.
+  // the handler even runs. (The server now also accepts null outright.)
   const pageCursor = cursors[pageIdx] ?? undefined;
   const pageRes = useQuery((api as any).paperTrading.getLayer2ClosedPage, {
     ...(pageCursor ? { cursor: pageCursor } : {}),
@@ -109,7 +102,10 @@ export function Layer2TradesView() {
   // bot's exit-tick cadence — positions only close on that 5-min cron).
   useEffect(() => {
     const hasOpen = openTrades.length > 0;
-    if (!hasOpen) { setLivePnl(null); return; }
+    if (!hasOpen) {
+      setLivePnl(null);
+      return;
+    }
     let active = true;
     const poll = async () => {
       try {
@@ -118,12 +114,16 @@ export function Layer2TradesView() {
       } catch {}
     };
     if (!document.hidden) void poll();
-    const id = setInterval(() => { if (!document.hidden) void poll(); }, 300_000);
-    return () => { active = false; clearInterval(id); };
+    const id = setInterval(() => {
+      if (!document.hidden) void poll();
+    }, 300_000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
   }, [openTrades.length, getOpenPnl]);
 
-  const pnlFor = (id: string) =>
-    livePnl?.positions?.find((p: any) => p.id === id);
+  const pnlFor = (id: string) => livePnl?.positions?.find((p: any) => p.id === id);
 
   const pageCount = statsReady && closedCount > 0 ? Math.max(1, Math.ceil(closedCount / PAGE_SIZE)) : null;
   const canNext = pageCount ? pageIdx < pageCount - 1 : !pageDone && (pageRes ? !pageRes.isDone : false);
@@ -141,170 +141,167 @@ export function Layer2TradesView() {
     setPageIdx((i) => i + 1);
   };
 
+  const unrealized = livePnl?.totalUnrealized ?? 0;
+
   return (
     <div className="space-y-4">
-      {/* ── Header + Status ── */}
-      <GlassCard className="p-4">
-        <div className="flex items-center justify-between mb-2">
-          <div className="flex items-center gap-2">
-            <Brain className="size-4 text-violet-500" />
+      {/* ── Engine overview ── */}
+      <GlassCard>
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-9 items-center justify-center rounded-xl border border-white/60 bg-gradient-to-br from-sky-500/15 to-indigo-500/15 text-sky-600">
+              <Brain className="size-4" />
+            </span>
             <div>
-              <p className="text-xs font-medium text-slate-600">
-                Layer 2 — <span className="text-slate-400">(layer2-v1 · EMA Momentum + Order Flow + Book)</span>
+              <p className="text-sm font-semibold tracking-tight text-slate-800">
+                Layer 2 — EMA Momentum + Order Flow
               </p>
-              <p className="text-[10px] text-slate-400">
-                EMA {config?.emaFast ?? 7}/{config?.emaSlow ?? 30} · 15m candles · 400-bar warmup · 1h cooldown · 29 pairs
+              <p className="text-[11px] text-slate-400">
+                EMA {config?.emaFast ?? 7}/{config?.emaSlow ?? 30} · closed 15m candles · 1h pair cooldown ·{" "}
+                {config?.stopLossPct ?? 1.5}% SL · {config?.takeProfitPct ?? 3}% TP · simulated book
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-[10px] text-slate-500">
-              <Activity className="size-3 text-violet-400" />
-              Cron: every 15m
-            </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip tone="brand">
+              <Activity className="size-2.5" /> cron every 15m
+            </Chip>
+            <Chip tone="neutral">paper only</Chip>
           </div>
         </div>
 
-        {/* Stats row — from the precomputed bookStats doc, not the full book */}
-        <div className="grid grid-cols-5 gap-2 mb-3">
-          <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
-            <p className="text-[9px] text-slate-400 uppercase">Balance</p>
-            {statsReady && stats
-              ? <p className={cn("text-sm font-bold", balance >= START_BALANCE ? "text-emerald-600" : "text-red-500")}>
-                  ${balance.toFixed(2)}
-                </p>
-              : <p className="text-sm font-bold text-slate-300">…</p>}
-          </div>
-          <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
-            <p className="text-[9px] text-slate-400 uppercase">Return</p>
-            {statsReady && stats
-              ? <p className={cn("text-sm font-bold", ret >= 0 ? "text-emerald-600" : "text-red-500")}>
-                  {ret >= 0 ? "+" : ""}{ret.toFixed(1)}%
-                </p>
-              : <p className="text-sm font-bold text-slate-300">…</p>}
-          </div>
-          <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
-            <p className="text-[9px] text-slate-400 uppercase">Open</p>
-            <p className="text-sm font-bold text-slate-700">{openTrades.length}</p>
-          </div>
-          <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
-            <p className="text-[9px] text-slate-400 uppercase">Closed</p>
-            {statsReady && stats
-              ? <p className="text-sm font-bold text-slate-700">{closedCount}</p>
-              : <p className="text-sm font-bold text-slate-300">…</p>}
-          </div>
-          <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
-            <p className="text-[9px] text-slate-400 uppercase">Win Rate</p>
-            {statsReady && stats
-              ? <p className="text-sm font-bold text-slate-700">{closedCount > 0 ? `${winRate.toFixed(0)}%` : "—"}</p>
-              : <p className="text-sm font-bold text-slate-300">…</p>}
-          </div>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+          <Stat
+            label="Balance"
+            value={statsReady && stats ? `$${balance.toFixed(2)}` : "…"}
+            tone={balance >= START_BALANCE ? "up" : "down"}
+            sub={`from $${START_BALANCE} seed`}
+          />
+          <Stat
+            label="Return"
+            value={statsReady && stats ? `${ret >= 0 ? "+" : ""}${ret.toFixed(1)}%` : "…"}
+            tone={ret >= 0 ? "up" : "down"}
+          />
+          <Stat label="Open" value={openTrades.length} />
+          <Stat label="Closed" value={statsReady && stats ? closedCount : "…"} />
+          <Stat
+            label="Win rate"
+            value={statsReady && stats && closedCount > 0 ? `${winRate.toFixed(0)}%` : "—"}
+            tone={winRate >= 50 ? "up" : winRate > 0 ? "down" : "flat"}
+            sub={`${wins} wins`}
+          />
+          <Stat
+            label="Realized PnL"
+            value={statsReady && stats ? signedUsd(totalPnl) : "…"}
+            tone={totalPnl >= 0 ? "up" : "down"}
+            sub={totalFees > 0 ? `fees ${signedUsd(totalFees)}` : avgPnl !== 0 ? `avg ${signedUsd(avgPnl)}/trade` : undefined}
+          />
         </div>
-
-        {totalPnl !== 0 && (
-          <p className="text-[10px] text-slate-400">
-            Realized PnL: <span className={cn("font-semibold", totalPnl >= 0 ? "text-emerald-600" : "text-red-500")}>
-              {totalPnl >= 0 ? "+" : "−"}${Math.abs(totalPnl).toFixed(2)}
-            </span>
-            {totalFees > 0 && <span className="ml-2">· fees ${totalFees.toFixed(2)}</span>}
-            {avgPnl !== 0 && <span className="ml-2">· avg ${avgPnl.toFixed(2)}/trade</span>}
-          </p>
-        )}
       </GlassCard>
 
-      {/* ── Open Positions ── */}
-      <GlassCard className="p-4">
-        <div className="flex items-center justify-between mb-2">
-          <p className="text-xs font-medium text-slate-600">Open Positions ({openTrades.length})</p>
-          {livePnl?.totalUnrealized != null && openTrades.length > 0 && (
-            <span className={cn("text-[11px] font-semibold", livePnl.totalUnrealized >= 0 ? "text-emerald-600" : "text-red-500")}>
-              Unrealized: {livePnl.totalUnrealized >= 0 ? "+" : "−"}${Math.abs(livePnl.totalUnrealized).toFixed(2)}
-            </span>
-          )}
-        </div>
+      {/* ── Open positions ── */}
+      <GlassCard
+        icon={<Zap className="size-4" />}
+        title={`Open positions (${openTrades.length})`}
+        subtitle="Bot exits are checked every 5 min against each position's SL / TP"
+        action={
+          openTrades.length > 0 && unrealized !== 0 ? (
+            <Chip tone={unrealized >= 0 ? "up" : "down"}>
+              unrealized {signedUsd(unrealized)}
+            </Chip>
+          ) : undefined
+        }
+      >
         {openTrades.length === 0 ? (
-          <p className="text-[11px] text-slate-400 py-4 text-center">
-            No open positions — waiting for signals…
+          <p className="py-8 text-center text-xs text-slate-400">
+            No open positions — the bot is scanning 29 pairs every 15 minutes.
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-[11px]">
-              <thead>
-                <tr className="text-slate-400 text-left">
-                  <th className="pb-1 pr-2">Coin</th>
-                  <th className="pb-1 pr-2">Side</th>
-                  <th className="pb-1 pr-2">Entry</th>
-                  <th className="pb-1 pr-2">Current</th>
-                  <th className="pb-1 pr-2">SL</th>
-                  <th className="pb-1 pr-2">TP</th>
-                  <th className="pb-1 pr-2">Fired (PHT)</th>
-                  <th className="pb-1 pr-2">Delay</th>
-                  <th className="pb-1 pr-2">Hold</th>
-                  <th className="pb-1"></th>
-                </tr>
-              </thead>
+            <table className="w-full border-separate border-spacing-0">
+              <FrostHead>
+                <Th>Coin</Th>
+                <Th>Side</Th>
+                <Th right>Entry</Th>
+                <Th right>Mark</Th>
+                <Th right>SL</Th>
+                <Th right>TP</Th>
+                <Th>Fired (PHT)</Th>
+                <Th>Delay</Th>
+                <Th>Hold</Th>
+                <Th right>Unrl. PnL</Th>
+                <Th></Th>
+              </FrostHead>
               <tbody>
-                {openTrades.map((t: any) => {
+                {openTrades.map((t: any, i: number) => {
                   const live = pnlFor(t._id);
                   const holdMs = Date.now() - t.entryTime;
                   const winning = live?.winning ?? false;
                   const pnlUsd = live?.pnlUsd ?? 0;
+                  const progress = live?.progressPct ?? 0;
                   return (
-                    <tr key={t._id} className="border-t border-white/40">
-                      <td className="py-1.5 pr-2 font-semibold text-slate-700">
-                        {t.coin}
-                        {live && (
-                          <span className={cn(
-                            "ml-1.5 px-1 py-0.5 rounded text-[9px] font-bold",
-                            winning ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600",
-                          )}>
-                            {winning ? "WINNING" : "LOSING"} {pnlUsd >= 0 ? "+" : "−"}${Math.abs(pnlUsd).toFixed(2)}
-                          </span>
-                        )}
-                      </td>
-                      <td className={cn("py-1.5 pr-2 font-medium", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>
-                        {t.type}
-                      </td>
-                      <td className="py-1.5 pr-2">${t.entryPrice.toLocaleString()}</td>
-                      <td className="py-1.5 pr-2 font-medium">
+                    <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/15", "transition-colors hover:bg-white/30")}>
+                      <Td className="font-semibold text-slate-700">{t.coin}</Td>
+                      <Td>
+                        <SidePill side={t.type} />
+                      </Td>
+                      <Td right className="tabular-nums">${t.entryPrice.toLocaleString()}</Td>
+                      <Td right className="tabular-nums">
                         {live?.currentPrice ? `$${live.currentPrice.toLocaleString()}` : "—"}
-                      </td>
-                      <td className="py-1.5 pr-2 text-red-500">${t.slPrice.toLocaleString()}</td>
-                      <td className="py-1.5 pr-2 text-emerald-600">${t.tpPrice.toLocaleString()}</td>
-                      <td className="py-1.5 pr-2 text-slate-500 text-[10px]">
-                        {t.signalTime ? phtOf(t.signalTime) : "—"}
-                      </td>
-                      <td className="py-1.5 pr-2 text-[10px]">
+                      </Td>
+                      <Td right className="tabular-nums text-red-500">
+                        {t.slPrice.toLocaleString(undefined, { maximumFractionDigits: 6 })}
+                        {live && <div className="text-[9px] font-medium text-slate-400">{live.distToSlPct.toFixed(2)}%</div>}
+                      </Td>
+                      <Td right className="tabular-nums text-emerald-600">
+                        {t.tpPrice.toLocaleString(undefined, { maximumFractionDigits: 6 })}
+                        {live && <div className="text-[9px] font-medium text-slate-400">{live.distToTpPct.toFixed(2)}%</div>}
+                      </Td>
+                      <Td className="text-[11px] text-slate-500">{t.signalTime ? pht(t.signalTime) : "—"}</Td>
+                      <Td>
                         {(() => {
                           const d = delayOf(t);
-                          if (d === null) return <span className="text-slate-300">—</span>;
-                          return (
-                            <span className={cn(
-                              "px-1.5 rounded font-medium",
-                              d === "0m" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700",
-                            )}>
-                              {d}
-                            </span>
+                          return d === null ? (
+                            <span className="text-slate-300">—</span>
+                          ) : (
+                            <Chip tone={d === "0m" ? "up" : "amber"}>{d}</Chip>
                           );
                         })()}
-                      </td>
-                      <td className="py-1.5 pr-2 text-slate-500 text-[10px]">{fmtDuration(holdMs)}</td>
-                      <td className="py-1.5">
+                      </Td>
+                      <Td className="text-[11px] text-slate-500">{dur(holdMs)}</Td>
+                      <Td right>
+                        {live ? (
+                          <div className="flex flex-col items-end gap-1">
+                            <span className={cn("text-xs font-bold tabular-nums", winning ? "text-emerald-600" : "text-red-500")}>
+                              {pnlUsd >= 0 ? "+" : "−"}${Math.abs(pnlUsd).toFixed(2)}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[9px] text-slate-400">→TP</span>
+                              <Meter pct={progress} tone={winning ? "up" : "brand"} className="w-16" />
+                            </div>
+                          </div>
+                        ) : (
+                          "—"
+                        )}
+                      </Td>
+                      <Td className="text-right">
                         <Button
                           size="sm"
-                          variant="destructive"
-                          className="h-6 px-2 text-[10px]"
+                          variant="outline"
+                          className="h-7 border-rose-200/70 bg-rose-50/60 px-2.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-100/80"
                           disabled={closing === t._id}
                           onClick={async () => {
                             setClosing(t._id);
-                            try { await closeManual({ tradeId: t._id }); } catch {}
+                            try {
+                              await closeManual({ tradeId: t._id });
+                            } catch {}
                             setClosing(null);
                           }}
                         >
-                          {closing === t._id ? <Loader2 className="size-2.5 animate-spin" /> : <Square className="size-2.5" />}
+                          {closing === t._id ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-3" />}
                           Close
                         </Button>
-                      </td>
+                      </Td>
                     </tr>
                   );
                 })}
@@ -314,87 +311,94 @@ export function Layer2TradesView() {
         )}
       </GlassCard>
 
-      {/* ── Closed Trades (server-paginated, 20/page) ── */}
-      <GlassCard className="p-4">
-        <div className="flex items-center justify-between">
-          <p className="text-xs font-medium text-slate-600">
-            Closed Trades ({statsReady && stats ? closedCount : "…"})
-          </p>
-          {(pageCount != null || pageRows.length > 0) && (
-            <p className="text-[10px] text-slate-400">
+      {/* ── Closed trades (server-paginated) ── */}
+      <GlassCard
+        icon={<ListOrdered className="size-4" />}
+        title={`Closed trades (${statsReady && stats ? closedCount : "…"})`}
+        subtitle={totalPnl !== 0 ? `realized ${signedUsd(totalPnl)}${totalFees > 0 ? ` · est. fees ${signedUsd(totalFees)}` : ""}` : undefined}
+        action={
+          (pageCount != null || pageRows.length > 0) && (
+            <span className="text-[10px] text-slate-400">
               {pageRows.length > 0 ? `${rangeStart}–${rangeEnd}` : "—"} of {statsReady && stats ? closedCount : "…"}
-            </p>
-          )}
-        </div>
+            </span>
+          )
+        }
+      >
         {statsQuery === undefined || (pageLoading && pageRows.length === 0) ? (
-          <p className="inline-flex items-center gap-2 text-[11px] text-slate-400 py-4 w-full justify-center">
-            <Loader2 className="size-3 animate-spin" /> Loading closed history…
+          <p className="flex w-full items-center justify-center gap-2 py-10 text-xs text-slate-400">
+            <Loader2 className="size-3.5 animate-spin" /> Loading closed history…
           </p>
         ) : pageRows.length === 0 ? (
-          <p className="text-[11px] text-slate-400 py-4 text-center">No closed trades yet.</p>
+          <p className="py-8 text-center text-xs text-slate-400">No closed trades yet.</p>
         ) : (
           <>
-            <div className="overflow-x-auto max-h-72 overflow-y-auto">
-              <table className="w-full text-[11px]">
-                <thead>
-                  <tr className="text-slate-400 text-left sticky top-0 bg-white/70 backdrop-blur">
-                    <th className="pb-1 pr-2">Coin</th>
-                    <th className="pb-1 pr-2">Side</th>
-                    <th className="pb-1 pr-2">Entry</th>
-                    <th className="pb-1 pr-2">Exit</th>
-                    <th className="pb-1 pr-2">Reason</th>
-                    <th className="pb-1 pr-2">R</th>
-                    <th className="pb-1 pr-2">PnL</th>
-                    <th className="pb-1 pr-2">Fees</th>
-                    <th className="pb-1 pr-2">MFE</th>
-                    <th className="pb-1 pr-2">Bars</th>
-                    <th className="pb-1 pr-2">Score</th>
-                    <th className="pb-1">Session</th>
-                  </tr>
-                </thead>
+            <div className="overflow-x-auto max-h-[28rem] overflow-y-auto rounded-xl border border-white/30">
+              <table className="w-full border-separate border-spacing-0">
+                <FrostHead>
+                  <Th>Coin</Th>
+                  <Th>Side</Th>
+                  <Th right>Entry</Th>
+                  <Th right>Exit</Th>
+                  <Th>Exit</Th>
+                  <Th right>R</Th>
+                  <Th right>PnL</Th>
+                  <Th right>Fees</Th>
+                  <Th right>MFE</Th>
+                  <Th right>Bars</Th>
+                  <Th>Score</Th>
+                  <Th>Session</Th>
+                  <Th>Closed (PHT)</Th>
+                </FrostHead>
                 <tbody>
-                  {pageRows.map((t: any) => {
+                  {pageRows.map((t: any, i: number) => {
                     const r = t.realizedR ?? 0;
                     const isWin = (t.pnlUsd ?? 0) > 0;
                     return (
-                      <tr key={t._id} className="border-t border-white/40">
-                        <td className="py-1 pr-2 font-semibold text-slate-700 text-[10px]">{t.coin}</td>
-                        <td className={cn("py-1 pr-2 font-medium text-[10px]", t.type === "LONG" ? "text-emerald-600" : "text-red-500")}>
-                          {t.type}
-                        </td>
-                        <td className="py-1 pr-2 text-[10px]">${t.entryPrice.toLocaleString()}</td>
-                        <td className="py-1 pr-2 text-[10px]">${t.exitPrice?.toLocaleString() ?? "—"}</td>
-                        <td className="py-1 pr-2">
-                          <span className={cn(
-                            "px-1 rounded text-[9px]",
-                            t.reason === "Take Profit" ? "bg-emerald-100 text-emerald-700"
-                              : t.reason === "Stop Loss" ? "bg-red-100 text-red-600"
-                              : "bg-slate-100 text-slate-600",
-                          )}>
+                      <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/15", "transition-colors hover:bg-white/30")}>
+                        <Td className="font-semibold text-slate-700">{t.coin}</Td>
+                        <Td>
+                          <SidePill side={t.type} />
+                        </Td>
+                        <Td right>${t.entryPrice.toLocaleString()}</Td>
+                        <Td right>{t.exitPrice?.toLocaleString() ?? "—"}</Td>
+                        <Td>
+                          <Chip
+                            tone={
+                              (t.reason ?? "").includes("Take Profit")
+                                ? "up"
+                                : (t.reason ?? "").includes("Stop Loss")
+                                  ? "down"
+                                  : "neutral"
+                            }
+                          >
                             {t.reason ?? "—"}
-                          </span>
-                        </td>
-                        <td className={cn("py-1 pr-2 font-medium text-[10px]", isWin ? "text-emerald-600" : "text-red-500")}>
-                          {r >= 0 ? "+" : ""}{r.toFixed(1)}R
-                        </td>
-                        <td className={cn("py-1 pr-2 font-medium text-[10px]", isWin ? "text-emerald-600" : "text-red-500")}>
-                          {(t.pnlUsd ?? 0) >= 0 ? "+" : "−"}${Math.abs(t.pnlUsd ?? 0).toFixed(2)}
-                        </td>
-                        <td className="py-1 pr-2 text-[10px] text-slate-500">
+                          </Chip>
+                        </Td>
+                        <Td right className={cn("font-semibold", isWin ? "text-emerald-600" : "text-red-500")}>
+                          {r >= 0 ? "+" : ""}
+                          {r.toFixed(1)}R
+                        </Td>
+                        <Td right className={cn("font-semibold", isWin ? "text-emerald-600" : "text-red-500")}>
+                          {signedUsd(t.pnlUsd ?? 0)}
+                        </Td>
+                        <Td right className="text-[11px] text-slate-500">
                           {t.totalFeesUsd != null ? `$${Number(t.totalFeesUsd).toFixed(2)}` : "—"}
-                        </td>
-                        <td className="py-1 pr-2 text-[10px]">
+                        </Td>
+                        <Td right>
                           {t.mfeR != null ? <span className="text-emerald-600">{Number(t.mfeR).toFixed(1)}R</span> : "—"}
-                        </td>
-                        <td className="py-1 pr-2 text-[10px] text-slate-500">
+                        </Td>
+                        <Td right className="text-[11px] text-slate-500">
                           {t.barsHeld != null ? `${t.barsHeld}b` : "—"}
-                        </td>
-                        <td className="py-1 pr-2 text-[10px] text-slate-400">
+                        </Td>
+                        <Td className="text-[11px] text-slate-400">
                           {t.longScore != null && t.shortScore != null
                             ? `L:${Number(t.longScore).toFixed(0)} S:${Number(t.shortScore).toFixed(0)}`
                             : "—"}
-                        </td>
-                        <td className="py-1 text-[10px] text-slate-500">{t.session ?? "—"}</td>
+                        </Td>
+                        <Td>
+                          {t.session ? <Chip tone="brand">{t.session}</Chip> : "—"}
+                        </Td>
+                        <Td className="text-[11px] text-slate-500">{t.exitTime ? pht(t.exitTime) : "—"}</Td>
                       </tr>
                     );
                   })}
@@ -402,90 +406,73 @@ export function Layer2TradesView() {
               </table>
             </div>
             {(pageCount != null ? pageCount > 1 : pageRows.length >= PAGE_SIZE) && (
-              <div className="flex items-center justify-center gap-1.5 mt-2">
-                <button
-                  onClick={() => setPageIdx(0)}
-                  disabled={!canPrev}
-                  className="rounded-lg border border-white/40 bg-white/50 px-2 py-0.5 text-[10px] font-medium text-slate-500 backdrop-blur-sm hover:bg-white/70 transition-colors disabled:opacity-40"
-                >
-                  «
-                </button>
-                <button
-                  onClick={() => setPageIdx((i) => Math.max(0, i - 1))}
-                  disabled={!canPrev}
-                  className="rounded-lg border border-white/40 bg-white/50 px-2 py-0.5 text-[10px] font-medium text-slate-500 backdrop-blur-sm hover:bg-white/70 transition-colors disabled:opacity-40"
-                >
-                  ‹ Prev
-                </button>
-                <span className="text-[10px] text-slate-400 px-1">
+              <div className="mt-3 flex items-center justify-center gap-1.5">
+                <PagerBtn onClick={() => setPageIdx(0)} disabled={!canPrev} label="«" />
+                <PagerBtn onClick={() => setPageIdx((i) => Math.max(0, i - 1))} disabled={!canPrev} label="‹ Prev" />
+                <span className="px-2 text-[11px] font-medium text-slate-500 tabular-nums">
                   {pageCount ? `${pageIdx + 1} / ${pageCount}` : `page ${pageIdx + 1}`}
                 </span>
-                <button
-                  onClick={goNext}
-                  disabled={!canNext}
-                  className="rounded-lg border border-white/40 bg-white/50 px-2 py-0.5 text-[10px] font-medium text-slate-500 backdrop-blur-sm hover:bg-white/70 transition-colors disabled:opacity-40"
-                >
-                  Next ›
-                </button>
-                <button
+                <PagerBtn onClick={goNext} disabled={!canNext} label="Next ›" />
+                <PagerBtn
                   onClick={() => pageCount && setPageIdx(Math.max(0, pageCount - 1))}
                   disabled={!pageCount || pageIdx >= pageCount - 1}
-                  className="rounded-lg border border-white/40 bg-white/50 px-2 py-0.5 text-[10px] font-medium text-slate-500 backdrop-blur-sm hover:bg-white/70 transition-colors disabled:opacity-40"
-                >
-                  »
-                </button>
+                  label="»"
+                />
               </div>
             )}
           </>
         )}
       </GlassCard>
 
-      {/* ── Recent Signals ── */}
-      <GlassCard className="p-4">
-        <p className="text-xs font-medium text-slate-600 mb-2">
-          Recent Signals ({signals?.length ?? 0})
-        </p>
+      {/* ── Recent signals ── */}
+      <GlassCard
+        icon={<Activity className="size-4" />}
+        title={`Recent signals (${signals?.length ?? 0})`}
+        subtitle="Every 15m strategy scan logs a row per qualified pair — entered vs blocked"
+        action={<Chip tone="violet">L / S scores</Chip>}
+      >
         {!signals || signals.length === 0 ? (
-          <p className="text-[11px] text-slate-400 py-3 text-center">
+          <p className="py-8 text-center text-xs text-slate-400">
             No signals logged yet — first Layer 2 tick will populate this.
           </p>
         ) : (
-          <div className="overflow-x-auto max-h-60 overflow-y-auto">
-            <table className="w-full text-[11px]">
-              <thead>
-                <tr className="text-slate-400 text-left sticky top-0 bg-white/70 backdrop-blur">
-                  <th className="pb-1 pr-2">Pair</th>
-                  <th className="pb-1 pr-2">Side</th>
-                  <th className="pb-1 pr-2">Price</th>
-                  <th className="pb-1 pr-2">Long</th>
-                  <th className="pb-1 pr-2">Short</th>
-                  <th className="pb-1 pr-2">Entered</th>
-                  <th className="pb-1 pr-2">Time (PHT)</th>
-                  <th className="pb-1">Reasons</th>
-                </tr>
-              </thead>
+          <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-white/30">
+            <table className="w-full border-separate border-spacing-0">
+              <FrostHead>
+                <Th>Pair</Th>
+                <Th>Side</Th>
+                <Th right>Price</Th>
+                <Th right>Long</Th>
+                <Th right>Short</Th>
+                <Th>Entered</Th>
+                <Th>Signal (PHT)</Th>
+                <Th>Context</Th>
+              </FrostHead>
               <tbody>
-                {signals.map((s: any) => (
-                  <tr key={s._id} className="border-t border-white/40">
-                    <td className="py-1 pr-2 font-semibold text-slate-700">{s.pair}</td>
-                    <td className={cn("py-1 pr-2 font-medium", s.side === "LONG" ? "text-emerald-600" : "text-red-500")}>
-                      {s.side}
-                    </td>
-                    <td className="py-1 pr-2">${s.entryPrice?.toLocaleString() ?? "—"}</td>
-                    <td className="py-1 pr-2 text-emerald-600">{Number(s.longScore).toFixed(0)}</td>
-                    <td className="py-1 pr-2 text-red-500">{Number(s.shortScore).toFixed(0)}</td>
-                    <td className="py-1 pr-2">
-                      <span className={cn(
-                        "px-1 rounded text-[9px] font-bold",
-                        s.entered ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-400",
-                      )}>
-                        {s.entered ? "YES" : "NO"}
-                      </span>
-                    </td>
-                    <td className="py-1 pr-2 text-slate-500 text-[10px]">{phtOf(s.timestamp)}</td>
-                    <td className="py-1 text-[10px] text-slate-400 max-w-[200px] truncate">
-                      {(s.reasons ?? []).join(", ")}
-                    </td>
+                {signals.map((s: any, i: number) => (
+                  <tr key={s._id} className={cn(i % 2 === 1 && "bg-white/15", "transition-colors hover:bg-white/30")}>
+                    <Td className="font-semibold text-slate-700">{s.pair}</Td>
+                    <Td>{s.side ? <SidePill side={s.side} /> : "—"}</Td>
+                    <Td right>${s.entryPrice?.toLocaleString() ?? "—"}</Td>
+                    <Td right className="tabular-nums text-emerald-600">{Number(s.longScore).toFixed(0)}</Td>
+                    <Td right className="tabular-nums text-red-500">{Number(s.shortScore).toFixed(0)}</Td>
+                    <Td>
+                      {s.entered ? (
+                        <Chip tone="up">
+                          <ArrowUpRight className="size-2.5" /> YES
+                        </Chip>
+                      ) : (
+                        <Chip tone="neutral">NO</Chip>
+                      )}
+                    </Td>
+                    <Td className="text-[11px] text-slate-500">{pht(s.timestamp)}</Td>
+                    <Td className="max-w-[240px] truncate text-[11px] text-slate-400">
+                      {(s.reasons ?? []).length > 0
+                        ? (s.reasons ?? []).join(", ")
+                        : (s.blockers ?? []).length > 0
+                          ? (s.blockers ?? []).join(", ")
+                          : "—"}
+                    </Td>
                   </tr>
                 ))}
               </tbody>
@@ -494,5 +481,25 @@ export function Layer2TradesView() {
         )}
       </GlassCard>
     </div>
+  );
+}
+
+function PagerBtn({
+  onClick,
+  disabled,
+  label,
+}: {
+  onClick: () => void;
+  disabled: boolean;
+  label: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className="rounded-lg border border-white/50 bg-white/40 px-2.5 py-1 text-[11px] font-medium text-slate-500 backdrop-blur-sm transition-colors hover:bg-white/70 disabled:opacity-40"
+    >
+      {label}
+    </button>
   );
 }
