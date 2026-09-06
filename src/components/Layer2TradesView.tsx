@@ -16,6 +16,7 @@ import type { ReactNode } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
+import { ArchiveControls } from "@/components/ArchiveControls";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { LAYER1_PAIRS } from "@/lib/tracked-pairs";
@@ -155,7 +156,10 @@ export function Layer2TradesView() {
   const pnlFor = (id: string) => livePnl?.positions?.find((p: any) => p.id === id);
 
   const pageCount = statsReady && closedCount > 0 ? Math.max(1, Math.ceil(closedCount / PAGE_SIZE)) : null;
-  const canNext = pageCount ? pageIdx < pageCount - 1 : !pageDone && (pageRes ? !pageRes.isDone : false);
+  // Next is driven by the actual page cursor (isDone), not the lifetime stats
+  // count — after a retention prune the stored book is shorter than the
+  // all-time Closed counter, and the pager must simply stop at the data end.
+  const canNext = pageRes ? !pageRes.isDone : false;
   const canPrev = pageIdx > 0;
   const rangeStart = pageIdx * PAGE_SIZE + 1;
   const rangeEnd = pageIdx * PAGE_SIZE + pageRows.length;
@@ -169,6 +173,14 @@ export function Layer2TradesView() {
     });
     setPageIdx((i) => i + 1);
   };
+
+  // Never park on a done-but-empty page (e.g. after a prune shrank the stored
+  // book): if we land there, step back to the last populated page.
+  useEffect(() => {
+    if (pageRes?.isDone && pageRows.length === 0 && pageIdx > 0) {
+      setPageIdx((i) => Math.max(0, i - 1));
+    }
+  }, [pageRes, pageRows.length, pageIdx]);
 
   const unrealized = livePnl?.totalUnrealized ?? 0;
   const latestLayer1At = strategyStates?.reduce(
@@ -454,11 +466,22 @@ export function Layer2TradesView() {
         title={`Closed trades (${statsReady && stats ? closedCount : "…"})`}
         subtitle={totalPnl !== 0 ? `realized ${signedUsd(totalPnl)}${totalFees > 0 ? ` · est. fees ${signedUsd(totalFees)}` : ""}` : undefined}
         action={
-          (pageCount != null || pageRows.length > 0) && (
-            <span className="text-[10px] text-slate-400">
-              {pageRows.length > 0 ? `${rangeStart}–${rangeEnd}` : "—"} of {statsReady && stats ? closedCount : "…"}
-            </span>
-          )
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {(pageCount != null || pageRows.length > 0) && (
+              <span className="text-[10px] text-slate-400">
+                {pageRows.length > 0 ? `${rangeStart}–${rangeEnd}` : "—"} of {statsReady && stats ? closedCount : "…"}
+              </span>
+            )}
+            <ArchiveControls
+              book="paper"
+              onPruned={() => {
+                // Pruned rows are gone from the store — restart the pager so
+                // the list reflects the retained window immediately.
+                setPageIdx(0);
+                setCursors([null]);
+              }}
+            />
+          </div>
         }
       >
         {statsQuery === undefined || (pageLoading && pageRows.length === 0) ? (

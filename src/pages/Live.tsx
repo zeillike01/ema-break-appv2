@@ -18,6 +18,7 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { GlassCard, GlassPanel } from "@/components/GlassPanel";
+import { ArchiveControls } from "@/components/ArchiveControls";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -390,7 +391,7 @@ export default function Live() {
             icon={<Wallet className="size-3.5 text-sky-500" />}
           />
           <Stat label="Open positions" value={`${openTrades.length} / ${maxOpen}`} sub={`cap ${maxOpen} concurrent`} />
-          <Stat label="Closed (fetched)" value={closedTradesLoading ? "…" : closedTrades.length} sub={netStats !== closedTrades.length && !closedTradesLoading ? `${netStats} total on ledger` : undefined} />
+          <Stat label="Closed (fetched)" value={closedTradesLoading ? "…" : closedTrades.length} sub={netStats !== closedTrades.length && !closedTradesLoading ? `${netStats} all-time` : undefined} />
           <Stat label="Wins / Losses" value={statsLoading ? "…" : closed > 0 ? `${wins} / ${closed - wins}` : "—"} />
           <Stat label="Win rate" value={statsLoading ? "…" : closed > 0 ? `${winRate.toFixed(0)}%` : "—"} />
           <Stat
@@ -611,13 +612,14 @@ export default function Live() {
         {/* ── Closed trades ── */}
         <GlassCard
           icon={<ArrowUpRight className="size-4" />}
-          title={`Closed trades (${closedTrades.length}${netStats > closedTrades.length ? ` · ${netStats} on ledger` : ""})`}
+          title={`Closed trades (${closedTrades.length}${netStats > closedTrades.length ? ` · ${netStats} all-time` : ""})`}
           subtitle={
             pnl !== 0
               ? `Realized PnL ${signedUsd(pnl)}${fees > 0 ? ` · est. fees ${signedUsd(fees)}` : ""}`
               : "Live ledger starts empty until the first real trade closes"
           }
           className="mb-4"
+          action={<ArchiveControls book="live" />}
         >
           {closedTradesLoading ? (
             <p className="flex items-center justify-center gap-2 py-10 text-xs text-slate-400">
