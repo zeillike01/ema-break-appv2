@@ -168,22 +168,6 @@ function classifyRegime4h(k4h: Kline[]): string {
   return "chop";
 }
 
-/** MEXC futures bid/ask spread % from the ticker endpoint. */
-async function fetchSpreadPct(coin: string): Promise<number | undefined> {
-  try {
-    const res = await fetch(`${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${coin}_USDT`);
-    if (!res.ok) return undefined;
-    const json = (await res.json()) as any;
-    if (!json.success) return undefined;
-    const bid = json.data?.bid1, ask = json.data?.ask1;
-    if (!bid || !ask) return undefined;
-    const mid = (bid + ask) / 2;
-    return mid > 0 ? ((ask - bid) / mid) * 100 : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Build the enrichment record for a new trade. Best-effort: any failure
  * returns undefined fields — enrichment must NEVER block an entry.
@@ -195,20 +179,93 @@ export async function buildTradeEnrichment(
 ): Promise<Record<string, any>> {
   const session = sessionOf(signalTime);
   const volPct = atrPct(k15);
+
+  // I/O dedupe (2026-09): this used to fetch the coin's 4h klines TWICE
+  // (once for regime classification, again for the HTF-EMA tier) and hit the
+  // contract/ticker endpoint TWICE (once for spread, once for funding/OI) —
+  // ~3 wasted MEXC calls per entry. One fetch per endpoint now feeds every
+  // consumer and the whole tier group runs in parallel; the enrichment
+  // fields stored on the trade are unchanged. Shared by the paper engine
+  // (strategyEngine) — the live engine's entries mirror the same inputs.
   let regime: string | undefined;
   let spreadPct: number | undefined;
   let btcTrendAtEntry: string | undefined;
   let btcChange1h: number | undefined;
+  let htfEma20_4h: number | undefined;
+  let htfEma50_4h: number | undefined;
+  let htfTrend1h: string | undefined;
+  let htfVol4h: number | undefined;
+  let htfVol4hAvg: number | undefined;
+  let distToSwingSr: number | undefined;
+  let fundingRate: number | undefined;
+  let openInterestDelta: number | undefined;
+  let bidAskImbalance: number | undefined;
+  let pairVsBtc1h: number | undefined;
+
+  // BTC 1h history (single 720-bar fetch) → percentile-EMA20 regime + 1h
+  // change; its last two closes also serve as the BTC leg of pair-vs-BTC
+  // relative strength, so no second BTC request is needed.
+  let btcCloses1h: number[] = [];
+  let pairRet1h: number | undefined;
+
   await Promise.all([
+    // Tier 2 + regime: ONE 4h fetch feeds classifyRegime4h AND the HTF-EMA
+    // confluence block (ema20/50 levels, volume, distance to swing S/R).
     fetchMexcKlines(coin, "4h", 80)
-      .then((k4h) => { regime = classifyRegime4h(k4h); })
+      .then((k4h) => {
+        regime = classifyRegime4h(k4h);
+        if (k4h.length >= 50) {
+          const closes4h = k4h.map((k) => k.close);
+          let ema20 = closes4h[0]; const k20 = 2 / 21;
+          for (let i = 1; i < closes4h.length; i++) ema20 = closes4h[i] * k20 + ema20 * (1 - k20);
+          htfEma20_4h = +ema20.toFixed(8);
+          let ema50 = closes4h[0]; const k50 = 2 / 51;
+          for (let i = 1; i < closes4h.length; i++) ema50 = closes4h[i] * k50 + ema50 * (1 - k50);
+          htfEma50_4h = +ema50.toFixed(8);
+          const vols4h = k4h.map((k) => k.volume);
+          htfVol4h = vols4h[vols4h.length - 1];
+          htfVol4hAvg = vols4h.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, vols4h.length);
+          const recent = k4h.slice(-20);
+          const swingHigh = Math.max(...recent.map((k) => k.high));
+          const swingLow = Math.min(...recent.map((k) => k.low));
+          const currentPrice = closes4h[closes4h.length - 1];
+          distToSwingSr = +(Math.min(Math.abs(currentPrice - swingHigh) / currentPrice * 100, Math.abs(currentPrice - swingLow) / currentPrice * 100)).toFixed(4);
+        }
+      })
       .catch(() => {}),
-    fetchSpreadPct(coin).then((s) => { spreadPct = s; }),
+    // Tier 3 microstructure + spread: ONE ticker call → bid/ask spread,
+    // funding rate and open interest (previously two identical calls).
+    fetch(MEXC_FUTURES_BASE + "/api/v1/contract/ticker?symbol=" + coin + "_USDT")
+      .then(async (tickerRes) => {
+        const tickerJson = (await tickerRes.json()) as any;
+        const td = tickerJson?.data;
+        if (!td) return;
+        const bid = td.bid1, ask = td.ask1;
+        if (bid && ask) {
+          const mid = (bid + ask) / 2;
+          if (mid > 0) spreadPct = ((ask - bid) / mid) * 100;
+        }
+        fundingRate = td.fundingRate != null ? +Number(td.fundingRate).toFixed(6) : undefined;
+        if (td.openInterest != null) openInterestDelta = +Number(td.openInterest).toFixed(2);
+      })
+      .catch(() => {}),
+    // 1h coin klines → htfTrend1h (EMA20 vs prior close)
+    fetchMexcKlines(coin, "1h", 60)
+      .then((k1h) => {
+        if (k1h.length >= 20) {
+          const c1h = k1h.map((k) => k.close);
+          let ema1h = c1h[0]; const k1 = 2 / 21;
+          for (let i = 1; i < c1h.length; i++) ema1h = c1h[i] * k1 + ema1h * (1 - k1);
+          htfTrend1h = ema1h > (c1h[c1h.length - 2] ?? ema1h) ? "up" : ema1h < (c1h[c1h.length - 2] ?? ema1h) ? "down" : "flat";
+        }
+      })
+      .catch(() => {}),
     // BTC trend: 1h klines → percentile-based EMA20 slope classification
     fetchMexcKlines("BTC", "1h", 720)
       .then((k1h) => {
         if (k1h.length < 20) return;
         const closes = k1h.map((k) => k.close);
+        btcCloses1h = closes;
         const k_factor = 2 / 21;
         // Compute EMA and per-bar slopes
         let ema = closes[0];
@@ -229,80 +286,33 @@ export async function buildTradeEnrichment(
         if (closes.length >= 2) btcChange1h = ((closes[closes.length - 1] - closes[closes.length - 2]) / closes[closes.length - 2]) * 100;
       })
       .catch(() => {}),
+    // 20-level order book → bid/ask imbalance
+    fetch(MEXC_FUTURES_BASE + "/api/v1/contract/depth/" + coin + "_USDT?limit=20")
+      .then(async (depthRes) => {
+        const depthJson = (await depthRes.json()) as any;
+        const bids: [number, number][] = depthJson?.data?.bids ?? [];
+        const asks: [number, number][] = depthJson?.data?.asks ?? [];
+        const bidVol = bids.reduce((s: number, b: [number, number]) => s + b[1], 0);
+        const askVol = asks.reduce((s: number, a: [number, number]) => s + a[1], 0);
+        if (bidVol + askVol > 0) bidAskImbalance = +(bidVol / (bidVol + askVol)).toFixed(4);
+      })
+      .catch(() => {}),
+    // Tier 6 relative strength: the pair's own 1h return only — the BTC leg
+    // comes from the 720-bar BTC fetch above (no second BTC request).
+    fetchMexcKlines(coin, "1h", 2)
+      .then((pairK1h) => {
+        if (pairK1h.length >= 2) {
+          pairRet1h = (pairK1h[pairK1h.length - 1].close - pairK1h[0].close) / pairK1h[0].close;
+        }
+      })
+      .catch(() => {}),
   ]);
-    // Tier 2: Multi-TF confluence
-  let htfEma20_4h: number | undefined;
-  let htfEma50_4h: number | undefined;
-  let htfTrend1h: string | undefined;
-  let htfVol4h: number | undefined;
-  let htfVol4hAvg: number | undefined;
-  let distToSwingSr: number | undefined;
-  try {
-    const k4h = await fetchMexcKlines(coin, '4h', 80);
-    if (k4h.length >= 50) {
-      const closes4h = k4h.map((k) => k.close);
-      let ema20 = closes4h[0]; const k20 = 2 / 21;
-      for (let i = 1; i < closes4h.length; i++) ema20 = closes4h[i] * k20 + ema20 * (1 - k20);
-      htfEma20_4h = +ema20.toFixed(8);
-      let ema50 = closes4h[0]; const k50 = 2 / 51;
-      for (let i = 1; i < closes4h.length; i++) ema50 = closes4h[i] * k50 + ema50 * (1 - k50);
-      htfEma50_4h = +ema50.toFixed(8);
-      const vols4h = k4h.map((k) => k.volume);
-      htfVol4h = vols4h[vols4h.length - 1];
-      htfVol4hAvg = vols4h.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, vols4h.length);
-      const recent = k4h.slice(-20);
-      let swingHigh = Math.max(...recent.map((k) => k.high));
-      let swingLow = Math.min(...recent.map((k) => k.low));
-      const currentPrice = closes4h[closes4h.length - 1];
-      distToSwingSr = +(Math.min(Math.abs(currentPrice - swingHigh) / currentPrice * 100, Math.abs(currentPrice - swingLow) / currentPrice * 100)).toFixed(4);
-    }
-  } catch { /* optional */ }
-  try {
-    const k1h = await fetchMexcKlines(coin, '1h', 60);
-    if (k1h.length >= 20) {
-      const c1h = k1h.map((k) => k.close);
-      let ema1h = c1h[0]; const k1 = 2 / 21;
-      for (let i = 1; i < c1h.length; i++) ema1h = c1h[i] * k1 + ema1h * (1 - k1);
-      htfTrend1h = ema1h > (c1h[c1h.length - 2] ?? ema1h) ? 'up' : ema1h < (c1h[c1h.length - 2] ?? ema1h) ? 'down' : 'flat';
-    }
-  } catch { /* optional */ }
 
-  // Tier 3: Microstructure
-  let fundingRate: number | undefined;
-  let openInterestDelta: number | undefined;
-  let bidAskImbalance: number | undefined;
-  try {
-    const tickerRes = await fetch(MEXC_FUTURES_BASE + '/api/v1/contract/ticker?symbol=' + coin + '_USDT');
-    const tickerJson = (await tickerRes.json()) as any;
-    const td = tickerJson?.data;
-    if (td) {
-      fundingRate = td.fundingRate != null ? +Number(td.fundingRate).toFixed(6) : undefined;
-      if (td.openInterest != null) openInterestDelta = +Number(td.openInterest).toFixed(2);
-    }
-  } catch { /* optional */ }
-  try {
-    const depthRes = await fetch(MEXC_FUTURES_BASE + '/api/v1/contract/depth/' + coin + '_USDT?limit=20');
-    const depthJson = (await depthRes.json()) as any;
-    const bids: [number, number][] = depthJson?.data?.bids ?? [];
-    const asks: [number, number][] = depthJson?.data?.asks ?? [];
-    const bidVol = bids.reduce((s: number, b: [number, number]) => s + b[1], 0);
-    const askVol = asks.reduce((s: number, a: [number, number]) => s + a[1], 0);
-    if (bidVol + askVol > 0) bidAskImbalance = +(bidVol / (bidVol + askVol)).toFixed(4);
-  } catch { /* optional */ }
-
-  // Tier 6: pair vs BTC relative strength
-  let pairVsBtc1h: number | undefined;
-  try {
-    const [pairK1h, btcK1h] = await Promise.all([
-      fetchMexcKlines(coin, '1h', 2),
-      fetchMexcKlines('BTC', '1h', 2),
-    ]);
-    if (pairK1h.length >= 2 && btcK1h.length >= 2) {
-      const pairRet = (pairK1h[pairK1h.length - 1].close - pairK1h[0].close) / pairK1h[0].close;
-      const btcRet = (btcK1h[btcK1h.length - 1].close - btcK1h[0].close) / btcK1h[0].close;
-      pairVsBtc1h = +((pairRet - btcRet) * 100).toFixed(4);
-    }
-  } catch { /* optional */ }
+  // BTC leg of pair-vs-BTC from the same history fetched above.
+  if (pairRet1h !== undefined && btcCloses1h.length >= 2) {
+    const btcRet = (btcCloses1h[btcCloses1h.length - 1] - btcCloses1h[btcCloses1h.length - 2]) / btcCloses1h[btcCloses1h.length - 2];
+    pairVsBtc1h = +((pairRet1h - btcRet) * 100).toFixed(4);
+  }
 
   return {
     session, regime, volPct, spreadPct, btcTrendAtEntry, btcChange1h, atrPctAtEntry: volPct,
@@ -310,7 +320,8 @@ export async function buildTradeEnrichment(
     fundingRate, openInterestDelta, bidAskImbalance,
     pairVsBtc1h,
   };
-}// ── Account management ────────────────────────────────────────
+}
+// ── Account management ────────────────────────────────────────
 
 
 /** Layer 2 book: trades entered by the EMA momentum strategy engine. */
@@ -341,12 +352,16 @@ export const getOpenLayer2Trades = query({
 // ── Layer 2 closed-book summary (I/O optimization, 2026-09) ──
 // The trades tab's header stats (Balance / Closed / Win Rate) used to be
 // computed from a live subscription to the WHOLE layer2 book — a 239+ row
-// collect re-run on every layer2 write while the dashboard was open. Now the
-// close path maintains ONE `bookStats` doc and the tab reads that doc.
-//
-// Cost: the closed subset is re-scanned only when a layer2 trade actually
-// closes (a few times a day), and deep analytics still reads full history on
-// demand from the Advanced Data tab.
+// collect re-run on every layer2 write while the dashboard was open. Now ONE
+// `bookStats` doc drives the header, and the close path maintains it
+// INCREMENTALLY (see foldLayer2Stats): each close adds its own P&L to the
+// running counters instead of re-scanning the entire closed book — an O(n)
+// read on every close, where n = lifetime closed rows, growing weekly. The
+// full recompute below survives only for one-time seeding when the doc is
+// missing (ensureLayer2Stats / first close / after manual doc deletion).
+
+/** Full recompute of the layer2 bookStats doc from the closed book (O(n) —
+ *  used ONLY to (re)seed a missing doc, never on the per-close path). */
 async function recomputeLayer2Stats(ctx: MutationCtx) {
   const closed = await ctx.db
     .query("paperTrades")
@@ -377,6 +392,37 @@ async function recomputeLayer2Stats(ctx: MutationCtx) {
     .first();
   if (doc) await ctx.db.patch(doc._id, payload);
   else await ctx.db.insert("bookStats", payload);
+}
+
+/**
+ * Incrementally fold ONE layer2 trade into the bookStats running counters —
+ * O(1), the per-close path (replaces the O(n) full re-scan). direction = +1
+ * when the trade was just closed (closeTrade), -1 when a closed row is being
+ * deleted (deleteTrade). Self-heals: if the doc is missing (should only
+ * happen on the very first close or after manual deletion) it falls back to
+ * the full recompute so the counters can never silently drift.
+ */
+async function foldLayer2Stats(
+  ctx: MutationCtx,
+  row: { pnlUsd?: number; totalFeesUsd?: number },
+  direction: 1 | -1,
+) {
+  const doc = await ctx.db
+    .query("bookStats")
+    .withIndex("by_book", (q) => q.eq("book", "layer2"))
+    .first();
+  if (!doc) {
+    await recomputeLayer2Stats(ctx);
+    return;
+  }
+  const pnl = row.pnlUsd ?? 0;
+  await ctx.db.patch(doc._id, {
+    closedCount: Math.max(0, (doc.closedCount ?? 0) + direction),
+    wins: Math.max(0, (doc.wins ?? 0) + (pnl > 0 ? 1 : 0) * direction),
+    realizedPnl: (doc.realizedPnl ?? 0) + pnl * direction,
+    totalFeesUsd: (doc.totalFeesUsd ?? 0) + (row.totalFeesUsd ?? 0) * direction,
+    updatedAt: Date.now(),
+  });
 }
 
 /** Layer 2 header stats (Balance / Closed / Win Rate) — one doc, not the book. */
@@ -904,9 +950,9 @@ export const deleteTrade = mutation({
     // Deleted closed layer2 rows would silently skew the summary doc.
     if (trade?.book === "layer2" && trade.status === "closed") {
       try {
-        await recomputeLayer2Stats(ctx);
+        await foldLayer2Stats(ctx, trade, -1);
       } catch (e) {
-        console.error("[paperTrading] stats refresh failed after delete:", e);
+        console.error("[paperTrading] stats fold failed after delete:", e);
       }
     }
     return true;
@@ -1005,13 +1051,19 @@ export const closeTrade = mutation({
     if (bookName === "layer2" && trade) {
       await noteCooldown(ctx, trade.coin, args.exitTime, trade.type);
     }
-    // Keep the closed-book summary doc in sync. Guarded: a stats failure must
-    // never block the close itself — this mutation is on the bot's exit path.
+    // Keep the closed-book summary doc in sync — INCREMENTAL fold (O(1)):
+    // add this close's P&L/fees to the running counters instead of re-scanning
+    // the whole closed book. Guarded: a stats failure must never block the
+    // close itself — this mutation is on the bot's exit path.
     if (bookName === "layer2") {
       try {
-        await recomputeLayer2Stats(ctx);
+        await foldLayer2Stats(
+          ctx,
+          { pnlUsd: args.pnlUsd, totalFeesUsd: args.totalFeesUsd },
+          1,
+        );
       } catch (e) {
-        console.error("[paperTrading] stats refresh failed after close:", e);
+        console.error("[paperTrading] stats fold failed after close:", e);
       }
     }
   },
