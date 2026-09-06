@@ -376,6 +376,25 @@ const schema = defineSchema(
       realizedR: v.optional(v.number()),
       feesUsd: v.optional(v.number()),
       session: v.optional(v.string()),      // asia | london | ldn-ny | ny | late (same labels as paper)
+      // Entry enrichment — SAME public-data context paper stores per trade
+      // (buildTradeEnrichment), attached AFTER the order fills so enrichment
+      // latency never delays a real entry. Lets the Claude backtest compare
+      // real vs paper fills on identical market-state inputs.
+      regime: v.optional(v.string()),
+      volPct: v.optional(v.number()),
+      spreadPct: v.optional(v.number()),
+      btcTrendAtEntry: v.optional(v.string()),
+      btcChange1h: v.optional(v.number()),
+      htfEma20_4h: v.optional(v.number()),
+      htfEma50_4h: v.optional(v.number()),
+      htfTrend1h: v.optional(v.string()),
+      htfVol4h: v.optional(v.number()),
+      htfVol4hAvg: v.optional(v.number()),
+      distToSwingSr: v.optional(v.number()),
+      fundingRate: v.optional(v.number()),
+      openInterestDelta: v.optional(v.number()),
+      bidAskImbalance: v.optional(v.number()),
+      pairVsBtc1h: v.optional(v.number()),
       entryError: v.optional(v.string()),   // set when the exchange rejected the order
       // Exchange-side protective bracket (2026-09): stopLossPrice +
       // takeProfitPrice attached to the OPEN order so the exchange enforces

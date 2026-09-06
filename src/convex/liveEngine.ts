@@ -295,6 +295,13 @@ export const getLiveClosedTrades = query({
   },
 });
 
+/** Raw dump of the whole live ledger — used by mining exportTrades so the
+ *  Claude backtest dump covers REAL trades alongside paper books. */
+export const getLiveTradesRaw = query({
+  args: {},
+  handler: async (ctx) => await ctx.db.query("liveTrades").collect(),
+});
+
 export const getLiveClosedStats = query({
   args: {},
   handler: async (ctx) => {
@@ -362,6 +369,23 @@ export const recordLiveEntry = mutation({
     externalOid: v.optional(v.string()),
     session: v.optional(v.string()),
     exchangeStop: v.optional(v.boolean()),
+    // Entry enrichment (paper parity, see schema) — best-effort context
+    // attached post-fill by liveBroker; never required for an entry.
+    regime: v.optional(v.string()),
+    volPct: v.optional(v.number()),
+    spreadPct: v.optional(v.number()),
+    btcTrendAtEntry: v.optional(v.string()),
+    btcChange1h: v.optional(v.number()),
+    htfEma20_4h: v.optional(v.number()),
+    htfEma50_4h: v.optional(v.number()),
+    htfTrend1h: v.optional(v.string()),
+    htfVol4h: v.optional(v.number()),
+    htfVol4hAvg: v.optional(v.number()),
+    distToSwingSr: v.optional(v.number()),
+    fundingRate: v.optional(v.number()),
+    openInterestDelta: v.optional(v.number()),
+    bidAskImbalance: v.optional(v.number()),
+    pairVsBtc1h: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     // Duplicate signal (same closed-bar key, any status) — identical to the
@@ -401,6 +425,21 @@ export const recordLiveEntry = mutation({
       externalOid: args.externalOid,
       session: args.session,
       exchangeStop: args.exchangeStop,
+      regime: args.regime,
+      volPct: args.volPct,
+      spreadPct: args.spreadPct,
+      btcTrendAtEntry: args.btcTrendAtEntry,
+      btcChange1h: args.btcChange1h,
+      htfEma20_4h: args.htfEma20_4h,
+      htfEma50_4h: args.htfEma50_4h,
+      htfTrend1h: args.htfTrend1h,
+      htfVol4h: args.htfVol4h,
+      htfVol4hAvg: args.htfVol4hAvg,
+      distToSwingSr: args.distToSwingSr,
+      fundingRate: args.fundingRate,
+      openInterestDelta: args.openInterestDelta,
+      bidAskImbalance: args.bidAskImbalance,
+      pairVsBtc1h: args.pairVsBtc1h,
     });
 
     // Bump entry counter on the account.
@@ -412,6 +451,46 @@ export const recordLiveEntry = mutation({
       await ctx.db.patch(acc._id, { totalEntries: (acc.totalEntries ?? 0) + 1 });
     }
     return { inserted: true, id };
+  },
+});
+
+/**
+ * Attach paper-parity enrichment context to a live trade (regime, vol,
+ * spread, funding, OI, BTC trend, HTF EMAs, imbalance…). Called by liveBroker
+ * AFTER the order fills — best-effort metadata, never blocks or retries the
+ * entry. Missing doc = nothing to patch (e.g. row already closed by a fast
+ * exit tick).
+ */
+export const updateLiveEnrichment = mutation({
+  args: {
+    id: v.id("liveTrades"),
+    enrichment: v.object({
+      regime: v.optional(v.string()),
+      volPct: v.optional(v.number()),
+      spreadPct: v.optional(v.number()),
+      btcTrendAtEntry: v.optional(v.string()),
+      btcChange1h: v.optional(v.number()),
+      htfEma20_4h: v.optional(v.number()),
+      htfEma50_4h: v.optional(v.number()),
+      htfTrend1h: v.optional(v.string()),
+      htfVol4h: v.optional(v.number()),
+      htfVol4hAvg: v.optional(v.number()),
+      distToSwingSr: v.optional(v.number()),
+      fundingRate: v.optional(v.number()),
+      openInterestDelta: v.optional(v.number()),
+      bidAskImbalance: v.optional(v.number()),
+      pairVsBtc1h: v.optional(v.number()),
+    }),
+  },
+  handler: async (ctx, args) => {
+    const trade = await ctx.db.get(args.id);
+    if (!trade) return { ok: false, reason: "not-found" };
+    const patch: Record<string, any> = {};
+    for (const [k, val] of Object.entries(args.enrichment)) {
+      if (val != null) patch[k] = val;
+    }
+    if (Object.keys(patch).length > 0) await ctx.db.patch(args.id, patch);
+    return { ok: true };
   },
 });
 

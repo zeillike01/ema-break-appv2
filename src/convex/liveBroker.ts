@@ -45,6 +45,7 @@ import { action } from "./_generated/server";
 import { api } from "./_generated/api";
 import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEngine";
 import { fetchKlines, fetchHtfTrend1h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import { buildTradeEnrichment } from "./paperTrading";
 import { resolveSignalBarTime } from "../lib/strategy-utils";
 import { resolveConfig, computeLayer2Signal } from "../lib/layer2-signal";
 import { computeOrderSize, expectedExitPrice, estimateExit } from "../lib/live-math";
@@ -470,6 +471,39 @@ async function processPairLive(
       // after the openCoinSet pre-check). Log and move on.
       return { pair, result: `${pair}: order ${orderId} placed but ledger deduped (${rec.reason})`, entered: true };
     }
+
+    // PAPER PARITY (2026-09): the paper book stores buildTradeEnrichment
+    // (regime, vol%, spread, funding, OI, BTC trend, HTF EMAs, imbalance,
+    // pair-vs-BTC) and logs the signal to strategySignals on every entry.
+    // Live now mirrors both — enrichment runs AFTER the order filled so its
+    // latency can never delay a real entry, and both are best-effort: a
+    // failure leaves the trade intact, only the analytics context missing.
+    try {
+      const enrich = await buildTradeEnrichment(pair, klines as any, signalBarTime);
+      await ctx
+        .runMutation(api.liveEngine.updateLiveEnrichment, { id: rec.id, enrichment: enrich })
+        .catch(() => {});
+    } catch { /* enrichment must never break an entry */ }
+    try {
+      await ctx.runMutation(api.strategyEngine.logSignal, {
+        pair,
+        side: signal.side,
+        entryPrice,
+        longScore: signal.longScore,
+        shortScore: signal.shortScore,
+        reasons: signal.reasons ?? [],
+        blockers: signal.blockers ?? [],
+        emaFast: signal.emaFast,
+        emaSlow: signal.emaSlow,
+        imbalance: metrics.imbalance,
+        flowBias: metrics.flowBias,
+        fundingRate: metrics.fundingRate,
+        spreadPct: metrics.spreadPct,
+        atrPct: metrics.atrPct,
+        entered: true,
+        timestamp: now,
+      }).catch(() => {});
+    } catch { /* signal log is best-effort */ }
 
     recentTimes.set(pair, signalBarTime);
     return {

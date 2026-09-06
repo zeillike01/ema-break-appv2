@@ -159,8 +159,25 @@ export const exportTrades = action({
   args: {},
   handler: async (ctx) => {
     const raw = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
+    // REAL live trades join the dump (2026-09): the Claude backtest must
+    // cover actual MEXC fills alongside the paper books. Live rows carry the
+    // same enrichment fields (entry-time context, session) plus the real
+    // exit/order ids, so per-book analytics and winner-retrace profiles work
+    // unchanged.
+    const liveRaw = (await ctx.runQuery(api.liveEngine.getLiveTradesRaw, {})) as any[];
+    const live = liveRaw.map((r) => ({
+      ...r,
+      book: "live",
+      status: r.status ?? "open",
+      type: r.type ?? "",
+      slPrice: r.slPrice,
+      tpPrice: r.tpPrice,
+      realizedR: r.realizedR,
+      totalFeesUsd: r.feesUsd,
+      dayOfWeek: r.entryTime != null ? new Date(r.entryTime).getUTCDay() : undefined,
+    }));
     // Normalize old schema (side/sl/tp/tags) to new schema (type/slPrice/tpPrice/top-level)
-    const all: Trade[] = raw.map((r) => ({
+    const all: Trade[] = [...raw, ...live].map((r) => ({
       ...r,
       type: r.type ?? r.side,
       slPrice: r.slPrice ?? r.sl,
@@ -170,7 +187,7 @@ export const exportTrades = action({
       volPct: r.volPct ?? r.tags?.volPct,
       spreadPct: r.spreadPct ?? r.tags?.spreadPct,
     }));
-    const books = ["layer2"];
+    const books = ["layer2", "live"];
 
     const perBook: Record<string, any> = {};
     for (const b of books) {
