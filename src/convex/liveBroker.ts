@@ -44,9 +44,9 @@ import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { api } from "./_generated/api";
 import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEngine";
-import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import { fetchKlines, fetchHtfTrend1h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { resolveSignalBarTime } from "../lib/strategy-utils";
-import { resolveConfig, computeLayer2Signal, ema } from "../lib/layer2-signal";
+import { resolveConfig, computeLayer2Signal } from "../lib/layer2-signal";
 import { computeOrderSize, expectedExitPrice, estimateExit } from "../lib/live-math";
 
 const MEXC_HOST = "https://contract.mexc.com";
@@ -201,22 +201,6 @@ function sessionOf(ms: number): string {
   return "late";
 }
 
-/** Mirror of the paper engine's enrichment gate: coin 1h EMA20 vs prev close. */
-async function htfTrend1h(coin: string): Promise<string | undefined> {
-  try {
-    const k1h = await fetchKlines(coin, "1h", 60);
-    if (!k1h || k1h.length < 20) return undefined;
-    const closes = k1h.map((k) => k.close);
-    const e = ema(closes, 20);
-    const lastEma = e[e.length - 1];
-    const prevClose = closes[closes.length - 2];
-    if (prevClose == null) return undefined;
-    return lastEma > prevClose ? "up" : lastEma < prevClose ? "down" : "flat";
-  } catch {
-    return undefined;
-  }
-}
-
 function fmtUsd(n: number): string {
   return `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
@@ -336,11 +320,22 @@ async function processPairLive(
     if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) {
       return { pair, result: `${pair}: no ${signal.side} entry — ${entrySession} session blocked (manual session filter)`, entered: false };
     }
-    // HTF gate: shorts while the 1h trend is UP historically collapse (paper finding).
-    if (signal.side === "SHORT") {
-      const htf = await htfTrend1h(pair);
-      if (htf === "up") {
-        return { pair, result: `${pair}: SHORT blocked — 1H HTF trend is UP`, entered: false };
+    // HTF 1h trend gates (2026-09-06) — identical to paper, from the shared
+    // config: SHORT vetoed when the 1H EMA(htfShortEma) is "up" (paper mining
+    // finding), LONG vetoed when 1H EMA(htfLongEma) is "down" (mirror, ships
+    // behind htfGateLong=false — the 09-06 sweep over the closed book showed
+    // 1H-down longs were profitable at every period, so the mirror is off by
+    // default). Fail-open on missing/flat data, same as paper. Runs before the
+    // ticker/contract-meta calls so a blocked candidate skips that I/O.
+    const htfGateOn = signal.side === "SHORT" ? cfg.htfGateShort : cfg.htfGateLong;
+    const htfEma = signal.side === "SHORT" ? cfg.htfShortEma : cfg.htfLongEma;
+    if (htfGateOn) {
+      const htf = await fetchHtfTrend1h(pair, htfEma);
+      if (signal.side === "SHORT" && htf === "up") {
+        return { pair, result: `${pair}: SHORT blocked — 1H trend is UP (HTF gate, EMA ${htfEma})`, entered: false };
+      }
+      if (signal.side === "LONG" && htf === "down") {
+        return { pair, result: `${pair}: LONG blocked — 1H trend is DOWN (mirror HTF gate, EMA ${htfEma})`, entered: false };
       }
     }
     if ((cfg.blocklist ?? []).includes(pair)) {

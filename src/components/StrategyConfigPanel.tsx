@@ -80,6 +80,9 @@ const FIELDS: FieldDef[] = [
   { key: "spreadTight", label: "Spread tight", type: "number", min: 0, max: 0.5, step: 0.01, group: "Filters", suffix: "%" },
   { key: "spreadWide", label: "Spread wide block", type: "number", min: 0, max: 1, step: 0.01, group: "Filters", suffix: "%" },
   { key: "atrSpikeMult", label: "ATR spike blocker", type: "number", min: 1, max: 5, step: 0.1, group: "Filters", suffix: "×" },
+  // HTF gate EMA periods — see the HTF 1H gate section for what each vetoes.
+  { key: "htfShortEma", label: "1H gate EMA · short", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
+  { key: "htfLongEma", label: "1H gate EMA · long", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
 ];
 
 export function StrategyConfigPanel() {
@@ -91,6 +94,13 @@ export function StrategyConfigPanel() {
   const [local, setLocal] = useState<Record<string, number | string>>({});
   const [allowLong, setAllowLong] = useState(true);
   const [allowShort, setAllowShort] = useState(true);
+  // HTF 1H trend gates (paper + live shared): short gate vetoes SHORT in a
+  // rising 1H; long gate (the mirror, off by default) vetoes LONG in a
+  // falling 1H. Periods are the htfShortEma/htfLongEma number fields.
+  const [htfGateShort, setHtfGateShort] = useState(true);
+  const [htfGateLong, setHtfGateLong] = useState(false);
+  const [htfSaving, setHtfSaving] = useState(false);
+  const [htfFlash, setHtfFlash] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastSaved, setLastSaved] = useState<string>("");
@@ -118,6 +128,8 @@ export function StrategyConfigPanel() {
     setLocal(vals);
     setAllowLong((config as any).allowLong !== false);
     setAllowShort((config as any).allowShort !== false);
+    setHtfGateShort((config as any).htfGateShort !== false);
+    setHtfGateLong((config as any).htfGateLong === true);
     // EMPTY array = unrestricted (default). Stored docs written before this
     // feature exist lack the fields, so fall back to [].
     setLongSessions((config as any).longSessions ?? []);
@@ -173,6 +185,26 @@ export function StrategyConfigPanel() {
     }
   };
 
+  const toggleHtfGate = async (side: "SHORT" | "LONG") => {
+    if (!confirmLiveImpact(`Changing the ${side} HTF 1H gate`)) return;
+    const next = side === "SHORT" ? !htfGateShort : !htfGateLong;
+    if (side === "SHORT") setHtfGateShort(next);
+    else setHtfGateLong(next);
+    setHtfSaving(true);
+    try {
+      await updateConfig(side === "SHORT" ? { htfGateShort: next } : { htfGateLong: next });
+      setHtfFlash(
+        `${side === "SHORT" ? "Short" : "Long"} gate ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`,
+      );
+    } catch (e: any) {
+      if (side === "SHORT") setHtfGateShort(!next);
+      else setHtfGateLong(!next);
+      setHtfFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setHtfSaving(false);
+    }
+  };
+
   const handleChange = (key: string, value: string) => {
     setLocal((prev) => ({ ...prev, [key]: value === "" ? "" : Number(value) }));
     setDirty(true);
@@ -220,6 +252,8 @@ export function StrategyConfigPanel() {
       setLocal(vals);
       setAllowLong(result.config.allowLong !== false);
       setAllowShort(result.config.allowShort !== false);
+      setHtfGateShort(result.config.htfGateShort !== false);
+      setHtfGateLong(result.config.htfGateLong === true);
       setLongSessions(result.config.longSessions ?? []);
       setShortSessions(result.config.shortSessions ?? []);
       setDirty(false);
@@ -332,6 +366,39 @@ export function StrategyConfigPanel() {
             onToggle={() => toggleSide("SHORT")}
           />
         </div>
+
+        {/* ── HTF 1H trend gates ── */}
+        <section className="rounded-xl border border-white/40 bg-white/25 p-3">
+          <div className="mb-1 flex items-center justify-between">
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-500">HTF 1H gate</h4>
+            {htfSaving ? (
+              <span className="text-[10px] text-slate-400">saving…</span>
+            ) : htfFlash ? (
+              <span className={cn("text-[10px]", htfFlash.startsWith("save failed") ? "text-red-500" : "text-emerald-600")}>
+                {htfFlash}
+              </span>
+            ) : null}
+          </div>
+          <p className="mb-2 text-[10px] leading-relaxed text-slate-400">
+            Vetoes entries that trade against the coin's 1H trend (EMA{` ${local.htfShortEma ?? "?"}`} short / EMA{` ${local.htfLongEma ?? "?"}`} long — editable under Filters). Short gate on by default; the LONG mirror is off because the 09-06 sweep over the closed book found 1H-down longs were the most profitable bucket.
+          </p>
+          <div className="space-y-2">
+            <GateRow
+              title="Short gate"
+              blurb={htfGateShort ? "blocks SHORT in a rising 1H" : "shorts allowed in a rising 1H"}
+              on={htfGateShort}
+              disabled={htfSaving}
+              onToggle={() => toggleHtfGate("SHORT")}
+            />
+            <GateRow
+              title="Long gate (mirror)"
+              blurb={htfGateLong ? "blocks LONG in a falling 1H" : "longs allowed in a falling 1H"}
+              on={htfGateLong}
+              disabled={htfSaving}
+              onToggle={() => toggleHtfGate("LONG")}
+            />
+          </div>
+        </section>
 
         {/* ── Number groups ── */}
         {groups.map((group) => {
@@ -452,6 +519,36 @@ export function StrategyConfigPanel() {
         </section>
       </div>
     </GlassCard>
+  );
+}
+
+/* ── HTF 1H gate row ── */
+function GateRow({
+  title,
+  blurb,
+  on,
+  disabled,
+  onToggle,
+}: {
+  title: string;
+  blurb: string;
+  on: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-colors",
+        on ? "border-sky-200/70 bg-sky-50/60" : "border-white/40 bg-white/25",
+      )}
+    >
+      <div>
+        <p className="text-xs font-bold text-slate-600">{title}</p>
+        <p className="text-[10px] text-slate-400">{blurb}</p>
+      </div>
+      <Switch checked={on} disabled={disabled} onCheckedChange={onToggle} aria-label={title} />
+    </div>
   );
 }
 

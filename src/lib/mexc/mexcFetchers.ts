@@ -4,6 +4,7 @@
  */
 
 import type { Kline } from "../types";
+import { htfTrendFromCloses } from "../layer2-signal";
 
 const MEXC_BASE = "https://contract.mexc.com";
 const MEXC_V3_BASE = "https://api.mexc.com";
@@ -58,6 +59,26 @@ export async function fetchKlines(
   }
   collected.sort((a, b) => a.openTime - b.openTime);
   return collected.slice(-bars);
+}
+
+/**
+ * HTF 1h trend read for the direction gates (SHORT blocked on "up", LONG
+ * blocked on "down"). Mirrors exactly what the engines evaluate at decision
+ * time: last <=60 CLOSED 1h bars, EMA(period) vs the prior close, fail-open
+ * (undefined = allow) when history is short or the fetch fails.
+ */
+export async function fetchHtfTrend1h(
+  coin: string,
+  period: number,
+): Promise<"up" | "down" | "flat" | undefined> {
+  try {
+    const klines = await fetchKlines(coin, "1h", 60);
+    if (!klines || klines.length < 20) return undefined;
+    const closes = klines.map((k) => k.close);
+    return htfTrendFromCloses(closes, period);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Fetch current price from MEXC futures ticker. */

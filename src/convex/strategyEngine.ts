@@ -18,7 +18,7 @@ import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
-import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import { fetchKlines, fetchHtfTrend1h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { resolveSignalBarTime, tryAcquireLease } from "../lib/strategy-utils";
 import {
   DEFAULT_CONFIG,
@@ -134,6 +134,11 @@ export const updateConfig = mutation({
     flowWeight: v.optional(v.number()),
     fundingWeight: v.optional(v.number()),
     blocklist: v.optional(v.array(v.string())),
+    // 1H HTF trend gates (2026-09-06): per-side EMA period + on/off switch.
+    htfShortEma: v.optional(v.number()),
+    htfLongEma: v.optional(v.number()),
+    htfGateShort: v.optional(v.boolean()),
+    htfGateLong: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const existing = await ctx.db
@@ -289,6 +294,33 @@ async function processPair(
       };
     }
 
+    // HTF 1h trend gates (2026-09-06, paper + live share these exact rules):
+    // veto entries that trade against the coin's 1H trend. SHORT while the
+    // 1H EMA(htfShortEma) is "up" (mining finding: 19-27% WR historically);
+    // LONG while the 1H EMA(htfLongEma) is "down" (the mirror, shipped
+    // behind htfGateLong=false — the 09-06 EMA sweep over the closed book
+    // showed 1H-down longs were the most profitable bucket at every period
+    // 5-100, so the mirror is off by default). Fail-open: missing/flat data
+    // stays allowed. Runs BEFORE the price fetch so a blocked candidate also
+    // skips the ticker + enrichment MEXC calls.
+    const htfGateOn = signal.side === "SHORT" ? cfg.htfGateShort : cfg.htfGateLong;
+    const htfEma = signal.side === "SHORT" ? cfg.htfShortEma : cfg.htfLongEma;
+    if (htfGateOn) {
+      const htf = await fetchHtfTrend1h(pair, htfEma);
+      if (signal.side === "SHORT" && htf === "up") {
+        return {
+          pair,
+          result: `${pair}: SHORT blocked — 1H trend is UP (HTF gate, EMA ${htfEma}; short vs up-trend: 19-27% WR historically)`,
+        };
+      }
+      if (signal.side === "LONG" && htf === "down") {
+        return {
+          pair,
+          result: `${pair}: LONG blocked — 1H trend is DOWN (mirror HTF gate, EMA ${htfEma})`,
+        };
+      }
+    }
+
     // Get current price for entry
     const entryPrice = await fetchTickerPrice(pair);
     if (!entryPrice || entryPrice <= 0) {
@@ -310,19 +342,10 @@ async function processPair(
     const stopDistPrice = entryPrice * slPct;
     const sizeCoin = riskAmount / stopDistPrice;
 
+    // buildTradeEnrichment still records htfTrend1h (EMA-20 read) on every
+    // stored trade for analytics continuity — the GATE itself no longer reads
+    // it; it evaluates the per-side period above, before the price fetch.
     const enrich = await buildTradeEnrichment(pair, klines, signalBarTime);
-
-    // MINING FILTER (2026-09-03, backtested on 115 closed trades): shorts
-    // taken while the 1H trend is UP collapse to 19% WR / PF 0.27 / -$39.
-    // Blocking only that bucket lifts book PnL +$101 → +$141 (PF 1.63,
-    // WR 49%). Missing/flat HTF data stays allowed — the all-or-nothing
-    // version cut 52/53 shorts for $0 net gain, so don't block on absence.
-    if (signal.side === "SHORT" && enrich.htfTrend1h === "up") {
-      return {
-        pair,
-        result: `${pair}: SHORT blocked — 1H HTF trend is UP (short vs up-trend: 19% WR historically)`,
-      };
-    }
 
     // ANALYTICS FINDING (2026-09-03): blocklisted pairs (ENA) are negative in
     // both config eras and BAD_ENTRY-concentrated. Tunable via updateConfig.

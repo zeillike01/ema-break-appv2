@@ -39,6 +39,19 @@ export interface StrategyConfig {
   longSessions: string[];
   shortSessions: string[];
   blocklist: string[];
+  // 1H HTF trend gates (2026-09-06, shared paper + live via this doc): veto
+  // entries that trade against the coin's 1H trend — SHORT while the 1H EMA
+  // reads "up", LONG while it reads "down" (the mirror). The EMA period is
+  // per side. EMA-period sweep over the closed layer2 book (run-htf-gate-sweep.ts)
+  // put the SHORT sweet spot at 15 (blocked bucket 20.5% WR / PF 0.45 → book
+  // short PnL -$48 → +$37). The LONG mirror was measured too and FAILED: at
+  // every period 5-100 the 1H-down longs were the most profitable long bucket
+  // (WR ~58-64%, PF >= 1.74), so the mirror ships behind htfGateLong=false —
+  // flipping it on loses money on that sample.
+  htfShortEma: number;
+  htfLongEma: number;
+  htfGateShort: boolean;
+  htfGateLong: boolean;
 }
 
 export const DEFAULT_CONFIG: StrategyConfig = {
@@ -74,6 +87,13 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // in the old 0.3% SL era whose exit path was demonstrably broken (missed
   // hour-long TP windows). ENA is negative in both eras (-3.4R/8, -1.4R/6).
   blocklist: ["ARB", "ENA"],
+  // 1H HTF gates: see interface comment. Short gate = the 2026-09-03 mining
+  // finding (SHORT vs up-1H: 19-22% WR) retuned to EMA 15 by the 09-06 sweep.
+  // Long mirror default OFF — measured to destroy long PnL at every period.
+  htfShortEma: 15,
+  htfLongEma: 20,
+  htfGateShort: true,
+  htfGateLong: false,
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -99,7 +119,28 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     flowWeight: c.flowWeight ?? DEFAULT_CONFIG.flowWeight,
     fundingWeight: c.fundingWeight ?? DEFAULT_CONFIG.fundingWeight,
     blocklist: c.blocklist ?? DEFAULT_CONFIG.blocklist,
+    htfShortEma: c.htfShortEma ?? DEFAULT_CONFIG.htfShortEma,
+    htfLongEma: c.htfLongEma ?? DEFAULT_CONFIG.htfLongEma,
+    htfGateShort: c.htfGateShort ?? DEFAULT_CONFIG.htfGateShort,
+    htfGateLong: c.htfGateLong ?? DEFAULT_CONFIG.htfGateLong,
   };
+}
+
+/**
+ * 1H trend classification for the HTF gates, computed the way the engines
+ * read it at decision time: EMA(period) over the most recent <=60 CLOSED 1h
+ * closes vs the prior bar's close. Returns undefined when there is not
+ * enough history (callers treat undefined as "allow" — fail-open).
+ */
+export function htfTrendFromCloses(closes: number[], period: number): "up" | "down" | "flat" | undefined {
+  const win = closes.length > 60 ? closes.slice(-60) : closes;
+  if (win.length < 20) return undefined;
+  const k = 2 / (period + 1);
+  let value = win[0];
+  for (let i = 1; i < win.length; i++) value = win[i] * k + value * (1 - k);
+  const prevClose = win[win.length - 2];
+  if (prevClose == null) return undefined;
+  return value > prevClose ? "up" : value < prevClose ? "down" : "flat";
 }
 
 // ── EMA (kept local so this module is fully self-contained) ──
