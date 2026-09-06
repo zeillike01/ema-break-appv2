@@ -450,6 +450,43 @@ export const setLiveBracketBreach = mutation({
   },
 });
 
+/**
+ * Rebuild the liveStats doc from the whole closed live book (O(n) — used
+ * ONLY to (re)seed a missing doc, mirroring paper's recomputeLayer2Stats).
+ * markLiveClosed maintains the doc INCREMENTALLY (O(1) per close), and if the
+ * doc is ever deleted or a close lands before the aggregation ever shipped,
+ * this heals it so the /live header can never drift from a counter that
+ * silently restarted at zero.
+ */
+async function recomputeLiveStats(ctx: MutationCtx) {
+  const closed = await ctx.db
+    .query("liveTrades")
+    .withIndex("by_status_entryTime", (q) => q.eq("status", "closed"))
+    .collect();
+  let wins = 0;
+  let totalPnl = 0;
+  let totalFeesUsd = 0;
+  let realizedRSum = 0;
+  for (const t of closed) {
+    const pnl = t.pnlUsd ?? 0;
+    if (pnl > 0) wins++;
+    totalPnl += pnl;
+    totalFeesUsd += t.feesUsd ?? 0;
+    realizedRSum += t.realizedR ?? 0;
+  }
+  const payload = {
+    closedCount: closed.length,
+    wins,
+    totalPnl,
+    totalFeesUsd,
+    realizedRSum,
+    updatedAt: Date.now(),
+  };
+  const stats = await ctx.db.query("liveStats").first();
+  if (stats) await ctx.db.patch(stats._id, payload);
+  else await ctx.db.insert("liveStats", payload);
+}
+
 /** Mark a live trade closed after the exchange close order was accepted. */
 export const markLiveClosed = mutation({
   args: {
@@ -488,16 +525,22 @@ export const markLiveClosed = mutation({
     const fees = args.feesUsd ?? 0;
     const r = args.realizedR ?? 0;
     const stats = await ctx.db.query("liveStats").first();
-    const payload = {
-      closedCount: (stats?.closedCount ?? 0) + 1,
-      wins: (stats?.wins ?? 0) + (pnl > 0 ? 1 : 0),
-      totalPnl: (stats?.totalPnl ?? 0) + pnl,
-      totalFeesUsd: (stats?.totalFeesUsd ?? 0) + fees,
-      realizedRSum: (stats?.realizedRSum ?? 0) + r,
-      updatedAt: Date.now(),
-    };
-    if (stats) await ctx.db.patch(stats._id, payload);
-    else await ctx.db.insert("liveStats", payload);
+    if (stats) {
+      // Normal path — O(1) fold: add this close to the running counters.
+      await ctx.db.patch(stats._id, {
+        closedCount: stats.closedCount + 1,
+        wins: stats.wins + (pnl > 0 ? 1 : 0),
+        totalPnl: stats.totalPnl + pnl,
+        totalFeesUsd: stats.totalFeesUsd + fees,
+        realizedRSum: stats.realizedRSum + r,
+        updatedAt: Date.now(),
+      });
+    } else {
+      // Self-heal (mirrors paper foldLayer2Stats): the doc was deleted or
+      // this close landed before the aggregation ever shipped. Rebuild from
+      // the whole closed book so the counters can never silently drift.
+      await recomputeLiveStats(ctx);
+    }
     return { ok: true };
   },
 });
