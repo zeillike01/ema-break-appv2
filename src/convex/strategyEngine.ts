@@ -108,7 +108,7 @@ export const getConfig = query({
       .query("strategyConfig")
       .withIndex("by_name", (q) => q.eq("name", "ema-momentum"))
       .first();
-    if (existing) return existing;
+    if (existing) return { ...DEFAULT_CONFIG, ...existing }; // default-merge so docs predating a new field never surface undefined/0
     return { ...DEFAULT_CONFIG, name: "ema-momentum", updatedAt: 0 };
   },
 });
