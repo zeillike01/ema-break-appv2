@@ -542,8 +542,16 @@ export const logSignal = mutation({
 });
 
 // ── Exit Resolution: Check SL/TP for all open Layer 2 trades ──
-// This runs on a separate 2-min cron so exits are resolved quickly.
+// This runs on a separate 5-min cron so exits are resolved quickly.
 // strategyTick (15 min) handles entries; this handles exits.
+//
+// I/O profile (2026-09): each tick fetches ONLY the live ticker per open pair
+// (SL/TP breach check) — no kline history for holding trades. Full-life 15m
+// history is fetched once, lazily, only for a pair whose trade actually
+// closes, sized to the trade's age (+20 bars slack), so the recorded
+// MFE/MAE/timeToMfe/timeToMae cover the trade's ENTIRE life instead of a
+// fixed ~30h window (which silently clipped the early-life peaks of long
+// holds — measured 24/159 closed trades ran >30h carrying 22.7% of win PnL).
 
 export const resolveLayer2Exits = action({
   args: {},
@@ -571,24 +579,19 @@ export const resolveLayer2Exits = action({
     // would find no "layer2" account and its P&L would be dropped.
     await ctx.runMutation(api.paperTrading.ensureLayer2Account, {});
 
-    // Fetch current prices + 15m bars for all open trades in parallel.
-    // Bars are needed to record TRUE MFE/MAE (peak excursion since entry)
-    // and timeToMfe/timeToMae — the analytics mistake taxonomy requires
-    // barsToMAE/barsToMFE to distinguish BAD_ENTRY from REVERSAL, and the
-    // old snapshot-only excursions hid that (every loser looked like it
-    // died at -1R with zero favorable move).
+    // Fetch current prices for all open pairs. Breach detection (SL/TP) needs
+    // only the live ticker — the old code ALSO fetched 120×15m bars for every
+    // open pair on every 5-min tick, even when nothing closed (that was the
+    // steady-state kline load this restructure removes). Full-life 15m
+    // history is fetched lazily, once per pair, only when a trade on that
+    // pair actually closes — holding ticks pay for zero kline calls.
     const pairs = [...new Set(openTrades.map((t: any) => t.coin))];
     const priceMap = new Map<string, number>();
-    const klineMap = new Map<string, Kline[]>();
     await Promise.all(
       pairs.map(async (pair) => {
         try {
           const price = await fetchTickerPrice(pair);
           if (price && price > 0) priceMap.set(pair, price);
-        } catch { /* skip */ }
-        try {
-          const k15 = await fetchKlines(pair, "15m", 120);
-          if (k15.length > 0) klineMap.set(pair, k15);
         } catch { /* skip */ }
       }),
     );
@@ -597,6 +600,13 @@ export const resolveLayer2Exits = action({
     const TAKER_FEE = 0.0006; // 0.06% taker fee
     const MAKER_FEE = 0.0002; // 0.02% maker fee
     const EXIT_SLIP_BPS = 3; // 3 bps exit slippage on SL
+
+    // Full-life 15m history cache, filled lazily ONLY when a trade closes.
+    // Deep fetch is sized to the oldest OPEN trade on the pair (+20 bars
+    // slack ≈ 5h), so all of that pair's closing trades share one request and
+    // the excursion scan always sees back to each trade's entry.
+    const deepKlineMap = new Map<string, Kline[]>();
+    const deepFetching = new Map<string, Promise<Kline[]>>();
 
     for (const trade of openTrades) {
       const price = priceMap.get(trade.coin);
@@ -631,50 +641,68 @@ export const resolveLayer2Exits = action({
         }
       }
 
-      // True excursion profile since entry — bar-based, not a ticker
-      // snapshot. Records peak favorable/adverse R plus the bar index each
-      // occurred at (timeToMfe/timeToMae) for the analytics taxonomy.
-      const risk = Math.abs(trade.entryPrice - trade.slPrice);
-      let mfeR = 0;
-      let maeR = 0;
-      let timeToMfe: number | undefined;
-      let timeToMae: number | undefined;
-      const k15 = klineMap.get(trade.coin);
-      if (risk > 0 && k15 && k15.length > 0) {
-        let barIdx = 0;
-        for (const bar of k15) {
-          if (bar.closeTime <= trade.entryTime) continue;
-          const fav = isLong
-            ? (bar.high - trade.entryPrice) / risk
-            : (trade.entryPrice - bar.low) / risk;
-          const adv = isLong
-            ? (trade.entryPrice - bar.low) / risk
-            : (bar.high - trade.entryPrice) / risk;
-          if (fav > mfeR) {
-            mfeR = fav;
-            timeToMfe = barIdx;
-          }
-          if (adv > maeR) {
-            maeR = adv;
-            timeToMae = barIdx;
-          }
-          barIdx++;
-        }
-        mfeR = Math.max(0, mfeR);
-        maeR = Math.max(0, maeR);
-      } else if (risk > 0) {
-        // Fallback: snapshot excursion if klines are unavailable
-        const favMove = isLong
-          ? (price - trade.entryPrice) / risk
-          : (trade.entryPrice - price) / risk;
-        const advMove = isLong
-          ? (trade.entryPrice - price) / risk
-          : (price - trade.entryPrice) / risk;
-        mfeR = Math.max(0, favMove);
-        maeR = Math.max(0, advMove);
-      }
-
       if (exitReason) {
+        // True excursion profile over the trade's FULL life — bar-based, not
+        // a ticker snapshot, and not a fixed ~30h window (long holds ran past
+        // it, clipping their early-life peaks). Deep klines are fetched ONCE
+        // per pair, only now that a close is actually happening.
+        const risk = Math.abs(trade.entryPrice - trade.slPrice);
+        let mfeR = 0;
+        let maeR = 0;
+        let timeToMfe: number | undefined;
+        let timeToMae: number | undefined;
+        let k15 = deepKlineMap.get(trade.coin);
+        if (risk > 0 && !k15) {
+          let pending = deepFetching.get(trade.coin);
+          if (!pending) {
+            // Size the fetch to the OLDEST open trade on this pair (+20 bars
+            // slack) so every closing trade's full history is present.
+            const oldestEntry = Math.min(
+              ...openTrades
+                .filter((t: any) => t.coin === trade.coin)
+                .map((t: any) => t.entryTime),
+            );
+            const ageBars = Math.max(1, Math.ceil((now - oldestEntry) / 900_000));
+            pending = fetchKlines(trade.coin, "15m", ageBars + 20).catch(() => []);
+            deepFetching.set(trade.coin, pending);
+          }
+          k15 = await pending;
+          if (k15.length > 0) deepKlineMap.set(trade.coin, k15);
+        }
+        if (risk > 0 && k15 && k15.length > 0) {
+          let barIdx = 0;
+          for (const bar of k15) {
+            if (bar.closeTime <= trade.entryTime) continue;
+            const fav = isLong
+              ? (bar.high - trade.entryPrice) / risk
+              : (trade.entryPrice - bar.low) / risk;
+            const adv = isLong
+              ? (trade.entryPrice - bar.low) / risk
+              : (bar.high - trade.entryPrice) / risk;
+            if (fav > mfeR) {
+              mfeR = fav;
+              timeToMfe = barIdx;
+            }
+            if (adv > maeR) {
+              maeR = adv;
+              timeToMae = barIdx;
+            }
+            barIdx++;
+          }
+          mfeR = Math.max(0, mfeR);
+          maeR = Math.max(0, maeR);
+        } else if (risk > 0) {
+          // Fallback: snapshot excursion if full-life klines are unavailable
+          const favMove = isLong
+            ? (price - trade.entryPrice) / risk
+            : (trade.entryPrice - price) / risk;
+          const advMove = isLong
+            ? (trade.entryPrice - price) / risk
+            : (price - trade.entryPrice) / risk;
+          mfeR = Math.max(0, favMove);
+          maeR = Math.max(0, advMove);
+        }
+
         // Calculate PnL with fees
         const side = isLong ? 1 : -1;
         const notional = trade.entryPrice * trade.sizeCoin;

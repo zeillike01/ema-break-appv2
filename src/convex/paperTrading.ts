@@ -664,32 +664,62 @@ export const getLayer2OpenPnl = action({
 });
 
 /**
- * Max favorable / adverse excursion in R across a trade's life.
- * This is the retrace-profile data used for ratchet tuning:
- * "at which R did price pull back before continuing?"
+ * 15m bars covering a trade's ENTIRE life (entry → now) plus ~20 bars (5h) of
+ * slack, so a full-life excursion scan never clips the entry candle or the
+ * newest closed bar. Grows with trade age — a fixed window (the old 30 bars ≈
+ * 7.5h) silently hid the early-life peaks of long manual holds.
  */
-function excursionR(
+async function fullLifeKlines(coin: string, entryTime: number, now: number): Promise<Kline[]> {
+  const ageBars = Math.max(1, Math.ceil((now - entryTime) / 900_000));
+  return fetchMexcKlines(coin, "15m", ageBars + 20);
+}
+
+/**
+ * Max favorable / adverse excursion in R across a trade's life, plus the
+ * 15m-bar index (bars after entry, 0-based) at which each extreme occurred
+ * (timeToMfe / timeToMae). This is the retrace-profile data used for ratchet
+ * tuning: "at which R did price pull back before continuing?"
+ */
+function excursionRFull(
   type: "LONG" | "SHORT",
   entryPrice: number,
   slPrice: number,
   bars: Kline[],
-): { mfeR: number; maeR: number } {
+): { mfeR: number; maeR: number; timeToMfe?: number; timeToMae?: number } {
   const riskDist = Math.abs(entryPrice - slPrice);
   if (!(riskDist > 0)) return { mfeR: 0, maeR: 0 };
   let mfe = 0, mae = 0;
+  let timeToMfe: number | undefined;
+  let timeToMae: number | undefined;
+  let barIdx = 0;
   for (const bar of bars) {
     if (type === "LONG") {
-      mfe = Math.max(mfe, (bar.high - entryPrice) / riskDist);
-      mae = Math.max(mae, (entryPrice - bar.low) / riskDist);
+      const fav = (bar.high - entryPrice) / riskDist;
+      const adv = (entryPrice - bar.low) / riskDist;
+      if (fav > mfe) { mfe = fav; timeToMfe = barIdx; }
+      if (adv > mae) { mae = adv; timeToMae = barIdx; }
     } else {
-      mfe = Math.max(mfe, (entryPrice - bar.low) / riskDist);
-      mae = Math.max(mae, (bar.high - entryPrice) / riskDist);
+      const fav = (entryPrice - bar.low) / riskDist;
+      const adv = (bar.high - entryPrice) / riskDist;
+      if (fav > mfe) { mfe = fav; timeToMfe = barIdx; }
+      if (adv > mae) { mae = adv; timeToMae = barIdx; }
     }
+    barIdx++;
   }
-  return { mfeR: Math.max(0, mfe), maeR: Math.max(0, mae) };
+  return { mfeR: Math.max(0, mfe), maeR: Math.max(0, mae), timeToMfe, timeToMae };
 }
 
-async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitTime: number, reason: string, mfeR?: number, maeR?: number) {
+async function closePaperTrade(
+  ctx: any,
+  trade: any,
+  rawExitPrice: number,
+  exitTime: number,
+  reason: string,
+  mfeR?: number,
+  maeR?: number,
+  timeToMfe?: number,
+  timeToMae?: number,
+) {
   const side = trade.type === "LONG" ? 1 : -1;
   const notional = trade.entryPrice * trade.sizeCoin;
   const exitFeePct = reason === "Take Profit" ? MEXC_MAKER_FEE_PCT : MEXC_TAKER_FEE_PCT;
@@ -758,6 +788,8 @@ async function closePaperTrade(ctx: any, trade: any, rawExitPrice: number, exitT
     pnlPercent: (pnlUsd / marginUsd) * 100,
     mfeR,
     maeR,
+    timeToMfe,
+    timeToMae,
     entrySlippageBps,
     totalFeesUsd: +feesUsd.toFixed(6),
     fundingCostUsd: +fundingUsd.toFixed(6),
@@ -1116,13 +1148,34 @@ export const closeTradeManual = action({
     const json = (await res.json()) as any;
     const price = Number(json?.data?.lastPrice ?? 0);
     if (!(price > 0)) throw new Error("Failed to fetch current price");
+    const now = Date.now();
 
-    // Compute excursion from entry to now
-    const k15 = await fetchMexcKlines(found.coin, "15m", 30);
-    const held = k15.filter((k: any) => k.closeTime > found.entryTime);
-    const exc = excursionR(found.type as "LONG" | "SHORT", found.entryPrice, found.slPrice, held);
+    // Excursion over the trade's ENTIRE life (entry → now), not the old fixed
+    // 30-bar (~7.5h) window: manual closes of long-running positions missed
+    // their early-life peaks, and timeToMfe/timeToMae were never recorded on
+    // this path (6/159 closed trades had no timeToMfe). Same full-life scan
+    // the 5-min exit cron performs at close; only completed 15m bars count
+    // (k.closeTime <= now drops the in-progress candle).
+    const k15 = await fullLifeKlines(found.coin, found.entryTime, now);
+    const held = k15.filter((k: any) => k.closeTime > found.entryTime && k.closeTime <= now);
+    const exc = excursionRFull(
+      found.type as "LONG" | "SHORT",
+      found.entryPrice,
+      found.slPrice,
+      held,
+    );
 
-    await closePaperTrade(ctx, found, price, Date.now(), "Manual Close", exc.mfeR, exc.maeR);
+    await closePaperTrade(
+      ctx,
+      found,
+      price,
+      now,
+      "Manual Close",
+      exc.mfeR,
+      exc.maeR,
+      exc.timeToMfe,
+      exc.timeToMae,
+    );
     return { closed: true, exitPrice: price, coin: found.coin };
   },
 });
