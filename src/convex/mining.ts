@@ -22,9 +22,11 @@
  * on week 4, forward-test before believing anything.
  */
 import { v } from "convex/values";
+
 import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import { bookSeedBalance } from "../lib/trade-utils";
+import { fetchKlines } from "../lib/mexc/mexcFetchers";
 
 type Trade = {
   book?: string; variant?: string; coin: string; type: string;
@@ -159,11 +161,6 @@ export const exportTrades = action({
   args: {},
   handler: async (ctx) => {
     const raw = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
-    // REAL live trades join the dump (2026-09): the Claude backtest must
-    // cover actual MEXC fills alongside the paper books. Live rows carry the
-    // same enrichment fields (entry-time context, session) plus the real
-    // exit/order ids, so per-book analytics and winner-retrace profiles work
-    // unchanged.
     const liveRaw = (await ctx.runQuery(api.liveEngine.getLiveTradesRaw, {})) as any[];
     const live = liveRaw.map((r) => ({
       ...r,
@@ -176,7 +173,6 @@ export const exportTrades = action({
       totalFeesUsd: r.feesUsd,
       dayOfWeek: r.entryTime != null ? new Date(r.entryTime).getUTCDay() : undefined,
     }));
-    // Normalize old schema (side/sl/tp/tags) to new schema (type/slPrice/tpPrice/top-level)
     const all: Trade[] = [...raw, ...live].map((r) => ({
       ...r,
       type: r.type ?? r.side,
@@ -206,13 +202,11 @@ export const exportTrades = action({
           return r < 2.5 ? '2-2.5x' : r < 3 ? '2.5-3x' : r < 4 ? '3-4x' : r < 5 ? '4-5x' : '5x+';
         }),
         byDirection: groupBy(bt, (t) => t.type),
-        // Layer 2 conviction: does the score of the side we took predict outcomes?
         byScore: groupBy(bt, (t) => {
           const s = t.type === "LONG" ? t.longScore : t.shortScore;
           if (s == null) return null;
           return s >= 20 ? "20+" : s >= 10 ? "10-20" : s >= 0 ? "0-10" : "negative";
         }),
-        // Funding alignment at entry (negative funding favors longs, high positive favors shorts)
         byFunding: groupBy(bt, (t) => {
           const f = t.fundingRate;
           if (f == null) return null;
@@ -225,6 +219,8 @@ export const exportTrades = action({
           if (d == null) return null;
           return d > 0.1 ? "expand>0.1" : d < -0.1 ? "contract<-0.1" : "flat";
         }),
+        // session × direction: which session is worst, and is it long or short?
+        bySessionAndDirection: sessionDirectionSummary(bt),
       };
     }
 
@@ -273,13 +269,11 @@ export const getAllTrades = query({
       _id: r._id,
       book: r.book ?? "main",
       coin: r.coin,
-      // Handle both old schema (side) and new schema (type)
       side: r.type ?? r.side,
       type: r.type ?? r.side,
       status: r.status,
       entryPrice: r.entryPrice,
       exitPrice: r.exitPrice,
-      // Handle both old schema (sl/tp) and new schema (slPrice/tpPrice)
       sl: r.slPrice ?? r.sl,
       tp: r.tpPrice ?? r.tp,
       slPrice: r.slPrice ?? r.sl,
@@ -295,7 +289,6 @@ export const getAllTrades = query({
       signalTime: r.signalTime,
       confirmedAt: r.confirmedAt,
       reason: r.reason,
-      // Handle both old schema (tags.session) and new schema (session)
       session: r.session ?? r.tags?.session,
       regime: r.regime ?? r.tags?.regime,
       volPct: r.volPct ?? r.tags?.volPct,
@@ -328,3 +321,200 @@ export const getAllTrades = query({
     }));
   },
 });
+
+/**
+ * Backfill session / regime / volPct on trades missing them.
+ *
+ * Older layer2 rows were inserted before enrichment wrote those fields, so the
+ * mining breakdowns under-count them. Re-derives the missing context from
+ * historical 15m klines at each trade's entry time and patches the row.
+ * Only touches rows actually missing a field — safe to re-run.
+ */
+export const backfillSessionData = action({
+  args: {
+    book: v.optional(v.string()),
+    newerThanMs: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const raw = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
+    const liveRaw = (await ctx.runQuery(api.liveEngine.getLiveTradesRaw, {})) as any[];
+
+    const all = [
+      ...raw.map((r) => ({ ...r, book: r.book ?? "main" })),
+      ...liveRaw.map((r) => ({ ...r, book: "live" })),
+    ]
+      .filter((t) => {
+        if (args.book && t.book !== args.book) return false;
+        if (args.newerThanMs && (t.entryTime ?? 0) < args.newerThanMs) return false;
+        return !t.session || !t.regime || t.volPct == null;
+      })
+      .sort((a, b) => (a.entryTime ?? 0) - (b.entryTime ?? 0));
+
+    type Patch = { id: string; session?: string; regime?: string; volPct?: number };
+    const patches: Patch[] = [];
+
+    for (const t of all) {
+      if (!t.entryTime || !t.coin) continue;
+      try {
+        const bars = await fetchKlines(t.coin, "15m", 40);
+        if (bars.length < 15) continue;
+
+        const session = sessionOf(t.entryTime);
+        const volPct = atrPctAt(bars, t.entryTime);
+        const regime = await regimeAt(t.coin, t.entryTime);
+
+        if (session || volPct != null || regime) {
+          patches.push({
+            id: t._id,
+            session: session || undefined,
+            regime: regime || undefined,
+            volPct: volPct != null ? +volPct.toFixed(4) : undefined,
+          });
+        }
+      } catch {
+        // per-trade fetch failure must not abort the whole backfill
+      }
+    }
+
+    // Patch through an internal mutation so the action (which only has
+    // runQuery/runMutation) can write. Chunks of 50 so a single large book
+    // never builds one giant write.
+    const seen = new Set<string>();
+    let patched = 0;
+    for (let i = 0; i < patches.length; i += 50) {
+      const chunk = patches.slice(i, i + 50);
+      const ids = chunk.filter((p) => seen.has(p.id) ? false : seen.add(p.id));
+      if (ids.length === 0) continue;
+      await ctx.runMutation(api.mining.patchTradeContext, { patches: ids });
+      patched += ids.length;
+    }
+
+    return { book: args.book ?? "all", scanned: all.length, patched, asOf: Date.now() };
+  },
+});
+
+function sessionOf(ms: number): string {
+  const h = new Date(ms).getUTCHours();
+  if (h < 7) return "asia";
+  if (h < 13) return "london";
+  if (h < 17) return "ldn-ny";
+  if (h < 22) return "ny";
+  return "late";
+}
+
+function atrPctAt(bars: { high: number; low: number; close: number; closeTime?: number }[], atMs: number): number | undefined {
+  let bar: { high: number; low: number; close: number } | null = null;
+  for (let i = bars.length - 1; i >= 0; i--) {
+    const barCloseMs = bars[i].close * 1000;
+    if (barCloseMs <= atMs || barCloseMs + 900_000 > atMs) {
+      bar = bars[i];
+      break;
+    }
+  }
+  if (!bar) return undefined;
+  const idx = bars.indexOf(bar);
+  const start = Math.max(0, idx - 13);
+  const slice = bars.slice(start, idx + 1);
+  if (slice.length < 14) return undefined;
+  let sum = 0;
+  for (let i = 1; i < slice.length; i++) {
+    sum += Math.max(
+      slice[i].high - slice[i].low,
+      Math.abs(slice[i].high - slice[i - 1].close),
+      Math.abs(slice[i].low - slice[i - 1].close),
+    );
+  }
+  const atr = sum / 14;
+  return bar.close > 0 ? (atr / bar.close) * 100 : undefined;
+}
+
+async function regimeAt(coin: string, atMs: number): Promise<string> {
+  // 4H-EMA50 slope regime, evaluated at the trade's entry time (same logic as
+  // classifyRegime4h). Fetched here so the mining breakdowns use the real
+  // regime even for older rows that were inserted before enrichment wrote it.
+  try {
+    const bars = await fetchKlines(coin, "4h", 80);
+    return classifyRegime4hAt(bars, atMs);
+  } catch {
+    return "unknown";
+  }
+}
+
+/**
+ * Internal mutation: patch session / regime / volPct on a batch of trades.
+ * Called by backfillSessionData (which does the MEXC fetches in the action).
+ */
+export const patchTradeContext = mutation({
+  args: {
+    patches: v.array(
+      v.object({
+        id: v.string(),
+        session: v.optional(v.string()),
+        regime: v.optional(v.string()),
+        volPct: v.optional(v.number()),
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    for (const p of args.patches) {
+      await ctx.db.patch(p.id as unknown as Parameters<typeof ctx.db.patch>[0], {
+        session: p.session,
+        regime: p.regime,
+        volPct: p.volPct,
+      });
+    }
+    return { patched: args.patches.length };
+  },
+});
+
+function classifyRegime4hAt(bars: { close: number }[], atMs: number): string {
+  if (bars.length < 60) return "unknown";
+  const period = 50;
+  const k = 2 / (period + 1);
+  let ema = bars[0].close;
+  const emas: number[] = [];
+  for (let i = 1; i < bars.length; i++) {
+    ema = bars[i].close * k + ema * (1 - k);
+    emas.push(ema);
+  }
+  // find the bar whose close window contains atMs
+  let idx = emas.length - 1;
+  for (let i = bars.length - 1; i >= 0; i--) {
+    const barCloseMs = bars[i].close * 1000;
+    if (barCloseMs <= atMs || barCloseMs + 14_400_000 > atMs) {
+      idx = Math.min(i - 1, emas.length - 1);
+      break;
+    }
+  }
+  if (idx < 6) return "unknown";
+  const now = emas[idx];
+  const ago = emas[Math.max(0, idx - 6)]; // 6 × 4h = 24h ago
+  const slopePct = ((now - ago) / ago) * 100;
+  if (slopePct > 0.3) return "trend-up";
+  if (slopePct < -0.3) return "trend-down";
+  return "chop";
+}
+
+/**
+ * session × direction cross-tab. Each cell = summarize() of the trades in that
+ * (session, LONG|SHORT) bucket, so the JSON directly answers "which session is
+ * worst, and is it long or short?" without opening every individual row.
+ */
+export function sessionDirectionSummary(trades: Trade[]): Record<string, Record<string, ReturnType<typeof summarize>>> {
+  const out: Record<string, Record<string, Trade[]>> = {};
+  for (const t of trades) {
+    const s = t.session ?? "unknown";
+    const d = t.type === "LONG" ? "LONG" : t.type === "SHORT" ? "SHORT" : "other";
+    (out[s] ??= {});
+    (out[s][d] ??= []);
+    out[s][d].push(t);
+  }
+  const result: Record<string, Record<string, ReturnType<typeof summarize>>> = {};
+  for (const [s, byDir] of Object.entries(out)) {
+    result[s] = {};
+    for (const [d, arr] of Object.entries(byDir)) {
+      result[s][d] = summarize(arr);
+    }
+  }
+  return result;
+}
