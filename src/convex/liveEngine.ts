@@ -603,7 +603,24 @@ export const markLiveClosed = mutation({
       .query("liveAccount")
       .withIndex("by_name", (q) => q.eq("name", "live"))
       .first();
-    if (acc) await ctx.db.patch(acc._id, { totalCloses: (acc.totalCloses ?? 0) + 1 });
+    if (acc) {
+      // Cooldown parity with paper (2026-09-07): paper's cooldown tracker is
+      // stamped on BOTH entry and exit (noteCooldown in insertTrade +
+      // closeTrade), so a pair can't re-enter for 1h after a stop-loss even
+      // if the trade was short. Live only persisted the entry signal time
+      // (liveEntryTick's recentTimes map), so after a quick stop the same
+      // pair could re-fire up to an hour sooner than the paper engine would
+      // allow. Stamp the exit time here — the per-pair cooldown check in
+      // liveEntryTick reads this map, so this blocks re-entry for 1h from the
+      // close, mirroring paper exactly. The open-trade seed in the tick keeps
+      // its entry-signal stamp too; both expire naturally.
+      const map = { ...(acc.lastSignalTimes ?? {}) };
+      map[trade.coin] = args.exitTime;
+      await ctx.db.patch(acc._id, {
+        totalCloses: (acc.totalCloses ?? 0) + 1,
+        lastSignalTimes: map,
+      });
+    }
 
     // Maintain the aggregated liveStats doc (single read-modify-write on one
     // doc — closes are rare and Convex retries write conflicts). Without it
