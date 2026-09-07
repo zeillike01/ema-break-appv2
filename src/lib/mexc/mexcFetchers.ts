@@ -19,6 +19,51 @@ const IV_SEC: Record<string, number> = {
   "1h": 3600, "4h": 14400, "1d": 86400,
 };
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Fetch a MEXC JSON endpoint with retry/backoff on the failure modes that
+ * actually happen under Layer 1/2 concurrency: HTTP 429/5xx and MEXC's soft
+ * rate-limit replies (HTTP 200 with success:false + "Requests are too
+ * frequent"). The Layer 1 tick races ~24 calls per batch with no retry, so
+ * the pair-level fetchers that throw (depth, klines) used to drop random
+ * pairs every tick. Returns parsed JSON once a non-limited reply arrives.
+ */
+async function fetchJsonRetry(url: string, retries = 4): Promise<any> {
+  let lastErr: any;
+  for (let attempt = 0; attempt < retries; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(url);
+    } catch (e) {
+      lastErr = e;
+      await sleep(400 * (attempt + 1));
+      continue;
+    }
+    if (res.status === 429 || res.status >= 500) {
+      lastErr = new Error(`HTTP ${res.status}`);
+      await sleep(500 * (attempt + 1));
+      continue;
+    }
+    let json: any = null;
+    try {
+      json = await res.json();
+    } catch (e) {
+      lastErr = e;
+      await sleep(400 * (attempt + 1));
+      continue;
+    }
+    const msg: string = typeof json?.message === "string" ? json.message : "";
+    if (json?.success === false && /frequent|too often|limit/i.test(msg)) {
+      lastErr = new Error(msg);
+      await sleep(600 * (attempt + 1));
+      continue;
+    }
+    return json;
+  }
+  throw lastErr ?? new Error("fetch failed after retries");
+}
+
 /**
  * Fetch klines from MEXC futures API.
  * Returns completed candles only — excludes the live (incomplete) candle.
@@ -41,11 +86,9 @@ export async function fetchKlines(
   let end = Math.floor((endMs ?? Date.now()) / 1000) - step;
   while (collected.length < bars) {
     const start = end - 999 * step;
-    const res = await fetch(
+    const json = await fetchJsonRetry(
       `${MEXC_BASE}/api/v1/contract/kline/${coin}_USDT?interval=${iv}&start=${start}&end=${end}`,
     );
-    if (!res.ok) throw new Error(`MEXC kline HTTP ${res.status}`);
-    const json = (await res.json()) as any;
     if (!json.success) throw new Error(`MEXC kline: ${json.message}`);
     const d = json.data as any;
     const n = d.time?.length ?? 0;
@@ -110,9 +153,7 @@ export async function fetchDepth(coin: string): Promise<{
   bids: { price: number; size: number }[];
   asks: { price: number; size: number }[];
 }> {
-  const res = await fetch(`${MEXC_BASE}/api/v1/contract/depth/${coin}_USDT?limit=20`);
-  if (!res.ok) throw new Error(`Depth HTTP ${res.status}`);
-  const json = (await res.json()) as any;
+  const json = await fetchJsonRetry(`${MEXC_BASE}/api/v1/contract/depth/${coin}_USDT?limit=20`);
   if (!json.success) throw new Error(`Depth error: ${json.message}`);
   const bids = (json.data?.bids ?? []).map((l: any) => ({ price: l[0], size: l[1] }));
   const asks = (json.data?.asks ?? []).map((l: any) => ({ price: l[0], size: l[1] }));
