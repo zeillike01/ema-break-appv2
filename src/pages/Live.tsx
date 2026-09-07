@@ -793,9 +793,10 @@ export default function Live() {
               same 15m signal rules (closed candles only).
             </li>
             <li>
-              <span className="font-medium text-slate-600">Protective stops live on the exchange:</span> every entry places
-              its SL/TP bracket with the open order, so MEXC closes the position the instant a level trades — no waiting for
-              the next poll. Positions that had no bracket are monitor-managed by the 5-min exit check.
+              <span className="font-medium text-slate-600">Protective stops live on the exchange:</span> after each market
+              entry fills, the bot attaches the SL/TP bracket to the position on the exchange (TP/SL by position), so MEXC
+              closes it the instant a level trades — no waiting for the next poll. Positions whose bracket could not be
+              attached are monitor-managed by the 5-min exit check.
             </li>
             <li>
               <span className="font-medium text-slate-600">Fresh book:</span> no paper history is copied here. The live
