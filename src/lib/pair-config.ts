@@ -57,6 +57,10 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
   APT:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
   SEI:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
   WLD:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
+  // Added 2026-09-07 (book swap: JTO/SUI out): behavior matches to INJ/TIA
+  // that cleared the 90d book-config engine check (+104.6R / +102.0R).
+  ONDO:     { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
+  ZEC:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
 };
 
 /** Get config for a coin, falling back to defaults */

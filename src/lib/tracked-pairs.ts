@@ -12,9 +12,17 @@
  * GRASS (-0.69R/3), FARTCOIN (breakeven). Kept every positive-R pair from the
  * Sep 2-3 closed-trade review. The blocklist config still works for any pair
  * you want displayed-but-untradeable; these are gone from the universe.
+ *
+ * On 2026-09-07 the book swapped in two behavior matches for the two worst
+ * pair-review coins (kept 20 total):
+ *   Removed JTO (-3.18R, 18% WR over 11 closed) and SUI (-1.08R over 8
+ *   closed, shorts -3.0R).
+ *   Added ONDO and ZEC — INJ/TIA-like movers (6.8-9.4% daily range, 26-29%
+ *   trend-days) that cleared the 90d book-config check (+104.6R / +102.0R).
  */
 export const LAYER1_PAIRS: string[] = [
-  "SOL", "ADA", "INJ", "JTO", "JASMY", "PYTH", "WIF", "PENDLE",
-  "AVAX", "DOT", "DOGE", "LINK", "SUI", "HYPE", "XRP",
+  "SOL", "ADA", "INJ", "JASMY", "PYTH", "WIF", "PENDLE",
+  "AVAX", "DOT", "DOGE", "LINK", "HYPE", "XRP",
   "RENDER", "TIA", "APT", "SEI", "WLD",
+  "ONDO", "ZEC",
 ];

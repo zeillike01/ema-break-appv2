@@ -9,6 +9,7 @@
  *   - manual "run now" for Layer 1 (data) and Layer 2 (scan)
  */
 import { useQuery, useMutation, useAction } from "convex/react";
+import { LAYER1_PAIRS } from "@/lib/tracked-pairs";
 import { api } from "@/convex/_generated/api";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
@@ -266,7 +267,7 @@ export function StrategyConfigPanel() {
 
   const handleRunLayer1 = async () => {
     setRunning("layer1");
-    setRunOutput(["Running Layer 1 (market data for 29 pairs)..."]);
+    setRunOutput([`Running Layer 1 (market data for ${LAYER1_PAIRS.length} tracked pairs)...`]);
     setShowOutput(true);
     try {
       const result = await runLayer1({});
