@@ -19,6 +19,7 @@ import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { GlassCard, GlassPanel } from "@/components/GlassPanel";
 import { ArchiveControls } from "@/components/ArchiveControls";
+import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { LiveAdvancedView } from "@/components/LiveAdvancedView";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { cn } from "@/lib/utils";
@@ -742,7 +743,9 @@ export default function Live() {
           </div>
           {showAdvanced ? (
             <div className="mt-4">
-              <LiveAdvancedView />
+              <InlineErrorBoundary label="Live Advanced Data">
+                <LiveAdvancedView />
+              </InlineErrorBoundary>
             </div>
           ) : (
             <p className="mt-2 text-[10px] text-slate-400">
