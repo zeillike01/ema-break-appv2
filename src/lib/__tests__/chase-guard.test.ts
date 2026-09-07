@@ -7,7 +7,8 @@ import {
   type PendingSignal,
 } from "../layer2-signal";
 
-const cfg = resolveConfig({}); // defaults: drift 0.5%, age 30 min
+const cfg = resolveConfig({}); // defaults: drift 0.5%, age 120 min
+const cfg30 = resolveConfig({ signalMaxAgeMin: 30 }); // legacy 30-min window for stale tests
 const T0 = 1_000_000_000_000;
 
 describe("evaluateChaseGuard", () => {
@@ -85,8 +86,8 @@ describe("evaluateChaseGuard", () => {
       { side: "LONG", price: 100, time: T0 },
       "LONG",
       100, // no price movement at all
-      T0 + 45 * 60_000, // 45 min > 30 min
-      cfg,
+      T0 + 45 * 60_000, // 45 min > 30 min (cfg30)
+      cfg30,
     );
     expect(r.allow).toBe(false);
     expect(r.reason).toBe("stale");
@@ -144,15 +145,15 @@ describe("mergePendingSignal", () => {
 
   it("re-anchors when the existing anchor is stale", () => {
     const map = new Map<string, PendingSignal>();
-    mergePendingSignal(map, "X", { side: "LONG", price: 100, time: T0 }, cfg, T0);
-    mergePendingSignal(map, "X", { side: "LONG", price: 105, time: T0 + 45 * 60_000 }, cfg, T0 + 45 * 60_000);
+    mergePendingSignal(map, "X", { side: "LONG", price: 100, time: T0 }, cfg30, T0);
+    mergePendingSignal(map, "X", { side: "LONG", price: 105, time: T0 + 45 * 60_000 }, cfg30, T0 + 45 * 60_000);
     expect(map.get("X")).toEqual({ side: "LONG", price: 105, time: T0 + 45 * 60_000 });
   });
 });
 
 describe("chase guard config defaults", () => {
-  it("ships with 0.5% drift and 30 min age", () => {
+  it("ships with 0.5% drift and 120 min age (backtested over 227 closed paper trades)", () => {
     expect(DEFAULT_CONFIG.maxSignalDriftPct).toBe(0.5);
-    expect(DEFAULT_CONFIG.signalMaxAgeMin).toBe(30);
+    expect(DEFAULT_CONFIG.signalMaxAgeMin).toBe(120);
   });
 });

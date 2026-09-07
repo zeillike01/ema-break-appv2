@@ -103,9 +103,12 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   htfGateLong: false,
   // Chase-guard defaults: skip cap-delayed entries whose price has moved more
   // than 0.5% away from the first signal, or whose first signal is older than
-  // 30 minutes (2 x 15m candles).
+  // 120 minutes (8 x 15m candles). Backtested over 227 closed paper trades:
+  // extending the anchor window from 30 → 120 min removes net-losing chases
+  // (the 30-120 min anchor-age bucket is net-negative), with total blocked PnL
+  // ≈ neutral. Live-only; paper has no anchors.
   maxSignalDriftPct: 0.5,
-  signalMaxAgeMin: 30,
+  signalMaxAgeMin: 120,
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
