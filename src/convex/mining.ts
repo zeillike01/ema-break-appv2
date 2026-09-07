@@ -27,6 +27,7 @@ import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import { bookSeedBalance } from "../lib/trade-utils";
 import { fetchKlines } from "../lib/mexc/mexcFetchers";
+import { atrPctOf, compactContextPatch, regimeFrom4hBars, sessionOf } from "../lib/trade-context";
 
 type Trade = {
   book?: string; variant?: string; coin: string; type: string;
@@ -348,6 +349,8 @@ export const backfillSessionData = action({
   args: {
     book: v.optional(v.string()),
     newerThanMs: v.optional(v.number()),
+    // Report-only: compute every patch but skip the writes (safe preview).
+    dryRun: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const raw = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
@@ -421,8 +424,22 @@ export const backfillSessionData = action({
     // Patch through an internal mutation so the action (which only has
     // runQuery/runMutation) can write. Chunks of 50 so a single large book
     // never builds one giant write.
+    // Dedupe against accidental duplicate row ids (raw paper + raw live never
+    // overlap, but the guard is free) and chunk writes of 50 so a single
+    // large book never builds one giant mutation.
     const seen = new Set<string>();
     let patched = 0;
+    if (args.dryRun) {
+      return {
+        book: args.book ?? "all",
+        dryRun: true as const,
+        scanned: all.length,
+        wouldPatch: patches.filter((p) => (seen.has(p.id) ? false : seen.add(p.id))).length,
+        regimeUnfilled: skippedNoHistory,
+        sample: patches.slice(0, 5).map((p) => ({ ...p })),
+        asOf: Date.now(),
+      };
+    }
     for (let i = 0; i < patches.length; i += 50) {
       const chunk = patches.slice(i, i + 50);
       const ids = chunk.filter((p) => seen.has(p.id) ? false : seen.add(p.id));
@@ -440,61 +457,6 @@ export const backfillSessionData = action({
     };
   },
 });
-
-function sessionOf(ms: number): string {
-  const h = new Date(ms).getUTCHours();
-  if (h < 7) return "asia";
-  if (h < 13) return "london";
-  if (h < 17) return "ldn-ny";
-  if (h < 22) return "ny";
-  return "late";
-}
-
-/**
- * 15m ATR(14) as % of the latest close, over bars that all CLOSED at/before
- * the anchor moment. Mirrors the engine's atrPct() exactly: the input is the
- * same "bars the engine saw at entry" list, so the result equals what the
- * entry-time enrichment would have stored. Returns undefined when fewer than
- * 15 closed bars are available.
- */
-function atrPctOf(bars: { high: number; low: number; close: number }[]): number | undefined {
-  if (bars.length < 15) return undefined;
-  let sum = 0;
-  for (let i = bars.length - 14; i < bars.length; i++) {
-    sum += Math.max(
-      bars[i].high - bars[i].low,
-      Math.abs(bars[i].high - bars[i - 1].close),
-      Math.abs(bars[i].low - bars[i - 1].close),
-    );
-  }
-  const atr = sum / 14;
-  const last = bars[bars.length - 1].close;
-  return last > 0 ? (atr / last) * 100 : undefined;
-}
-
-/**
- * 4H EMA50 slope regime over bars that all CLOSED at/before the anchor
- * moment. Mirrors the engine's classifyRegime4h() exactly (including its
- * "unknown" when fewer than 60 bars), so a backfilled regime is
- * indistinguishable from one the entry-time enrichment would have stored.
- */
-function regimeFrom4hBars(bars: { close: number }[]): string | null {
-  if (bars.length < 60) return null;
-  const period = 50;
-  const k = 2 / (period + 1);
-  let ema = bars[0].close;
-  const emas: number[] = [];
-  for (let i = 1; i < bars.length; i++) {
-    ema = bars[i].close * k + ema * (1 - k);
-    emas.push(ema);
-  }
-  const now = emas[emas.length - 1];
-  const ago = emas[emas.length - 7]; // 6 × 4h bars = 24h ago
-  const slopePct = ((now - ago) / ago) * 100;
-  if (slopePct > 0.3) return "trend-up";
-  if (slopePct < -0.3) return "trend-down";
-  return "chop";
-}
 
 /**
  * Internal mutation: patch session / regime / volPct on a batch of trades.
@@ -519,10 +481,7 @@ export const patchTradeContext = mutation({
   },
   handler: async (ctx, args) => {
     for (const p of args.patches) {
-      const updates: Record<string, string | number> = {};
-      if (p.session !== undefined) updates.session = p.session;
-      if (p.regime !== undefined) updates.regime = p.regime;
-      if (p.volPct !== undefined) updates.volPct = p.volPct;
+      const updates = compactContextPatch(p);
       if (Object.keys(updates).length === 0) continue;
       await ctx.db.patch(p.id as unknown as Parameters<typeof ctx.db.patch>[0], updates);
     }

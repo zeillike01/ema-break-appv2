@@ -5,6 +5,7 @@
  */
 import { useMemo } from "react";
 import { GlassCard } from "@/components/GlassPanel";
+import { summarizeBook } from "@/lib/book-summary";
 import { cn } from "@/lib/utils";
 import {
   BarChart3, TrendingUp, TrendingDown, Clock, Flame,
@@ -78,13 +79,17 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
   const data = useMemo(() => {
     if (closed.length === 0) return null;
 
-    const wins = closed.filter((t) => t.realizedR > 0);
-    const losses = closed.filter((t) => t.realizedR <= 0);
-    const totalPnl = sum(closed.map((t) => t.pnlUsd));
+    // Shared book analytics (session × direction, worst cells, top losers,
+    // per-session/per-side/per-reason, totals) — one source shared with the
+    // live panel so the two books can never drift. Win definition is
+    // (pnlUsd ?? 0) > 0, matching bookStats/liveStats and the mining export.
+    const agg = summarizeBook(closed as any);
+    if (!agg) return null;
+    const totalPnl = agg.totalPnl;
     const totalFees = sum(closed.map((t) => t.totalFeesUsd ?? 0));
     const totalFunding = sum(closed.map((t) => t.fundingCostUsd ?? 0));
-    const grossWin = sum(wins.map((t) => t.pnlUsd));
-    const grossLoss = Math.abs(sum(losses.map((t) => t.pnlUsd)));
+    const grossWin = agg.grossWin;
+    const grossLoss = agg.grossLoss;
 
     // Per-pair breakdown
     const pairMap = new Map<string, TradeRow[]>();
@@ -95,7 +100,7 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
     }
     const perPair = [...pairMap.entries()]
       .map(([coin, ts]) => {
-        const w = ts.filter((t) => t.realizedR > 0).length;
+        const w = ts.filter((t) => (t.pnlUsd ?? 0) > 0).length;
         const pnl = sum(ts.map((t) => t.pnlUsd));
         return {
           coin,
@@ -112,95 +117,40 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
       })
       .sort((a, b) => b.pnl - a.pnl);
 
-    // Per-session breakdown
-    const sessMap = new Map<string, TradeRow[]>();
-    for (const t of closed) {
-      const s = t.session || "unknown";
-      const arr = sessMap.get(s) || [];
-      arr.push(t);
-      sessMap.set(s, arr);
-    }
-    const perSession = [...sessMap.entries()]
-      .map(([session, ts]) => {
-        const w = ts.filter((t) => t.realizedR > 0).length;
-        return {
-          session,
-          trades: ts.length,
-          wins: w,
-          winRate: ts.length ? (w / ts.length) * 100 : 0,
-          pnl: sum(ts.map((t) => t.pnlUsd)),
-          avgR: avg(ts.map((t) => t.realizedR)),
-        };
-      })
-      .sort((a, b) => b.pnl - a.pnl);
+    // Per-session / per-side / per-reason / session×direction / worst trades:
+    // shared shapes from summarizeBook, adapted to this panel's JSX keys.
+    const perSession = agg.perSession.map((s) => ({
+      session: s.key,
+      trades: s.trades,
+      wins: s.wins,
+      winRate: s.winRate,
+      pnl: s.pnl,
+      avgR: s.avgR,
+    }));
 
-    // Per-side breakdown
     const longs = closed.filter((t) => t.type === "LONG");
     const shorts = closed.filter((t) => t.type === "SHORT");
-
-    const sideStats = (side: TradeRow[]) => ({
-      count: side.length,
-      wins: side.filter((t) => t.realizedR > 0).length,
-      winRate: side.length
-        ? (side.filter((t) => t.realizedR > 0).length / side.length) * 100
-        : 0,
-      pnl: sum(side.map((t) => t.pnlUsd)),
-      avgR: avg(side.map((t) => t.realizedR)),
+    const sideStats = (side: TradeRow[], base: { trades: number; wins: number; winRate: number; pnl: number; avgR: number }) => ({
+      ...base,
+      count: base.trades,
       avgMfe: avg(side.map((t) => t.mfeR ?? 0)),
       avgMae: avg(side.map((t) => t.maeR ?? 0)),
     });
 
-    // Exit reason breakdown
-    const reasonMap = new Map<string, TradeRow[]>();
-    for (const t of closed) {
-      const r = t.reason || "unknown";
-      const arr = reasonMap.get(r) || [];
-      arr.push(t);
-      reasonMap.set(r, arr);
-    }
-    const perReason = [...reasonMap.entries()].map(([reason, ts]) => ({
-      reason,
-      count: ts.length,
-      pnl: sum(ts.map((t) => t.pnlUsd)),
-      avgR: avg(ts.map((t) => t.realizedR)),
-      winRate: ts.length
-        ? (ts.filter((t) => t.realizedR > 0).length / ts.length) * 100
-        : 0,
+    const perReason = agg.perReason.map((r) => ({
+      reason: r.key,
+      count: r.trades,
+      pnl: r.pnl,
+      avgR: r.avgR,
+      winRate: r.winRate,
     }));
 
     // Session × direction cross-tab — surfaces losing cells that hide inside
-    // profitable sessions (e.g. ldn-ny SHORT can bleed while ldn-ny overall
-    // looks fine because longs carry it). Sorted worst-first.
-    const perSessionDirection = (() => {
-      const map = new Map<string, { session: string; side: string; ts: TradeRow[] }>();
-      for (const t of closed) {
-        const side = t.type === "LONG" ? "LONG" : "SHORT";
-        const session = t.session || "unknown";
-        const k = session + "\u0000" + side;
-        let cell = map.get(k);
-        if (!cell) {
-          cell = { session, side, ts: [] };
-          map.set(k, cell);
-        }
-        cell.ts.push(t);
-      }
-      return [...map.values()]
-        .map(({ session, side, ts }) => {
-          const w = ts.filter((t) => t.realizedR > 0).length;
-          return {
-            session,
-            side,
-            trades: ts.length,
-            wins: w,
-            winRate: ts.length ? (w / ts.length) * 100 : 0,
-            pnl: sum(ts.map((t) => t.pnlUsd)),
-            avgR: avg(ts.map((t) => t.realizedR)),
-          };
-        })
-        .sort((a, b) => a.pnl - b.pnl);
-    })();
-    const worstSessionDir = perSessionDirection.filter((c) => c.pnl < 0);
-    const worstTrades = [...closed].sort((a, b) => a.pnlUsd - b.pnlUsd).slice(0, 10);
+    // profitable sessions. Worst first (any sign).
+    const perSessionDirection = agg.perSessionDirection;
+    const worstSessionDir = agg.worstCells;
+    // Keep the full row type for the worst-trades table below.
+    const worstTrades = agg.worstTrades as unknown as TradeRow[];
 
     // Duration bucket breakdown
     const durMap = new Map<string, TradeRow[]>();
@@ -216,7 +166,7 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
       pnl: sum(ts.map((t) => t.pnlUsd)),
       avgR: avg(ts.map((t) => t.realizedR)),
       winRate: ts.length
-        ? (ts.filter((t) => t.realizedR > 0).length / ts.length) * 100
+        ? (ts.filter((t) => (t.pnlUsd ?? 0) > 0).length / ts.length) * 100
         : 0,
     }));
 
@@ -248,23 +198,23 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
     ).length;
 
     return {
-      total: closed.length,
-      winRate: (wins.length / closed.length) * 100,
+      total: agg.total,
+      winRate: agg.winRate,
       totalPnl,
       totalFees,
       totalFunding,
       grossWin,
       grossLoss,
-      profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
-      avgR: avg(closed.map((t) => t.realizedR)),
+      profitFactor: agg.profitFactor,
+      avgR: agg.avgR,
       avgMfe,
       avgMae,
       avgCapture,
       avgSlippage,
       perPair,
       perSession,
-      longs: sideStats(longs),
-      shorts: sideStats(shorts),
+      longs: sideStats(longs, agg.longs),
+      shorts: sideStats(shorts, agg.shorts),
       perReason,
       perDuration,
       perSessionDirection,
@@ -273,7 +223,7 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
       highScore: {
         count: highScore.length,
         winRate: highScore.length
-          ? (highScore.filter((t) => t.realizedR > 0).length / highScore.length) * 100
+          ? (highScore.filter((t) => (t.pnlUsd ?? 0) > 0).length / highScore.length) * 100
           : 0,
         pnl: sum(highScore.map((t) => t.pnlUsd)),
         avgR: avg(highScore.map((t) => t.realizedR)),
@@ -281,7 +231,7 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
       lowScore: {
         count: lowScore.length,
         winRate: lowScore.length
-          ? (lowScore.filter((t) => t.realizedR > 0).length / lowScore.length) * 100
+          ? (lowScore.filter((t) => (t.pnlUsd ?? 0) > 0).length / lowScore.length) * 100
           : 0,
         pnl: sum(lowScore.map((t) => t.pnlUsd)),
         avgR: avg(lowScore.map((t) => t.realizedR)),
@@ -372,13 +322,13 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
           <div className="rounded-lg bg-emerald-50/50 border border-emerald-200/40 px-3 py-2">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600">Avg Win MFE</p>
             <p className="text-sm font-bold text-emerald-700">
-              {avg(closed.filter((t) => t.realizedR > 0).map((t) => t.mfeR ?? 0)).toFixed(2)}R
+              {avg(closed.filter((t) => (t.pnlUsd ?? 0) > 0).map((t) => t.mfeR ?? 0)).toFixed(2)}R
             </p>
           </div>
           <div className="rounded-lg bg-red-50/50 border border-red-200/40 px-3 py-2">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-red-500">Avg Loss MAE</p>
             <p className="text-sm font-bold text-red-600">
-              {avg(closed.filter((t) => t.realizedR <= 0).map((t) => t.maeR ?? 0)).toFixed(2)}R
+              {avg(closed.filter((t) => (t.pnlUsd ?? 0) <= 0).map((t) => t.maeR ?? 0)).toFixed(2)}R
             </p>
           </div>
         </div>

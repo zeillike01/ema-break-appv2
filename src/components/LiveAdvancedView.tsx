@@ -18,6 +18,7 @@ import { useMemo } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
+import { summarizeBook } from "@/lib/book-summary";
 import { cn } from "@/lib/utils";
 import {
   ArrowUpRight,
@@ -40,9 +41,6 @@ const phtOf = (ms: number) =>
     hour12: false,
   }).format(new Date(ms));
 
-function avg(vals: number[]) {
-  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
-}
 function sum(vals: number[]) {
   return vals.reduce((a, b) => a + b, 0);
 }
@@ -55,127 +53,60 @@ export function LiveAdvancedView() {
     const closed = ((rows ?? []) as any[]).filter(
       (r) => r.status === "closed" && r.pnlUsd != null,
     );
-    if (closed.length === 0) return null;
+    // One shared aggregator with the paper panel — the two books can never
+    // drift on session × direction / worst-cell / per-pair math. Fees are
+    // summed locally (live rows carry `feesUsd`; paper carries totalFeesUsd).
+    const agg = summarizeBook(closed as any);
+    if (!agg) return null;
 
-    const isWin = (t: any) => (t.pnlUsd ?? 0) > 0;
-    const wins = closed.filter(isWin);
-    const losses = closed.filter((t) => !isWin(t));
-    const totalPnl = sum(closed.map((t) => t.pnlUsd ?? 0));
+    const totalPnl = agg.totalPnl;
     const totalFees = sum(closed.map((t) => t.feesUsd ?? 0));
-    const grossWin = sum(wins.map((t) => t.pnlUsd ?? 0));
-    const grossLoss = Math.abs(sum(losses.map((t) => t.pnlUsd ?? 0)));
-
-    // Per-session breakdown
-    const sessMap = new Map<string, any[]>();
-    for (const t of closed) {
-      const s = t.session || "unknown";
-      const arr = sessMap.get(s) || [];
-      arr.push(t);
-      sessMap.set(s, arr);
-    }
-    const perSession = [...sessMap.entries()]
-      .map(([session, ts]) => ({
-        session,
-        trades: ts.length,
-        wins: ts.filter(isWin).length,
-        winRate: (ts.filter(isWin).length / ts.length) * 100,
-        pnl: sum(ts.map((t) => t.pnlUsd ?? 0)),
-        avgR: avg(ts.map((t) => t.realizedR ?? 0)),
-      }))
-      .sort((a, b) => b.pnl - a.pnl);
-
-    // Session × direction cross-tab — surfaces losing cells that hide inside
-    // profitable sessions. Worst first.
-    const sessDirMap = new Map<string, { session: string; side: string; ts: any[] }>();
-    for (const t of closed) {
-      const side = t.type === "LONG" ? "LONG" : "SHORT";
-      const session = t.session || "unknown";
-      const k = session + "\u0000" + side;
-      let cell = sessDirMap.get(k);
-      if (!cell) {
-        cell = { session, side, ts: [] };
-        sessDirMap.set(k, cell);
-      }
-      cell.ts.push(t);
-    }
-    const perSessionDirection = [...sessDirMap.values()]
-      .map(({ session, side, ts }) => ({
-        session,
-        side,
-        trades: ts.length,
-        wins: ts.filter(isWin).length,
-        winRate: (ts.filter(isWin).length / ts.length) * 100,
-        pnl: sum(ts.map((t) => t.pnlUsd ?? 0)),
-        avgR: avg(ts.map((t) => t.realizedR ?? 0)),
-      }))
-      .sort((a, b) => a.pnl - b.pnl);
-    const worstSessionDir = perSessionDirection.filter((c) => c.pnl < 0);
-
-    // Long vs short
-    const sideStats = (side: any[]) => {
-      const w = side.filter(isWin).length;
-      return {
-        count: side.length,
-        wins: w,
-        winRate: side.length ? (w / side.length) * 100 : 0,
-        pnl: sum(side.map((t) => t.pnlUsd ?? 0)),
-        avgR: avg(side.map((t) => t.realizedR ?? 0)),
-      };
-    };
-
-    // Exit reason breakdown (live reasons: Stop Loss / Take Profit /
-    // Exchange TP/SL / Manual close)
-    const reasonMap = new Map<string, any[]>();
-    for (const t of closed) {
-      const r = t.reason || "unknown";
-      const arr = reasonMap.get(r) || [];
-      arr.push(t);
-      reasonMap.set(r, arr);
-    }
-    const perReason = [...reasonMap.entries()].map(([reason, ts]) => ({
-      reason,
-      count: ts.length,
-      pnl: sum(ts.map((t) => t.pnlUsd ?? 0)),
-      avgR: avg(ts.map((t) => t.realizedR ?? 0)),
-      winRate: (ts.filter(isWin).length / ts.length) * 100,
+    const perSession = agg.perSession.map((s) => ({
+      session: s.key,
+      trades: s.trades,
+      wins: s.wins,
+      winRate: s.winRate,
+      pnl: s.pnl,
+      avgR: s.avgR,
     }));
 
-    // Per-pair
-    const pairMap = new Map<string, any[]>();
-    for (const t of closed) {
-      const arr = pairMap.get(t.coin) || [];
-      arr.push(t);
-      pairMap.set(t.coin, arr);
-    }
-    const perPair = [...pairMap.entries()]
-      .map(([coin, ts]) => ({
-        coin,
-        trades: ts.length,
-        wins: ts.filter(isWin).length,
-        winRate: (ts.filter(isWin).length / ts.length) * 100,
-        pnl: sum(ts.map((t) => t.pnlUsd ?? 0)),
-        avgR: avg(ts.map((t) => t.realizedR ?? 0)),
-      }))
-      .sort((a, b) => b.pnl - a.pnl);
+    // Session × direction (worst first) + worst cells + top losers come
+    // straight from the shared aggregator.
+    const perSessionDirection = agg.perSessionDirection;
+    const worstSessionDir = agg.worstCells;
 
-    const worstTrades = [...closed].sort((a, b) => a.pnlUsd - b.pnlUsd).slice(0, 10);
+    const perReason = agg.perReason.map((r) => ({
+      reason: r.key,
+      count: r.trades,
+      winRate: r.winRate,
+      pnl: r.pnl,
+      avgR: r.avgR,
+    }));
+    const perPair = agg.perPair.map((p) => ({
+      coin: p.key,
+      trades: p.trades,
+      wins: p.wins,
+      winRate: p.winRate,
+      pnl: p.pnl,
+      avgR: p.avgR,
+    }));
 
     return {
-      total: closed.length,
-      winRate: (wins.length / closed.length) * 100,
+      total: agg.total,
+      winRate: agg.winRate,
       totalPnl,
       totalFees,
       net: totalPnl - totalFees,
-      profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
-      avgR: avg(closed.map((t) => t.realizedR ?? 0)),
+      profitFactor: agg.profitFactor,
+      avgR: agg.avgR,
       perSession,
       perSessionDirection,
       worstSessionDir,
-      longs: sideStats(closed.filter((t) => t.type === "LONG")),
-      shorts: sideStats(closed.filter((t) => t.type !== "LONG")),
+      longs: { ...agg.longs, count: agg.longs.trades },
+      shorts: { ...agg.shorts, count: agg.shorts.trades },
       perReason,
       perPair,
-      worstTrades,
+      worstTrades: agg.worstTrades as any[],
     };
   }, [rows]);
 
