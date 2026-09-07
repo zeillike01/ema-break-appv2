@@ -32,12 +32,16 @@
  *     managed to their SL/TP. Stopping only pauses NEW entries.
  *   - A per-pair open-position check runs BEFORE the order is submitted, on
  *     top of the mutation-level dedupe.
- *   - Entries attach an EXCHANGE-SIDE TP/SL bracket (stopLossPrice +
- *     takeProfitPrice on the open order) so stops are enforced by MEXC the
- *     instant price trades through them — protective even when the 5-min exit
- *     monitor hasn't fired (black-swan gaps). If the exchange rejects the
- *     bracket params the open is retried without them and the trade is marked
- *     monitor-managed instead.
+ *   - Entries attach an EXCHANGE-SIDE TP/SL bracket so stops are enforced by
+ *     MEXC the instant price trades through them — protective even when the
+ *     5-min exit monitor hasn't fired (black-swan gaps). MEXC rejects
+ *     stopLossPrice/takeProfitPrice on a MARKET open (5003 "The price of
+ *     stop-limit order error"), so the bracket is attached AFTER the fill via
+ *     the dedicated TP/SL-by-position endpoint (/private/stoporder/place),
+ *     anchored to the exchange's actual average fill and rounded to the
+ *     contract's price unit. If the bracket can't be attached the trade is
+ *     recorded monitor-managed — the 5-min exit tick is its closer (previous
+ *     fallback behavior, still safe, just gap-exposed until then).
  */
 import { createHmac } from "node:crypto";
 import { v } from "convex/values";
@@ -75,6 +79,7 @@ interface ContractMeta {
   minVol: number;
   maxVol: number;
   volUnit: number;
+  priceUnit: number; // price tick (e.g. 0.01) — stop prices must land on it
 }
 
 function creds(): { key: string; secret: string } | null {
@@ -140,12 +145,20 @@ async function contractMeta(coin: string): Promise<ContractMeta> {
   if (!res.ok) throw new Error(`contract detail HTTP ${res.status}`);
   const json: any = await res.json();
   const row = Array.isArray(json?.data) ? json.data[0] : json?.data;
+  const rawUnit = Number(row?.priceUnit);
+  const rawScale = Number(row?.priceScale);
   const meta: ContractMeta = {
     contractSize: Number(row?.contractSize ?? row?.contSize ?? 1) || 1,
     volScale: Number(row?.volScale ?? 0) || 0,
     minVol: Number(row?.minVol ?? 1) || 1,
     maxVol: Number(row?.maxVol ?? 10_000_000) || 10_000_000,
     volUnit: Number(row?.volUnit ?? 1) || 1,
+    priceUnit:
+      rawUnit > 0
+        ? rawUnit
+        : Number.isFinite(rawScale)
+          ? Math.pow(10, -rawScale)
+          : 0.01,
   };
   metaCache.set(coin, { meta, at: Date.now() });
   return meta;
@@ -180,10 +193,12 @@ async function fetchAssets(): Promise<{
 }
 
 /** Current open positions, mapped to a presence key: "SYMBOL_sideNum". */
-async function fetchOpenPositions(): Promise<Map<string, { vol: number; avgPrice: number }>> {
+async function fetchOpenPositions(): Promise<
+  Map<string, { vol: number; avgPrice: number; positionId: string | number | null }>
+> {
   const data = (await privateRequest("GET", "/api/v1/private/position/open_positions")) ?? [];
   const rows: any[] = Array.isArray(data) ? data : [data];
-  const map = new Map<string, { vol: number; avgPrice: number }>();
+  const map = new Map<string, { vol: number; avgPrice: number; positionId: string | number | null }>();
   for (const r of rows) {
     const symbol = String(r?.symbol ?? "");
     if (!symbol) continue;
@@ -197,11 +212,77 @@ async function fetchOpenPositions(): Promise<Map<string, { vol: number; avgPrice
     const avgPrice = Number(
       r?.holdAvgPrice ?? r?.openAvgPrice ?? r?.holdAvgPriceFullyScale ?? r?.avgPrice ?? r?.averagePrice ?? 0,
     );
-    map.set(`${symbol}_${sideNum}`, { vol, avgPrice });
+    const positionId = r?.positionId ?? r?.id ?? null;
+    map.set(`${symbol}_${sideNum}`, { vol, avgPrice, positionId });
     // Fallback key without side when the field is ambiguous.
-    map.set(`${symbol}_0`, { vol, avgPrice });
+    map.set(`${symbol}_0`, { vol, avgPrice, positionId });
   }
   return map;
+}
+
+// ── Protective-bracket helpers (post-fill TP/SL by position) ──
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Round a stop/TP price onto the contract's tick (MEXC rejects off-tick
+ *  stop prices with 5003 "The price of stop-limit order error"). */
+function roundPrice(px: number, unit: number): number {
+  if (!(unit > 0)) return px;
+  const f = Math.round(1 / unit);
+  return Math.round(px * f) / f;
+}
+
+/**
+ * Attach the exchange-side TP/SL bracket to an OPEN position via the
+ * dedicated by-position endpoint (/api/v1/private/stoporder/place). Market
+ * TP/SL types (0) — no limit order prices needed; lossTrend/profitTrend 1 =
+ * latest-price triggers. Failure is non-fatal: the caller falls back to a
+ * monitor-managed entry.
+ */
+async function attachBracket(args: {
+  pair: string;
+  positionId: string | number | null;
+  vol: number;
+  slPrice: number;
+  tpPrice: number;
+  priceUnit: number;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (args.positionId == null) return { ok: false, error: "no positionId on position row" };
+  try {
+    await privateRequest("POST", "/api/v1/private/stoporder/place", {
+      positionId: args.positionId,
+      vol: args.vol,
+      lossTrend: 1,
+      profitTrend: 1,
+      priceProtect: 0,
+      stopLossPrice: roundPrice(args.slPrice, args.priceUnit),
+      takeProfitPrice: roundPrice(args.tpPrice, args.priceUnit),
+    });
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e?.message ?? String(e) };
+  }
+}
+
+/**
+ * Poll open positions for OUR just-filled entry (symbol match — the caller
+ * verified no open position existed on the coin before ordering, so any row
+ * for the symbol is this fill). Gives the bracket the exchange's actual
+ * average fill + positionId. Returns null if the row hasn't appeared within
+ * the poll window (~2.4s) — the caller then records a monitor-managed entry.
+ */
+async function findNewPosition(
+  pair: string,
+): Promise<{ vol: number; avgPrice: number; positionId: string | number | null } | null> {
+  const sym = `${pair}_USDT`;
+  for (let i = 0; i < 8; i++) {
+    const map = await fetchOpenPositions();
+    for (const [key, val] of map) {
+      if (key.startsWith(sym)) return { vol: val.vol, avgPrice: val.avgPrice, positionId: val.positionId };
+    }
+    if (i < 7) await sleep(300);
+  }
+  return null;
 }
 
 function sessionOf(ms: number): string {
@@ -237,9 +318,12 @@ export const probeLiveConnection = action({
         };
       }
       const [assets, positions] = await Promise.all([fetchAssets(), fetchOpenPositions()]);
+      // Count unique symbols (each row is stored under two keys: `SYM_side`
+      // plus the `SYM_0` fallback — a raw .size would double-count).
+      const openCount = new Set([...positions.keys()].map((k) => k.replace(/_\d+$/, ""))).size;
       const detail =
         `USDT balance ${fmtUsd(assets.balanceUsd)} · wallet ${fmtUsd(assets.walletBalanceUsd)} · ` +
-        `${positions.size} open position row(s) · assets: ${assets.currencies.slice(0, 8).join(", ") || "none"}`;
+        `${openCount} open position row(s) · assets: ${assets.currencies.slice(0, 8).join(", ") || "none"}`;
       await ctx.runMutation(api.liveEngine.setLiveMeta, {
         lastProbeAt: Date.now(),
         lastProbeOk: true,
@@ -252,7 +336,7 @@ export const probeLiveConnection = action({
         configured: true,
         balanceUsd: assets.balanceUsd,
         walletBalanceUsd: assets.walletBalanceUsd,
-        positions: positions.size,
+        positions: openCount,
         detail,
         account: { enabled: !!account.enabled, leverage: account.leverage, riskPct: account.riskPct },
       };
@@ -405,58 +489,65 @@ async function processPairLive(
     }
     cap.used++;
     let order: any;
-    // Protective bracket (2026-09): MEXC's order/create accepts
-    // stopLossPrice + takeProfitPrice ON THE OPEN ORDER, so the exchange
-    // enforces the stop the instant price trades through it — the 5-min
-    // monitor can no longer be outrun by a gap (the user's liquidation
-    // concern on black swans: at 50x leverage liquidation sits ~2% behind
-    // entry, ~0.5% past the 1.5% SL). lossTrend/profitTrend default to 1
-    // (latest price) and priceProtect to "0" (no trigger protection), so the
-    // stop fires immediately. If MEXC rejects the bracket params for this
-    // symbol, fall back to a plain open — the 5-min exit monitor manages the
-    // position instead (previous behavior, still safe, just gap-exposed).
-    let exchangeStop = true;
     try {
-      try {
-        order = await privateRequest("POST", "/api/v1/private/order/create", {
-          symbol: `${pair}_USDT`,
-          price: 0, // 0 = market price
-          vol,
-          leverage,
-          side: sideNum,
-          type: 5, // market
-          openType: 1, // isolated
-          externalOid,
-          stopLossPrice: slPrice,
-          takeProfitPrice: tpPrice,
-        });
-      } catch (e: any) {
-        // Only degrade to a plain (monitor-managed) open when the exchange
-        // genuinely rejected the TP/SL params. Any other failure — auth,
-        // rate-limit, network timeout — must NOT retry a bare open: the
-        // bracketed request may have reached the exchange, and a plain retry
-        // could place an un-bracketed real order or double-open on a
-        // transient error. The entry then errors out, releases its cap slot,
-        // and is retried on the next tick.
-        const msg = String(e?.message ?? e);
-        if (!/stopLoss|takeProfit|lossProfit/i.test(msg)) throw e;
-        exchangeStop = false;
-        order = await privateRequest("POST", "/api/v1/private/order/create", {
-          symbol: `${pair}_USDT`,
-          price: 0,
-          vol,
-          leverage,
-          side: sideNum,
-          type: 5,
-          openType: 1,
-          externalOid,
-        });
-      }
+      // PLAIN market open — MEXC rejects stopLossPrice / takeProfitPrice on
+      // a market order (5003 "The price of stop-limit order error"), so the
+      // protective bracket is attached AFTER the fill via the dedicated
+      // TP/SL-by-position endpoint (attachBracket below). Exchange-enforced
+      // stops still land within ~1s of the fill.
+      order = await privateRequest("POST", "/api/v1/private/order/create", {
+        symbol: `${pair}_USDT`,
+        price: 0, // 0 = market price
+        vol,
+        leverage,
+        side: sideNum,
+        type: 5, // market
+        openType: 1, // isolated
+        externalOid,
+      });
     } catch (e: any) {
       cap.used--; // release the claimed slot — the order never filled
       throw e;
     }
     const orderId = String(order?.orderId ?? "");
+
+    // Protective bracket (post-fill, 2026-09-07): anchor SL/TP to the
+    // exchange's ACTUAL average fill (not the signal ticker) so the stop
+    // distance is correct even with slippage, rounded to the contract's
+    // price unit. exchangeStop = true only when MEXC accepted the bracket;
+    // otherwise the trade is monitor-managed and the 5-min exit tick is its
+    // closer (previous behavior — safe, just gap-exposed until the check).
+    let entryPx = entryPrice;
+    let bracketSl = slPrice;
+    let bracketTp = tpPrice;
+    let exchangeStop = false;
+    let bracketNote = "";
+    try {
+      const pos = await findNewPosition(pair);
+      if (pos) {
+        if (pos.avgPrice > 0) {
+          entryPx = pos.avgPrice;
+          const slPct = cfg.stopLossPct / 100;
+          const tpPct = cfg.takeProfitPct / 100;
+          bracketSl = signal.side === "LONG" ? entryPx * (1 - slPct) : entryPx * (1 + slPct);
+          bracketTp = signal.side === "LONG" ? entryPx * (1 + tpPct) : entryPx * (1 - tpPct);
+        }
+        const attach = await attachBracket({
+          pair,
+          positionId: pos.positionId,
+          vol: pos.vol > 0 ? Math.min(pos.vol, vol) : vol,
+          slPrice: bracketSl,
+          tpPrice: bracketTp,
+          priceUnit: meta.priceUnit,
+        });
+        exchangeStop = attach.ok;
+        if (!attach.ok) bracketNote = ` · bracket attach failed: ${attach.error}`;
+      } else {
+        bracketNote = " · position not visible after fill — monitor-managed entry";
+      }
+    } catch (e: any) {
+      bracketNote = ` · bracket attach error: ${e?.message ?? e}`;
+    }
 
     const rec = await ctx.runMutation(api.liveEngine.recordLiveEntry, {
       coin: pair,
@@ -464,9 +555,9 @@ async function processPairLive(
       entryTime: now,
       signalTime: signalBarTime,
       signalPrice: entryPrice,
-      entryPrice,
-      slPrice,
-      tpPrice,
+      entryPrice: entryPx,
+      slPrice: exchangeStop ? bracketSl : slPrice,
+      tpPrice: exchangeStop ? bracketTp : tpPrice,
       volContracts: vol,
       notionalUsd,
       marginUsd,
@@ -520,9 +611,10 @@ async function processPairLive(
     return {
       pair,
       result:
-        `${pair}: ENTERED ${signal.side} @ ${entryPrice.toFixed(4)} ${fmtUsd(notionalUsd)} notional ` +
-        `(${vol} contracts · SL ${slPrice.toFixed(4)} · TP ${tpPrice.toFixed(4)} · ` +
-        `${exchangeStop ? "bracket SL/TP attached on exchange" : "NO exchange bracket — 5-min monitor backstop"} · ` +
+        `${pair}: ENTERED ${signal.side} @ ${entryPx.toFixed(4)} ${fmtUsd(notionalUsd)} notional ` +
+        `(${vol} contracts · SL ${bracketSl.toFixed(4)} · TP ${bracketTp.toFixed(4)} · ` +
+        `${exchangeStop ? "bracket SL/TP attached on exchange" : "NO exchange bracket — 5-min monitor backstop"}` +
+        `${bracketNote || ""} · ` +
         `L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)} · order ${orderId})`,
       entered: true,
     };
