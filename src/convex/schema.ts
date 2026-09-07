@@ -397,11 +397,9 @@ const schema = defineSchema(
       bidAskImbalance: v.optional(v.number()),
       pairVsBtc1h: v.optional(v.number()),
       entryError: v.optional(v.string()),   // set when the exchange rejected the order
-      // Exchange-side protective bracket (2026-09): SL/TP attached on the
-      // exchange AFTER the market fill via the by-position TP/SL endpoint
-      // (/stoporder/place — MEXC rejects stopLossPrice/takeProfitPrice on the
-      // market OPEN itself, error 5003), so the exchange enforces the stop
-      // instantly — the 5-min monitor can't be outrun by a gap. When
+      // Exchange-side protective bracket (2026-09): stopLossPrice +
+      // takeProfitPrice attached to the OPEN order so the exchange enforces
+      // the stop instantly — the 5-min monitor can't be outrun by a gap. When
       // false/missing the trade is monitor-managed (previous behavior) and
       // the exit tick is its closer.
       exchangeStop: v.optional(v.boolean()),
