@@ -163,9 +163,14 @@ async function fetchAssets(): Promise<{
     (r: any) => String(r?.currency ?? r?.coin ?? "").toUpperCase() === "USDT",
   );
   const num = (x: any) => (x == null || isNaN(Number(x)) ? 0 : Number(x));
-  const wallet = usdt ? num(usdt.walletBalance) : 0;
+  // Docs (get-all-account-assets): equity / cashBalance / availableBalance /
+  // positionMargin — there is NO walletBalance field. Equity is the true
+  // account value (available + margin + unrealized), the correct basis for
+  // risk sizing; fall back to available + margin only if it's absent.
+  const equity = usdt ? num(usdt.equity) : 0;
   const avail = usdt ? num(usdt.availableBalance) : 0;
   const margin = usdt ? num(usdt.positionMargin) : 0;
+  const wallet = equity > 0 ? equity : avail + margin;
   const balance = wallet > 0 ? wallet : avail + margin;
   const currencies = rows
     .map((r: any) => String(r?.currency ?? ""))
@@ -185,7 +190,13 @@ async function fetchOpenPositions(): Promise<Map<string, { vol: number; avgPrice
     const vol = Number(r?.holdVol ?? r?.vol ?? r?.volume ?? r?.positionVol ?? 0);
     if (!(vol > 0)) continue;
     const sideNum = Number(r?.side ?? r?.positionType ?? 0);
-    const avgPrice = Number(r?.avgPrice ?? r?.averagePrice ?? r?.openPrice ?? 0);
+    // Docs (get-open-positions): the average-fill fields are holdAvgPrice /
+    // openAvgPrice (plus holdAvgPriceFullyScale). Keep the generic keys as a
+    // tolerant fallback but read the real ones first — the entry-refinement
+    // and PnL estimates depend on this being the exchange's actual fill.
+    const avgPrice = Number(
+      r?.holdAvgPrice ?? r?.openAvgPrice ?? r?.holdAvgPriceFullyScale ?? r?.avgPrice ?? r?.averagePrice ?? 0,
+    );
     map.set(`${symbol}_${sideNum}`, { vol, avgPrice });
     // Fallback key without side when the field is ambiguous.
     map.set(`${symbol}_0`, { vol, avgPrice });
