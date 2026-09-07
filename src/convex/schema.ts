@@ -382,6 +382,7 @@ const schema = defineSchema(
       // real vs paper fills on identical market-state inputs.
       regime: v.optional(v.string()),
       volPct: v.optional(v.number()),
+      atrPctAtEntry: v.optional(v.number()), // ATR(14) as % of price at entry (raw volatility)
       spreadPct: v.optional(v.number()),
       btcTrendAtEntry: v.optional(v.string()),
       btcChange1h: v.optional(v.number()),

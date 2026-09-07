@@ -465,11 +465,19 @@ export const updateLiveEnrichment = mutation({
   args: {
     id: v.id("liveTrades"),
     enrichment: v.object({
+      // Must mirror buildTradeEnrichment's EXACT return keys — Convex
+      // v.object() rejects extra fields (ArgumentValidationError), and the
+      // broker's catch swallows that, silently killing ALL enrichment.
+      // session + atrPctAtEntry were missing pre-2026-09-07: every live
+      // entry's patch threw and no regime/vol/funding/imbalance context was
+      // ever persisted (only the flat session on recordLiveEntry).
+      session: v.optional(v.string()),
       regime: v.optional(v.string()),
       volPct: v.optional(v.number()),
       spreadPct: v.optional(v.number()),
       btcTrendAtEntry: v.optional(v.string()),
       btcChange1h: v.optional(v.number()),
+      atrPctAtEntry: v.optional(v.number()),
       htfEma20_4h: v.optional(v.number()),
       htfEma50_4h: v.optional(v.number()),
       htfTrend1h: v.optional(v.string()),
