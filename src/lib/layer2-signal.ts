@@ -52,6 +52,13 @@ export interface StrategyConfig {
   htfLongEma: number;
   htfGateShort: boolean;
   htfGateLong: boolean;
+  // CHASE GUARD (2026-09-07, LIVE only): when the live position cap delays an
+  // entry, the bot remembers the FIRST signal per pair (price + bar time) and
+  // refuses to enter later if price has drifted too far from that setup
+  // (maxSignalDriftPct) or the setup has gone stale (signalMaxAgeMin). Paper
+  // ignores these fields — it never queues pending signals.
+  maxSignalDriftPct: number;
+  signalMaxAgeMin: number;
 }
 
 export const DEFAULT_CONFIG: StrategyConfig = {
@@ -94,6 +101,11 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   htfLongEma: 20,
   htfGateShort: true,
   htfGateLong: false,
+  // Chase-guard defaults: skip cap-delayed entries whose price has moved more
+  // than 0.5% away from the first signal, or whose first signal is older than
+  // 30 minutes (2 x 15m candles).
+  maxSignalDriftPct: 0.5,
+  signalMaxAgeMin: 30,
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -123,6 +135,8 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     htfLongEma: c.htfLongEma ?? DEFAULT_CONFIG.htfLongEma,
     htfGateShort: c.htfGateShort ?? DEFAULT_CONFIG.htfGateShort,
     htfGateLong: c.htfGateLong ?? DEFAULT_CONFIG.htfGateLong,
+    maxSignalDriftPct: c.maxSignalDriftPct ?? DEFAULT_CONFIG.maxSignalDriftPct,
+    signalMaxAgeMin: c.signalMaxAgeMin ?? DEFAULT_CONFIG.signalMaxAgeMin,
   };
 }
 
@@ -275,4 +289,75 @@ export function computeLayer2Signal(
   }
 
   return { side, longScore, shortScore, reasons, blockers, emaFast: emaFastVal, emaSlow: emaSlowVal };
+}
+
+// ── Chase guard (live-only, pure) ──
+//
+// Records the FIRST signal per pair while the live position cap blocks
+// entries, so that when a slot frees the engine can refuse to chase a setup
+// whose price has run away from the original signal. Anchor semantics:
+//   - LONG  : price must not be MORE than maxSignalDriftPct ABOVE the anchor
+//     (a pullback below the anchor is favorable and always allowed).
+//   - SHORT : price must not be MORE than maxSignalDriftPct BELOW the anchor
+//     (a bounce above the anchor is favorable and always allowed).
+//   - Anchors older than signalMaxAgeMin are stale — drop them regardless of
+//     price (the setup no longer exists even if price hasn't moved).
+//   - A pending anchor whose side differs from the current signal is NOT a
+//     guard (the pair flipped direction — the caller re-anchors on the new
+//     side's first signal).
+
+export interface PendingSignal {
+  side: "LONG" | "SHORT";
+  price: number; // first signal price (anchor)
+  time: number;  // first signal bar close time (ms)
+}
+
+export interface ChaseGuardResult {
+  allow: boolean;
+  reason: "no-pending" | "ok" | "stale" | "drift";
+  driftPct?: number; // adverse drift vs anchor, % (only when a pending existed)
+  ageMin?: number;   // anchor age in minutes (only when a pending existed)
+}
+
+export function evaluateChaseGuard(
+  pending: PendingSignal | null | undefined,
+  side: "LONG" | "SHORT",
+  currentPrice: number,
+  now: number,
+  cfg: StrategyConfig,
+): ChaseGuardResult {
+  if (!pending) return { allow: true, reason: "no-pending" };
+  // Opposite-side anchor is stale by construction — the pair flipped. Let the
+  // caller re-anchor on this side's first signal.
+  if (pending.side !== side) return { allow: true, reason: "no-pending" };
+  const ageMin = (now - pending.time) / 60_000;
+  if (ageMin > cfg.signalMaxAgeMin) return { allow: false, reason: "stale", ageMin };
+  if (!(currentPrice > 0) || !(pending.price > 0)) {
+    return { allow: false, reason: "drift", driftPct: Number.POSITIVE_INFINITY, ageMin };
+  }
+  const driftPct =
+    side === "LONG"
+      ? ((currentPrice - pending.price) / pending.price) * 100 // adverse = price ran UP
+      : ((pending.price - currentPrice) / pending.price) * 100; // adverse = price fell
+  if (driftPct > cfg.maxSignalDriftPct) return { allow: false, reason: "drift", driftPct, ageMin };
+  return { allow: true, reason: "ok", driftPct, ageMin };
+}
+
+/**
+ * Re-anchor rule for the pending map: keep the FIRST signal of the current
+ * side. Only replace when there is no anchor yet, the side flipped, or the
+ * existing anchor is stale — a newer (worse) price must never move the
+ * reference the guard compares against.
+ */
+export function mergePendingSignal(
+  map: Map<string, PendingSignal>,
+  coin: string,
+  pending: PendingSignal,
+  cfg: StrategyConfig,
+  now: number,
+): void {
+  const cur = map.get(coin);
+  if (!cur || cur.side !== pending.side || now - cur.time > cfg.signalMaxAgeMin * 60_000) {
+    map.set(coin, pending);
+  }
 }

@@ -51,7 +51,13 @@ import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEn
 import { fetchKlines, fetchHtfTrend1h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { buildTradeEnrichment } from "./paperTrading";
 import { resolveSignalBarTime } from "../lib/strategy-utils";
-import { resolveConfig, computeLayer2Signal } from "../lib/layer2-signal";
+import {
+  resolveConfig,
+  computeLayer2Signal,
+  evaluateChaseGuard,
+  mergePendingSignal,
+  type PendingSignal,
+} from "../lib/layer2-signal";
 import { computeOrderSize, expectedExitPrice, estimateExit } from "../lib/live-math";
 
 const MEXC_HOST = "https://contract.mexc.com";
@@ -367,6 +373,7 @@ async function processPairLive(
   now: number,
   openCoinSet: Set<string>,
   recentTimes: Map<string, number>,
+  pendingSignals: Map<string, PendingSignal>, // chase-guard anchors (shared per tick)
   cap: { max: number; used: number }, // shared per-tick position-cap state
   errors: { count: number; messages: string[] },
 ): Promise<{ pair: string; result: string; entered: boolean }> {
@@ -485,7 +492,37 @@ async function processPairLive(
     const externalOid = `lv${signalBarTime}-${pair.toLowerCase()}`;
     const sideNum = signal.side === "LONG" ? 1 : 3;
     if (cap.used >= cap.max) {
-      return { pair, result: `${pair}: skip — position cap reached (${cap.used}/${cap.max})`, entered: false };
+      // CHASE GUARD (2026-09-07): a cap-blocked candidate records its FIRST
+      // signal anchor here (ticker price at this scan — the same price the
+      // guard compares against when a slot frees). mergePendingSignal keeps
+      // the earliest anchor of the current side.
+      mergePendingSignal(
+        pendingSignals,
+        pair,
+        { side: signal.side, price: entryPrice, time: signalBarTime },
+        cfg,
+        now,
+      );
+      return {
+        pair,
+        result: `${pair}: skip — position cap reached (${cap.used}/${cap.max}) · pending ${signal.side} anchored @ ${entryPrice}`,
+        entered: false,
+      };
+    }
+    // CHASE GUARD verdict — only reached when a slot is actually free, so a
+    // blocked tick never churns the anchor. Skips entries whose price has run
+    // more than maxSignalDriftPct from the pair's FIRST signal, or whose
+    // first signal is older than signalMaxAgeMin (live-only; paper has no
+    // pending anchors).
+    const anchor = pendingSignals.get(pair);
+    const guard = evaluateChaseGuard(anchor, signal.side, entryPrice, now, cfg);
+    if (!guard.allow) {
+      pendingSignals.delete(pair); // anchor consumed — it fired (or expired)
+      const why =
+        guard.reason === "stale"
+          ? `first ${signal.side} signal stale (${guard.ageMin?.toFixed(0)}m > ${cfg.signalMaxAgeMin}m)`
+          : `price ${guard.driftPct?.toFixed(2)}% away from first ${signal.side} signal @ ${anchor?.price} (max ${cfg.maxSignalDriftPct}%)`;
+      return { pair, result: `${pair}: ${signal.side} skipped — chase guard: ${why}`, entered: false };
     }
     cap.used++;
     let order: any;
@@ -607,6 +644,7 @@ async function processPairLive(
       }).catch(() => {});
     } catch { /* signal log is best-effort */ }
 
+    pendingSignals.delete(pair); // chase guard: this pair entered — anchor consumed
     recentTimes.set(pair, signalBarTime);
     return {
       pair,
@@ -623,6 +661,68 @@ async function processPairLive(
     if (errors.messages.length < 3) errors.messages.push(e?.message ?? String(e));
     return { pair, result: `${pair}: ERROR ${e?.message ?? e}`, entered: false };
   }
+}
+
+/**
+ * CHASE GUARD dry run — used when the position cap blocks ALL entries. Each
+ * candidate pair's signal is evaluated (klines only — the same I/O a normal
+ * scan does) and the FIRST signal anchor is recorded so a later entry can't
+ * chase a worse fill once a slot frees. Cheaper than the real scan: no HTF
+ * fetch (re-run fully at entry time), no ticker/meta/sizing/order I/O. The
+ * anchor price is the just-closed signal bar's close (processPairLive anchors
+ * on the live ticker instead — sub-0.1% basis difference, immaterial at the
+ * 0.5% default guard).
+ */
+async function recordPendingAnchor(
+  ctx: any,
+  pair: string,
+  metrics: any,
+  cfg: any,
+  now: number,
+  openCoinSet: Set<string>,
+  recentTimes: Map<string, number>,
+): Promise<{ result: string; pending: PendingSignal | null }> {
+  const lastTime = recentTimes.get(pair);
+  if (lastTime && now - lastTime < COOLDOWN_MS) return { result: `${pair}: cooldown`, pending: null };
+  if (openCoinSet.has(pair)) return { result: `${pair}: open position`, pending: null };
+  const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
+  if (!klines || klines.length < EMA_MIN_BARS) {
+    return { result: `${pair}: no candles (${klines?.length ?? 0})`, pending: null };
+  }
+  const closes = klines.map((k: any) => k.close);
+  const signalBarTime = resolveSignalBarTime(klines);
+  if (signalBarTime == null) return { result: `${pair}: no signal bar`, pending: null };
+  const signal = computeLayer2Signal(
+    closes,
+    metrics.imbalance,
+    metrics.flowBias,
+    metrics.fundingRate,
+    metrics.atrPct,
+    metrics.candleRangePct,
+    metrics.spreadPct,
+    metrics.vol24h,
+    cfg,
+  );
+  if (!signal.side) {
+    return {
+      result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})`,
+      pending: null,
+    };
+  }
+  if (signal.side === "LONG" && !cfg.allowLong) return { result: `${pair}: long disabled`, pending: null };
+  if (signal.side === "SHORT" && !cfg.allowShort) return { result: `${pair}: short disabled`, pending: null };
+  const allowedSessions = signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
+  const entrySession = sessionOf(signalBarTime);
+  if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) {
+    return { result: `${pair}: ${signal.side} blocked — ${entrySession} session`, pending: null };
+  }
+  if ((cfg.blocklist ?? []).includes(pair)) return { result: `${pair}: blocklist`, pending: null };
+  const price = closes[closes.length - 1] ?? 0;
+  if (!(price > 0)) return { result: `${pair}: no price`, pending: null };
+  return {
+    result: `${pair}: pending ${signal.side} anchored @ ${price}`,
+    pending: { side: signal.side, price, time: signalBarTime },
+  };
 }
 
 // ── Entry tick (mirrors strategyTick, fires every 15 min via cron) ──
@@ -697,32 +797,14 @@ export const liveEntryTick = action({
         }
       } catch { /* ledger-only fallback below */ }
 
-      // Conservative pressure = whichever count is higher; entries only ever
-      // ADD to it, so starting at the max of the two can't under-guard.
-      const maxOpen = account.maxOpenPositions ?? LIVE_DEFAULT_MAX_OPEN_POSITIONS;
-      const cap = { max: maxOpen, used: Math.max(openTrades.length, exchangeCount) };
-      if (cap.used >= cap.max) {
-        const note = exchangeOk ? "" : " · exchange count unknown — ledger only";
-        await ctx.runMutation(api.liveEngine.setLiveMeta, {
-          lastScanAt: now,
-          lastScanResult: `POSITION CAP REACHED — ${cap.used} of ${cap.max} open · no entry scan this tick${note}`,
-          balanceUsd,
-          walletBalanceUsd: walletUsd,
-        });
-        return {
-          status: "ok",
-          scanned: 0,
-          entries: 0,
-          results: [`position cap reached (${cap.used}/${cap.max}) — no new entries this tick`],
-        };
-      }
       // Per-pair cooldowns (1h since last live ENTRY — mirrors the paper
       // cooldowns doc). The persisted account.lastSignalTimes map is the ONLY
       // record that survives a close — open-trade rows vanish when the exit
       // tick closes them, so a map rebuilt from open trades alone lets a pair
       // re-enter minutes after a stop-loss. Seed from the persisted map first
       // (pruning entries older than the cooldown so the map self-trims), then
-      // let still-open trades override with their fresher signal times.
+      // let still-open trades override with their fresher signal times. Built
+      // BEFORE the cap check so the capped chase-guard dry scan can use it.
       const recentTimes = new Map<string, number>();
       if (account.lastSignalTimes) {
         for (const [coin, t] of Object.entries(account.lastSignalTimes)) {
@@ -733,12 +815,81 @@ export const liveEntryTick = action({
         if (t.signalTime != null) recentTimes.set(t.coin, t.signalTime);
       }
 
+      // CHASE GUARD (2026-09-07): seed per-pair first-signal anchors from the
+      // persisted map, pruning anchors that went stale (older than
+      // signalMaxAgeMin) or whose pair is now open. The map is shared across
+      // the tick and persisted back at the end.
+      const pendingSignals = new Map<string, PendingSignal>();
+      const storedPendings: Record<string, PendingSignal> = (account.pendingSignals ?? {}) as Record<
+        string,
+        PendingSignal
+      >;
+      for (const [coin, p] of Object.entries(storedPendings)) {
+        if (!p || typeof p.price !== "number" || typeof p.time !== "number" || typeof p.side !== "string") continue;
+        if (now - p.time > cfg.signalMaxAgeMin * 60_000) continue; // stale
+        if (openCoinSet.has(coin)) continue; // pair now open — no anchor needed
+        pendingSignals.set(coin, { side: p.side, price: p.price, time: p.time });
+      }
+
+      // Conservative pressure = whichever count is higher; entries only ever
+      // ADD to it, so starting at the max of the two can't under-guard.
+      const maxOpen = account.maxOpenPositions ?? LIVE_DEFAULT_MAX_OPEN_POSITIONS;
+      const cap = { max: maxOpen, used: Math.max(openTrades.length, exchangeCount) };
+      if (cap.used >= cap.max) {
+        const note = exchangeOk ? "" : " · exchange count unknown — ledger only";
+        // CHASE GUARD dry scan: while capped, keep evaluating signals (klines
+        // only — the same I/O a normal scan does) and record each candidate's
+        // FIRST signal anchor so a later entry can't chase a worse fill.
+        const dry: string[] = [];
+        for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
+          const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
+          const out = await Promise.all(
+            batch.map(async (m: any) => {
+              const r = await recordPendingAnchor(ctx, m.pair, m, cfg, now, openCoinSet, recentTimes);
+              return { ...r, pair: m.pair };
+            }),
+          );
+          for (const r of out) {
+            dry.push(r.result);
+            if (r.pending) mergePendingSignal(pendingSignals, r.pair, r.pending, cfg, now);
+          }
+        }
+        await ctx.runMutation(api.liveEngine.setLiveMeta, {
+          lastScanAt: now,
+          lastScanResult:
+            `POSITION CAP REACHED — ${cap.used} of ${cap.max} open · ${dry.length} candidates checked · ` +
+            `${pendingSignals.size} pending signal anchor(s)${note}`,
+          balanceUsd,
+          walletBalanceUsd: walletUsd,
+          pendingSignals: pendingSignals.size > 0 ? Object.fromEntries(pendingSignals) : undefined,
+        });
+        return {
+          status: "ok",
+          scanned: dry.length,
+          entries: 0,
+          results: [...dry, `position cap reached (${cap.used}/${cap.max}) — no new entries this tick`],
+        };
+      }
+
       const errors = { count: 0, messages: [] as string[] };
       for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
         const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
         const out = await Promise.all(
           batch.map((m: any) =>
-            processPairLive(ctx, m.pair, m, cfg, account, balanceUsd, now, openCoinSet, recentTimes, cap, errors),
+            processPairLive(
+              ctx,
+              m.pair,
+              m,
+              cfg,
+              account,
+              balanceUsd,
+              now,
+              openCoinSet,
+              recentTimes,
+              pendingSignals,
+              cap,
+              errors,
+            ),
           ),
         );
         for (const r of out) {
@@ -763,6 +914,7 @@ export const liveEntryTick = action({
         balanceUsd,
         walletBalanceUsd: walletUsd,
         lastSignalTimes: Object.keys(lastSignalTimes).length > 0 ? lastSignalTimes : undefined,
+        pendingSignals: pendingSignals.size > 0 ? Object.fromEntries(pendingSignals) : undefined,
         totalEntryErrors: (account.totalEntryErrors ?? 0) + errors.count,
       });
       return { status: "ok", scanned: freshMetrics.length, entries: entryCount, results };

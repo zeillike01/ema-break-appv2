@@ -309,6 +309,21 @@ const schema = defineSchema(
       lastProbeDetail: v.optional(v.string()),
       // Per-pair last ENTERED signal time (1h cooldown, mirrors cooldowns table)
       lastSignalTimes: v.optional(v.record(v.string(), v.number())),
+      // CHASE GUARD (2026-09-07): first-signal anchors (price + bar time) per
+      // pair recorded while the position cap blocked entries. Consumed (and
+      // cleared) when a slot frees: if price has drifted beyond
+      // maxSignalDriftPct or the anchor is older than signalMaxAgeMin, the
+      // entry is skipped instead of chasing.
+      pendingSignals: v.optional(
+        v.record(
+          v.string(),
+          v.object({
+            side: v.string(), // "LONG" | "SHORT"
+            price: v.number(),
+            time: v.number(),
+          }),
+        ),
+      ),
       // Diagnostics from the latest engine runs
       lastScanAt: v.optional(v.number()),
       lastScanResult: v.optional(v.string()),

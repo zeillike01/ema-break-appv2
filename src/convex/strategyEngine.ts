@@ -139,6 +139,11 @@ export const updateConfig = mutation({
     htfLongEma: v.optional(v.number()),
     htfGateShort: v.optional(v.boolean()),
     htfGateLong: v.optional(v.boolean()),
+    // Chase guard (2026-09-07, live only): skip cap-delayed entries that
+    // drifted past maxSignalDriftPct from the first signal, or whose first
+    // signal is older than signalMaxAgeMin.
+    maxSignalDriftPct: v.optional(v.number()),
+    signalMaxAgeMin: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const existing = await ctx.db

@@ -85,6 +85,11 @@ const FIELDS: FieldDef[] = [
   // HTF gate EMA periods — see the HTF 1H gate section for what each vetoes.
   { key: "htfShortEma", label: "1H gate EMA · short", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
   { key: "htfLongEma", label: "1H gate EMA · long", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
+  // Chase guard (2026-09-07, LIVE only): cap-delayed entries skip when price
+  // drifted past maxSignalDriftPct from the pair's first signal, or that
+  // signal is older than signalMaxAgeMin. Paper ignores both.
+  { key: "maxSignalDriftPct", label: "Max signal drift · live", type: "number", min: 0.1, max: 5, step: 0.1, group: "Filters", suffix: "%" },
+  { key: "signalMaxAgeMin", label: "Signal max age · live", type: "number", min: 5, max: 240, step: 5, group: "Filters", suffix: "min" },
 ];
 
 export function StrategyConfigPanel() {

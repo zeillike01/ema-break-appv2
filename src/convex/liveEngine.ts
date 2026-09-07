@@ -225,6 +225,16 @@ export const setLiveMeta = mutation({
     lastExitAt: v.optional(v.number()),
     lastExitResult: v.optional(v.string()),
     lastSignalTimes: v.optional(v.record(v.string(), v.number())),
+    pendingSignals: v.optional(
+      v.record(
+        v.string(),
+        v.object({
+          side: v.string(),
+          price: v.number(),
+          time: v.number(),
+        }),
+      ),
+    ),
     totalEntryErrors: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
