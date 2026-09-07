@@ -3,10 +3,13 @@
  *
  * Intervals:
  *   - layer1-market-data: 5 min (fetches MEXC data for 20 pairs)
- *   - layer2-strategy: 15 min (reads Layer 1 metrics, scores, enters trades)
+ *   - layer2-strategy: 15m BAR-ALIGNED (fires 1 min after each 15m candle
+ *     closes — :01/:16/:31/:46 UTC — so entries act on the just-closed candle
+ *     instead of an arbitrary phase that could lag the close by up to ~14 min)
  *   - layer2-exit-tick: 5 min (checks SL/TP for open Layer 2 trades)
- *   - live-entry: 15 min (SAME Layer 2 bot, real MEXC orders — only when the
- *     live bot is armed from the /live page AND MEXC creds are configured)
+ *   - live-entry: SAME bar-aligned schedule as paper (:01/:16/:31/:46 UTC) —
+ *     real MEXC orders, only when the live bot is armed from the /live page
+ *     AND MEXC creds are configured
  *   - live-exit: 5 min (manages open live positions to SL/TP; ALWAYS runs so
  *     stopped-bot positions stay protected)
  *   - scalper-tick: DISABLED (paused)
@@ -53,9 +56,17 @@ if (CRONS_ENABLED) {
     {},
   );
 
-  crons.interval(
+  // 2026-09-07 (Option A): the interval anchor drifted ~7 min past the 15m
+  // candle grid, so live entries fired ~7 min after the signal bar closed
+  // (paper was faster by luck of its own anchor). Bar-aligned unix cron:
+  // fire 1 min after each 15m close (:00/:15/:30/:45 UTC + 1). NOT at the
+  // boundary itself — MEXC needs a few seconds to finalize the closed candle,
+  // and a scan at the exact close would read the PREVIOUS bar, dedupe the
+  // signal, and skip until the next fire (15 min late). ~60s margin makes
+  // every signal actionable on the first scan after its bar closes.
+  crons.cron(
     "layer2-strategy",
-    { minutes: 15 },
+    "1,16,31,46 * * * *",
     api.strategyEngine.strategyTick,
     {},
   );
@@ -74,9 +85,9 @@ if (CRONS_ENABLED) {
   // inputs); exits mirror layer2-exit-tick (5m). Both early-return cheaply
   // when the live bot is stopped or creds are absent — the tick body gates
   // itself on liveAccount.enabled before any private API call.
-  crons.interval(
+  crons.cron(
     "live-entry",
-    { minutes: 15 },
+    "1,16,31,46 * * * *",
     api.liveBroker.liveEntryTick,
     {},
   );
