@@ -254,23 +254,6 @@ export function Layer2TradesView() {
           />
         </div>
       </GlassCard>
-          />
-          <Stat label="Open" value={openTrades.length} />
-          <Stat label="Closed" value={statsReady && stats ? closedCount : "…"} />
-          <Stat
-            label="Win rate"
-            value={statsReady && stats && closedCount > 0 ? `${winRate.toFixed(0)}%` : "—"}
-            tone={winRate >= 50 ? "up" : winRate > 0 ? "down" : "flat"}
-            sub={`${wins} wins`}
-          />
-          <Stat
-            label="Realized PnL"
-            value={statsReady && stats ? signedUsd(totalPnl) : "…"}
-            tone={totalPnl >= 0 ? "up" : "down"}
-            sub={totalFees > 0 ? `fees ${signedUsd(totalFees)}` : avgPnl !== 0 ? `avg ${signedUsd(avgPnl)}/trade` : undefined}
-          />
-        </div>
-      </GlassCard>
 
       {/* ── Operational freshness ── */}
       <GlassCard className="border-sky-200/50 bg-sky-50/20">
@@ -314,6 +297,7 @@ export function Layer2TradesView() {
             </Chip>
           ) : undefined
         }
+        className="overflow-hidden"
       >
         {openTradesLoading ? (
           <p className="flex items-center justify-center gap-2 py-8 text-xs text-slate-400">
@@ -325,7 +309,7 @@ export function Layer2TradesView() {
           </p>
         ) : (
           <>
-          <div className="hidden overflow-x-auto md:block">
+          <div className="hidden overflow-x-auto rounded-2xl border border-white/60 bg-white/30 backdrop-blur-xl md:block">
             <table className="w-full border-separate border-spacing-0">
               <FrostHead>
                 <Th>Coin</Th>
@@ -348,24 +332,24 @@ export function Layer2TradesView() {
                   const pnlUsd = live?.pnlUsd ?? 0;
                   const progress = live?.progressPct ?? 0;
                   return (
-                    <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/15", "transition-colors hover:bg-white/30")}>
-                    <Td className="font-semibold text-slate-700">{t.coin ?? "Unknown"}</Td>
+                    <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/20", "transition-colors hover:bg-white/40")}>
+                    <Td className="font-bold text-slate-900 tracking-tight">{t.coin ?? "Unknown"}</Td>
                     <Td>
                       <SidePill side={t.type ?? "SHORT"} />
                       </Td>
-                      <Td right className="tabular-nums">{price(t.entryPrice)}</Td>
-                      <Td right className="tabular-nums">
+                      <Td right className="font-mono tabular-nums font-medium">{price(t.entryPrice)}</Td>
+                      <Td right className="font-mono tabular-nums font-medium">
                         {live?.currentPrice ? price(live.currentPrice) : "—"}
                       </Td>
-                      <Td right className="tabular-nums text-red-500">
+                      <Td right className="font-mono tabular-nums font-semibold text-rose-600">
                         {price(t.slPrice, 6)}
                         {live && <div className="text-[9px] font-medium text-slate-400">{Number(live.distToSlPct).toFixed(2)}%</div>}
                       </Td>
-                      <Td right className="tabular-nums text-emerald-600">
+                      <Td right className="font-mono tabular-nums font-semibold text-emerald-600">
                         {price(t.tpPrice, 6)}
                         {live && <div className="text-[9px] font-medium text-slate-400">{Number(live.distToTpPct).toFixed(2)}%</div>}
                       </Td>
-                      <Td className="text-[11px] text-slate-500">{t.signalTime ? pht(t.signalTime) : "—"}</Td>
+                      <Td className="text-[11px] font-mono text-slate-500">{t.signalTime ? pht(t.signalTime) : "—"}</Td>
                       <Td>
                         {(() => {
                           const d = delayOf(t);
@@ -376,15 +360,15 @@ export function Layer2TradesView() {
                           );
                         })()}
                       </Td>
-                      <Td className="text-[11px] text-slate-500">{dur(holdMs)}</Td>
+                      <Td className="text-[11px] font-mono text-slate-500">{dur(holdMs)}</Td>
                       <Td right>
                         {live ? (
                           <div className="flex flex-col items-end gap-1">
-                            <span className={cn("text-xs font-bold tabular-nums", winning ? "text-emerald-600" : "text-red-500")}>
+                            <span className={cn("font-mono text-xs font-bold tabular-nums", winning ? "text-emerald-600" : "text-rose-600")}>
                               {pnlUsd >= 0 ? "+" : "−"}${Math.abs(pnlUsd).toFixed(2)}
                             </span>
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[9px] text-slate-400">→TP</span>
+                              <span className="text-[9px] font-medium text-slate-400">→TP</span>
                               <Meter pct={progress} tone={winning ? "up" : "brand"} className="w-16" />
                             </div>
                           </div>
@@ -396,7 +380,7 @@ export function Layer2TradesView() {
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-7 border-rose-200/70 bg-rose-50/60 px-2.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-100/80"
+                          className="h-7.5 rounded-xl border border-rose-300/60 bg-rose-50/70 px-3 text-xs font-semibold text-rose-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] backdrop-blur-md hover:bg-rose-100/90 transition-all"
                           disabled={closing === t._id}
                           onClick={async () => {
                             setClosing(t._id);
@@ -414,7 +398,7 @@ export function Layer2TradesView() {
                             }
                           }}
                         >
-                          {closing === t._id ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-3" />}
+                          {closing === t._id ? <Loader2 className="size-3 animate-spin mr-1" /> : <Square className="size-3 mr-1" />}
                           Close
                         </Button>
                       </Td>
@@ -424,22 +408,22 @@ export function Layer2TradesView() {
               </tbody>
             </table>
           </div>
-          <div className="space-y-2 md:hidden">
+          <div className="space-y-2.5 md:hidden">
             {openTrades.map((t: any) => {
               const live = pnlFor(t._id);
               const pnlUsd = Number(live?.pnlUsd ?? 0);
               return (
-                <div key={t._id} className="rounded-xl border border-white/50 bg-white/35 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]">
+                <div key={t._id} className="rounded-2xl border border-white/60 bg-white/45 p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-2">
-                      <span className="font-semibold text-slate-700">{t.coin ?? "Unknown"}</span>
+                      <span className="font-bold text-slate-900 tracking-tight">{t.coin ?? "Unknown"}</span>
                       <SidePill side={t.type ?? "SHORT"} />
                     </div>
-                    <span className={cn("text-sm font-bold tabular-nums", pnlUsd >= 0 ? "text-emerald-600" : "text-rose-600")}>
+                    <span className={cn("font-mono text-sm font-bold tabular-nums", pnlUsd >= 0 ? "text-emerald-600" : "text-rose-600")}>
                       {live ? signedUsd(pnlUsd) : "—"}
                     </span>
                   </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                  <div className="mt-3.5 grid grid-cols-2 gap-2 text-xs">
                     <MobileValue label="Entry" value={price(t.entryPrice)} />
                     <MobileValue label="Mark" value={live?.currentPrice ? price(live.currentPrice) : "—"} />
                     <MobileValue label="Stop loss" value={price(t.slPrice, 6)} tone="down" />
@@ -447,11 +431,11 @@ export function Layer2TradesView() {
                     <MobileValue label="Held" value={t.entryTime ? dur(Math.max(0, now - t.entryTime)) : "—"} />
                     <MobileValue label="Progress" value={live ? `${Number(live.progressPct ?? 0).toFixed(0)}% → TP` : "—"} />
                   </div>
-                  <div className="mt-3 flex items-center justify-end border-t border-white/40 pt-2">
+                  <div className="mt-3.5 flex items-center justify-end border-t border-white/40 pt-2.5">
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-7 border-rose-200/70 bg-rose-50/60 px-2.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-100/80"
+                      className="h-7.5 rounded-xl border border-rose-300/60 bg-rose-50/70 px-3 text-xs font-semibold text-rose-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] backdrop-blur-md hover:bg-rose-100/90 transition-all"
                       disabled={closing === t._id}
                       onClick={async () => {
                         setClosing(t._id);
@@ -465,7 +449,7 @@ export function Layer2TradesView() {
                         }
                       }}
                     >
-                      {closing === t._id ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-3" />}
+                      {closing === t._id ? <Loader2 className="size-3 animate-spin mr-1" /> : <Square className="size-3 mr-1" />}
                       Close
                     </Button>
                   </div>

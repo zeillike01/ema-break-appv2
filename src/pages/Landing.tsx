@@ -66,11 +66,11 @@ export default function Landing() {
 
   return (
     <div className="relative min-h-screen overflow-hidden">
-      {/* Background gradient orbs */}
+      {/* Background gradient orbs with fluid liquid lighting */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -top-40 -right-40 size-[500px] rounded-full bg-gradient-to-br from-sky-200/40 to-cyan-100/20 blur-3xl" />
-        <div className="absolute top-1/3 -left-20 size-[400px] rounded-full bg-gradient-to-tr from-indigo-200/30 to-blue-100/15 blur-3xl" />
-        <div className="absolute bottom-0 right-1/4 size-[350px] rounded-full bg-gradient-to-tl from-emerald-200/20 to-teal-100/10 blur-3xl" />
+        <div className="absolute -top-44 -right-36 size-[560px] rounded-full bg-gradient-to-br from-sky-400/18 via-cyan-300/12 to-indigo-300/10 blur-[90px]" />
+        <div className="absolute top-1/3 -left-24 size-[440px] rounded-full bg-gradient-to-tr from-indigo-400/16 via-blue-300/10 to-teal-200/8 blur-[90px]" />
+        <div className="absolute bottom-0 right-1/4 size-[380px] rounded-full bg-gradient-to-tl from-emerald-400/14 via-sky-200/8 to-transparent blur-[80px]" />
       </div>
 
       {/* Content */}
@@ -78,10 +78,10 @@ export default function Landing() {
         {/* Nav */}
         <nav className="flex items-center justify-between px-6 py-4 md:px-10">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 shadow-lg shadow-sky-500/25">
-              <TrendingUp className="size-5 text-white" />
+            <div className="flex size-9 items-center justify-center rounded-xl border border-sky-400/40 bg-gradient-to-br from-sky-400/20 via-white/30 to-indigo-500/20 text-sky-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_20px_-6px_rgba(14,165,233,0.25)] backdrop-blur-xl">
+              <TrendingUp className="size-5" />
             </div>
-            <span className="text-lg font-bold tracking-tight text-slate-800">
+            <span className="text-lg font-extrabold tracking-tight text-slate-900">
               Trading Bots
             </span>
           </div>
@@ -89,7 +89,7 @@ export default function Landing() {
             <ThemeToggle />
             <Button
               onClick={() => navigate("/auth")}
-              className="rounded-full bg-slate-900/90 px-5 text-sm font-medium text-white backdrop-blur-sm hover:bg-slate-800 shadow-lg shadow-slate-900/20"
+              className="rounded-xl border border-sky-400/40 bg-gradient-to-r from-sky-500 to-indigo-600 px-5 text-sm font-semibold text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_8px_22px_-6px_rgba(14,165,233,0.4)] hover:from-sky-600 hover:to-indigo-700 transition-all"
             >
               Open Dashboard
               <ArrowRight className="ml-1.5 size-3.5" />
@@ -161,60 +161,60 @@ export default function Landing() {
             transition={{ delay: 0.5, duration: 0.7 }}
             className="mx-auto mt-14 max-w-4xl"
           >
-            <GlassPanel className="p-1" hover>
-              <div className="rounded-xl bg-gradient-to-br from-slate-50/80 to-white/60 p-5 backdrop-blur-sm">
+            <GlassPanel className="p-1.5" hover>
+              <div className="rounded-2xl bg-gradient-to-br from-white/70 to-white/40 p-5 backdrop-blur-xl">
                 <div className="flex items-center gap-2 mb-4">
-                  <span className="size-2 rounded-full bg-rose-400" />
-                  <span className="size-2 rounded-full bg-amber-400" />
-                  <span className="size-2 rounded-full bg-emerald-400" />
-                  <span className="ml-2 text-[11px] font-medium text-slate-400">
+                  <span className="size-2 rounded-full bg-rose-400 shadow-[0_0_6px_rgba(244,63,94,0.5)]" />
+                  <span className="size-2 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(245,158,11,0.5)]" />
+                  <span className="size-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.5)]" />
+                  <span className="ml-2 font-mono text-[11px] font-medium text-slate-400">
                     Layer 2 Book · SOL · Live MEXC data
                   </span>
                 </div>
 
                 <div className="grid grid-cols-3 gap-3">
-                  <div className="rounded-lg bg-white/60 border border-white/50 p-3">
-                    <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
+                  <div className="rounded-xl border border-white/60 bg-white/60 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-md">
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                       Balance
                     </p>
-                    <p className="text-lg font-bold text-slate-800 mt-1">
+                    <p className="mt-1 font-mono text-lg font-bold text-slate-900 tracking-tight">
                       $162.40
                     </p>
-                    <span className="text-[10px] text-emerald-600 font-medium">
+                    <span className="text-[10px] font-semibold text-emerald-600">
                       +8.3% realized
                     </span>
                   </div>
-                  <div className="rounded-lg bg-white/60 border border-white/50 p-3">
-                    <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
+                  <div className="rounded-xl border border-white/60 bg-white/60 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-md">
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                       Entry Signal
                     </p>
-                    <p className="text-lg font-bold text-slate-800 mt-1">
+                    <p className="mt-1 font-mono text-lg font-bold text-slate-900 tracking-tight">
                       EMA 7×30
                     </p>
-                    <span className="text-[10px] text-violet-600 font-medium">
+                    <span className="text-[10px] font-semibold text-violet-600">
                       Momentum + flow confirm
                     </span>
                   </div>
-                  <div className="rounded-lg bg-emerald-50/80 border border-emerald-200/50 p-3">
-                    <p className="text-[10px] font-medium text-emerald-500 uppercase tracking-wider">
+                  <div className="rounded-xl border border-emerald-300/50 bg-emerald-500/10 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-md">
+                    <p className="text-[10px] font-bold text-emerald-600 uppercase tracking-wider">
                       Signal
                     </p>
-                    <p className="text-lg font-bold text-emerald-700 mt-1">
+                    <p className="mt-1 font-mono text-lg font-bold text-emerald-700 tracking-tight">
                       LONG
                     </p>
-                    <span className="text-[10px] text-emerald-600 font-medium">
+                    <span className="text-[10px] font-semibold text-emerald-600">
                       4H EMA confirms
                     </span>
                   </div>
                 </div>
 
                 {/* Fake chart area */}
-                <div className="mt-4 h-24 rounded-lg bg-gradient-to-r from-sky-100/50 via-blue-50/30 to-indigo-100/50 border border-white/30 flex items-end px-3 pb-2 gap-[3px]">
+                <div className="mt-4 h-24 rounded-xl border border-white/40 bg-gradient-to-r from-sky-100/60 via-blue-50/30 to-indigo-100/60 flex items-end px-3 pb-2 gap-[3px]">
                   {[40, 55, 45, 60, 50, 65, 55, 70, 60, 75, 65, 80, 70, 85, 75, 60, 70, 80, 85, 90, 80, 85, 88, 92].map(
                     (h, i) => (
                       <div
                         key={i}
-                        className="flex-1 rounded-sm bg-gradient-to-t from-sky-400/60 to-indigo-400/40"
+                        className="flex-1 rounded-sm bg-gradient-to-t from-sky-400/70 to-indigo-400/50"
                         style={{ height: `${h}%` }}
                       />
                     ),
