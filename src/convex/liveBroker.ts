@@ -517,7 +517,13 @@ async function processPairLive(
     const anchor = pendingSignals.get(pair);
     const guard = evaluateChaseGuard(anchor, signal.side, entryPrice, now, cfg);
     if (!guard.allow) {
-      pendingSignals.delete(pair); // anchor consumed — it fired (or expired)
+      // DRIFT blocks KEEP the anchor: they must keep blocking every tick until
+      // price comes back inside tolerance or the anchor ages out. Deleting it
+      // here would let the pair re-enter UNGUARDED on the very next scan at an
+      // equally bad price — the exact chase the guard exists to stop.
+      // STALE blocks DELETE it: the setup is dead, so a genuinely fresh signal
+      // (new anchor, new price) may enter normally.
+      if (guard.reason === "stale") pendingSignals.delete(pair);
       const why =
         guard.reason === "stale"
           ? `first ${signal.side} signal stale (${guard.ageMin?.toFixed(0)}m > ${cfg.signalMaxAgeMin}m)`
@@ -831,6 +837,8 @@ export const liveEntryTick = action({
         pendingSignals.set(coin, { side: p.side, price: p.price, time: p.time });
       }
 
+      const errors = { count: 0, messages: [] as string[] };
+
       // Conservative pressure = whichever count is higher; entries only ever
       // ADD to it, so starting at the max of the two can't under-guard.
       const maxOpen = account.maxOpenPositions ?? LIVE_DEFAULT_MAX_OPEN_POSITIONS;
@@ -840,13 +848,21 @@ export const liveEntryTick = action({
         // CHASE GUARD dry scan: while capped, keep evaluating signals (klines
         // only — the same I/O a normal scan does) and record each candidate's
         // FIRST signal anchor so a later entry can't chase a worse fill.
+        // Per-pair errors are caught and counted — one bad fetch must never
+        // kill the tick (parity with the normal scan's processPairLive).
         const dry: string[] = [];
         for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
           const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
           const out = await Promise.all(
             batch.map(async (m: any) => {
-              const r = await recordPendingAnchor(ctx, m.pair, m, cfg, now, openCoinSet, recentTimes);
-              return { ...r, pair: m.pair };
+              try {
+                const r = await recordPendingAnchor(ctx, m.pair, m, cfg, now, openCoinSet, recentTimes);
+                return { ...r, pair: m.pair };
+              } catch (e: any) {
+                errors.count += 1;
+                if (errors.messages.length < 3) errors.messages.push(e?.message ?? String(e));
+                return { result: `${m.pair}: ERROR ${e?.message ?? e}`, pending: null, pair: m.pair };
+              }
             }),
           );
           for (const r of out) {
@@ -858,10 +874,11 @@ export const liveEntryTick = action({
           lastScanAt: now,
           lastScanResult:
             `POSITION CAP REACHED — ${cap.used} of ${cap.max} open · ${dry.length} candidates checked · ` +
-            `${pendingSignals.size} pending signal anchor(s)${note}`,
+            `${pendingSignals.size} pending signal anchor(s) · ${errors.count} error(s)${note}`,
           balanceUsd,
           walletBalanceUsd: walletUsd,
           pendingSignals: pendingSignals.size > 0 ? Object.fromEntries(pendingSignals) : undefined,
+          totalEntryErrors: (account.totalEntryErrors ?? 0) + errors.count,
         });
         return {
           status: "ok",
@@ -870,8 +887,6 @@ export const liveEntryTick = action({
           results: [...dry, `position cap reached (${cap.used}/${cap.max}) — no new entries this tick`],
         };
       }
-
-      const errors = { count: 0, messages: [] as string[] };
       for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
         const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
         const out = await Promise.all(
