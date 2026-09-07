@@ -13,16 +13,16 @@
  */
 import { LAYER1_PAIRS } from "./tracked-pairs";
 
-type Kline = { openTime: number; open: number; high: number; low: number; close: number };
+export type Kline = { openTime: number; open: number; high: number; low: number; close: number };
 
 const BASE = "https://contract.mexc.com";
-const STEP_SEC: Record<string, number> = { Hour4: 14400, Min15: 900 };
+export const STEP_SEC: Record<string, number> = { Hour4: 14400, Min15: 900 };
 const DAYS = 150;
 const CACHE_TAG = "daily-behavior";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function fetchMexc(symbol: string, interval: string, startSec: number, endSec: number): Promise<Kline[]> {
+export async function fetchMexc(symbol: string, interval: string, startSec: number, endSec: number): Promise<Kline[]> {
   const step = STEP_SEC[interval];
   const out: Kline[] = [];
   let end = endSec;
@@ -30,11 +30,14 @@ async function fetchMexc(symbol: string, interval: string, startSec: number, end
     const start = Math.max(startSec, end - 999 * step);
     const url = `${BASE}/api/v1/contract/kline/${symbol}?interval=${interval}&start=${start}&end=${end}`;
     let json: any = null;
-    for (let a = 0; a < 5; a++) {
+    for (let a = 0; a < 7; a++) {
       const res = await fetch(url);
-      if (res.status === 429 || res.status >= 500) { await sleep(1200 * (a + 1)); continue; }
+      if (res.status === 429 || res.status >= 500) { await sleep(1500 * (a + 1)); continue; }
       if (!res.ok) throw new Error(`HTTP ${res.status} ${symbol} ${interval}`);
       json = await res.json();
+      const msg: string = json?.message ?? "";
+      const softLimited = !json?.success && /frequent|too often|limit/i.test(msg);
+      if (softLimited) { await sleep(2000 * (a + 1)); continue; }
       break;
     }
     if (!json?.success) throw new Error(`${symbol} ${interval}: ${json?.message ?? "?"}`);
@@ -76,7 +79,7 @@ function toDays(k: Kline[]): DayStat[] {
 
 const sign = (v: number) => (v > 0 ? 1 : v < 0 ? -1 : 0);
 
-function analyze(coin: string, k4h: Kline[]) {
+export function analyze(coin: string, k4h: Kline[]) {
   const days = toDays(k4h);
   const ranges = days.map((d) => ((d.high - d.low) / d.open) * 100);
   const absMoves = days.map((d) => (Math.abs(d.close - d.open) / d.open) * 100);
@@ -201,4 +204,4 @@ async function main() {
   console.log("");
 }
 
-main();
+if (import.meta.main) main();
