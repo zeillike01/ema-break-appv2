@@ -325,10 +325,24 @@ export const getAllTrades = query({
 /**
  * Backfill session / regime / volPct on trades missing them.
  *
- * Older layer2 rows were inserted before enrichment wrote those fields, so the
- * mining breakdowns under-count them. Re-derives the missing context from
- * historical 15m klines at each trade's entry time and patches the row.
- * Only touches rows actually missing a field — safe to re-run.
+ * Older layer2 rows were inserted while the entry-time enrichment only
+ * sometimes recorded these fields (a transient 4h/15m fetch failure at entry
+ * left regime/volPct unset, and regime pre-dates the layer2 enrichment on
+ * some rows), so the mining breakdowns under-count them.
+ *
+ * This re-derives ONLY the fields each row is missing, from the SAME market
+ * data the engine would have seen at that moment:
+ *   - session = UTC-hour bucket of the 15m SIGNAL bar close (signalTime, the
+ *     exact timestamp the engine tags from — falls back to entryTime),
+ *   - volPct  = 15m ATR(14) as % of price over the bars CLOSED at/before
+ *     entry (same formula as the engine's atrPct),
+ *   - regime  = 4H EMA50 slope over the bars CLOSED at/before entry (same
+ *     formula as the engine's classifyRegime4h).
+ *
+ * Fetches are anchored at entryTime (fetchKlines endMs), so an old trade is
+ * stamped with the regime/vol of ITS entry moment — never with today's
+ * values. A fetch failure or shallow history leaves the field missing so the
+ * next run retries; "unknown" is never written. Safe to re-run.
  */
 export const backfillSessionData = action({
   args: {
@@ -352,27 +366,55 @@ export const backfillSessionData = action({
 
     type Patch = { id: string; session?: string; regime?: string; volPct?: number };
     const patches: Patch[] = [];
+    let skippedNoHistory = 0;
 
     for (const t of all) {
-      if (!t.entryTime || !t.coin) continue;
-      try {
-        const bars = await fetchKlines(t.coin, "15m", 40);
-        if (bars.length < 15) continue;
+      const entryTime = t.entryTime as number | undefined;
+      const coin = t.coin as string | undefined;
+      if (!entryTime || !coin) continue;
 
-        const session = sessionOf(t.entryTime);
-        const volPct = atrPctAt(bars, t.entryTime);
-        const regime = await regimeAt(t.coin, t.entryTime);
+      const need = {
+        session: t.session == null,
+        regime: t.regime == null,
+        volPct: t.volPct == null,
+      };
+      if (!need.session && !need.regime && !need.volPct) continue;
 
-        if (session || volPct != null || regime) {
-          patches.push({
-            id: t._id,
-            session: session || undefined,
-            regime: regime || undefined,
-            volPct: volPct != null ? +volPct.toFixed(4) : undefined,
-          });
+      const patch: Patch = { id: t._id };
+
+      // session: derive from the 15m signal bar close, exactly like the
+      // engine's enrichment (signalTime is the deterministic signal key).
+      if (need.session) {
+        patch.session = sessionOf((t.signalTime as number | undefined) ?? entryTime);
+      }
+
+      // regime: 4H EMA50 slope as of the last 4H bar closed at/before entry.
+      if (need.regime) {
+        try {
+          const k4h = await fetchKlines(coin, "4h", 80, entryTime);
+          const closed = k4h.filter((k) => k.closeTime != null && k.closeTime <= entryTime);
+          const regime = regimeFrom4hBars(closed);
+          if (regime) patch.regime = regime; // null/"unknown" → leave missing for retry
+        } catch {
+          // per-trade fetch failure must not abort the whole backfill
         }
-      } catch {
-        // per-trade fetch failure must not abort the whole backfill
+      }
+
+      // volPct: ATR(14) % over the 15m bars closed at/before entry.
+      if (need.volPct) {
+        try {
+          const k15 = await fetchKlines(coin, "15m", 60, entryTime);
+          const closed = k15.filter((k) => k.closeTime != null && k.closeTime <= entryTime);
+          const volPct = atrPctOf(closed);
+          if (volPct != null) patch.volPct = volPct;
+        } catch {
+          // leave missing for the next run
+        }
+      }
+
+      if (patch.session !== undefined || patch.regime !== undefined || patch.volPct !== undefined) {
+        if (need.regime && patch.regime === undefined) skippedNoHistory++;
+        patches.push(patch);
       }
     }
 
@@ -389,7 +431,13 @@ export const backfillSessionData = action({
       patched += ids.length;
     }
 
-    return { book: args.book ?? "all", scanned: all.length, patched, asOf: Date.now() };
+    return {
+      book: args.book ?? "all",
+      scanned: all.length,
+      patched,
+      regimeUnfilled: skippedNoHistory,
+      asOf: Date.now(),
+    };
   },
 });
 
@@ -402,47 +450,61 @@ function sessionOf(ms: number): string {
   return "late";
 }
 
-function atrPctAt(bars: { high: number; low: number; close: number; closeTime?: number }[], atMs: number): number | undefined {
-  let bar: { high: number; low: number; close: number } | null = null;
-  for (let i = bars.length - 1; i >= 0; i--) {
-    const barCloseMs = bars[i].close * 1000;
-    if (barCloseMs <= atMs || barCloseMs + 900_000 > atMs) {
-      bar = bars[i];
-      break;
-    }
-  }
-  if (!bar) return undefined;
-  const idx = bars.indexOf(bar);
-  const start = Math.max(0, idx - 13);
-  const slice = bars.slice(start, idx + 1);
-  if (slice.length < 14) return undefined;
+/**
+ * 15m ATR(14) as % of the latest close, over bars that all CLOSED at/before
+ * the anchor moment. Mirrors the engine's atrPct() exactly: the input is the
+ * same "bars the engine saw at entry" list, so the result equals what the
+ * entry-time enrichment would have stored. Returns undefined when fewer than
+ * 15 closed bars are available.
+ */
+function atrPctOf(bars: { high: number; low: number; close: number }[]): number | undefined {
+  if (bars.length < 15) return undefined;
   let sum = 0;
-  for (let i = 1; i < slice.length; i++) {
+  for (let i = bars.length - 14; i < bars.length; i++) {
     sum += Math.max(
-      slice[i].high - slice[i].low,
-      Math.abs(slice[i].high - slice[i - 1].close),
-      Math.abs(slice[i].low - slice[i - 1].close),
+      bars[i].high - bars[i].low,
+      Math.abs(bars[i].high - bars[i - 1].close),
+      Math.abs(bars[i].low - bars[i - 1].close),
     );
   }
   const atr = sum / 14;
-  return bar.close > 0 ? (atr / bar.close) * 100 : undefined;
+  const last = bars[bars.length - 1].close;
+  return last > 0 ? (atr / last) * 100 : undefined;
 }
 
-async function regimeAt(coin: string, atMs: number): Promise<string> {
-  // 4H-EMA50 slope regime, evaluated at the trade's entry time (same logic as
-  // classifyRegime4h). Fetched here so the mining breakdowns use the real
-  // regime even for older rows that were inserted before enrichment wrote it.
-  try {
-    const bars = await fetchKlines(coin, "4h", 80);
-    return classifyRegime4hAt(bars, atMs);
-  } catch {
-    return "unknown";
+/**
+ * 4H EMA50 slope regime over bars that all CLOSED at/before the anchor
+ * moment. Mirrors the engine's classifyRegime4h() exactly (including its
+ * "unknown" when fewer than 60 bars), so a backfilled regime is
+ * indistinguishable from one the entry-time enrichment would have stored.
+ */
+function regimeFrom4hBars(bars: { close: number }[]): string | null {
+  if (bars.length < 60) return null;
+  const period = 50;
+  const k = 2 / (period + 1);
+  let ema = bars[0].close;
+  const emas: number[] = [];
+  for (let i = 1; i < bars.length; i++) {
+    ema = bars[i].close * k + ema * (1 - k);
+    emas.push(ema);
   }
+  const now = emas[emas.length - 1];
+  const ago = emas[emas.length - 7]; // 6 × 4h bars = 24h ago
+  const slopePct = ((now - ago) / ago) * 100;
+  if (slopePct > 0.3) return "trend-up";
+  if (slopePct < -0.3) return "trend-down";
+  return "chop";
 }
 
 /**
  * Internal mutation: patch session / regime / volPct on a batch of trades.
  * Called by backfillSessionData (which does the MEXC fetches in the action).
+ *
+ * IMPORTANT: only keys that are actually present are written. In Convex,
+ * patching a field with `undefined` DELETES it — a backfill must never be
+ * able to wipe an already-correct field, so undefined keys are stripped
+ * before the patch (this caused exactly that bug once: the 78 regime-less
+ * rows lost their good session/volPct on the first corrected run).
  */
 export const patchTradeContext = mutation({
   args: {
@@ -457,43 +519,16 @@ export const patchTradeContext = mutation({
   },
   handler: async (ctx, args) => {
     for (const p of args.patches) {
-      await ctx.db.patch(p.id as unknown as Parameters<typeof ctx.db.patch>[0], {
-        session: p.session,
-        regime: p.regime,
-        volPct: p.volPct,
-      });
+      const updates: Record<string, string | number> = {};
+      if (p.session !== undefined) updates.session = p.session;
+      if (p.regime !== undefined) updates.regime = p.regime;
+      if (p.volPct !== undefined) updates.volPct = p.volPct;
+      if (Object.keys(updates).length === 0) continue;
+      await ctx.db.patch(p.id as unknown as Parameters<typeof ctx.db.patch>[0], updates);
     }
     return { patched: args.patches.length };
   },
 });
-
-function classifyRegime4hAt(bars: { close: number }[], atMs: number): string {
-  if (bars.length < 60) return "unknown";
-  const period = 50;
-  const k = 2 / (period + 1);
-  let ema = bars[0].close;
-  const emas: number[] = [];
-  for (let i = 1; i < bars.length; i++) {
-    ema = bars[i].close * k + ema * (1 - k);
-    emas.push(ema);
-  }
-  // find the bar whose close window contains atMs
-  let idx = emas.length - 1;
-  for (let i = bars.length - 1; i >= 0; i--) {
-    const barCloseMs = bars[i].close * 1000;
-    if (barCloseMs <= atMs || barCloseMs + 14_400_000 > atMs) {
-      idx = Math.min(i - 1, emas.length - 1);
-      break;
-    }
-  }
-  if (idx < 6) return "unknown";
-  const now = emas[idx];
-  const ago = emas[Math.max(0, idx - 6)]; // 6 × 4h = 24h ago
-  const slopePct = ((now - ago) / ago) * 100;
-  if (slopePct > 0.3) return "trend-up";
-  if (slopePct < -0.3) return "trend-down";
-  return "chop";
-}
 
 /**
  * session × direction cross-tab. Each cell = summarize() of the trades in that

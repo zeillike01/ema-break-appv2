@@ -22,18 +22,23 @@ const IV_SEC: Record<string, number> = {
 /**
  * Fetch klines from MEXC futures API.
  * Returns completed candles only — excludes the live (incomplete) candle.
+ *
+ * `endMs` anchors the fetch so the newest returned candle is the last one
+ * CLOSED at or before that moment (defaults to now). Pass a historical
+ * entryTime to reconstruct the exact bar set the engine saw at entry.
  */
 export async function fetchKlines(
   coin: string,
   interval: string,
   bars: number,
+  endMs?: number,
 ): Promise<Kline[]> {
   const iv = IV_MAP[interval];
   if (!iv) throw new Error(`Unsupported interval: ${interval}`);
   const step = IV_SEC[interval];
   const collected: Kline[] = [];
   // End one full candle back to exclude the live (incomplete) candle
-  let end = Math.floor(Date.now() / 1000) - step;
+  let end = Math.floor((endMs ?? Date.now()) / 1000) - step;
   while (collected.length < bars) {
     const start = end - 999 * step;
     const res = await fetch(
