@@ -19,12 +19,15 @@ import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { GlassCard, GlassPanel } from "@/components/GlassPanel";
 import { ArchiveControls } from "@/components/ArchiveControls";
+import { LiveAdvancedView } from "@/components/LiveAdvancedView";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
   AlertTriangle,
   ArrowUpRight,
+  BarChart3,
+  ChevronDown,
   ExternalLink,
   Loader2,
   Play,
@@ -117,6 +120,7 @@ export default function Live() {
   const [alsoDefaults, setAlsoDefaults] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [stopping, setStopping] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const ensureStartedRef = useRef(false);
 
   const ready = account !== undefined && account !== null;
@@ -714,6 +718,39 @@ export default function Live() {
             </>
           )}
         </GlassCard>
+
+        {/* ── Live advanced data (on-demand — mounted only while expanded, so
+             the whole-live-ledger read exists only when this panel is open) ── */}
+        <GlassPanel className="mb-4 p-4">
+          <div className="flex items-center gap-2">
+            <span className="flex size-7 items-center justify-center rounded-lg border border-white/60 bg-violet-100/60 text-violet-500">
+              <BarChart3 className="size-3.5" />
+            </span>
+            <p className="text-sm font-semibold tracking-tight text-slate-800">Advanced data (live)</p>
+            <span className="ml-auto hidden sm:block text-[10px] text-slate-400">
+              Session × direction · worst trades · per-pair — same analytics as paper
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="ml-auto h-8 rounded-full border-slate-200/60 bg-white/40 text-[11px] text-slate-600 backdrop-blur-sm sm:ml-2"
+            >
+              {showAdvanced ? "Hide" : "Show"}
+              <ChevronDown className={cn("ml-1 size-3 transition-transform", showAdvanced && "rotate-180")} />
+            </Button>
+          </div>
+          {showAdvanced ? (
+            <div className="mt-4">
+              <LiveAdvancedView />
+            </div>
+          ) : (
+            <p className="mt-2 text-[10px] text-slate-400">
+              Collapsed — no full-ledger read happens while this stays closed (keeps the live page's standing reads to
+              open positions + the one aggregate stats doc). Expanding loads the whole live book on demand.
+            </p>
+          )}
+        </GlassPanel>
 
         {/* ── Engine diagnostics ── */}
         <GlassPanel className="mb-4 p-4">
