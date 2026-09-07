@@ -9,6 +9,7 @@
  *   - manual "run now" for Layer 1 (data) and Layer 2 (scan)
  */
 import { useQuery, useMutation, useAction } from "convex/react";
+import { createPortal } from "react-dom";
 import { LAYER1_PAIRS } from "@/lib/tracked-pairs";
 import { api } from "@/convex/_generated/api";
 import { useState, useEffect } from "react";
@@ -110,6 +111,10 @@ export function StrategyConfigPanel() {
   const [shortSessions, setShortSessions] = useState<string[]>([]);
   const [sessionSaving, setSessionSaving] = useState(false);
   const [sessionFlash, setSessionFlash] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    description: string;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
   const [runOutput, setRunOutput] = useState<string[]>([]);
   const [showOutput, setShowOutput] = useState(false);
   const [running, setRunning] = useState<"layer1" | "layer2" | null>(null);
@@ -137,15 +142,22 @@ export function StrategyConfigPanel() {
     setShortSessions((config as any).shortSessions ?? []);
   }, [config, dirty, saving]);
 
-  const confirmLiveImpact = (description: string) => {
-    if (!liveAccount?.enabled || typeof window === "undefined") return true;
-    return window.confirm(
-      `The Live bot is armed. ${description} This can affect the next real entry. Continue?`,
-    );
-  };
+  // In-app confirmation when the live bot is armed. The old native
+  // window.confirm is silently blocked in sandboxed preview iframes (it
+  // returns false without ever rendering), so once the bot was armed every
+  // config click — session chips, direction switches, HTF gates, Save —
+  // became a dead no-op. This resolves through the portal dialog below.
+  const askLiveConfirm = (description: string) =>
+    new Promise<boolean>((resolve) => {
+      if (!liveAccount?.enabled || typeof window === "undefined") {
+        resolve(true);
+        return;
+      }
+      setPendingConfirm({ description, resolve });
+    });
 
   const toggleSession = async (side: "LONG" | "SHORT", s: string) => {
-    if (!confirmLiveImpact(`Changing the ${side} session filter`)) return;
+    if (!(await askLiveConfirm(`Changing the ${side} session filter — this affects which sessions the bot may enter.`))) return;
     const cur = side === "LONG" ? longSessions : shortSessions;
     const next = cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s];
     // Keep display order; empty array = unrestricted.
@@ -166,7 +178,7 @@ export function StrategyConfigPanel() {
   };
 
   const toggleSide = async (side: "LONG" | "SHORT") => {
-    if (!confirmLiveImpact(`Changing the ${side} direction switch`)) return;
+    if (!(await askLiveConfirm(`Changing the ${side} direction switch — this affects whether the bot may enter ${side} at all.`))) return;
     const next = side === "LONG" ? !allowLong : !allowShort;
     if (side === "LONG") setAllowLong(next);
     else setAllowShort(next);
@@ -187,7 +199,7 @@ export function StrategyConfigPanel() {
   };
 
   const toggleHtfGate = async (side: "SHORT" | "LONG") => {
-    if (!confirmLiveImpact(`Changing the ${side} HTF 1H gate`)) return;
+    if (!(await askLiveConfirm(`Changing the ${side} HTF 1H trend gate — this affects ${side === "SHORT" ? "short" : "long"} entries.`))) return;
     const next = side === "SHORT" ? !htfGateShort : !htfGateLong;
     if (side === "SHORT") setHtfGateShort(next);
     else setHtfGateLong(next);
@@ -221,12 +233,7 @@ export function StrategyConfigPanel() {
       setSaveError(`${invalid.label} needs a valid number before saving.`);
       return;
     }
-    if (liveAccount?.enabled && typeof window !== "undefined") {
-      const confirmed = window.confirm(
-        "The Live bot is armed. Save these shared strategy changes? They can affect the next real entry.",
-      );
-      if (!confirmed) return;
-    }
+    if (!(await askLiveConfirm("Saving shared strategy changes — they can affect the next real entry."))) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -241,7 +248,7 @@ export function StrategyConfigPanel() {
   };
 
   const handleReset = async () => {
-    if (!confirmLiveImpact("Resetting the shared strategy configuration")) return;
+    if (!(await askLiveConfirm("Resetting the shared strategy configuration — this can affect the next real entry."))) return;
     setSaveError(null);
     try {
       const result = await resetConfig();
@@ -519,6 +526,40 @@ export function StrategyConfigPanel() {
           )}
         </section>
       </div>
+      {pendingConfirm &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+            <div className="w-full max-w-sm rounded-2xl border border-white/60 bg-white p-5 shadow-2xl">
+              <div className="flex items-center gap-2 text-rose-600">
+                <ShieldAlert className="size-4 shrink-0" />
+                <p className="text-xs font-bold uppercase tracking-wider">Live bot armed</p>
+              </div>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">{pendingConfirm.description}</p>
+              <div className="mt-4 flex justify-end gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    pendingConfirm.resolve(false);
+                    setPendingConfirm(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    pendingConfirm.resolve(true);
+                    setPendingConfirm(null);
+                  }}
+                >
+                  Continue
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </GlassCard>
   );
 }
