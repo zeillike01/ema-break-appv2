@@ -288,11 +288,11 @@ export default function Live() {
 
   return (
     <main className="min-h-screen relative">
-      {/* Background */}
+      {/* Background with fluid luminous liquid lighting */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-40 -right-24 size-[520px] rounded-full bg-gradient-to-br from-rose-200/35 to-orange-100/15 blur-3xl" />
-        <div className="absolute top-1/3 -left-28 size-[420px] rounded-full bg-gradient-to-tr from-sky-200/30 to-cyan-100/15 blur-3xl" />
-        <div className="absolute bottom-0 right-1/4 size-[320px] rounded-full bg-gradient-to-tl from-emerald-200/20 to-teal-100/10 blur-3xl" />
+        <div className="absolute -top-48 -right-28 size-[580px] rounded-full bg-gradient-to-br from-rose-400/20 via-orange-300/15 to-pink-300/10 blur-[100px]" />
+        <div className="absolute top-1/4 -left-32 size-[480px] rounded-full bg-gradient-to-tr from-sky-400/18 via-indigo-300/12 to-cyan-200/10 blur-[100px]" />
+        <div className="absolute bottom-10 right-1/4 size-[400px] rounded-full bg-gradient-to-tl from-emerald-400/15 via-teal-200/10 to-transparent blur-[90px]" />
       </div>
 
       <div className="relative z-10 mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
@@ -303,39 +303,44 @@ export default function Live() {
         />
 
         {/* ── Command strip: status + arm/stop ── */}
-        <GlassPanel className="mb-4 p-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
+        <GlassPanel className="mb-4 p-4 sm:p-5">
+          <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold",
-                  enabled ? "bg-rose-100 text-rose-700" : "bg-slate-100 text-slate-500",
+                  "inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-bold tracking-wide backdrop-blur-xl shadow-xs transition-all",
+                  enabled
+                    ? "border-rose-500/30 bg-rose-500/10 text-rose-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)]"
+                    : "border-slate-400/20 bg-slate-500/10 text-slate-500",
                 )}
               >
-                <span className={cn("size-2 rounded-full", enabled ? "animate-pulse bg-rose-500" : "bg-slate-300")} />
+                <span className={cn("size-2 rounded-full", enabled ? "animate-pulse bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.6)]" : "bg-slate-300")} />
                 {enabled ? "ARMED — LIVE ORDERS ACTIVE" : "BOT STOPPED"}
               </span>
               {account?.lastProbeOk === true && (
                 <Chip tone="up">
-                  <ShieldCheck className="size-3" /> API connected
+                  <ShieldCheck className="size-3.5" /> API connected
                 </Chip>
               )}
               {account?.lastProbeOk === false && (
                 <Chip tone="amber">
-                  <AlertTriangle className="size-3" /> API needs attention
+                  <AlertTriangle className="size-3.5" /> API needs attention
                 </Chip>
               )}
-              <Chip tone="neutral">risk {riskPct}% · {lev}× · max {maxOpen} open</Chip>
+              <Chip tone="neutral" className="font-mono text-[11px]">
+                risk {riskPct}% · {lev}× · max {maxOpen} open
+              </Chip>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
                 variant="outline"
-                className="h-8 rounded-full border-slate-200/60 bg-white/40 text-[11px] text-slate-600 backdrop-blur-sm"
-                onClick={handleProbe}                  disabled={probing || stopping}
-                >
-                {probing ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}
+                className="h-8.5 rounded-xl border border-white/70 bg-white/45 px-3 text-xs font-semibold text-slate-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-xl hover:bg-white/70 hover:text-slate-900 transition-all"
+                onClick={handleProbe}
+                disabled={probing || stopping}
+              >
+                {probing ? <Loader2 className="size-3.5 animate-spin mr-1.5" /> : <RefreshCw className="size-3.5 mr-1.5 text-slate-400" />}
                 Test connection
               </Button>
               {!enabled ? (
@@ -343,9 +348,9 @@ export default function Live() {
                   size="sm"
                   onClick={() => setConfirmStart(true)}
                   disabled={arming}
-                  className="h-8 rounded-full bg-gradient-to-r from-rose-500 to-orange-500 text-[11px] text-white shadow-lg shadow-rose-500/25 hover:from-rose-600 hover:to-orange-600"
+                  className="h-8.5 rounded-xl border border-rose-400/40 bg-gradient-to-r from-rose-500 to-orange-500 px-4 text-xs font-bold text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_6px_20px_-4px_rgba(244,63,94,0.35)] hover:from-rose-600 hover:to-orange-600 transition-all"
                 >
-                  {arming ? <Loader2 className="mr-1 size-3 animate-spin" /> : <Play className="mr-1 size-3" />}
+                  {arming ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Play className="mr-1.5 size-3.5" />}
                   Start live bot
                 </Button>
               ) : (
@@ -354,9 +359,9 @@ export default function Live() {
                   variant="outline"
                   onClick={handleStop}
                   disabled={stopping}
-                  className="h-8 rounded-full border-rose-200/60 bg-rose-50/60 text-[11px] text-rose-600 backdrop-blur-sm hover:bg-rose-100/70"
+                  className="h-8.5 rounded-xl border border-rose-300/60 bg-rose-50/70 px-4 text-xs font-bold text-rose-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-xl hover:bg-rose-100/80 transition-all"
                 >
-                  {stopping ? <Loader2 className="mr-1 size-3 animate-spin" /> : <Square className="mr-1 size-3" />}
+                  {stopping ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Square className="mr-1.5 size-3.5" />}
                   {stopping ? "Stopping…" : "Stop (keeps SL/TP running)"}
                 </Button>
               )}
@@ -365,24 +370,25 @@ export default function Live() {
         </GlassPanel>
 
         {/* ── Connection detail ── */}
-        <GlassPanel className="mb-4 p-4">
-          <div className="flex flex-col gap-2 text-[11px] text-slate-500 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex min-w-0 items-center gap-2">
-              <Wallet className="size-4 shrink-0 text-sky-600" />
-              <p className="truncate">
+        <GlassPanel className="mb-4 p-3.5 sm:px-5">
+          <div className="flex flex-col gap-2 text-xs text-slate-500 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/10 text-sky-600">
+                <Wallet className="size-3.5" />
+              </span>
+              <p className="truncate font-medium">
                 {account?.lastProbeDetail ? (
                   account.lastProbeDetail
                 ) : (
                   <>
                     Not tested yet — credentials live in the project Keys tab as{" "}
-                    <code className="rounded bg-white/60 px-1 font-mono text-[10px] text-slate-600">MEXC_API_KEY</code> and{" "}
-                    <code className="rounded bg-white/60 px-1 font-mono text-[10px] text-slate-600">MEXC_API_SECRET</code>{" "}
-                    (futures key with read + order-placing permission; bind your server IP).
+                    <code className="rounded border border-white/60 bg-white/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">MEXC_API_KEY</code> and{" "}
+                    <code className="rounded border border-white/60 bg-white/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">MEXC_API_SECRET</code>
                   </>
                 )}
               </p>
             </div>
-            {lastProbe && <span className="shrink-0 text-slate-400">probed {lastProbe}</span>}
+            {lastProbe && <span className="shrink-0 text-slate-400 font-mono text-[11px]">probed {lastProbe}</span>}
           </div>
         </GlassPanel>
 
@@ -414,24 +420,26 @@ export default function Live() {
           className="mb-4"
         >
           {enabled && (
-            <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-200/60 bg-amber-50/60 p-3 text-[11px] text-amber-700">
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-              <span>Live is armed. These values affect new real entries on the next 15-minute scan; existing positions are unchanged.</span>
+            <div className="mb-3.5 flex items-start gap-2.5 rounded-2xl border border-amber-300/40 bg-amber-50/70 p-3.5 text-xs text-amber-800 backdrop-blur-sm">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
+              <span className="font-medium leading-relaxed">
+                Live is armed. Changes apply to the next 15-minute entry scan; current positions keep their entry values.
+              </span>
             </div>
           )}
           {riskError && (
-            <p className="mb-2 text-[11px] font-medium text-red-500" role="alert">{riskError}</p>
+            <p className="mb-2 text-xs font-semibold text-rose-600" role="alert">{riskError}</p>
           )}
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-wrap items-end gap-3.5">
             {[
               { key: "lev", label: "Leverage", min: 1, max: 125, step: 1, hint: "×" },
-              { key: "risk", label: "Risk per trade %", min: 0.1, max: 10, step: 0.1, hint: "% of live equity at the SL distance" },
-              { key: "max", label: "Max open positions", min: 1, max: 20, step: 1, hint: "positions" },
+              { key: "risk", label: "Risk per trade %", min: 0.1, max: 10, step: 0.1, hint: "% of live equity at SL" },
+              { key: "max", label: "Max open positions", min: 1, max: 20, step: 1, hint: "slots" },
             ].map((f) => {
               const current = f.key === "lev" ? lev : f.key === "risk" ? riskPct : maxOpen;
               return (
               <div key={f.key}>
-                <label className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{f.label}</label>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{f.label}</label>
                 <input
                   ref={(el) => {
                     riskInputs.current[f.key] = el;
@@ -443,51 +451,50 @@ export default function Live() {
                   max={f.max}
                   step={f.step}
                   onChange={() => setRiskDirty(true)}
-                  className="mt-1 block w-32 rounded-lg border border-white/50 bg-white/50 px-3 py-1.5 text-sm tabular-nums text-slate-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] outline-none backdrop-blur-sm focus:border-sky-300"
+                  className="mt-1 block w-32 rounded-xl border border-white/60 bg-white/60 px-3 py-1.5 font-mono text-sm font-semibold tabular-nums text-slate-800 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] outline-none backdrop-blur-md transition-all focus:border-sky-400 focus:bg-white/80"
                 />
-                <p className="mt-1 text-[9px] text-slate-400">{f.hint}</p>
+                <p className="mt-1 text-[10px] text-slate-400">{f.hint}</p>
               </div>
               );
             })}
             <label
-              className="mb-5 flex w-72 cursor-pointer select-none items-start gap-2 rounded-lg border border-white/40 bg-white/30 px-2.5 py-2 text-[10px] leading-snug text-slate-500 transition-colors hover:bg-white/50"
-              title="Also store these values as the seed for a fresh liveAccount row (used only if the account is ever deleted/reset)"
+              className="mb-5 flex w-76 cursor-pointer select-none items-start gap-2.5 rounded-xl border border-white/50 bg-white/35 px-3 py-2 text-[11px] leading-snug text-slate-600 backdrop-blur-sm transition-all hover:bg-white/55"
+              title="Also store these values as the seed for a fresh liveAccount row"
             >
               <input
                 type="checkbox"
                 checked={alsoDefaults}
                 onChange={(e) => setAlsoDefaults(e.target.checked)}
-                className="mt-px size-3 shrink-0 accent-sky-600"
+                className="mt-0.5 size-3.5 shrink-0 rounded accent-sky-600"
               />
-              Also save as defaults for new accounts (applies if the live account is ever reset)
+              Also save as defaults for new accounts (applies if reset)
             </label>
             <Button
               size="sm"
               variant="outline"
-              className="mb-5 rounded-lg border-slate-200/60 bg-white/40 text-slate-600 backdrop-blur-sm"
+              className="mb-5 h-9 rounded-xl border border-white/70 bg-white/50 px-4 text-xs font-semibold text-slate-700 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-xl hover:bg-white/75 transition-all"
               disabled={riskSaving || !riskDirty}
               onClick={saveRisk}
             >
               {riskSaving ? "Saving…" : "Save"}
             </Button>
           </div>
-          <p className="text-[10px] text-slate-400">
+          <p className="text-[11px] text-slate-400">
             {enabled
               ? `Live — changes apply on the next 15m entry scan. Open positions keep their entry leverage and SL/TP.`
               : `The bot is stopped — you can still set these now; they take effect when you arm it.`}
           </p>
-          <p className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-white/40 pt-2 text-[10px] text-slate-400">
+          <p className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-white/40 pt-2.5 text-[11px] text-slate-400">
             <span className="font-semibold text-slate-500">New-account defaults:</span>
             {defaults ? (
-              <span className="rounded bg-white/50 px-1.5 py-0.5 font-medium tabular-nums text-slate-600">
+              <span className="rounded-lg border border-white/60 bg-white/60 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
                 risk {defaults.riskPct}% · {defaults.leverage}× · max {defaults.maxOpenPositions} open
               </span>
             ) : (
-              <span className="tabular-nums">
-                risk {UI_DEFAULT_RISK_PCT}% · {UI_DEFAULT_LEVERAGE}× · max {UI_DEFAULT_MAX_OPEN} open (built-in seed)
+              <span className="font-mono text-[11px]">
+                risk {UI_DEFAULT_RISK_PCT}% · {UI_DEFAULT_LEVERAGE}× · max {UI_DEFAULT_MAX_OPEN} open
               </span>
             )}
-            <span>· used only when a fresh live account is created (e.g. after a reset)</span>
           </p>
         </GlassCard>
 
@@ -508,29 +515,29 @@ export default function Live() {
             </p>
           ) : (
             <>
-              <div className="space-y-2 md:hidden">
+              <div className="space-y-2.5 md:hidden">
                 {openTrades.map((t: any) => (
-                  <div key={t._id} className="rounded-xl border border-white/50 bg-white/35 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]">
+                  <div key={t._id} className="rounded-2xl border border-white/60 bg-white/45 p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-700">{t.coin}</span>
+                          <span className="font-bold text-slate-900">{t.coin}</span>
                           <SidePill side={t.type} />
                         </div>
-                        <p className="mt-1 text-[10px] text-slate-400">{t.session ? `${t.session} · ` : ""}{dur(now - t.entryTime)} held</p>
+                        <p className="mt-1 text-[11px] font-medium text-slate-400">{t.session ? `${t.session} · ` : ""}{dur(now - t.entryTime)} held</p>
                       </div>
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-7 shrink-0 border-rose-200/70 bg-rose-50/60 px-2.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-100/80"
+                        className="h-7.5 shrink-0 rounded-xl border border-rose-300/60 bg-rose-50/70 px-3 text-xs font-semibold text-rose-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] backdrop-blur-md hover:bg-rose-100/90 transition-all"
                         disabled={closing === t._id}
                         onClick={() => handleClose(t._id)}
                       >
-                        {closing === t._id ? <Loader2 className="size-3 animate-spin" /> : <Power className="size-3" />}
+                        {closing === t._id ? <Loader2 className="size-3 animate-spin mr-1" /> : <Power className="size-3 mr-1" />}
                         Close
                       </Button>
                     </div>
-                    <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                    <div className="mt-3.5 grid grid-cols-2 gap-2 text-xs">
                       <MobileValue label="Entry" value={t.entryPrice ? usd(t.entryPrice, 4) : "—"} />
                       <MobileValue label="Margin" value={usd(t.marginUsd)} />
                       <MobileValue label="Stop loss" value={usd(t.slPrice, 4)} tone="down" />
@@ -538,18 +545,18 @@ export default function Live() {
                       <MobileValue label="Size" value={`${t.volContracts ?? "—"} contracts`} />
                       <MobileValue label="Leverage" value={`${t.leverage ?? "—"}x`} />
                     </div>
-                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/40 pt-2">
+                    <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-white/40 pt-2.5">
                       {t.exchangeStop === false || t.exchangeStop == null ? (
                         <Chip tone="amber">monitor-managed</Chip>
                       ) : (
                         <Chip tone="up">exchange stop</Chip>
                       )}
-                      <span className="text-[10px] text-slate-400">SL/TP protection</span>
+                      <span className="text-[10px] font-medium text-slate-400">SL/TP protection</span>
                     </div>
                   </div>
                 ))}
               </div>
-              <div className="hidden overflow-x-auto md:block">
+              <div className="hidden overflow-x-auto md:block rounded-2xl border border-white/60 bg-white/30 backdrop-blur-xl">
               <table className="w-full border-separate border-spacing-0">
                 <FrostHead>
                   <Th>Coin</Th>
@@ -568,41 +575,41 @@ export default function Live() {
                 </FrostHead>
                 <tbody>
                   {openTrades.map((t: any, i: number) => (
-                    <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/15", "transition-colors hover:bg-white/30")}>
-                      <Td className="font-semibold text-slate-700">{t.coin}</Td>
+                    <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/20", "transition-colors hover:bg-white/40")}>
+                      <Td className="font-bold text-slate-900 tracking-tight">{t.coin}</Td>
                       <Td>
                         <SidePill side={t.type} />
                       </Td>
-                      <Td right>{t.entryPrice ? usd(t.entryPrice, 4) : "—"}</Td>
-                      <Td right className="text-red-500">{usd(t.slPrice, 4)}</Td>
-                      <Td right className="text-emerald-600">{usd(t.tpPrice, 4)}</Td>
+                      <Td right className="font-mono font-medium">{t.entryPrice ? usd(t.entryPrice, 4) : "—"}</Td>
+                      <Td right className="font-mono font-semibold text-rose-600">{usd(t.slPrice, 4)}</Td>
+                      <Td right className="font-mono font-semibold text-emerald-600">{usd(t.tpPrice, 4)}</Td>
                       <Td>
                         {t.exchangeStop === false || t.exchangeStop == null ? (
                           <Chip tone="amber" title="No exchange-side bracket — the 5-min monitor closes this position">
                             monitor-managed
                           </Chip>
                         ) : (
-                          <Chip tone="up" title="SL/TP attached on the exchange — it closes the position instantly at the level">
+                          <Chip tone="up" title="SL/TP attached on the exchange — closes instantly at level">
                             exchange stop
                           </Chip>
                         )}
                       </Td>
-                      <Td right>{t.volContracts}</Td>
-                      <Td right>{usd(t.notionalUsd)}</Td>
-                      <Td right>{usd(t.marginUsd)}</Td>
-                      <Td right>{t.leverage}x</Td>
+                      <Td right className="font-mono">{t.volContracts}</Td>
+                      <Td right className="font-mono">{usd(t.notionalUsd)}</Td>
+                      <Td right className="font-mono">{usd(t.marginUsd)}</Td>
+                      <Td right className="font-mono font-semibold text-slate-700">{t.leverage}x</Td>
                       <Td>{t.session ? <Chip tone="brand">{t.session}</Chip> : "—"}</Td>
-                      <Td className="text-[11px] text-slate-500">{dur(now - t.entryTime)}</Td>
+                      <Td className="text-[11px] font-mono text-slate-500">{dur(now - t.entryTime)}</Td>
                       <Td className="text-right">
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-7 border-rose-200/70 bg-rose-50/60 px-2.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-100/80"
+                          className="h-7.5 rounded-xl border border-rose-300/60 bg-rose-50/70 px-3 text-xs font-semibold text-rose-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] backdrop-blur-md hover:bg-rose-100/90 transition-all"
                           disabled={closing === t._id}
                           onClick={() => handleClose(t._id)}
                         >
-                          {closing === t._id ? <Loader2 className="size-3 animate-spin" /> : <Power className="size-3" />}
-                          Close now
+                          {closing === t._id ? <Loader2 className="size-3 animate-spin mr-1" /> : <Power className="size-3 mr-1" />}
+                          Close
                         </Button>
                       </Td>
                     </tr>
@@ -664,7 +671,7 @@ export default function Live() {
                   );
                 })}
               </div>
-              <div className="hidden max-h-96 overflow-x-auto overflow-y-auto rounded-xl border border-white/30 md:block">
+              <div className="hidden max-h-96 overflow-x-auto overflow-y-auto rounded-2xl border border-white/60 bg-white/30 backdrop-blur-xl md:block">
               <table className="w-full border-separate border-spacing-0">
                 <FrostHead>
                   <Th>Coin</Th>
@@ -682,13 +689,13 @@ export default function Live() {
                   {closedTrades.map((t: any, i: number) => {
                     const isWin = (t.pnlUsd ?? 0) > 0;
                     return (
-                      <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/15", "transition-colors hover:bg-white/30")}>
-                        <Td className="font-semibold text-slate-700">{t.coin}</Td>
+                      <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/20", "transition-colors hover:bg-white/40")}>
+                        <Td className="font-bold text-slate-900">{t.coin}</Td>
                         <Td>
                           <SidePill side={t.type} />
                         </Td>
-                        <Td right>{t.entryPrice ? usd(t.entryPrice, 4) : "—"}</Td>
-                        <Td right>{t.exitPrice ? usd(t.exitPrice, 4) : "—"}</Td>
+                        <Td right className="font-mono">{t.entryPrice ? usd(t.entryPrice, 4) : "—"}</Td>
+                        <Td right className="font-mono">{t.exitPrice ? usd(t.exitPrice, 4) : "—"}</Td>
                         <Td>
                           <Chip
                             tone={
@@ -702,14 +709,15 @@ export default function Live() {
                             {t.reason ?? "—"}
                           </Chip>
                         </Td>
-                        <Td right className={cn("font-semibold", isWin ? "text-emerald-600" : "text-red-500")}>
+                        <Td right className={cn("font-mono font-bold", isWin ? "text-emerald-600" : "text-rose-600")}>
                           {t.realizedR != null ? `${t.realizedR >= 0 ? "+" : ""}${t.realizedR.toFixed(1)}R` : "—"}
                         </Td>
-                        <Td right className={cn("font-semibold", isWin ? "text-emerald-600" : "text-red-500")}>
+                        <Td right className={cn("font-mono font-bold", isWin ? "text-emerald-600" : "text-rose-600")}>
                           {t.pnlUsd != null ? signedUsd(t.pnlUsd) : "n/a"}
                         </Td>
-                        <Td right className="text-[11px] text-slate-500">{t.feesUsd ? usd(t.feesUsd) : "—"}</Td>
-                        <Td>{t.session ? <Chip tone="brand">{t.session}</Chip> : "—"}</Td>                          <Td className="text-[11px] text-slate-500">{pht(t.exitTime)}</Td>
+                        <Td right className="font-mono text-[11px] text-slate-400">{t.feesUsd ? usd(t.feesUsd) : "—"}</Td>
+                        <Td>{t.session ? <Chip tone="brand">{t.session}</Chip> : "—"}</Td>
+                        <Td className="font-mono text-[11px] text-slate-500">{pht(t.exitTime)}</Td>
                       </tr>
                     );
                   })}
@@ -756,27 +764,27 @@ export default function Live() {
         </GlassPanel>
 
         {/* ── Engine diagnostics ── */}
-        <GlassPanel className="mb-4 p-4">
-          <div className="mb-2 flex items-center gap-2">
-            <span className="flex size-7 items-center justify-center rounded-lg border border-white/60 bg-slate-100/60 text-slate-500">
+        <GlassPanel className="mb-4 p-4 sm:p-5">
+          <div className="mb-3 flex items-center gap-2.5">
+            <span className="flex size-7 items-center justify-center rounded-xl border border-white/70 bg-white/50 text-slate-500 shadow-xs">
               <RefreshCw className="size-3.5" />
             </span>
-            <p className="text-sm font-semibold tracking-tight text-slate-800">Engine diagnostics</p>
-            <span className="ml-auto hidden gap-1.5 sm:flex">
-              {lastScan && <Chip tone="neutral">entry scan {lastScan}</Chip>}
-              {lastExit && <Chip tone="neutral">exit check {lastExit}</Chip>}
+            <p className="text-sm font-bold tracking-tight text-slate-800">Engine diagnostics</p>
+            <span className="ml-auto hidden gap-2 sm:flex">
+              {lastScan && <Chip tone="neutral" className="font-mono text-[10px]">entry scan {lastScan}</Chip>}
+              {lastExit && <Chip tone="neutral" className="font-mono text-[10px]">exit check {lastExit}</Chip>}
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-            <div className="rounded-xl border border-white/50 bg-white/35 p-3">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Last entry scan</p>
-              <p className="mt-0.5 break-words text-xs text-slate-600">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="rounded-2xl border border-white/60 bg-white/45 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-md">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Last entry scan</p>
+              <p className="mt-1 break-words font-mono text-xs font-medium text-slate-700 leading-relaxed">
                 {account?.lastScanResult ?? "No scan yet — runs every 15 min while armed."}
               </p>
             </div>
-            <div className="rounded-xl border border-white/50 bg-white/35 p-3">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Last exit check</p>
-              <p className="mt-0.5 break-words text-xs text-slate-600">
+            <div className="rounded-2xl border border-white/60 bg-white/45 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-md">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Last exit check</p>
+              <p className="mt-1 break-words font-mono text-xs font-medium text-slate-700 leading-relaxed">
                 {account?.lastExitResult ?? "No exit check yet — runs every 5 min."}
               </p>
             </div>

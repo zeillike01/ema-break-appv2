@@ -203,30 +203,30 @@ export function Layer2TradesView() {
     <div className="space-y-4">
       {/* ── Engine overview ── */}
       <GlassCard>
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <span className="flex size-9 items-center justify-center rounded-xl border border-white/60 bg-gradient-to-br from-sky-500/15 to-indigo-500/15 text-sky-600">
-              <Brain className="size-4" />
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="flex size-10 items-center justify-center rounded-2xl border border-sky-400/30 bg-gradient-to-br from-sky-400/20 via-sky-500/10 to-indigo-500/20 text-sky-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_16px_-4px_rgba(14,165,233,0.2)]">
+              <Brain className="size-5" />
             </span>
             <div>
-              <p className="text-sm font-semibold tracking-tight text-slate-800">
+              <p className="text-base font-extrabold tracking-tight text-slate-900">
                 Layer 2 — EMA Momentum + Order Flow
               </p>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-xs font-medium text-slate-400">
                 EMA {config?.emaFast ?? 7}/{config?.emaSlow ?? 30} · closed 15m candles · 1h pair cooldown ·{" "}
                 {config?.stopLossPct ?? 1.5}% SL · {config?.takeProfitPct ?? 3}% TP · simulated book
               </p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <Chip tone="brand">
-              <Activity className="size-2.5" /> cron every 15m
+              <Activity className="size-3" /> cron every 15m
             </Chip>
             <Chip tone="neutral">paper only</Chip>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <Stat
             label="Balance"
             value={statsReady && stats ? `$${balance.toFixed(2)}` : "…"}
@@ -237,6 +237,23 @@ export function Layer2TradesView() {
             label="Return"
             value={statsReady && stats ? `${ret >= 0 ? "+" : ""}${ret.toFixed(1)}%` : "…"}
             tone={ret >= 0 ? "up" : "down"}
+          />
+          <Stat label="Open" value={openTrades.length} />
+          <Stat label="Closed" value={statsReady && stats ? closedCount : "…"} />
+          <Stat
+            label="Win rate"
+            value={statsReady && stats && closedCount > 0 ? `${winRate.toFixed(0)}%` : "—"}
+            tone={winRate >= 50 ? "up" : winRate > 0 ? "down" : "flat"}
+            sub={`${wins} wins`}
+          />
+          <Stat
+            label="Realized PnL"
+            value={statsReady && stats ? signedUsd(totalPnl) : "…"}
+            tone={totalPnl >= 0 ? "up" : "down"}
+            sub={totalFees > 0 ? `fees ${signedUsd(totalFees)}` : avgPnl !== 0 ? `avg ${signedUsd(avgPnl)}/trade` : undefined}
+          />
+        </div>
+      </GlassCard>
           />
           <Stat label="Open" value={openTrades.length} />
           <Stat label="Closed" value={statsReady && stats ? closedCount : "…"} />

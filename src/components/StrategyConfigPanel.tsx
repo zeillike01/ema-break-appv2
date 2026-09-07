@@ -342,25 +342,25 @@ export function StrategyConfigPanel() {
     >
       <div className="space-y-5">
         {liveAccount?.enabled && (
-          <div className="flex items-start gap-2 rounded-xl border border-rose-200/70 bg-rose-50/70 p-3 text-[11px] leading-relaxed text-rose-700">
-            <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
-            <span><strong>Live bot armed.</strong> Numeric strategy changes and direction/session filters can affect the next real entry. Existing positions are unchanged.</span>
+          <div className="flex items-start gap-2.5 rounded-2xl border border-rose-400/30 bg-rose-500/10 p-3.5 text-xs font-medium text-rose-700 backdrop-blur-md shadow-xs">
+            <ShieldAlert className="mt-0.5 size-4 shrink-0 text-rose-600" />
+            <span className="leading-relaxed"><strong className="font-bold">Live bot armed.</strong> Numeric adjustments & session toggles directly govern upcoming real order placements.</span>
           </div>
         )}
-        <div className="flex items-start gap-2 rounded-xl border border-amber-200/60 bg-amber-50/60 p-3 text-[11px] leading-relaxed text-amber-700">
-          <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
-          <span>Shared controls: changes affect paper immediately and can affect new live entries when the Live bot is armed.</span>
+        <div className="flex items-start gap-2.5 rounded-2xl border border-white/60 bg-white/40 p-3 text-xs text-slate-500 backdrop-blur-md">
+          <ShieldAlert className="mt-0.5 size-4 shrink-0 text-slate-400" />
+          <span className="leading-relaxed">Shared controls: changes reflect instantaneously on paper and synchronize with live trades.</span>
         </div>
         {/* Engine readout */}
-        <div className="flex items-center justify-between rounded-xl border border-white/50 bg-white/35 px-3 py-2 text-[11px] text-slate-500">
-          <span>EMA {local.emaFast ?? "?"}/{local.emaSlow ?? "?"}</span>
-          <span className="font-semibold text-slate-600">
+        <div className="flex items-center justify-between rounded-2xl border border-white/70 bg-white/50 px-4 py-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] text-xs text-slate-600 backdrop-blur-md">
+          <span className="font-semibold text-slate-700">EMA {local.emaFast ?? "?"}/{local.emaSlow ?? "?"}</span>
+          <span className="font-mono font-bold text-slate-900 tracking-tight">
             SL {local.stopLossPct ?? "?"}% · TP {local.takeProfitPct ?? "?"}%
           </span>
         </div>
 
         {/* ── Direction kill switches ── */}
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-3">
           <SideSwitch
             side="LONG"
             on={allowLong}
@@ -376,19 +376,19 @@ export function StrategyConfigPanel() {
         </div>
 
         {/* ── HTF 1H trend gates ── */}
-        <section className="rounded-xl border border-white/40 bg-white/25 p-3">
-          <div className="mb-1 flex items-center justify-between">
-            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-500">HTF 1H gate</h4>
+        <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+          <div className="mb-1.5 flex items-center justify-between">
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">HTF 1H gate</h4>
             {htfSaving ? (
               <span className="text-[10px] text-slate-400">saving…</span>
             ) : htfFlash ? (
-              <span className={cn("text-[10px]", htfFlash.startsWith("save failed") ? "text-red-500" : "text-emerald-600")}>
+              <span className={cn("text-[10px] font-medium", htfFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
                 {htfFlash}
               </span>
             ) : null}
           </div>
-          <p className="mb-2 text-[10px] leading-relaxed text-slate-400">
-            Vetoes entries that trade against the coin's 1H trend (EMA{` ${local.htfShortEma ?? "?"}`} short / EMA{` ${local.htfLongEma ?? "?"}`} long — editable under Filters). Short gate on by default; the LONG mirror is off because the 09-06 sweep over the closed book found 1H-down longs were the most profitable bucket.
+          <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
+            Vetoes entries that trade against the coin's 1H trend (EMA{` ${local.htfShortEma ?? "?"}`} short / EMA{` ${local.htfLongEma ?? "?"}`} long).
           </p>
           <div className="space-y-2">
             <GateRow
@@ -414,16 +414,16 @@ export function StrategyConfigPanel() {
           const Icon = meta.icon;
           const fields = FIELDS.filter((f) => f.group === group);
           return (
-            <section key={group} className="rounded-xl border border-white/40 bg-white/25 p-3">
-              <div className="mb-2 flex items-center gap-1.5">
+            <section key={group} className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+              <div className="mb-2.5 flex items-center gap-2">
                 <Icon className="size-3.5 text-sky-600" />
-                <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{group}</h4>
-                <span className="ml-auto hidden truncate text-[9px] text-slate-400 sm:block">{meta.blurb}</span>
+                <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{group}</h4>
+                <span className="ml-auto hidden truncate text-[10px] text-slate-400 sm:block">{meta.blurb}</span>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 {fields.map((field) => (
                   <div key={field.key} className="space-y-1">
-                    <Label className="text-[10px] font-medium text-slate-400">{field.label}</Label>
+                    <Label className="text-[10px] font-semibold text-slate-500">{field.label}</Label>
                     <div className="relative">
                       <Input
                         type="number"
@@ -432,10 +432,10 @@ export function StrategyConfigPanel() {
                         min={field.min}
                         max={field.max}
                         step={field.step}
-                        className="h-8 pr-6 text-xs"
+                        className="h-8.5 rounded-xl border border-white/60 bg-white/60 pr-6 font-mono text-xs font-semibold tabular-nums text-slate-800 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-md transition-all focus:border-sky-400 focus:bg-white/80"
                       />
                       {field.suffix && (
-                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
+                        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-medium text-slate-400">
                           {field.suffix}
                         </span>
                       )}
@@ -448,37 +448,47 @@ export function StrategyConfigPanel() {
         })}
 
         {/* ── Manual session filter ── */}
-        <section className="rounded-xl border border-white/40 bg-white/25 p-3">
-          <div className="mb-1 flex items-center justify-between">
-            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+        <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+          <div className="mb-1.5 flex items-center justify-between">
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Session filter
             </h4>
             {sessionSaving ? (
               <span className="text-[10px] text-slate-400">saving…</span>
             ) : sessionFlash ? (
-              <span className={cn("text-[10px]", sessionFlash.startsWith("save failed") ? "text-red-500" : "text-emerald-600")}>
+              <span className={cn("text-[10px] font-medium", sessionFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
               {sessionFlash}
             </span>
             ) : null}
           </div>
-          <p className="mb-2 text-[10px] leading-relaxed text-slate-400">
-            Per-side allowlist of entry sessions (UTC hours). Nothing selected on a side = unrestricted.
+          <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
+            Per-side allowlist of entry sessions (UTC hours). Nothing selected = unrestricted.
           </p>
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             <SessionRow side="LONG" allowed={longSessions} onToggle={toggleSession} busy={sessionSaving} />
             <SessionRow side="SHORT" allowed={shortSessions} onToggle={toggleSession} busy={sessionSaving} />
           </div>
         </section>
 
         {/* ── Save / reset ── */}
-        {saveError && <p className="text-[11px] font-medium text-red-500" role="alert">{saveError}</p>}
-        <div className="flex items-center gap-2">
-          <Button size="sm" onClick={handleSave} disabled={!dirty || saving} className="gap-1.5">
+        {saveError && <p className="text-xs font-semibold text-rose-600" role="alert">{saveError}</p>}
+        <div className="flex items-center gap-2.5 pt-1">
+          <Button
+            size="sm"
+            onClick={handleSave}
+            disabled={!dirty || saving}
+            className="gap-1.5 rounded-xl border border-sky-400/40 bg-gradient-to-r from-sky-500 to-indigo-600 px-4 text-xs font-bold text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_6px_20px_-4px_rgba(14,165,233,0.35)] hover:from-sky-600 hover:to-indigo-700 transition-all"
+          >
             <Save className="h-3.5 w-3.5" />
             {saving ? "Saving…" : "Save changes"}
           </Button>
-          <Button size="sm" variant="outline" onClick={handleReset} className="gap-1.5">
-            <RotateCcw className="h-3.5 w-3.5" />
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleReset}
+            className="gap-1.5 rounded-xl border border-white/70 bg-white/45 px-3.5 text-xs font-semibold text-slate-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] backdrop-blur-xl hover:bg-white/75 transition-all"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-slate-400" />
             Reset
           </Button>
         </div>
@@ -581,13 +591,15 @@ function GateRow({
   return (
     <div
       className={cn(
-        "flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-colors",
-        on ? "border-sky-200/70 bg-sky-50/60" : "border-white/40 bg-white/25",
+        "flex items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 transition-all backdrop-blur-md",
+        on
+          ? "border-sky-300/50 bg-sky-500/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)]"
+          : "border-white/50 bg-white/30",
       )}
     >
       <div>
-        <p className="text-xs font-bold text-slate-600">{title}</p>
-        <p className="text-[10px] text-slate-400">{blurb}</p>
+        <p className="text-xs font-bold text-slate-800">{title}</p>
+        <p className="text-[10px] font-medium text-slate-400">{blurb}</p>
       </div>
       <Switch checked={on} disabled={disabled} onCheckedChange={onToggle} aria-label={title} />
     </div>
@@ -610,17 +622,17 @@ function SideSwitch({
   return (
     <div
       className={cn(
-        "flex items-center justify-between gap-2 rounded-xl border p-3 transition-colors",
+        "flex items-center justify-between gap-2.5 rounded-2xl border p-3.5 transition-all backdrop-blur-md",
         on
           ? long
-            ? "border-emerald-200/70 bg-emerald-50/60"
-            : "border-rose-200/70 bg-rose-50/60"
-          : "border-white/40 bg-white/25",
+            ? "border-emerald-300/50 bg-emerald-500/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)]"
+            : "border-rose-300/50 bg-rose-500/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)]"
+          : "border-white/50 bg-white/30",
       )}
     >
       <div>
-        <p className={cn("text-xs font-bold", long ? "text-emerald-700" : "text-rose-600")}>{side}</p>
-        <p className="text-[10px] text-slate-400">{on ? "entries allowed" : "entries BLOCKED"}</p>
+        <p className={cn("text-xs font-extrabold tracking-tight", long ? "text-emerald-700" : "text-rose-600")}>{side}</p>
+        <p className="text-[10px] font-medium text-slate-400">{on ? "entries active" : "BLOCKED"}</p>
       </div>
       <Switch
         checked={on}
@@ -647,7 +659,7 @@ function SessionRow({
   const on = side === "LONG";
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <span className={cn("w-12 text-[11px] font-bold", on ? "text-emerald-600" : "text-rose-500")}>{side}</span>
+      <span className={cn("w-13 text-[11px] font-extrabold tracking-wide", on ? "text-emerald-600" : "text-rose-600")}>{side}</span>
       {SESSIONS.map((s) => {
         const active = allowed.includes(s);
         return (
@@ -658,20 +670,20 @@ function SessionRow({
             onClick={() => onToggle(side, s)}
             title={active ? `${side} allowed in ${s} — click to block` : `${side} blocked in ${s} — click to allow`}
             className={cn(
-              "rounded-full border px-2.5 py-1 text-[10px] font-semibold transition-all disabled:opacity-50",
+              "rounded-xl border px-2.5 py-1 text-[10px] font-bold tracking-tight transition-all duration-200 backdrop-blur-md disabled:opacity-50",
               active
                 ? on
-                  ? "border-emerald-500 bg-emerald-500 text-white shadow-sm"
-                  : "border-rose-500 bg-rose-500 text-white shadow-sm"
-                : "border-white/50 bg-white/40 text-slate-500 hover:bg-white/70",
+                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)]"
+                  : "border-rose-500/40 bg-rose-500/15 text-rose-700 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)]"
+                : "border-white/60 bg-white/45 text-slate-500 hover:bg-white/70 hover:text-slate-800",
             )}
           >
             {SESSION_LABEL[s] ?? s}
           </button>
         );
       })}
-      <span className="text-[10px] text-slate-400">
-        {allowed.length === 0 ? "all sessions" : `${allowed.length}/${SESSIONS.length} on`}
+      <span className="text-[10px] font-mono text-slate-400">
+        {allowed.length === 0 ? "all" : `${allowed.length}/${SESSIONS.length}`}
       </span>
     </div>
   );

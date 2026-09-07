@@ -54,13 +54,13 @@ export const dur = (ms: number | undefined | null) => {
 type Tone = "up" | "down" | "neutral" | "brand" | "violet" | "amber" | "warn";
 
 const CHIP: Record<Tone, string> = {
-  up: "bg-emerald-100 text-emerald-700",
-  down: "bg-red-100 text-red-600",
-  neutral: "bg-slate-100 text-slate-500",
-  brand: "bg-sky-100/60 text-sky-700",
-  violet: "bg-violet-100/60 text-violet-700",
-  amber: "bg-slate-100 text-amber-600",
-  warn: "bg-red-50 text-rose-600",
+  up: "bg-emerald-500/10 text-emerald-700 border-emerald-500/20 shadow-emerald-500/5",
+  down: "bg-rose-500/10 text-rose-600 border-rose-500/20 shadow-rose-500/5",
+  neutral: "bg-slate-500/10 text-slate-600 border-slate-500/15 shadow-slate-500/5",
+  brand: "bg-sky-500/10 text-sky-700 border-sky-500/20 shadow-sky-500/5",
+  violet: "bg-violet-500/10 text-violet-700 border-violet-500/20 shadow-violet-500/5",
+  amber: "bg-amber-500/10 text-amber-700 border-amber-500/20 shadow-amber-500/5",
+  warn: "bg-rose-500/10 text-rose-600 border-rose-500/20 shadow-rose-500/5",
 };
 
 export function Chip({
@@ -78,7 +78,7 @@ export function Chip({
     <span
       title={title}
       className={cn(
-        "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold leading-4",
+        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold leading-relaxed tracking-tight backdrop-blur-md shadow-xs transition-colors",
         CHIP[tone],
         className,
       )}
@@ -93,8 +93,10 @@ export function SidePill({ side }: { side: string }) {
   return (
     <span
       className={cn(
-        "inline-flex w-12 justify-center rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide",
-        long ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600",
+        "inline-flex w-14 justify-center items-center rounded-lg border px-1.5 py-0.5 text-[10px] font-bold tracking-wider backdrop-blur-md shadow-xs",
+        long
+          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]"
+          : "border-rose-500/30 bg-rose-500/10 text-rose-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]",
       )}
     >
       {long ? "LONG" : "SHORT"}
@@ -149,23 +151,25 @@ export function Stat({
     tone === "up"
       ? "text-emerald-600"
       : tone === "down"
-        ? "text-red-500"
+        ? "text-rose-600"
         : tone === "brand"
           ? "text-sky-600"
-          : "text-slate-800";
+          : "text-slate-900";
   return (
     <div
       className={cn(
-        "rounded-xl border border-white/50 bg-white/40 px-3 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]",
+        "rounded-2xl border border-white/60 bg-white/45 p-3.5 backdrop-blur-xl",
+        "shadow-[inset_0_1px_1px_rgba(255,255,255,0.85),0_6px_20px_-6px_rgba(15,23,42,0.06)]",
+        "transition-all duration-200 hover:bg-white/55",
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-1">
-        <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
+      <div className="flex items-center justify-between gap-1.5">
+        <p className="truncate text-[10px] font-bold uppercase tracking-wider text-slate-400">{label}</p>
         {icon}
       </div>
-      <p className={cn("mt-0.5 truncate text-lg font-bold tabular-nums leading-6", valueCls)}>{value}</p>
-      {sub && <p className="mt-0.5 truncate text-[10px] text-slate-400">{sub}</p>}
+      <p className={cn("mt-1 truncate font-mono text-xl font-bold tracking-tight tabular-nums leading-snug", valueCls)}>{value}</p>
+      {sub && <p className="mt-1 truncate text-[11px] font-medium text-slate-400">{sub}</p>}
     </div>
   );
 }
@@ -238,7 +242,7 @@ export function Td({
 export function FrostHead({ children }: { children: ReactNode }) {
   return (
     <thead className="sticky top-0 z-10">
-      <tr className="border-b border-white/60 bg-white/70 backdrop-blur-md shadow-[inset_0_-1px_0_rgba(255,255,255,0.5)]">
+      <tr className="border-b border-white/70 bg-white/75 backdrop-blur-xl shadow-[inset_0_-1px_0_rgba(255,255,255,0.8),0_4px_16px_-4px_rgba(0,0,0,0.03)]">
         {children}
       </tr>
     </thead>

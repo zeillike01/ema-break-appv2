@@ -21,11 +21,11 @@ export function GlassPanel({ children, className, hover = false }: GlassPanelPro
   return (
     <div
       className={cn(
-        "rounded-2xl border border-white/50 bg-white/35 backdrop-blur-xl",
-        "shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_10px_34px_-14px_rgba(15,23,42,0.16)]",
+        "rounded-2xl sm:rounded-3xl border border-white/65 bg-white/45 backdrop-blur-2xl",
+        "shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.9),0_14px_38px_-12px_rgba(15,23,42,0.09)]",
         "transition-all duration-300",
         hover &&
-          "hover:border-white/60 hover:bg-white/45 hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_16px_40px_-14px_rgba(15,23,42,0.22)]",
+          "hover:border-white/80 hover:bg-white/55 hover:shadow-[inset_0_1px_2px_rgba(255,255,255,1),0_20px_44px_-14px_rgba(15,23,42,0.14)]",
         className,
       )}
     >
@@ -46,23 +46,23 @@ interface GlassCardProps {
 
 export function GlassCard({ icon, title, subtitle, children, className, action }: GlassCardProps) {
   return (
-    <GlassPanel className={cn("p-4 sm:p-5", className)}>
+    <GlassPanel className={cn("p-4 sm:p-6", className)}>
       {(title || action) && (
-        <div className="flex items-start justify-between gap-3 mb-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <div className="flex items-center gap-3 min-w-0">
             {icon && (
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-white/60 bg-gradient-to-br from-sky-500/10 to-indigo-500/10 text-sky-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)]">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/80 bg-gradient-to-br from-sky-400/15 via-white/40 to-indigo-500/15 text-sky-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.95),0_4px_12px_-2px_rgba(14,165,233,0.12)]">
                 {icon}
               </span>
             )}
             <div className="min-w-0">
               {title && (
-                <h3 className="truncate text-[15px] font-semibold tracking-tight text-slate-800">
+                <h3 className="truncate text-[15px] font-bold tracking-tight text-slate-800">
                   {title}
                 </h3>
               )}
               {subtitle && (
-                <p className="mt-0.5 text-xs text-slate-500 leading-snug">{subtitle}</p>
+                <p className="mt-0.5 text-xs text-slate-400 font-normal leading-relaxed">{subtitle}</p>
               )}
             </div>
           </div>

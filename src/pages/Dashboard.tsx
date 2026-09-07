@@ -17,11 +17,11 @@ import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
 export default function Dashboard() {
   return (
     <main className="min-h-screen relative">
-      {/* Luminous backdrop */}
+      {/* Luminous backdrop with fluid liquid lighting */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-40 -right-24 size-[520px] rounded-full bg-gradient-to-br from-sky-200/40 to-cyan-100/20 blur-3xl" />
-        <div className="absolute top-1/3 -left-28 size-[420px] rounded-full bg-gradient-to-tr from-indigo-200/30 to-blue-100/15 blur-3xl" />
-        <div className="absolute bottom-0 right-1/4 size-[320px] rounded-full bg-gradient-to-tl from-emerald-200/20 to-teal-100/10 blur-3xl" />
+        <div className="absolute -top-48 -right-28 size-[580px] rounded-full bg-gradient-to-br from-sky-400/20 via-cyan-300/15 to-indigo-300/10 blur-[100px]" />
+        <div className="absolute top-1/4 -left-32 size-[480px] rounded-full bg-gradient-to-tr from-indigo-400/18 via-blue-300/12 to-teal-200/10 blur-[100px]" />
+        <div className="absolute bottom-10 right-1/4 size-[400px] rounded-full bg-gradient-to-tl from-emerald-400/15 via-sky-200/10 to-transparent blur-[90px]" />
       </div>
 
       <div className="relative z-10 mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">

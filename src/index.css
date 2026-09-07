@@ -80,8 +80,12 @@
 
 /* Glassmorphism base styles */
 body {
-  background: linear-gradient(135deg, oklch(0.975 0.004 240) 0%, oklch(0.96 0.008 220) 50%, oklch(0.97 0.006 250) 100%);
+  background: radial-gradient(circle at 15% 15%, oklch(0.99 0.003 240) 0%, transparent 45%),
+    radial-gradient(circle at 85% 25%, oklch(0.985 0.006 215) 0%, transparent 50%),
+    radial-gradient(circle at 50% 85%, oklch(0.98 0.005 250) 0%, transparent 55%),
+    linear-gradient(135deg, oklch(0.978 0.003 240) 0%, oklch(0.965 0.005 230) 50%, oklch(0.972 0.004 245) 100%);
   min-height: 100vh;
+  letter-spacing: -0.01em;
 }
 
 .dark {
@@ -239,7 +243,34 @@ html.dark {
 .dark .hover\:bg-sky-100\/60:hover   { background-color: rgba(56, 189, 248, 0.24); }
 .dark .hover\:bg-violet-100\/60:hover { background-color: rgba(167, 139, 250, 0.24); }
 
-/* ── Landing CTA pill: solid navy → translucent light-gray glass ── */
+/* ── Liquid Glass Enhancements ── */
+.liquid-glass {
+  background: rgba(255, 255, 255, 0.48);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: inset 0 1px 1px 0 rgba(255, 255, 255, 0.9),
+              0 14px 38px -12px rgba(15, 23, 42, 0.08);
+}
+
+.liquid-glass-subtle {
+  background: rgba(255, 255, 255, 0.35);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.75);
+}
+
+.liquid-chip {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.8), 0 2px 6px -1px rgba(0, 0, 0, 0.04);
+}
+
+/* Tabular numbers for all financial values */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
 .dark .bg-slate-900\/90 { background-color: rgba(148, 163, 184, 0.18); }
 .dark .hover\:bg-slate-800:hover { background-color: rgba(148, 163, 184, 0.30); }
 

@@ -29,8 +29,8 @@ export function Layer2Panel() {
 
   return (
     <div className="space-y-4">
-      {/* Segmented view switch */}
-      <div className="flex w-fit items-center gap-1 rounded-2xl border border-white/50 bg-white/25 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] backdrop-blur-md">
+      {/* Segmented view switch with liquid glass pill styling */}
+      <div className="flex w-fit items-center gap-1.5 rounded-2xl border border-white/70 bg-white/40 p-1 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
         {TABS.map(({ key, label, icon: Icon }) => {
           const active = view === key;
           return (
@@ -38,10 +38,10 @@ export function Layer2Panel() {
               key={key}
               onClick={() => setView(key)}
               className={cn(
-                "flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-all",
+                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-all duration-200",
                 active
-                  ? "bg-white/70 text-slate-800 shadow-sm"
-                  : "text-slate-500 hover:text-slate-700",
+                  ? "border border-white/80 bg-white/85 text-slate-900 shadow-[inset_0_1px_1px_rgba(255,255,255,1),0_2px_8px_-2px_rgba(15,23,42,0.08)]"
+                  : "border border-transparent text-slate-500 hover:text-slate-800 hover:bg-white/30",
               )}
             >
               <Icon className="size-3.5" />
