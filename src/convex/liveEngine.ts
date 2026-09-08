@@ -328,6 +328,46 @@ export const getLiveTradesRaw = query({
   handler: async (ctx) => await ctx.db.query("liveTrades").collect(),
 });
 
+/**
+ * Wipe the live ledger: all liveTrades rows, the liveStats aggregate, and
+ * the account's trade counters (entries / closes / errors + per-pair signal
+ * state + entry-error log). Keeps the liveAccount row itself — bot settings
+ * (leverage, risk%, maxOpenPositions, balance snapshots) survive, so
+ * re-arming starts with a fresh ledger, not a fresh account. Safe only with
+ * no open exchange positions; the caller stops live first.
+ */
+export const purgeLiveLedger = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const trades = await ctx.db.query("liveTrades").collect();
+    for (const t of trades) await ctx.db.delete(t._id);
+
+    const stats = await ctx.db.query("liveStats").first();
+    if (stats) await ctx.db.delete(stats._id);
+
+    const acc = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    if (acc) {
+      await ctx.db.patch(acc._id, {
+        totalEntries: 0,
+        totalCloses: 0,
+        totalEntryErrors: 0,
+        lastSignalTimes: undefined,
+        pendingSignals: undefined,
+        entryErrors: undefined,
+        lastScanResult: "Ledger purged — awaiting re-arm",
+      });
+    }
+    return {
+      deleted: trades.length,
+      statsReset: !!stats,
+      accountReset: !!acc,
+    };
+  },
+});
+
 export const getLiveClosedStats = query({
   args: {},
   handler: async (ctx) => {
