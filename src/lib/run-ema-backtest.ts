@@ -26,28 +26,48 @@
  *   - exit by 15m bar-walk (SL with 3bps slippage, TP maker fill), force
  *     close at window end; fees taker 0.06% / maker 0.02%.
  *
- * Run modes (4 configs):
- *   base7      EMA 7/30, advisor OFF   ← validation vs the real book
+ * Run modes (configs):
+ *   base7      EMA 7/30, advisor OFF      ← validation vs the real book
  *   ema5       EMA 5/20, advisor OFF
- *   base7+adv  EMA 7/30, advisor ON    ← current going forward
- *   ema5+adv   EMA 5/20, advisor ON    ← the proposal being tested
+ *   base7+adv  EMA 7/30, advisor ON       ← current going forward
+ *   ema5+adv   EMA 5/20, advisor ON       ← the proposal being tested
+ *   align      + EMA-alignment gate (LONG needs fast>slow, SHORT fast<slow)
+ *              — the hard rule the user expects from the original spec;
+ *              would have blocked the 09-08 23:31 XRP LONG (price 1.417
+ *              under EMA7 1.4176 / EMA30 1.4190).
+ *   flow8      + flowWeight 22 → 8 (one reading can't outvote the EMA)
+ *   flow8+align  both fixes together
+ *   late-long  + LONG only in the late session (22:00-24:00 UTC — the only
+ *              replay-validated green window; SHORT unchanged)
  *
  * Usage: bun run src/lib/run-ema-backtest.ts [/tmp/trades-export.json] [/tmp/signals-export.json]
  *
- * ── RESULTS (2026-09-08, Sep 2-8 window, TP 2R) ───────────────────────────
- *   Real book:              245t · WR 43.3% · sumR +71.11 · PnL +$98.93
- *   7/30 (no adv):          952t · WR 49.1% · avgR +0.44 · sumR +418.09
- *   5/20 (no adv):          957t · WR 48.3% · avgR +0.41 · sumR +392.25   (Δ -25.84R — WORSE)
- *   7/30 + advisor:         823t · WR 54.6% · avgR +0.61 · sumR +498.32
- *   5/20 + advisor:         826t · WR 53.1% · avgR +0.56 · sumR +459.33   (Δ -38.99R — WORSE)
+ * ── RESULTS (2026-09-08, Sep 2-8 window, TP 2R, 265 closed / 2871 signals) ──
+ *   Real book:              265t · sumR +84.92 · PnL +$201.46
+ *   7/30 (no adv):          1017t · WR 47.1% · avgR +0.385 · sumR +391.22
+ *   5/20 (no adv):          1026t · WR 46.6% · avgR +0.366 · sumR +375.90  (Δ -15.32R)
+ *   7/30 + advisor:         884t · WR 52.5% · avgR +0.544 · sumR +481.17  ← current config
+ *   5/20 + advisor:         895t · WR 51.4% · avgR +0.503 · sumR +450.54  (Δ -30.63R)
  *
- *   VERDICT: 5/20 is worse on every axis. The delta lives almost entirely
- *   in SIDE FLIPS at the same entry bar: 53 shared entry bars where 5/20's
- *   faster EMA picked the opposite side — 7/30's choices netted +30.58R,
- *   5/20's flipped choices netted -3.79R (Δ -34.36R). The ~65 unique
- *   entries (34 new / 31 lost) roughly cancel. Faster EMA = faster, wronger
- *   side calls on the margin. Advisor uplift at 2R: +80.2R on 7/30
- *   (498.32 vs 418.09), +67.1R on 5/20.
+ *   CANDIDATE FIXES (on 7/30 + advisor):
+ *     + EMA align gate      846t · WR 53.4% · sumR +479.58  (Δ -1.6R — NEUTRAL)
+ *     + flow weight 8       863t · WR 52.7% · sumR +475.98  (Δ -5.2R — worse)
+ *     + late-long only      296t · sumR -65.25              (flawed config — see below)
+ *     + shorts off          709t · WR 61.8% · avgR +0.824 · sumR +584.47 (Δ +103.3R ✅)
+ *     + late-long, no shorts 72t · WR 63.9% · sumR +63.22   (Δ -418R — kills the edge)
+ *
+ *   SIDE BREAKDOWN (7/30+adv): LONG 682t · WR 62.6% · +582.61R  vs
+ *     SHORT 202t · WR 18.3% · -101.44R. The ENTIRE edge is long-side;
+ *     shorts bleed even WITH the advisor veto + 1H short gate (the replay
+ *     applies the 1H gate unconditionally while the real configs run it OFF,
+ *     so real shorts are worse than this). Biggest lever in the table:
+ *     allowShort=false nets +103R and cuts drawdown risk per edge.
+ *
+ *   VERDICT: the shipped scoring model (7/30 + advisor at 2R) validates as
+ *   the best baseline. The EMA-alignment gate the user expected from the
+ *   original spec is a wash (-1.6R — blocks ~38 trades that cancel), flow
+ *   cuts hurt, late-long-only abandons 92% of the edge. The real leak is
+ *   the SHORT side.
  *
  *   NOTE: absolute sums drift between runs because MEXC data is live (the
  *   window-end force-close uses the latest fetched bar) — compare configs
@@ -62,6 +82,7 @@
 import * as fs from "fs";
 import { fetchKlines } from "./mexc/mexcFetchers";
 import { ema, htfTrendFromCloses } from "./layer2-signal";
+import { sessionOf } from "./trade-context";
 import {
   advisorVetoFor,
   evaluateAdvisor,
@@ -242,7 +263,18 @@ async function main(): Promise<void> {
   };
 
   // 3. Replay a config: per-coin sequential entries with gates + bar-walk exits.
-  const replay = (fast: number, slow: number, useAdvisor: boolean): SimResult => {
+  const replay = (
+    fast: number,
+    slow: number,
+    opts: {
+      useAdvisor?: boolean;
+      alignGate?: boolean;    // hard EMA-alignment gate (LONG fast>slow, SHORT fast<slow)
+      flowWeight?: number;    // flow-bias weight override (22 shipped)
+      lateLongOnly?: boolean; // LONG entries only in the late session
+      shortOff?: boolean;     // block ALL shorts (allowShort=false)
+    } = {},
+  ): SimResult => {
+    const useAdvisor = opts.useAdvisor ?? false;
     const res: SimResult = { entries: 0, wins: 0, sumR: 0, pnlUsd: 0, trades: [] };
     for (const coin of coins) {
       const bars = k15[coin];
@@ -321,8 +353,34 @@ async function main(): Promise<void> {
         if (BLOCKLIST.includes(coin)) continue;
         const emaFastVal = fast === 5 ? emaVals.f5 : emaVals.f7;
         const emaSlowVal = slow === 20 ? emaVals.s20 : emaVals.s30;
-        const { side } = sideWithEma(sig, emaFastVal, emaSlowVal);
+        let { side, longScore, shortScore } = sideWithEma(sig, emaFastVal, emaSlowVal);
+        // Candidate fix: flow-weight cut. The engine adds flowBias × weight
+        // to LONG (mirrored to SHORT), so re-derive the score under a lower
+        // weight by score-delta on the logged 22-weight contribution.
+        if (opts.flowWeight != null && opts.flowWeight !== 22) {
+          const flowDelta = sig.flowBias * (opts.flowWeight - 22);
+          longScore += flowDelta;
+          shortScore -= flowDelta;
+          if (sig.blockers.length > 0) side = null;
+          else if (longScore >= 8 && longScore >= shortScore + 2) side = "LONG";
+          else if (shortScore >= 8 && shortScore >= longScore + 2) side = "SHORT";
+          else side = null;
+        }
         if (!side) continue;
+        // Candidate fix: EMA-alignment gate — the hard rule from the original
+        // spec. LONG requires fast > slow, SHORT requires fast < slow. This
+        // blocks entries like the 09-08 23:31 XRP LONG (fast 1.4179 < slow
+        // 1.4192) that the flow reading outvoted.
+        if (opts.alignGate) {
+          if (side === "LONG" && emaFastVal <= emaSlowVal) continue;
+          if (side === "SHORT" && emaFastVal >= emaSlowVal) continue;
+        }
+        // Candidate fix: late-session LONGs only (22:00-24:00 UTC — the only
+        // replay-validated green window).
+        if (opts.lateLongOnly && side === "LONG" && sessionOf(barTime) !== "late") continue;
+        // Candidate fix: shorts off entirely (the replay's short side is a
+        // -100R leak even with the 1H gate + advisor veto).
+        if (opts.shortOff && side === "SHORT") continue;
         // HTF gate: SHORT blocked when 1H trend is UP (EMA 15).
         if (side === "SHORT") {
           const h1 = k1h[coin];
@@ -374,11 +432,17 @@ async function main(): Promise<void> {
     return res;
   };
 
-  // 4. Run all four configs.
-  const base7 = replay(7, 30, false);
-  const ema5 = replay(5, 20, false);
-  const base7Adv = replay(7, 30, true);
-  const ema5Adv = replay(5, 20, true);
+  // 4. Run all configs: the original four + the candidate fixes on 7/30+adv.
+  const base7 = replay(7, 30, { useAdvisor: false });
+  const ema5 = replay(5, 20, { useAdvisor: false });
+  const base7Adv = replay(7, 30, { useAdvisor: true });
+  const ema5Adv = replay(5, 20, { useAdvisor: true });
+  const align = replay(7, 30, { useAdvisor: true, alignGate: true });
+  const flow8 = replay(7, 30, { useAdvisor: true, flowWeight: 8 });
+  const flow8Align = replay(7, 30, { useAdvisor: true, flowWeight: 8, alignGate: true });
+  const lateLong = replay(7, 30, { useAdvisor: true, lateLongOnly: true });
+  const noShort = replay(7, 30, { useAdvisor: true, shortOff: true });
+  const lateNoShort = replay(7, 30, { useAdvisor: true, lateLongOnly: true, shortOff: true });
 
   console.log(`\n── REAL BOOK (as run, reference) ──`);
   const bookWins = trades.filter((t) => (t.realizedR ?? 0) > 0).length;
@@ -391,6 +455,13 @@ async function main(): Promise<void> {
   simStats(ema5, "5/20 (no adv)");
   simStats(base7Adv, "7/30 + advisor");
   simStats(ema5Adv, "5/20 + advisor");
+  console.log(`\n── CANDIDATE FIXES (on 7/30 + advisor) ──`);
+  simStats(align, "+ EMA align gate");
+  simStats(flow8, "+ flow weight 8");
+  simStats(flow8Align, "+ flow8 + align");
+  simStats(lateLong, "+ late-long only");
+  simStats(noShort, "+ shorts off");
+  simStats(lateNoShort, "+ late-long + no shorts");
 
   // 5. Validation: how close is the 7/30 no-advisor replay to the real book?
   console.log(`\n── VALIDATION (7/30 no-advisor replay vs real book) ──`);
@@ -398,11 +469,13 @@ async function main(): Promise<void> {
   console.log(`  Replay 7/30: ${base7.entries}t, sumR ${base7.sumR >= 0 ? "+" : ""}${base7.sumR.toFixed(2)}, PnL ${base7.pnlUsd >= 0 ? "+" : ""}$${base7.pnlUsd.toFixed(2)}`);
   console.log(`  (difference = config-era drift + entry-price proxy + exit-tick granularity; the RELATIVE 5/20 vs 7/30 comparison is the signal)`);
 
-  // 5b. Side breakdown (advisor configs).
+  // 5b. Side breakdown (advisor configs + fixes).
   console.log(`\n── SIDE BREAKDOWN (with advisor) ──`);
   for (const [label, r] of [
     ["7/30 · LONG", base7Adv], ["7/30 · SHORT", base7Adv],
-    ["5/20 · LONG", ema5Adv], ["5/20 · SHORT", ema5Adv],
+    ["align · LONG", align], ["align · SHORT", align],
+    ["flow8 · LONG", flow8], ["flow8 · SHORT", flow8],
+    ["late · LONG", lateLong], ["late · SHORT", lateLong],
   ] as [string, SimResult][]) {
     const side = label.endsWith("LONG") ? "LONG" : "SHORT";
     const ts = r.trades.filter((t) => t.side === side);
@@ -437,6 +510,9 @@ async function main(): Promise<void> {
   for (const [label, r] of [
     ["7/30 (no adv)", base7], ["5/20 (no adv)", ema5],
     ["7/30 + advisor", base7Adv], ["5/20 + advisor", ema5Adv],
+    ["+ EMA align gate", align], ["+ flow8 + align", flow8Align],
+    ["+ late-long only", lateLong], ["+ shorts off", noShort],
+    ["+ late-long, no shorts", lateNoShort],
   ] as [string, SimResult][]) {
     console.log(`  ${label.padEnd(15)} ${maxDrawdown(r.trades).toFixed(2)}R`);
   }
