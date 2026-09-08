@@ -213,7 +213,7 @@ export function Layer2TradesView() {
                 Layer 2 — EMA Momentum + Order Flow
               </p>
               <p className="text-xs font-medium text-slate-400">
-                EMA {config?.emaFast ?? 7}/{config?.emaSlow ?? 30} · closed 15m candles · 1h pair cooldown ·{" "}
+                EMA {config?.emaFast ?? 5}/{config?.emaSlow ?? 20} · closed 15m candles · 1h pair cooldown ·{" "}
                 {config?.stopLossPct ?? 1.5}% SL · {config?.takeProfitPct ?? 3}% TP · simulated book
               </p>
             </div>

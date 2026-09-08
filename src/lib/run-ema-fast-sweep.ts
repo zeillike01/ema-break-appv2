@@ -28,7 +28,21 @@
  * Usage: bun run src/lib/run-ema-fast-sweep.ts /tmp/trades-export.json
  *
  * ── RESULTS (2026-09-08, 245 closed layer2 trades, Sep 2-8) ──────────────
- * [filled in by the run]
+ * Baseline (97 trades with fetchable 15m history): 43.3% WR, +$98.93.
+ * Counterfactual — trades a faster pair would have REMOVED (net = saved
+ * losses − forgone wins):
+ *   7/30 (current): blocks  6t, WR  0%, net +$69.72  (sanity: book's own pair)
+ *   5/20:           blocks 11t, WR 27%, net +$43.72  ← SWEET SPOT (adopted)
+ *   5/15:           blocks 11t, WR 36%, net +$12.05  (cuts TIA/WLD +2R winners)
+ *   3/15:           blocks 14t, WR 36%, net +$9.43   (cuts WLD +2R/+2.67R winners)
+ * Advisor interaction: 25 of the book's trades were 4H-advisor-vetoed
+ * (WR 28%, −$56.74). Of 5/20's 11 blocked, 3 are double-covered (DOT/HYPE/SOL
+ * LONG −1.02R each) and 8 are pure EMA gain (3 winners +2R each vs 5 losers
+ * −1.02R each) — the faster pair earns its keep independent of the advisor.
+ * Caveat: measures only REMOVED trades (ADDED signals need full 15m re-scoring
+ * inputs that are not persisted), and 148/245 trades lack fetchable history.
+ * Verdict: adopted 5/20 for paper (strategyEngine.getConfig migration,
+ * 2026-09-08). Live stays 7/30 until its advisor is enabled.
  */
 
 import * as fs from "fs";

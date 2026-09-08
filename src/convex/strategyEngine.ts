@@ -141,6 +141,22 @@ export const getConfig = query({
       if (name === "ema-momentum" && (existing as any).advisorEnabled == null) {
         merged.advisorEnabled = true;
       }
+      // EMA speed migration (2026-09-08): the advisor now gates entries, so
+      // the paper book moves to faster 15m entry EMAs (7/30 → 5/20) —
+      // measured by run-ema-fast-sweep.ts on 245 closed layer2 trades:
+      // 5/20 removes 11 net-losing entries (+$43.72 saved) without cutting
+      // the +2R winners that 5/15 / 3/15 block. Rows that never tuned the
+      // pair (still stock 7/30) inherit the new default; a deliberately
+      // tuned pair is respected. Paper-only like the advisor default above
+      // — live keeps 7/30 until its advisor is enabled.
+      if (
+        name === "ema-momentum" &&
+        ((existing as any).emaFast == null || (existing as any).emaFast === 7) &&
+        ((existing as any).emaSlow == null || (existing as any).emaSlow === 30)
+      ) {
+        merged.emaFast = DEFAULT_CONFIG.emaFast;
+        merged.emaSlow = DEFAULT_CONFIG.emaSlow;
+      }
       return merged;
     }
     return { ...DEFAULT_CONFIG, name, updatedAt: 0 };
