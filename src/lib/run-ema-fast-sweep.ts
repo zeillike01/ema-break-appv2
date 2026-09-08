@@ -126,6 +126,19 @@ async function main(): Promise<void> {
   const allowed: Record<string, Trade[]> = { "7/30 (current)": [], "5/20": [], "5/15": [], "3/15": [] };
   const advisorBlocked: Trade[] = []; // 4H advisor vetoes this trade's side
 
+  // Fetch 4h klines ONCE per coin (was once per trade — 245 sequential calls
+  // on the real book). Same window the advisor cron uses.
+  const k4h: Record<string, Awaited<ReturnType<typeof fetchKlines>>> = {};
+  for (const coin of coins) {
+    try {
+      const k = await fetchKlines(coin, "4h", 300);
+      if (k && k.length > 150) k4h[coin] = k;
+      else console.log(`  ${coin}: insufficient 4h data (${k?.length ?? 0})`);
+    } catch (e: any) {
+      console.log(`  ${coin}: 4h fetch error (${e?.message ?? "?"})`);
+    }
+  }
+
   for (const t of trades) {
     const k = k15[t.coin];
     if (!k) continue;
@@ -140,29 +153,29 @@ async function main(): Promise<void> {
     }
 
     // Advisor veto: 4H weighted model, per-side thresholds (L2/S1).
-    try {
-      const k4 = await fetchKlines(t.coin, "4h", 300);
-      const s4 = k4 && k4.length > 150
-        ? evaluateAdvisor(k4.filter((b) => b.closeTime <= t.signalTime!).slice(-200), {
-            advisorVetoThreshold: 2,
-            advisorLongThreshold: 2,
-            advisorShortThreshold: 1,
-            advisorDivergenceAgeBars: 6,
-            advisorVwapExtremePct: 3,
-            advisorRsiExtreme: 70,
-            advisorStrongWeight: 2,
-            advisorWeakWeight: 0.5,
-          })
-        : undefined;
-      if (s4) {
-        const m: StoredAdvisorMetrics = {
-          longStatus: s4.long.status, longVotes: s4.long.votes, longReasons: s4.long.reasons,
-          shortStatus: s4.short.status, shortVotes: s4.short.votes, shortReasons: s4.short.reasons,
-        };
-        const th = t.type === "LONG" ? 2 : 1;
-        if (advisorVetoFor(m, t.type as "LONG" | "SHORT", th).status === "veto") advisorBlocked.push(t);
-      }
-    } catch { /* advisor fetch failure → fail open */ }
+    const k4 = k4h[t.coin];
+    if (k4) {
+      try {
+        const s4 = evaluateAdvisor(k4.filter((b) => b.closeTime <= t.signalTime!).slice(-200), {
+          advisorVetoThreshold: 2,
+          advisorLongThreshold: 2,
+          advisorShortThreshold: 1,
+          advisorDivergenceAgeBars: 6,
+          advisorVwapExtremePct: 3,
+          advisorRsiExtreme: 70,
+          advisorStrongWeight: 2,
+          advisorWeakWeight: 0.5,
+        });
+        if (s4) {
+          const m: StoredAdvisorMetrics = {
+            longStatus: s4.long.status, longVotes: s4.long.votes, longReasons: s4.long.reasons,
+            shortStatus: s4.short.status, shortVotes: s4.short.votes, shortReasons: s4.short.reasons,
+          };
+          const th = t.type === "LONG" ? 2 : 1;
+          if (advisorVetoFor(m, t.type as "LONG" | "SHORT", th).status === "veto") advisorBlocked.push(t);
+        }
+      } catch { /* advisor eval failure → fail open */ }
+    }
   }
 
   // 3. Baseline sanity + per-config results.
