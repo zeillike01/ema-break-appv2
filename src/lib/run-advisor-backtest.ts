@@ -57,6 +57,19 @@
  *   vetoes the #1 pair already (CMF 1 + THIN 1 = 2 votes ≥ threshold 2).
  *   Single signals: SHORT|CMF / SHORT|RSI alone are pure winners (0% WR on
  *   6t each); LONG|RSI / LONG|OBV alone are the worst rules (-$93 / -$67).
+ *
+ * SIGNAL TRIO RANKING (3-signal confluence) — MORE IS NOT BETTER:
+ *   Best trio: LONG|OBV+CMF+THIN 8t WR 25% net +$21.45 — less than HALF the
+ *   best pair (CMF+THIN +$46.77 on 10t). Each extra required signal shrinks
+ *   coverage and the blocked set's quality:
+ *     2 signals: CMF+THIN         10t net +$46.77   ← sweet spot
+ *     3 signals: OBV+CMF+THIN      8t net +$21.45
+ *     4 signals: OBV+AD+CMF+THIN   7t net +$9.15
+ *   Trios containing VWAP are 100% WR (block winners — VWAP co-fires with
+ *   everything at genuine breakouts). The SHORT side has NO 3-signal
+ *   coverage: bullish signals fire in ones/twos and are 0% WR anyway — the
+ *   short veto needs no confluence at all. Conclusion: keep threshold 2
+ *   (any 2 votes), don't raise the bar to 3.
  */
 
 import * as fs from "fs";
@@ -129,6 +142,25 @@ function cfgFor(model: { strong: number; weak: number }) {
     advisorStrongWeight: model.strong,
     advisorWeakWeight: model.weak,
   };
+}
+
+/** All k-sized subsets of arr (combination order-insensitive). */
+function combos<T>(arr: T[], k: number): T[][] {
+  const out: T[][] = [];
+  const cur: T[] = [];
+  const rec = (start: number): void => {
+    if (cur.length === k) {
+      out.push([...cur]);
+      return;
+    }
+    for (let i = start; i < arr.length; i++) {
+      cur.push(arr[i]);
+      rec(i + 1);
+      cur.pop();
+    }
+  };
+  rec(0);
+  return out;
 }
 
 function flat(s: AdvisorPairState): StoredAdvisorMetrics {
@@ -213,11 +245,14 @@ async function main(): Promise<void> {
   // Reason → trades it fired on (for the mistake-taxonomy pass, weighted @2).
   const reasonTrades: Record<string, Trade[]> = {};
   const reasonWins: Record<string, number> = {};
-  // Signal-pair ranking: every 2-signal confluence pair per side, keyed
-  // `${side}|A+B`. Trades can fire several signals — each pair that both
-  // fired claims the trade, so pairs overlap (a 3-signal trade scores 3
-  // pairs). Also track singles for reference.
+  // Signal-combination ranking: every 2-/3-/4+ signal confluence per side,
+  // keyed `${side}|k=N|A+B+C`. Trades can fire several signals — each
+  // combination whose signals ALL fired claims the trade (overlapping: a
+  // 4-signal trade scores C(4,2) pairs + C(4,3) trios + 1 quad). Singles
+  // are tracked for reference.
   const pairStats: Record<string, Trade[]> = {};
+  const trioStats: Record<string, Trade[]> = {};
+  const quadStats: Record<string, Trade[]> = {};
   const singleStats: Record<string, Trade[]> = {};
 
   for (const t of trades) {
@@ -251,19 +286,17 @@ async function main(): Promise<void> {
         }
       }
     }
-    // Signal-pair collection (flags are model-independent — use weighted).
+    // Signal-combination collection (flags are model-independent — weighted).
     const ws = states.weighted;
-    if (ws && t.type === "LONG" || t.type === "SHORT") {
-      const fired = SIDE_SIGNALS[t.type as "LONG" | "SHORT"]
-        .filter((sg) => sg.flag(ws!))
-        .map((sg) => sg.key);
+    if (ws && (t.type === "LONG" || t.type === "SHORT")) {
       const side = t.type as "LONG" | "SHORT";
+      const fired = SIDE_SIGNALS[side]
+        .filter((sg) => sg.flag(ws))
+        .map((sg) => sg.key);
       for (const k of fired) (singleStats[`${side}|${k}`] ??= []).push(t);
-      for (let i = 0; i < fired.length; i++) {
-        for (let j = i + 1; j < fired.length; j++) {
-          (pairStats[`${side}|${fired[i]}+${fired[j]}`] ??= []).push(t);
-        }
-      }
+      for (const c of combos(fired, 2)) (pairStats[`${side}|${c.join("+")}`] ??= []).push(t);
+      for (const c of combos(fired, 3)) (trioStats[`${side}|${c.join("+")}`] ??= []).push(t);
+      for (const c of combos(fired, 4)) (quadStats[`${side}|${c.join("+")}`] ??= []).push(t);
     }
   }
 
@@ -382,6 +415,16 @@ async function main(): Promise<void> {
     Object.entries(pairStats).map(([key, trades]) => ({ key, trades })),
     "SIGNAL PAIR RANKING — best confluence veto (all C(6,2) per side)",
     3,
+  );
+  printRanked(
+    Object.entries(trioStats).map(([key, trades]) => ({ key, trades })),
+    "SIGNAL TRIO RANKING — 3-signal confluence veto (all C(6,3) per side)",
+    2,
+  );
+  printRanked(
+    Object.entries(quadStats).map(([key, trades]) => ({ key, trades })),
+    "SIGNAL 4+ RANKING — 4+ signal confluence veto (all C(6,4) per side)",
+    2,
   );
 
   // Best / worst coins in the whole book (baseline, no advisor).
