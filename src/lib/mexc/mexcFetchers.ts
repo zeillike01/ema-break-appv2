@@ -175,14 +175,20 @@ export async function fetchRecentTrades(coin: string): Promise<{
   }));
 }
 
-/** Fetch funding rate from MEXC v3. */
+/**
+ * Fetch the current perpetual funding rate from MEXC Futures.
+ *
+ * This must use the contract API, not the spot/v3 family. A failed response
+ * remains fail-safe as 0 for scoring, while marketData's 8-hour cache avoids
+ * refetching all pairs on every 5-minute tick.
+ */
 export async function fetchFundingRate(coin: string): Promise<number> {
   try {
-    const res = await fetch(`${MEXC_V3_BASE}/api/v3/funding/fundingRate?symbol=${coin}USDT`);
+    const res = await fetch(`${MEXC_BASE}/api/v1/contract/funding_rate/${coin}_USDT`);
     if (!res.ok) return 0;
     const raw = (await res.json()) as any;
-    const rates = Array.isArray(raw) ? raw : [raw];
-    return rates.length > 0 ? parseFloat(rates[0].fundingRate || "0") : 0;
+    const value = Number(raw?.data?.fundingRate);
+    return Number.isFinite(value) ? value : 0;
   } catch {
     return 0;
   }
