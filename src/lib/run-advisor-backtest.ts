@@ -416,6 +416,15 @@ async function main(): Promise<void> {
     "SIGNAL PAIR RANKING — best confluence veto (all C(6,2) per side)",
     3,
   );
+  // Short-side pairs are sparse (bullish signals fire in ones/twos) — show
+  // ALL of them, since every flagged short lost (0% WR) at any depth.
+  printRanked(
+    Object.entries(pairStats)
+      .filter(([key]) => key.startsWith("SHORT|"))
+      .map(([key, trades]) => ({ key, trades })),
+    "SHORT-SIDE PAIRS (all — bullish divergence family, no min n)",
+    1,
+  );
   printRanked(
     Object.entries(trioStats).map(([key, trades]) => ({ key, trades })),
     "SIGNAL TRIO RANKING — 3-signal confluence veto (all C(6,3) per side)",
