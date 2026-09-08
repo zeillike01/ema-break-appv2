@@ -576,7 +576,7 @@ export function StrategyConfigPanel() {
           </div>
         </section>
 
-        {/* ── Manual session filter ── */}
+        {/* Manual session filter */}
         <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
           <div className="mb-1.5 flex items-center justify-between">
             <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
