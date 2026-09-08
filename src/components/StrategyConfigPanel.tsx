@@ -518,7 +518,7 @@ export function StrategyConfigPanel() {
         {groups.map((group) => {
           const meta = GROUPS[group];
           const Icon = meta.icon;
-          // Paper runs strict funding (sign agreement only) — the bonus-mode
+          // Paper has funding OFF (parked 2026-09-08) — the bonus-mode
           // weight/threshold knobs are dead on that book, so hide them there.
           const fields = FIELDS.filter(
             (f) =>
@@ -566,13 +566,13 @@ export function StrategyConfigPanel() {
               <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Funding policy</h4>
               <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
                 {book === "paper"
-                  ? "Paper entries require a valid perpetual funding rate: LONG needs negative or neutral funding; SHORT needs positive or neutral funding. Missing funding blocks both sides."
+                  ? "Funding is disabled on paper while the strict-agreement test is parked — entries ignore funding entirely (no veto, no score). Re-enable via resolvePaperConfig in src/lib/layer2-signal.ts."
                   : "Bonus confirms aligned funding without vetoing otherwise valid live signals. Strict blocks funding disagreement."}
               </p>
             </div>
             {book === "paper" ? (
-              <span className="shrink-0 rounded-xl border border-rose-300/50 bg-rose-500/10 px-3 py-2 text-[10px] font-bold text-rose-700">
-                Mandatory · agreement
+              <span className="shrink-0 rounded-xl border border-slate-300/50 bg-slate-500/10 px-3 py-2 text-[10px] font-bold text-slate-600">
+                Disabled
               </span>
             ) : (
             <button

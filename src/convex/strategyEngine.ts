@@ -490,8 +490,10 @@ export const strategyTick = action({
     let entryCount = 0;
 
     // Load the PAPER config row (name "ema-momentum") through
-    // resolvePaperConfig, which forces funding into strict agreement mode —
-    // live keeps its own configurable row/policy in liveBroker.
+    // resolvePaperConfig. Funding is currently forced OFF there (2026-09-08:
+    // the sign-strict agreement test was parked — prevailing positive funding
+    // vetoed LONGs on most of the universe) — live keeps its own
+    // configurable row/policy in liveBroker.
     const configRecord: any = await ctx.runQuery(api.strategyEngine.getConfig, {});
     const cfg: StrategyConfig = resolvePaperConfig(configRecord);
 

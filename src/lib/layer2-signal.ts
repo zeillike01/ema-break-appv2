@@ -30,9 +30,11 @@ export interface StrategyConfig {
   flowWeight: number;
   // Funding is a required agreement gate when the paper book uses strict mode.
   // The legacy mode/weight fields remain in the config shape so older live
-  // rows still decode and can retain their bonus policy.
+  // rows still decode and can retain their bonus policy. "off" = funding is
+  // ignored entirely (no veto, no score) — the paper resolver's current
+  // setting after the strict-agreement test was parked on 2026-09-08.
   fundingWeight: number;
-  fundingMode: "bonus" | "strict";
+  fundingMode: "off" | "bonus" | "strict";
   fundingBonusThreshold: number;
   // Manual side kill switches (front-end panel toggles). When a side is
   // disabled the gate returns BEFORE any order is placed.
@@ -87,8 +89,8 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   shortSessions: [],
   bookWeight: 22,
   flowWeight: 22,
-  // Live keeps the existing soft-bonus default. The paper engine calls
-  // resolvePaperConfig and forces strict agreement for its test book.
+  // Live keeps the existing soft-bonus default. The paper resolver forces
+  // "off" while the strict-agreement test is parked (see resolvePaperConfig).
   fundingWeight: 2,
   fundingMode: "bonus",
   fundingBonusThreshold: 0.00005,
@@ -140,9 +142,10 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     flowWeight: c.flowWeight ?? DEFAULT_CONFIG.flowWeight,
     fundingWeight: c.fundingWeight ?? DEFAULT_CONFIG.fundingWeight,
     // Preserve the configured live policy. Paper explicitly overrides this
-    // through resolvePaperConfig below so legacy paper rows cannot weaken the
-    // mandatory funding test.
-    fundingMode: c.fundingMode === "strict" ? "strict" : DEFAULT_CONFIG.fundingMode,
+    // through resolvePaperConfig below (currently forcing "off").
+    fundingMode: c.fundingMode === "strict" || c.fundingMode === "off"
+      ? c.fundingMode
+      : DEFAULT_CONFIG.fundingMode,
     fundingBonusThreshold: c.fundingBonusThreshold ?? DEFAULT_CONFIG.fundingBonusThreshold,
     blocklist: c.blocklist ?? DEFAULT_CONFIG.blocklist,
     htfShortEma: c.htfShortEma ?? DEFAULT_CONFIG.htfShortEma,
@@ -154,9 +157,15 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
   };
 }
 
-/** Resolve the paper-book config with mandatory funding agreement enabled. */
+/**
+ * Resolve the paper-book config. Funding is currently DISABLED ("off") for
+ * the paper book: the sign-strict agreement test was parked on 2026-09-08
+ * because prevailing positive funding vetoed LONGs on most of the universe,
+ * structurally starving the long side. Flip this to "strict" (or "bonus")
+ * to re-enable the funding test on paper; live keeps its own policy.
+ */
 export function resolvePaperConfig(record: Record<string, any> | null | undefined): StrategyConfig {
-  return { ...resolveConfig(record), fundingMode: "strict" };
+  return { ...resolveConfig(record), fundingMode: "off" };
 }
 
 /**
@@ -271,18 +280,22 @@ export function computeLayer2Signal(
   shortScore -= flowScore;
   reasons.push(`Flow bias: ${flowBias.toFixed(2)}`);
 
-  // 4. Funding (from Layer 1). Paper (strict mode) requires agreement: a
-  // missing/invalid rate blocks BOTH sides because the Layer 1 fetcher uses 0
-  // as its safe numeric fallback — callers must pass undefined when the fetch
-  // was not valid so neutral 0 is never confused with missing data. Live
-  // (bonus mode) keeps funding as a small aligned score bonus.
+  // 4. Funding (from Layer 1). Three policies:
+  //    - "off"    (paper, current): ignored — no veto, no score bonus.
+  //    - "strict": agreement required; a missing/invalid rate blocks BOTH
+  //      sides because the Layer 1 fetcher uses 0 as its safe numeric
+  //      fallback — callers must pass undefined when the fetch was not valid
+  //      so neutral 0 is never confused with missing data.
+  //    - "bonus"  (live): small aligned score bonus, no veto.
   let longFundingBlocked = false;
   let shortFundingBlocked = false;
   const rate =
     typeof fundingRate === "number" && Number.isFinite(fundingRate)
       ? fundingRate
       : undefined;
-  if (cfg.fundingMode === "strict") {
+  if (cfg.fundingMode === "off") {
+    // Funding parked (2026-09-08): ignored entirely — no veto, no bonus.
+  } else if (cfg.fundingMode === "strict") {
     if (rate == null) {
       longFundingBlocked = true;
       shortFundingBlocked = true;
