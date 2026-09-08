@@ -136,6 +136,14 @@ export const advisorTick = action({
       typeof config?.advisorRsiExtreme === "number"
         ? config.advisorRsiExtreme
         : 70;
+    const strongWeight =
+      typeof config?.advisorStrongWeight === "number"
+        ? config.advisorStrongWeight
+        : 2;
+    const weakWeight =
+      typeof config?.advisorWeakWeight === "number"
+        ? config.advisorWeakWeight
+        : 0.5;
 
     const metrics: Record<string, ReturnType<typeof toStored>> = {};
 
@@ -148,6 +156,8 @@ export const advisorTick = action({
             advisorDivergenceAgeBars: divergenceAgeBars,
             advisorVwapExtremePct: vwapExtremePct,
             advisorRsiExtreme: rsiExtreme,
+            advisorStrongWeight: strongWeight,
+            advisorWeakWeight: weakWeight,
           });
           if (!state) {
             results.push(`${pair}: skip (insufficient 4H history)`);

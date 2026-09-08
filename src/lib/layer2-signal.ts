@@ -86,6 +86,13 @@ export interface StrategyConfig {
   advisorDivergenceAgeBars: number;  // 4H bars a confirmed divergence stays active (6 = 24h)
   advisorVwapExtremePct: number;     // % stretch above/below 4H VWAP that flags exhaustion (3)
   advisorRsiExtreme: number;         // RSI level counted as stretched (70)
+  // Weighted-vote model (2026-09-08): strong tells (bullish divergence at
+  // 4H bottoms + thin zones near 4H lows — the SHORT-blocking family) cast
+  // advisorStrongWeight votes; weak tells (RSI/OBV bearish divergence) cast
+  // advisorWeakWeight. Thin zones near 4H highs stay 1. Both = 1 restores
+  // uniform voting.
+  advisorStrongWeight: number;       // strong signal weight (default 2)
+  advisorWeakWeight: number;         // weak signal weight (default 0.5)
 }
 
 export const DEFAULT_CONFIG: StrategyConfig = {
@@ -153,6 +160,12 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   advisorDivergenceAgeBars: 6,
   advisorVwapExtremePct: 3,
   advisorRsiExtreme: 70,
+  // Weighted votes (replay-validated, +$68.44 vs +$55.99 uniform): bullish
+  // divergence + thin zones near 4H lows = 2 votes (veto alone — every
+  // flagged short lost), RSI/OBV bearish divergence = 0.5 (two alone no
+  // longer veto). Thin zones near 4H highs stay 1. Both 1 = old uniform.
+  advisorStrongWeight: 2,
+  advisorWeakWeight: 0.5,
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -198,6 +211,8 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     advisorDivergenceAgeBars: c.advisorDivergenceAgeBars ?? DEFAULT_CONFIG.advisorDivergenceAgeBars,
     advisorVwapExtremePct: c.advisorVwapExtremePct ?? DEFAULT_CONFIG.advisorVwapExtremePct,
     advisorRsiExtreme: c.advisorRsiExtreme ?? DEFAULT_CONFIG.advisorRsiExtreme,
+    advisorStrongWeight: c.advisorStrongWeight ?? DEFAULT_CONFIG.advisorStrongWeight,
+    advisorWeakWeight: c.advisorWeakWeight ?? DEFAULT_CONFIG.advisorWeakWeight,
   };
 }
 

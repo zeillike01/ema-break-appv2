@@ -3,15 +3,19 @@
  *
  * Covers the contracts that gate real entries:
  *   1. Short history fails open (undefined → engines allow).
- *   2. RSI + OBV bearish divergence at a 4H top vetoes LONG (threshold 2),
- *      stays ok at threshold 3 (single vote = no confluence).
- *   3. Bullish divergence at a 4H bottom vetoes SHORT (mirror).
+ *   2. WEIGHTED votes (2026-09-08, from the Sep 2-8 book replay): the full
+ *      bearish divergence cluster at a 4H top vetoes LONG (threshold 2),
+ *      stays ok at threshold 5. RSI/OBV bearish divergence are WEAK (0.5)
+ *      so two of them alone no longer veto — that was the WLD/XRP fix.
+ *   3. Bullish divergence at a 4H bottom vetoes SHORT (mirror) — STRONG
+ *      (2 votes each): the short veto was a pure winner in the replay.
  *   4. VWAP exhaustion (stretched above VWAP + hot RSI + draining CMF) votes
  *      against LONG.
  *   5. Divergence older than advisorDivergenceAgeBars stops vetoing.
+ *   6. advisorSignalWeights() pins the classification table.
  */
 import { describe, expect, it } from "vitest";
-import { advisorVetoFor, evaluateAdvisor } from "./htf-advisor";
+import { advisorSignalWeights, advisorVetoFor, evaluateAdvisor } from "./htf-advisor";
 import type { Kline } from "./types";
 
 const CFG = {
@@ -19,7 +23,11 @@ const CFG = {
   advisorDivergenceAgeBars: 6,
   advisorVwapExtremePct: 3,
   advisorRsiExtreme: 70,
+  advisorStrongWeight: 2,
+  advisorWeakWeight: 0.5,
 };
+
+const UNIFORM = { ...CFG, advisorStrongWeight: 1, advisorWeakWeight: 1 };
 
 let t = 1_700_000_000_000;
 
@@ -109,27 +117,39 @@ describe("evaluateAdvisor", () => {
     expect(evaluateAdvisor(k, CFG)).toBeUndefined();
   });
 
-  it("vetoes LONG on RSI+OBV bearish divergence at a 4H top (threshold 2)", () => {
+  it("vetoes LONG on the full bearish divergence cluster at a 4H top (weighted, threshold 2)", () => {
     const k = toppingWithBearishDivergence();
     expect(k.length).toBeGreaterThan(120);
     const s = evaluateAdvisor(k, CFG)!;
     expect(s).toBeDefined();
     expect(s.rsiBear).toBe(true);
     expect(s.obvBear).toBe(true);
+    // Weighted cluster: RSI 0.5 + OBV 0.5 + A/D 1 + CMF 1 = 3.0 ≥ 2.
     expect(s.long.status).toBe("veto");
     expect(s.long.votes).toBeGreaterThanOrEqual(2);
     expect(s.long.reasons.join(" ")).toContain("RSI bearish");
     expect(s.long.reasons.join(" ")).toContain("OBV bearish");
   });
 
-  it("confluence threshold gates the veto (threshold 5 stays ok on a 4-vote cluster)", () => {
+  it("weakens RSI/OBV bearish divergence exactly 1.0 vs the uniform model", () => {
+    // The WLD/XRP fix: RSI+OBV bearish divergence are 0.5-vote signals now.
+    // Same candles, uniform vs weighted — the long side loses exactly the
+    // two downgrades (1 → 0.5 each); the short side is untouched here.
+    const k = toppingWithBearishDivergence();
+    const uniform = evaluateAdvisor(k, UNIFORM)!;
+    const weighted = evaluateAdvisor(k, CFG)!;
+    expect(weighted.long.votes).toBeCloseTo(uniform.long.votes - 1.0, 6);
+    expect(weighted.short.votes).toBe(uniform.short.votes);
+  });
+
+  it("confluence threshold gates the veto (threshold 5 stays ok on the weighted cluster)", () => {
     const k = toppingWithBearishDivergence();
     const s = evaluateAdvisor(k, { ...CFG, advisorVetoThreshold: 5 })!;
-    expect(s.long.votes).toBeGreaterThanOrEqual(2); // divergence cluster exists
+    expect(s.long.votes).toBeGreaterThanOrEqual(2); // weighted cluster exists
     expect(s.long.status).toBe("ok");               // but below threshold
   });
 
-  it("mirrors: bullish divergence at a 4H bottom vetoes SHORT", () => {
+  it("mirrors: bullish divergence at a 4H bottom vetoes SHORT — STRONG, vetoes alone", () => {
     const k = downtrendBase(170, 100);
     const base = k[k.length - 1].close;
     // pivot A (low) at idx 174
@@ -157,6 +177,8 @@ describe("evaluateAdvisor", () => {
     const s = evaluateAdvisor(k, CFG)!;
     expect(s).toBeDefined();
     expect(s.rsiBull).toBe(true);
+    // STRONG side: bullish divergence casts 2 votes — vetoes even alone.
+    expect(s.short.votes).toBeGreaterThanOrEqual(2);
     expect(s.short.status).toBe("veto");
     expect(s.short.reasons.join(" ")).toContain("RSI bullish");
   });
@@ -197,8 +219,35 @@ describe("evaluateAdvisor", () => {
   it("expires divergences after advisorDivergenceAgeBars", () => {
     const k = toppingWithBearishDivergence();
     const s = evaluateAdvisor(k, { ...CFG, advisorDivergenceAgeBars: 2 })!;
+    expect(s.rsiBear).toBe(false);
+    expect(s.obvBear).toBe(false);
     expect(s.long.status).toBe("ok");
     expect(s.long.votes).toBeLessThan(2);
+  });
+});
+
+describe("advisorSignalWeights (classification table behind the weighted model)", () => {
+  it("classifies thin zones + bullish divergence as STRONG, RSI/OBV bearish as WEAK, rest NORMAL", () => {
+    const w = advisorSignalWeights({ advisorStrongWeight: 2, advisorWeakWeight: 0.5 });
+    expect(w.rsiBear).toBe(0.5);
+    expect(w.obvBear).toBe(0.5);
+    expect(w.adBear).toBe(1);
+    expect(w.cmfBear).toBe(1);
+    expect(w.vwapExhaustLong).toBe(1);
+    expect(w.vwapExhaustShort).toBe(1);
+    expect(w.rsiBull).toBe(2);
+    expect(w.obvBull).toBe(2);
+    expect(w.adBull).toBe(2);
+    expect(w.cmfBull).toBe(2);
+    // thin-zone near 4H HIGHS stays NORMAL (replay: a tell only WITH
+    // confluence — 20% WR at 2 votes, 38% as a lone veto).
+    expect(w.thinZoneLong).toBe(1);
+    expect(w.thinZoneShort).toBe(2);
+  });
+
+  it("uniform weights (1/1) restore the original model", () => {
+    const w = advisorSignalWeights({ advisorStrongWeight: 1, advisorWeakWeight: 1 });
+    for (const v of Object.values(w)) expect(v).toBe(1);
   });
 });
 
@@ -252,5 +301,16 @@ describe("advisorVetoFor (engine gate over the STORED flat doc shape)", () => {
     // Corrupt status value fails open too.
     const corrupt = { longStatus: "VETO", longVotes: 9, longReasons: ["x"] };
     expect(advisorVetoFor(corrupt, "LONG").status).toBe("ok");
+  });
+
+  it("weighted votes gate through the stored doc (2.0-vote cluster vetoes, 1.0-vote weak pair does not)", () => {
+    // The weighted model's vote counts are stored as floats; the gate applies
+    // the book's threshold to them. RSI+OBV bearish alone now stores 1.0
+    // (0.5 + 0.5) — below threshold 2 — so the WLD/XRP-style vetoes die at
+    // the source. A 2.0+ cluster still vetoes.
+    const weak = { longStatus: "ok", longVotes: 1.0, longReasons: ["4H RSI bearish divergence (price HH, RSI LH)", "4H OBV bearish divergence (price HH, OBV LH)"] };
+    expect(advisorVetoFor(weak, "LONG", 2).status).toBe("ok");
+    const cluster = { ...weak, longStatus: "veto", longVotes: 3.0 };
+    expect(advisorVetoFor(cluster, "LONG", 2).status).toBe("veto");
   });
 });

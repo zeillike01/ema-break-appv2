@@ -218,6 +218,9 @@ export const updateConfig = mutation({
     advisorDivergenceAgeBars: v.optional(v.number()),
     advisorVwapExtremePct: v.optional(v.number()),
     advisorRsiExtreme: v.optional(v.number()),
+    // Weighted-vote model (2026-09-08): strong/weak signal weights.
+    advisorStrongWeight: v.optional(v.number()),
+    advisorWeakWeight: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;

@@ -295,6 +295,11 @@ const schema = defineSchema(
       advisorDivergenceAgeBars: v.optional(v.number()),
       advisorVwapExtremePct: v.optional(v.number()),
       advisorRsiExtreme: v.optional(v.number()),
+      // Weighted-vote model (2026-09-08): strong tells (thin zones, bullish
+      // divergence) weigh advisorStrongWeight; weak tells (RSI/OBV bearish
+      // divergence) weigh advisorWeakWeight. Both = 1 = uniform.
+      advisorStrongWeight: v.optional(v.number()),
+      advisorWeakWeight: v.optional(v.number()),
       // Metadata
       updatedAt: v.number(),                     // last update timestamp
       updatedBy: v.optional(v.string()),         // who updated it

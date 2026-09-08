@@ -7,8 +7,9 @@
  * it re-reads the same pair on the higher timeframe (4H — the strategy's own
  * filter TF) and vetoes a side when 4H structure says the move is exhausted.
  *
- * Signal sources (each casts one "vote"; a side is vetoed when votes >=
- * advisorVetoThreshold, default 2 — confluence required, fail-open):
+ * Signal sources (each casts a WEIGHTED vote via advisorSignalWeights —
+ * strong tells cast 2, weak cast 0.5, the rest 1; a side is vetoed when
+ * votes >= advisorVetoThreshold, default 2 — confluence required, fail-open):
  *
  *   DIVERGENCE (price makes a higher high / lower low on 4H while the
  *   indicator disagrees — classic reversal tell; measured on the cached 193d
@@ -34,6 +35,15 @@
  * volume line. Threshold 2 = RSI + at least one volume line, or VWAP stretch
  * + thin zone, etc.
  *
+ * Why weights (measured on the real Sep 2-8 book replay): bullish divergence
+ * at 4H bottoms + thin zones near 4H lows — the SHORT-blocking family — are
+ * a pure winner (0 wins on 10 vetoed shorts), worth 2 votes so they veto
+ * even alone. RSI/OBV bearish divergence at 4H tops fired at continuation
+ * points and blocked real winners, so they weigh 0.5. Thin zones near 4H
+ * HIGHS stay at 1 (a tell only with confluence). Replay: weighted nets
+ * +$68.44 vs uniform +$55.99 at threshold 2. Config knobs:
+ * advisorStrongWeight / advisorWeakWeight.
+ *
  * Contracts:
  *   - PURE: no I/O, no Convex imports — shared by the paper engine
  *     (strategyEngine) and later the live engine (liveBroker).
@@ -51,6 +61,48 @@ export interface AdvisorConfig {
   advisorDivergenceAgeBars: number;  // 4H bars a confirmed divergence stays active (6 = 24h)
   advisorVwapExtremePct: number;     // close vs 4H VWAP stretch that flags exhaustion (default 3)
   advisorRsiExtreme: number;         // RSI level that counts as stretched (default 70)
+  // Weighted-vote model (2026-09-08, measured on the Sep 2-8 book replay):
+  // each signal casts a WEIGHTED vote, not just 1. STRONG tells cast
+  // advisorStrongWeight (2): bullish divergence at 4H bottoms + thin zones
+  // near 4H lows — the SHORT-blocking family, a pure winner in the replay
+  // (0 wins on 10 vetoed shorts). WEAK tells cast advisorWeakWeight (0.5):
+  // RSI/OBV bearish divergence at 4H tops, which fired at continuation
+  // points and blocked real winners. Thin zones near 4H HIGHS stay NORMAL
+  // (1): they are a tell only WITH confluence (20% WR at 2 votes) and noise
+  // alone (38% WR as a single veto). Setting both weights to 1 restores the
+  // old uniform model. Replay: weighted nets +$68.44 vs uniform +$55.99.
+  advisorStrongWeight: number;       // strong signal vote weight (default 2)
+  advisorWeakWeight: number;         // weak signal vote weight (default 0.5)
+}
+
+/** Per-signal vote weights — the classification table for the weighted model. */
+export interface AdvisorSignalWeights {
+  rsiBear: number; obvBear: number; adBear: number; cmfBear: number;
+  rsiBull: number; obvBull: number; adBull: number; cmfBull: number;
+  vwapExhaustLong: number; vwapExhaustShort: number;
+  thinZoneLong: number; thinZoneShort: number;
+}
+
+/**
+ * Classify each signal as strong / normal / weak (see AdvisorConfig comment
+ * for the replay evidence). STRONG = the SHORT-blocking family — bullish
+ * divergences at 4H bottoms + thin zones near 4H lows (every short the
+ * advisor flagged lost: 0 wins on 10 vetoed shorts). WEAK = RSI/OBV
+ * bearish divergence at 4H tops, which fired at continuation points and
+ * blocked real winners (WLD +6.3R, XRP +5.3R). Everything else — A/D & CMF
+ * bearish, VWAP stretch, thin zones near 4H HIGHS — stays NORMAL (1): the
+ * replay showed thin-zone-near-highs is only a tell WITH confluence (20% WR
+ * at 2 votes) and noise alone (38% WR as a single veto).
+ */
+export function advisorSignalWeights(cfg: Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight">): AdvisorSignalWeights {
+  const strong = cfg.advisorStrongWeight;
+  const weak = cfg.advisorWeakWeight;
+  return {
+    rsiBear: weak, obvBear: weak, adBear: 1, cmfBear: 1,
+    rsiBull: strong, obvBull: strong, adBull: strong, cmfBull: strong,
+    vwapExhaustLong: 1, vwapExhaustShort: 1,
+    thinZoneLong: 1, thinZoneShort: strong,
+  };
 }
 
 export interface AdvisorSideVerdict {
@@ -288,7 +340,7 @@ export function evaluateAdvisor(
   cfg: Pick<
     AdvisorConfig,
     "advisorVetoThreshold" | "advisorDivergenceAgeBars" | "advisorVwapExtremePct" | "advisorRsiExtreme"
-  >,
+  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight">>,
 ): AdvisorPairState | undefined {
   if (!klines || klines.length < MIN_BARS) return undefined;
 
@@ -327,6 +379,11 @@ export function evaluateAdvisor(
   const price = closes[lastIdx];
   const vwapDistPct = vwapVal > 0 ? ((price - vwapVal) / vwapVal) * 100 : 0;
 
+  // Optional weights default to the shipped weighted model (2 / 0.5) so
+  // callers written before the weighted change compile and behave identically.
+  const strongWeight = cfg.advisorStrongWeight ?? 2;
+  const weakWeight = cfg.advisorWeakWeight ?? 0.5;
+
   const ext = cfg.advisorVwapExtremePct;
   const hot = cfg.advisorRsiExtreme;
   const vwapExhaustLong =
@@ -340,11 +397,17 @@ export function evaluateAdvisor(
 
   const thin = thinZone(klines, lastIdx);
 
-  // ── Vote counting (each flag = 1 vote) ──
-  const longVotes = (rsiBear ? 1 : 0) + (obvBear ? 1 : 0) + (adBear ? 1 : 0) +
-    (cmfBear ? 1 : 0) + (vwapExhaustLong ? 1 : 0) + (thin.long ? 1 : 0);
-  const shortVotes = (rsiBull ? 1 : 0) + (obvBull ? 1 : 0) + (adBull ? 1 : 0) +
-    (cmfBull ? 1 : 0) + (vwapExhaustShort ? 1 : 0) + (thin.short ? 1 : 0);
+  // ── Vote counting (WEIGHTED, 2026-09-08) ──
+  // advisorSignalWeights() classifies each flag: strong (thin zones, bullish
+  // divergence), normal (A/D/CMF bearish, VWAP stretch), weak (RSI/OBV
+  // bearish). Uniform weights (1/1) reproduce the original model.
+  const w = advisorSignalWeights({ advisorStrongWeight: strongWeight, advisorWeakWeight: weakWeight });
+  const longVotes = (rsiBear ? w.rsiBear : 0) + (obvBear ? w.obvBear : 0) +
+    (adBear ? w.adBear : 0) + (cmfBear ? w.cmfBear : 0) +
+    (vwapExhaustLong ? w.vwapExhaustLong : 0) + (thin.long ? w.thinZoneLong : 0);
+  const shortVotes = (rsiBull ? w.rsiBull : 0) + (obvBull ? w.obvBull : 0) +
+    (adBull ? w.adBull : 0) + (cmfBull ? w.cmfBull : 0) +
+    (vwapExhaustShort ? w.vwapExhaustShort : 0) + (thin.short ? w.thinZoneShort : 0);
 
   const threshold = cfg.advisorVetoThreshold;
 

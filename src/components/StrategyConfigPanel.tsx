@@ -104,6 +104,12 @@ const FIELDS: FieldDef[] = [
   { key: "advisorDivergenceAgeBars", label: "Divergence age (4H bars)", type: "number", min: 1, max: 24, step: 1, group: "Advisor" },
   { key: "advisorVwapExtremePct", label: "VWAP stretch %", type: "number", min: 0.5, max: 10, step: 0.5, group: "Advisor" },
   { key: "advisorRsiExtreme", label: "RSI extreme", type: "number", min: 50, max: 90, step: 1, group: "Advisor" },
+  // Weighted-vote model (2026-09-08): strong tells (bullish divergence at
+  // 4H bottoms + thin zones near 4H lows — the short veto was a pure winner
+  // in the replay) cast this many votes; weak tells (RSI/OBV bearish div)
+  // cast this many. Both = 1 restores the uniform model.
+  { key: "advisorStrongWeight", label: "Strong signal weight", type: "number", min: 1, max: 4, step: 0.5, group: "Advisor" },
+  { key: "advisorWeakWeight", label: "Weak signal weight", type: "number", min: 0.1, max: 1, step: 0.1, group: "Advisor" },
 ];
 
 export function StrategyConfigPanel() {
@@ -649,10 +655,10 @@ export function StrategyConfigPanel() {
                   </span>
                   <span className="text-slate-600">
                     {v.longStatus === "veto" && (
-                      <span className="font-bold text-rose-600">LONG ✕ </span>
+                      <span className="font-bold text-rose-600">LONG ✕ ({Number(v.longVotes).toFixed(1)}v) </span>
                     )}
                     {v.shortStatus === "veto" && (
-                      <span className="font-bold text-rose-600">SHORT ✕ </span>
+                      <span className="font-bold text-rose-600">SHORT ✕ ({Number(v.shortVotes).toFixed(1)}v) </span>
                     )}
                     {[...(v.longReasons ?? []), ...(v.shortReasons ?? [])].slice(0, 1).join(" · ")}
                   </span>
