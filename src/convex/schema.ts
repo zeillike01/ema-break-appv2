@@ -522,6 +522,34 @@ const schema = defineSchema(
         }),
       ),
     }).index("by_timestamp", ["timestamp"]),
+
+    // ── BTC ADVISOR HISTORY (2026-09-08) ──
+    // Per-4H-bar advisor readings for BTC ONLY — the charting data behind the
+    // Advanced Data BTC line chart. Backfilled ONCE (90 days of 4H bars,
+    // replaying the exact evaluateAdvisor detector over each closed bar), then
+    // kept current by the advisor tick (one row per 4H close, upserted and
+    // pruned past 90 days). The chart path never writes: getBtcChartData
+    // fetches BTC 1H klines on demand (1 MEXC call per view) and reads this
+    // table for the advisor overlay — zero recurring market I/O.
+    btcAdvisorHistory: defineTable({
+      barTime: v.number(),          // 4H bar closeTime — the bar this reading is for
+      price: v.number(),
+      rsi: v.number(),
+      cmf: v.number(),
+      vwapDistPct: v.number(),
+      rsiBear: v.boolean(), rsiBull: v.boolean(),
+      obvBear: v.boolean(), obvBull: v.boolean(),
+      adBear: v.boolean(), adBull: v.boolean(),
+      cmfBear: v.boolean(), cmfBull: v.boolean(),
+      vwapExhaustLong: v.boolean(), vwapExhaustShort: v.boolean(),
+      thinZoneLong: v.boolean(), thinZoneShort: v.boolean(),
+      longStatus: v.string(),       // "veto" | "ok"
+      longVotes: v.number(),
+      shortStatus: v.string(),
+      shortVotes: v.number(),
+      longReasons: v.array(v.string()),
+      shortReasons: v.array(v.string()),
+    }).index("by_barTime", ["barTime"]),
   },
   {
     schemaValidation: false,

@@ -13,8 +13,9 @@ import { useMemo } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
+import { BtcChart } from "@/components/BtcChart";
 import { cn } from "@/lib/utils";
-import { Bitcoin, Activity } from "lucide-react";
+import { Bitcoin, Activity, LineChart } from "lucide-react";
 
 function pct(n: number, digits = 1) {
   return `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(digits)}%`;
@@ -117,6 +118,15 @@ export function BtcRegimeCard({ closedTrades }: { closedTrades: any[] }) {
         )}
       </div>
 
+      {/* ── BTC 1H line chart + advisor overlay (on-demand, 1 MEXC call/view) ── */}
+      <div className="mb-3 rounded-xl border border-white/40 bg-white/30 p-2.5">
+        <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+          <LineChart className="size-3.5 text-orange-500" />
+          BTC 1H · Advisor Overlay
+        </div>
+        <BtcChart />
+      </div>
+
       {/* ── Book behavior by BTC regime (from stored trade enrichment) ── */}
       {book ? (
         <>
@@ -174,7 +184,9 @@ export function BtcRegimeCard({ closedTrades }: { closedTrades: any[] }) {
 
       <p className="mt-2 text-[9px] leading-relaxed text-slate-400">
         Live BTC read is computed once per advisor tick (every 4H) and read from the shared advisor doc — no
-        per-render market data calls. Regime history comes from the stored per-trade enrichment.
+        per-render market data calls. Regime history comes from the stored per-trade enrichment. The chart fetches
+        BTC 1H klines once per view (1 MEXC call) and overlays advisor readings from the stored 90-day history
+        (backfilled once, kept current by the tick).
       </p>
     </GlassCard>
   );

@@ -40,6 +40,12 @@ import { evaluateAdvisor, type AdvisorPairState } from "../lib/htf-advisor";
 const ADVISOR_4H_BARS = 400; // ~66 days — enough for pivots, RSI, VWAP, profile
 const TICK_MAX_AGE_MS = 48 * 60 * 60 * 1000; // keep advisor ticks < 48h (pruned on insert)
 
+// BTC advisor history (chart data): backfilled ONCE over ~90 days of 4H bars,
+// then kept current by the tick (one row per 4H close). The chart reads this
+// table — it is never touched by the frontend's on-demand 1H kline fetch.
+const HISTORY_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000; // keep ~90 days of readings
+const BACKFILL_4H_BARS = 600; // ~100 days — enough for the 90-day window + warm-up
+
 // Advisor-scored universe: the 20 LAYER1 entry pairs PLUS BTC. BTC is NOT in
 // the entry universe (LAYER1_PAIRS) on purpose — it is the regime LEADER, and
 // 2026-09-07/08 showed it rolling over ~8h before the alt book bled. The
@@ -82,6 +88,82 @@ function btcRegimeOf(k1h: { close: number }[]): {
       ? ((closes[closes.length - 1] - closes[closes.length - 2]) / closes[closes.length - 2]) * 100
       : 0;
   return { btcRegime, btcChange1h };
+}
+
+/**
+ * Per-bar 1H regime series for the chart — the SAME math as btcRegimeOf /
+ * paperTrading's btcTrendAtEntry, applied to every closed 1H bar instead of
+ * just the newest one. Each bar's slope is classified against the percentiles
+ * of the slopes that preceded it (no look-ahead), so the chart's regime
+ * coloring is exactly what the engine would have labeled at that time.
+ */
+function btcRegimeSeries(k1h: { close: number }[]): ("up" | "down" | "chop")[] {
+  const closes = k1h.map((k) => k.close);
+  const kFactor = 2 / 21;
+  let ema = closes[0];
+  const regimes: ("up" | "down" | "chop")[] = new Array(closes.length).fill("chop");
+  const sorted: number[] = [];
+  for (let i = 1; i < closes.length; i++) {
+    const prevEma = ema;
+    ema = closes[i] * kFactor + ema * (1 - kFactor);
+    if (prevEma <= 0) continue;
+    const slope = (ema - prevEma) / prevEma;
+    // Insertion-sort the slope so the rolling percentile scan is O(n log n)
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (sorted[mid] < slope) lo = mid + 1;
+      else hi = mid;
+    }
+    sorted.splice(lo, 0, slope);
+    if (sorted.length >= 30) {
+      const p33 = sorted[Math.floor(sorted.length * 0.33)];
+      const p67 = sorted[Math.floor(sorted.length * 0.67)];
+      regimes[i] = slope > p67 ? "up" : slope < p33 ? "down" : "chop";
+    }
+  }
+  return regimes;
+}
+
+/**
+ * Map a stored strategyConfig row (or null) to the advisor knobs, with the
+ * same defaults advisorTick ships. Shared by the live tick and the one-time
+ * BTC history backfill so both replay the IDENTICAL detector config.
+ */
+function advisorConfigFrom(config: any) {
+  const vetoThreshold =
+    typeof config?.advisorVetoThreshold === "number" ? config.advisorVetoThreshold : 2;
+  return {
+    advisorVetoThreshold: vetoThreshold,
+    advisorLongThreshold:
+      typeof config?.advisorLongThreshold === "number"
+        ? config.advisorLongThreshold
+        : vetoThreshold,
+    advisorShortThreshold:
+      typeof config?.advisorShortThreshold === "number"
+        ? config.advisorShortThreshold
+        : vetoThreshold,
+    advisorDivergenceAgeBars:
+      typeof config?.advisorDivergenceAgeBars === "number"
+        ? config.advisorDivergenceAgeBars
+        : 6,
+    advisorVwapExtremePct:
+      typeof config?.advisorVwapExtremePct === "number"
+        ? config.advisorVwapExtremePct
+        : 3,
+    advisorRsiExtreme:
+      typeof config?.advisorRsiExtreme === "number"
+        ? config.advisorRsiExtreme
+        : 70,
+    advisorStrongWeight:
+      typeof config?.advisorStrongWeight === "number"
+        ? config.advisorStrongWeight
+        : 2,
+    advisorWeakWeight:
+      typeof config?.advisorWeakWeight === "number"
+        ? config.advisorWeakWeight
+        : 0.5,
+  };
 }
 
 /** Serialize the pure advisor state into the stored (flat) doc shape. */
@@ -166,41 +248,18 @@ export const advisorTick = action({
     const config: any = await ctx
       .runQuery(api.strategyEngine.getConfig, { book: "paper" })
       .catch(() => null);
-    const vetoThreshold =
-      typeof config?.advisorVetoThreshold === "number"
-        ? config.advisorVetoThreshold
-        : 2;
     // Per-side veto thresholds (2026-09-08): SHORT=1 blocks shorts on any
     // single flag (every flagged short lost in the replay); LONG stays 2.
     // Each falls back to the shared advisorVetoThreshold when unset.
-    const longThreshold =
-      typeof config?.advisorLongThreshold === "number"
-        ? config.advisorLongThreshold
-        : vetoThreshold;
-    const shortThreshold =
-      typeof config?.advisorShortThreshold === "number"
-        ? config.advisorShortThreshold
-        : vetoThreshold;
-    const divergenceAgeBars =
-      typeof config?.advisorDivergenceAgeBars === "number"
-        ? config.advisorDivergenceAgeBars
-        : 6;
-    const vwapExtremePct =
-      typeof config?.advisorVwapExtremePct === "number"
-        ? config.advisorVwapExtremePct
-        : 3;
-    const rsiExtreme =
-      typeof config?.advisorRsiExtreme === "number"
-        ? config.advisorRsiExtreme
-        : 70;
-    const strongWeight =
-      typeof config?.advisorStrongWeight === "number"
-        ? config.advisorStrongWeight
-        : 2;
-    const weakWeight =
-      typeof config?.advisorWeakWeight === "number"
-        ? config.advisorWeakWeight
-        : 0.5;
+    const cfg = advisorConfigFrom(config);
+    const vetoThreshold = cfg.advisorVetoThreshold;
+    const longThreshold = cfg.advisorLongThreshold;
+    const shortThreshold = cfg.advisorShortThreshold;
+    const divergenceAgeBars = cfg.advisorDivergenceAgeBars;
+    const vwapExtremePct = cfg.advisorVwapExtremePct;
+    const rsiExtreme = cfg.advisorRsiExtreme;
+    const strongWeight = cfg.advisorStrongWeight;
+    const weakWeight = cfg.advisorWeakWeight;
 
     // Stored per-pair shape + the BTC-only optional regime fields (filled
     // below with one extra 1H fetch — other pairs leave them unset).
@@ -264,6 +323,19 @@ export const advisorTick = action({
         }
       } catch (e: any) {
         results.push(`BTC regime: error (${e?.message ?? "fetch failed"}) — skipping`);
+      }
+      // ACCUMULATE the current 4H bar into the BTC advisor history (the
+      // chart's overlay data) — one upsert + one prune per tick, keeping the
+      // one-time backfill current going forward. Strips the BTC-only regime
+      // fields (they are not part of the history row shape).
+      try {
+        const { btcRegime: _r, btcChange1h: _c, ...row } = metrics.BTC;
+        await ctx.runMutation(api.advisor.recordBtcHistory, {
+          row,
+          now: Date.now(),
+        });
+      } catch (e: any) {
+        results.push(`BTC history: error (${e?.message ?? "write failed"})`);
       }
     }
 
@@ -330,5 +402,162 @@ export const getAdvisorState = query({
       // cheap: 20 pairs). Rows carry the stored doc shape (longStatus etc.).
       metrics: tick.metrics,
     };
+  },
+});
+
+// ── BTC ADVISOR HISTORY (chart overlay data, 2026-09-08) ──────────────────
+// One row per CLOSED 4H bar of BTC with the exact advisor reading that bar
+// would have produced. Backfilled once over ~90 days by
+// backfillBtcAdvisorHistory, then kept current by the advisor tick (one
+// upsert + one prune per run). Read-only on the chart path: the frontend's
+// on-demand getBtcChartData action reads this table — zero recurring I/O.
+
+/** Upsert one 4H bar's BTC reading + prune rows past HISTORY_MAX_AGE_MS. */
+export const recordBtcHistory = mutation({
+  args: { row: v.any(), now: v.number() },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("btcAdvisorHistory")
+      .withIndex("by_barTime", (q) => q.eq("barTime", args.row.barTime))
+      .first();
+    if (existing) await ctx.db.replace(existing._id, args.row);
+    else await ctx.db.insert("btcAdvisorHistory", args.row);
+    const oldest = await ctx.db
+      .query("btcAdvisorHistory")
+      .withIndex("by_barTime")
+      .order("asc")
+      .first();
+    if (oldest && oldest.barTime < args.now - HISTORY_MAX_AGE_MS) {
+      await ctx.db.delete(oldest._id);
+    }
+    return { ok: true };
+  },
+});
+
+/** Replace the whole history (used by the one-time backfill). */
+export const replaceBtcHistory = mutation({
+  args: { rows: v.array(v.any()) },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db.query("btcAdvisorHistory").collect();
+    for (const row of existing) await ctx.db.delete(row._id);
+    for (const row of args.rows) await ctx.db.insert("btcAdvisorHistory", row);
+    return { inserted: args.rows.length, removed: existing.length };
+  },
+});
+
+/** Full advisor history, oldest → newest (optionally trimmed to a time). */
+export const getBtcHistory = query({
+  args: { since: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    let rows = await ctx.db
+      .query("btcAdvisorHistory")
+      .withIndex("by_barTime")
+      .order("asc")
+      .collect();
+    if (args.since) {
+      const since = args.since;
+      rows = rows.filter((r) => r.barTime >= since);
+    }
+    return rows;
+  },
+});
+
+/**
+ * ONE-TIME backfill: fetch ~100 days of BTC 4H klines (1 MEXC call) and
+ * replay the EXACT evaluateAdvisor detector over every closed bar, so the
+ * chart's advisor overlay (veto markers, divergence flags, RSI, votes)
+ * spans the whole window instead of just the last 48h. Stored in the
+ * btcAdvisorHistory table; the advisor tick keeps it current from here on.
+ */
+export const backfillBtcAdvisorHistory = action({
+  args: {},
+  handler: async (ctx): Promise<{ inserted: number; from: number; to: number }> => {
+    const config: any = await ctx
+      .runQuery(api.strategyEngine.getConfig, { book: "paper" })
+      .catch(() => null);
+    const cfg = advisorConfigFrom(config);
+
+    const klines = await fetchKlines("BTC", "4h", BACKFILL_4H_BARS);
+    if (klines.length < 120) {
+      throw new Error(`insufficient 4H history for backfill: ${klines.length} bars`);
+    }
+
+    // Replay bar-by-bar (closed candles only): evaluateAdvisor(klines[0..i])
+    // is exactly what the advisor tick computes for bar i, so each stored row
+    // is the reading that WOULD have been live at that 4H close.
+    const rows: ReturnType<typeof toStored>[] = [];
+    for (let i = 119; i < klines.length; i++) {
+      const state = evaluateAdvisor(klines.slice(0, i + 1), cfg);
+      if (state) rows.push(toStored(state));
+    }
+    if (rows.length === 0) throw new Error("backfill produced no advisor readings");
+
+    const res = await ctx.runMutation(api.advisor.replaceBtcHistory, { rows });
+    return {
+      inserted: res.inserted,
+      from: rows[0].barTime,
+      to: rows[rows.length - 1].barTime,
+    };
+  },
+});
+
+/**
+ * On-demand chart payload — the ONLY market call the BTC chart makes:
+ * ONE BTC 1H kline fetch per view (168 or 720 bars, capped at 30 days so a
+ * single request covers the window). The advisor overlay comes from the
+ * btcAdvisorHistory table (backfilled once + kept current by the tick) —
+ * zero recurring market I/O. First-ever view on a fresh deployment seeds
+ * the table via backfillBtcAdvisorHistory (one extra call, then read-only).
+ */
+export const getBtcChartData = action({
+  args: { days: v.optional(v.number()) },
+  handler: async (ctx, args): Promise<{
+    bars: { time: number; close: number; regime: "up" | "down" | "chop" }[];
+    advisor: ReturnType<typeof toStored>[];
+    coverage: { count: number; firstBar: number; lastBar: number } | null;
+  }> => {
+    const days = Math.min(Math.max(args.days ?? 30, 7), 30);
+    const k1h = await fetchKlines("BTC", "1h", days * 24);
+    if (k1h.length < 50) {
+      throw new Error(`insufficient 1H history: ${k1h.length} bars`);
+    }
+    const since = k1h[0].openTime;
+    // DB rows carry _id/_creationTime and widen longStatus to string; map
+    // them back to the stored doc shape so the action's return type stays
+    // the same shape the tick stores.
+    const toRow = (r: any): ReturnType<typeof toStored> => ({
+      price: r.price, barTime: r.barTime, rsi: r.rsi, cmf: r.cmf, vwapDistPct: r.vwapDistPct,
+      rsiBear: r.rsiBear, rsiBull: r.rsiBull, obvBear: r.obvBear, obvBull: r.obvBull,
+      adBear: r.adBear, adBull: r.adBull, cmfBear: r.cmfBear, cmfBull: r.cmfBull,
+      vwapExhaustLong: r.vwapExhaustLong, vwapExhaustShort: r.vwapExhaustShort,
+      thinZoneLong: r.thinZoneLong, thinZoneShort: r.thinZoneShort,
+      longStatus: r.longStatus, longVotes: r.longVotes,
+      shortStatus: r.shortStatus, shortVotes: r.shortVotes,
+      longReasons: r.longReasons ?? [], shortReasons: r.shortReasons ?? [],
+    });
+    let advisor: ReturnType<typeof toStored>[] = [];
+    advisor = (await ctx
+      .runQuery(api.advisor.getBtcHistory, { since })
+      .catch(() => null))?.map(toRow) ?? [];
+    if (!advisor.length) {
+      await ctx.runAction(api.advisor.backfillBtcAdvisorHistory).catch(() => null);
+      advisor = (await ctx
+        .runQuery(api.advisor.getBtcHistory, { since })
+        .catch(() => null))?.map(toRow) ?? [];
+    }
+    const regimes = btcRegimeSeries(k1h);
+    const bars = k1h.map((k, i) => ({
+      time: Math.floor(k.openTime / 1000),
+      close: k.close,
+      regime: regimes[i],
+    }));
+    const coverage = advisor.length
+      ? {
+          count: advisor.length,
+          firstBar: advisor[0].barTime,
+          lastBar: advisor[advisor.length - 1].barTime,
+        }
+      : null;
+    return { bars, advisor, coverage };
   },
 });
