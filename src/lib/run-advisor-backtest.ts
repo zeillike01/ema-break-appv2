@@ -44,6 +44,19 @@
  * near 4H LOWS weigh 2 (any flagged short loses); RSI/OBV bearish weigh 0.5
  * (they fired at continuation points); thin zones near 4H HIGHS stay 1
  * (only a tell with confluence — 20% WR at 2 votes, 38% alone).
+ *
+ * SIGNAL PAIR RANKING (which 2-signal confluence veto is the best):
+ *   #1 LONG|CMF+THIN 10t WR 20% sumR -3.49 net +$46.77  ← THE exhaustion
+ *      pair: CMF(20) bearish divergence + thin-volume zone near 4H highs.
+ *   #2 LONG|AD+CMF   17t WR 29% net +$22.84
+ *   #3 LONG|OBV+THIN  8t WR 25% net +$21.45
+ *   #4 LONG|AD+THIN   8t WR 25% net +$21.16
+ *   #5 SHORT|RSI+CMF  3t WR  0% net +$17.47 (every flagged short lost)
+ *   ... every LONG divergence+divergence pair is NET NEGATIVE (RSI+OBV
+ *   -$101.88 — continuation points, not tops). The shipped weighted model
+ *   vetoes the #1 pair already (CMF 1 + THIN 1 = 2 votes ≥ threshold 2).
+ *   Single signals: SHORT|CMF / SHORT|RSI alone are pure winners (0% WR on
+ *   6t each); LONG|RSI / LONG|OBV alone are the worst rules (-$93 / -$67).
  */
 
 import * as fs from "fs";
@@ -77,6 +90,34 @@ interface Trade {
 const MODELS: Record<string, { label: string; strong: number; weak: number }> = {
   uniform: { label: "UNIFORM (1/1)", strong: 1, weak: 1 },
   weighted: { label: "WEIGHTED (2/0.5)", strong: 2, weak: 0.5 },
+};
+
+/**
+ * The six advisor signals per side, with a STABLE key (reason strings vary,
+ * flags don't). Used to rank every 2-signal confluence pair as a veto rule:
+ * for each trade, which of its side's signals fired, then every pair among
+ * them — a pair's vetoed subset is the trades where BOTH signals fired.
+ */
+const SIDE_SIGNALS: Record<
+  "LONG" | "SHORT",
+  Array<{ key: string; flag: (s: AdvisorPairState) => boolean }>
+> = {
+  LONG: [
+    { key: "RSI", flag: (s) => s.rsiBear },
+    { key: "OBV", flag: (s) => s.obvBear },
+    { key: "AD", flag: (s) => s.adBear },
+    { key: "CMF", flag: (s) => s.cmfBear },
+    { key: "VWAP", flag: (s) => s.vwapExhaustLong },
+    { key: "THIN", flag: (s) => s.thinZoneLong },
+  ],
+  SHORT: [
+    { key: "RSI", flag: (s) => s.rsiBull },
+    { key: "OBV", flag: (s) => s.obvBull },
+    { key: "AD", flag: (s) => s.adBull },
+    { key: "CMF", flag: (s) => s.cmfBull },
+    { key: "VWAP", flag: (s) => s.vwapExhaustShort },
+    { key: "THIN", flag: (s) => s.thinZoneShort },
+  ],
 };
 
 function cfgFor(model: { strong: number; weak: number }) {
@@ -172,6 +213,12 @@ async function main(): Promise<void> {
   // Reason → trades it fired on (for the mistake-taxonomy pass, weighted @2).
   const reasonTrades: Record<string, Trade[]> = {};
   const reasonWins: Record<string, number> = {};
+  // Signal-pair ranking: every 2-signal confluence pair per side, keyed
+  // `${side}|A+B`. Trades can fire several signals — each pair that both
+  // fired claims the trade, so pairs overlap (a 3-signal trade scores 3
+  // pairs). Also track singles for reference.
+  const pairStats: Record<string, Trade[]> = {};
+  const singleStats: Record<string, Trade[]> = {};
 
   for (const t of trades) {
     const k = k4hRaw.get(t.coin);
@@ -201,6 +248,20 @@ async function main(): Promise<void> {
         for (const r of sideReasons) {
           (reasonTrades[r] ??= []).push(t);
           if ((t.realizedR ?? 0) > 0) reasonWins[r] = (reasonWins[r] ?? 0) + 1;
+        }
+      }
+    }
+    // Signal-pair collection (flags are model-independent — use weighted).
+    const ws = states.weighted;
+    if (ws && t.type === "LONG" || t.type === "SHORT") {
+      const fired = SIDE_SIGNALS[t.type as "LONG" | "SHORT"]
+        .filter((sg) => sg.flag(ws!))
+        .map((sg) => sg.key);
+      const side = t.type as "LONG" | "SHORT";
+      for (const k of fired) (singleStats[`${side}|${k}`] ??= []).push(t);
+      for (let i = 0; i < fired.length; i++) {
+        for (let j = i + 1; j < fired.length; j++) {
+          (pairStats[`${side}|${fired[i]}+${fired[j]}`] ??= []).push(t);
         }
       }
     }
@@ -287,6 +348,54 @@ async function main(): Promise<void> {
       .sort((a, b) => a.r - b.r);
     console.log(`  coins: ${coinRows.map((x) => `${x.c}(${x.n}t,${x.r >= 0 ? "+" : ""}${x.r.toFixed(1)}R)`).join(" · ")}`);
   }
+
+  // 6.5. Signal-pair ranking — every 2-signal confluence pair as a veto
+  // rule, ranked by net effect (saved losses − forgone wins). A pair claims
+  // a trade when BOTH signals fired on the trade's side. Trades that fire
+  // more than two signals score multiple pairs (overlapping, not exclusive).
+  const printRanked = (rows: Array<{ key: string; trades: Trade[] }>, title: string, minN: number): void => {
+    const ranked = rows
+      .filter((r) => r.trades.length >= minN)
+      .sort((a, b) => netEffect(b.trades) - netEffect(a.trades));
+    console.log(`\n── ${title} (min ${minN} trades) ──`);
+    if (!ranked.length) {
+      console.log("  none");
+      return;
+    }
+    for (const r of ranked) {
+      const ts = r.trades;
+      const w = ts.filter((t) => (t.realizedR ?? 0) > 0).length;
+      const sumR = ts.reduce((s, t) => s + (t.realizedR ?? 0), 0);
+      const pnl = ts.reduce((s, t) => s + (t.pnlUsd ?? 0), 0);
+      console.log(
+        `  ${r.key.padEnd(20)} ${String(ts.length).padStart(3)}t · WR ${((w / ts.length) * 100).toFixed(0).padStart(3)}% · sumR ${sumR >= 0 ? "+" : ""}${sumR.toFixed(2).padStart(6)} · vetoPnL ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2).padStart(7)} · net ${netEffect(ts) >= 0 ? "+" : ""}$${netEffect(ts).toFixed(2)}`,
+      );
+    }
+  };
+
+  printRanked(
+    Object.entries(singleStats).map(([key, trades]) => ({ key, trades })),
+    "SINGLE-SIGNAL VETO (reference — the 6 signals alone)",
+    3,
+  );
+  printRanked(
+    Object.entries(pairStats).map(([key, trades]) => ({ key, trades })),
+    "SIGNAL PAIR RANKING — best confluence veto (all C(6,2) per side)",
+    3,
+  );
+
+  // Best / worst coins in the whole book (baseline, no advisor).
+  const byCoinAll: Record<string, Trade[]> = {};
+  for (const t of base) (byCoinAll[t.coin] ??= []).push(t);
+  const coinRank = Object.entries(byCoinAll)
+    .map(([c, ts]) => ({ c, ts, pnl: ts.reduce((s, t) => s + (t.pnlUsd ?? 0), 0), r: ts.reduce((s, t) => s + (t.realizedR ?? 0), 0) }))
+    .sort((a, b) => b.pnl - a.pnl);
+  console.log(`\n── COIN RANKING (baseline book PnL, ${coinRank.length} coins) ──`);
+  const fmtCoin = (x: (typeof coinRank)[number]) =>
+    `  ${x.c.padEnd(8)} ${String(x.ts.length).padStart(3)}t · WR ${((x.ts.filter((t) => (t.realizedR ?? 0) > 0).length / x.ts.length) * 100).toFixed(0).padStart(3)}% · sumR ${x.r >= 0 ? "+" : ""}${x.r.toFixed(2).padStart(6)} · PnL ${x.pnl >= 0 ? "+" : ""}$${x.pnl.toFixed(2)}`;
+  for (const x of coinRank.slice(0, 8)) console.log(fmtCoin(x));
+  console.log("  ...");
+  for (const x of coinRank.slice(-5)) console.log(fmtCoin(x));
 
   // 7. Threshold sweep for the weighted model.
   console.log(`\n── WEIGHTED THRESHOLD SWEEP ──`);
