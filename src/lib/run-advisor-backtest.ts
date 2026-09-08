@@ -70,6 +70,14 @@
  *   coverage: bullish signals fire in ones/twos and are 0% WR anyway — the
  *   short veto needs no confluence at all. Conclusion: keep threshold 2
  *   (any 2 votes), don't raise the bar to 3.
+ *
+ * PER-SIDE SPLIT (LONG=2 / SHORT=1) — result: IDENTICAL to weighted @2
+ * (+$68.44, 0 added / 0 dropped vetoes). Reason: the strong weights already
+ * give every bullish signal 2 votes, so shorts already veto on any single
+ * flag at shared threshold 2 — no 1-vote short (lone VWAP-exhaust) existed
+ * in this book. The split is still the right EXPLICIT knob: it decouples
+ * the sides so SHORT stays at 1 even if weights are ever dialed back to
+ * uniform (where a lone bullish flag = 1 vote would otherwise NOT veto).
  */
 
 import * as fs from "fs";
@@ -99,10 +107,18 @@ interface Trade {
   session?: string;
 }
 
-/** The two vote models under test: original uniform vs the shipped weighted. */
-const MODELS: Record<string, { label: string; strong: number; weak: number }> = {
-  uniform: { label: "UNIFORM (1/1)", strong: 1, weak: 1 },
-  weighted: { label: "WEIGHTED (2/0.5)", strong: 2, weak: 0.5 },
+/**
+ * The vote models under test:
+ *   uniform  — the ORIGINAL advisor (1 vote per signal, shared threshold 2).
+ *   weighted — the shipped model (strong 2 / weak 0.5, shared threshold 2).
+ *   split    — weighted votes + PER-SIDE thresholds (LONG 2 / SHORT 1): the
+ *              replay finding that every flagged short lost (0% WR), so
+ *              shorts veto on any single flag while longs keep confluence.
+ */
+const MODELS: Record<string, { label: string; strong: number; weak: number; longTh: number; shortTh: number }> = {
+  uniform: { label: "UNIFORM (1/1)", strong: 1, weak: 1, longTh: 2, shortTh: 2 },
+  weighted: { label: "WEIGHTED (2/0.5)", strong: 2, weak: 0.5, longTh: 2, shortTh: 2 },
+  split: { label: "SPLIT (L2/S1)", strong: 2, weak: 0.5, longTh: 2, shortTh: 1 },
 };
 
 /**
@@ -133,9 +149,11 @@ const SIDE_SIGNALS: Record<
   ],
 };
 
-function cfgFor(model: { strong: number; weak: number }) {
+function cfgFor(model: { strong: number; weak: number; longTh: number; shortTh: number }) {
   return {
     advisorVetoThreshold: 2,
+    advisorLongThreshold: model.longTh,
+    advisorShortThreshold: model.shortTh,
     advisorDivergenceAgeBars: 6,
     advisorVwapExtremePct: 3,
     advisorRsiExtreme: 70,
@@ -241,6 +259,7 @@ async function main(): Promise<void> {
   const byModel: Record<string, Record<number, { vetoed: Trade[]; allowed: Trade[] }>> = {
     uniform: { 1: { vetoed: [], allowed: [] }, 2: { vetoed: [], allowed: [] }, 3: { vetoed: [], allowed: [] } },
     weighted: { 1: { vetoed: [], allowed: [] }, 2: { vetoed: [], allowed: [] }, 3: { vetoed: [], allowed: [] } },
+    split: { 1: { vetoed: [], allowed: [] }, 2: { vetoed: [], allowed: [] }, 3: { vetoed: [], allowed: [] } },
   };
   // Reason → trades it fired on (for the mistake-taxonomy pass, weighted @2).
   const reasonTrades: Record<string, Trade[]> = {};
@@ -264,11 +283,21 @@ async function main(): Promise<void> {
     const states: Record<string, AdvisorPairState | undefined> = {
       uniform: evaluateAdvisor(win, cfgFor(MODELS.uniform)),
       weighted: evaluateAdvisor(win, cfgFor(MODELS.weighted)),
+      split: evaluateAdvisor(win, cfgFor(MODELS.split)),
     };
     for (const key of Object.keys(MODELS)) {
       const state = states[key];
       if (!state) continue;
       const m = flat(state);
+      if (key === "split") {
+        // Per-side thresholds: LONG=2 (confluence), SHORT=1 (any flag).
+        const side = t.type as "LONG" | "SHORT";
+        const th = side === "LONG" ? MODELS.split.longTh : MODELS.split.shortTh;
+        const veto = advisorVetoFor(m, side, th);
+        if (veto.status === "veto") byModel.split[2].vetoed.push(t);
+        else byModel.split[2].allowed.push(t);
+        continue;
+      }
       for (const th of THRESHOLDS) {
         const veto = advisorVetoFor(m, t.type as "LONG" | "SHORT", th);
         if (veto.status === "veto") byModel[key][th].vetoed.push(t);
@@ -319,6 +348,18 @@ async function main(): Promise<void> {
   stats(w2.allowed, "  ALLOWED");
   if (w2.vetoed.length) {
     console.log(`  → net advisor effect +$${netEffect(w2.vetoed).toFixed(2)}`);
+  }
+  const sp2 = byModel.split[2];
+  console.log(`  SPLIT (L2/S1) — per-side thresholds (SHORT vetoes on ANY flag):`);
+  stats(sp2.vetoed, "  VETOED");
+  stats(sp2.allowed, "  ALLOWED");
+  if (sp2.vetoed.length) {
+    console.log(`  → net advisor effect +$${netEffect(sp2.vetoed).toFixed(2)}`);
+    const wvSet = new Set(w2.vetoed);
+    const added = sp2.vetoed.filter((t) => !wvSet.has(t));
+    const removed = w2.vetoed.filter((t) => !sp2.vetoed.includes(t));
+    console.log(`  vs WEIGHTED @2: adds ${added.length} vetoes (${added.map((t) => `${t.coin} ${t.type} ${(t.realizedR ?? 0).toFixed(2)}R`).join(", ") || "none"})`);
+    console.log(`                  drops ${removed.length} vetoes (${removed.map((t) => `${t.coin} ${t.type} ${(t.realizedR ?? 0).toFixed(2)}R`).join(", ") || "none"})`);
   }
 
   // 4. Drawdown analysis for the weighted model.

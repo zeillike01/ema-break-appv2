@@ -215,6 +215,9 @@ export const updateConfig = mutation({
     // HTF advisor (2026-09-08): 4H divergence/exhaustion veto layer.
     advisorEnabled: v.optional(v.boolean()),
     advisorVetoThreshold: v.optional(v.number()),
+    // Per-side veto thresholds (SHORT=1 = any flagged short loses; LONG=2).
+    advisorLongThreshold: v.optional(v.number()),
+    advisorShortThreshold: v.optional(v.number()),
     advisorDivergenceAgeBars: v.optional(v.number()),
     advisorVwapExtremePct: v.optional(v.number()),
     advisorRsiExtreme: v.optional(v.number()),
@@ -392,11 +395,15 @@ async function processPair(
     // advisorVetoThreshold to the stored vote count, and fails open on
     // missing/malformed rows. Pure logic: src/lib/htf-advisor.ts.
     if (cfg.advisorEnabled) {
-      const sideState = advisorVetoFor(advisor?.[pair], signal.side, cfg.advisorVetoThreshold);
+      // Per-side veto thresholds (2026-09-08): SHORT blocks on any single
+      // flag (replay: every flagged short lost), LONG needs confluence.
+      const sideThreshold =
+        signal.side === "LONG" ? cfg.advisorLongThreshold : cfg.advisorShortThreshold;
+      const sideState = advisorVetoFor(advisor?.[pair], signal.side, sideThreshold);
       if (sideState.status === "veto") {
         return {
           pair,
-          result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.votes}/${cfg.advisorVetoThreshold} signals: ${sideState.reasons.join("; ")})`,
+          result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.votes}/${sideThreshold} signals: ${sideState.reasons.join("; ")})`,
         };
       }
     }

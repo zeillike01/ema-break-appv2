@@ -82,7 +82,13 @@ export interface StrategyConfig {
   // OFF (validate on paper first). See getConfig in strategyEngine.ts for
   // the paper-default handling.
   advisorEnabled: boolean;
-  advisorVetoThreshold: number;      // votes needed to veto (default 2 = confluence)
+  advisorVetoThreshold: number;      // SHARED votes needed to veto (default 2 = confluence)
+  // Per-side overrides (2026-09-08, replay-validated): the SHORT veto is a
+  // pure winner (0% WR on every flagged short) and needs no confluence —
+  // advisorShortThreshold 1 blocks shorts on any single flag. LONG keeps 2
+  // (needs the exhaustion pair). Unset side = fall back to advisorVetoThreshold.
+  advisorLongThreshold: number;
+  advisorShortThreshold: number;
   advisorDivergenceAgeBars: number;  // 4H bars a confirmed divergence stays active (6 = 24h)
   advisorVwapExtremePct: number;     // % stretch above/below 4H VWAP that flags exhaustion (3)
   advisorRsiExtreme: number;         // RSI level counted as stretched (70)
@@ -157,6 +163,11 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // run-divergence-lab.ts as the confluence needed to beat 50/50 noise.
   advisorEnabled: false,
   advisorVetoThreshold: 2,
+  // Per-side thresholds default to the shared value (resolveConfig keeps
+  // them in sync if the shared knob changes). SHORT = 1 is the replay
+  // finding (every flagged short lost — no confluence needed); LONG = 2.
+  advisorLongThreshold: 2,
+  advisorShortThreshold: 2,
   advisorDivergenceAgeBars: 6,
   advisorVwapExtremePct: 3,
   advisorRsiExtreme: 70,
@@ -208,6 +219,13 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     breakerMaxDailyLossPct: c.breakerMaxDailyLossPct ?? DEFAULT_CONFIG.breakerMaxDailyLossPct,
     advisorEnabled: c.advisorEnabled ?? DEFAULT_CONFIG.advisorEnabled,
     advisorVetoThreshold: c.advisorVetoThreshold ?? DEFAULT_CONFIG.advisorVetoThreshold,
+    // Per-side thresholds: fall back to the RESOLVED shared threshold, so a
+    // stored row that only ever set advisorVetoThreshold keeps both sides in
+    // sync automatically.
+    advisorLongThreshold:
+      c.advisorLongThreshold ?? c.advisorVetoThreshold ?? DEFAULT_CONFIG.advisorVetoThreshold,
+    advisorShortThreshold:
+      c.advisorShortThreshold ?? c.advisorVetoThreshold ?? DEFAULT_CONFIG.advisorVetoThreshold,
     advisorDivergenceAgeBars: c.advisorDivergenceAgeBars ?? DEFAULT_CONFIG.advisorDivergenceAgeBars,
     advisorVwapExtremePct: c.advisorVwapExtremePct ?? DEFAULT_CONFIG.advisorVwapExtremePct,
     advisorRsiExtreme: c.advisorRsiExtreme ?? DEFAULT_CONFIG.advisorRsiExtreme,

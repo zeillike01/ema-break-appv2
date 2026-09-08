@@ -9,7 +9,9 @@
  *
  * Signal sources (each casts a WEIGHTED vote via advisorSignalWeights —
  * strong tells cast 2, weak cast 0.5, the rest 1; a side is vetoed when
- * votes >= advisorVetoThreshold, default 2 — confluence required, fail-open):
+ * votes >= its threshold — advisorLongThreshold / advisorShortThreshold,
+ * each falling back to advisorVetoThreshold, default 2 — confluence
+ * required on LONG, any single flag on SHORT — fail-open):
  *
  *   DIVERGENCE (price makes a higher high / lower low on 4H while the
  *   indicator disagrees — classic reversal tell; measured on the cached 193d
@@ -57,7 +59,14 @@ import type { Kline } from "./types";
 
 export interface AdvisorConfig {
   advisorEnabled: boolean;
-  advisorVetoThreshold: number;      // votes needed to veto a side (default 2)
+  advisorVetoThreshold: number;      // SHARED votes needed to veto a side (default 2)
+  // Per-side overrides (2026-09-08, replay-validated): the SHORT veto is a
+  // pure winner (every flagged short lost, 0% WR) and needs NO confluence,
+  // while LONG vetoes need the exhaustion pair (CMF+THIN). advisorShortThreshold
+  // = 1 blocks shorts on any single flag; LONG stays at 2. When a side field
+  // is unset, the shared advisorVetoThreshold applies to that side.
+  advisorLongThreshold: number;
+  advisorShortThreshold: number;
   advisorDivergenceAgeBars: number;  // 4H bars a confirmed divergence stays active (6 = 24h)
   advisorVwapExtremePct: number;     // close vs 4H VWAP stretch that flags exhaustion (default 3)
   advisorRsiExtreme: number;         // RSI level that counts as stretched (default 70)
@@ -340,7 +349,7 @@ export function evaluateAdvisor(
   cfg: Pick<
     AdvisorConfig,
     "advisorVetoThreshold" | "advisorDivergenceAgeBars" | "advisorVwapExtremePct" | "advisorRsiExtreme"
-  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight">>,
+  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold">>,
 ): AdvisorPairState | undefined {
   if (!klines || klines.length < MIN_BARS) return undefined;
 
@@ -383,6 +392,11 @@ export function evaluateAdvisor(
   // callers written before the weighted change compile and behave identically.
   const strongWeight = cfg.advisorStrongWeight ?? 2;
   const weakWeight = cfg.advisorWeakWeight ?? 0.5;
+  // Per-side thresholds: each side defaults to the shared advisorVetoThreshold
+  // unless its own override is set. SHORT = 1 is the replay-validated "any
+  // flagged short loses" rule; LONG keeps confluence.
+  const longThreshold = cfg.advisorLongThreshold ?? cfg.advisorVetoThreshold;
+  const shortThreshold = cfg.advisorShortThreshold ?? cfg.advisorVetoThreshold;
 
   const ext = cfg.advisorVwapExtremePct;
   const hot = cfg.advisorRsiExtreme;
@@ -408,8 +422,6 @@ export function evaluateAdvisor(
   const shortVotes = (rsiBull ? w.rsiBull : 0) + (obvBull ? w.obvBull : 0) +
     (adBull ? w.adBull : 0) + (cmfBull ? w.cmfBull : 0) +
     (vwapExhaustShort ? w.vwapExhaustShort : 0) + (thin.short ? w.thinZoneShort : 0);
-
-  const threshold = cfg.advisorVetoThreshold;
 
   const longReasons: string[] = [];
   if (rsiBear) longReasons.push("4H RSI bearish divergence (price HH, RSI LH)");
@@ -441,12 +453,12 @@ export function evaluateAdvisor(
     thinZoneLong: thin.long,
     thinZoneShort: thin.short,
     long: {
-      status: longVotes >= threshold ? "veto" : "ok",
+      status: longVotes >= longThreshold ? "veto" : "ok",
       votes: longVotes,
       reasons: longReasons,
     },
     short: {
-      status: shortVotes >= threshold ? "veto" : "ok",
+      status: shortVotes >= shortThreshold ? "veto" : "ok",
       votes: shortVotes,
       reasons: shortReasons,
     },

@@ -124,6 +124,17 @@ export const advisorTick = action({
       typeof config?.advisorVetoThreshold === "number"
         ? config.advisorVetoThreshold
         : 2;
+    // Per-side veto thresholds (2026-09-08): SHORT=1 blocks shorts on any
+    // single flag (every flagged short lost in the replay); LONG stays 2.
+    // Each falls back to the shared advisorVetoThreshold when unset.
+    const longThreshold =
+      typeof config?.advisorLongThreshold === "number"
+        ? config.advisorLongThreshold
+        : vetoThreshold;
+    const shortThreshold =
+      typeof config?.advisorShortThreshold === "number"
+        ? config.advisorShortThreshold
+        : vetoThreshold;
     const divergenceAgeBars =
       typeof config?.advisorDivergenceAgeBars === "number"
         ? config.advisorDivergenceAgeBars
@@ -153,6 +164,8 @@ export const advisorTick = action({
           const klines = await fetchKlines(pair, "4h", ADVISOR_4H_BARS);
           const state = evaluateAdvisor(klines, {
             advisorVetoThreshold: vetoThreshold,
+            advisorLongThreshold: longThreshold,
+            advisorShortThreshold: shortThreshold,
             advisorDivergenceAgeBars: divergenceAgeBars,
             advisorVwapExtremePct: vwapExtremePct,
             advisorRsiExtreme: rsiExtreme,

@@ -99,8 +99,11 @@ const FIELDS: FieldDef[] = [
   { key: "breakerMinWr", label: "Min win rate (20 closes)", type: "number", min: 0, max: 0.6, step: 0.01, group: "Breaker" },
   { key: "breakerMaxDailyLossPct", label: "Max daily loss (of balance)", type: "number", min: 0, max: 0.2, step: 0.01, group: "Breaker" },
   // HTF advisor (2026-09-08): confluence threshold + divergence/exhaustion
-  // tuning. Threshold 2 = RSI + a volume line, or two exhaustion tells.
-  { key: "advisorVetoThreshold", label: "Veto threshold", type: "number", min: 1, max: 6, step: 1, group: "Advisor" },
+  // tuning. Shared threshold is the fallback; per-side overrides win when
+  // set (SHORT=1 = any flagged short loses — replay-validated 0% WR).
+  { key: "advisorVetoThreshold", label: "Veto threshold (shared)", type: "number", min: 1, max: 6, step: 1, group: "Advisor" },
+  { key: "advisorLongThreshold", label: "Veto threshold · long", type: "number", min: 1, max: 6, step: 1, group: "Advisor" },
+  { key: "advisorShortThreshold", label: "Veto threshold · short", type: "number", min: 1, max: 6, step: 1, group: "Advisor" },
   { key: "advisorDivergenceAgeBars", label: "Divergence age (4H bars)", type: "number", min: 1, max: 24, step: 1, group: "Advisor" },
   { key: "advisorVwapExtremePct", label: "VWAP stretch %", type: "number", min: 0.5, max: 10, step: 0.5, group: "Advisor" },
   { key: "advisorRsiExtreme", label: "RSI extreme", type: "number", min: 50, max: 90, step: 1, group: "Advisor" },

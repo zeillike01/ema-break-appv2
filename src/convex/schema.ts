@@ -292,6 +292,11 @@ const schema = defineSchema(
       // advisorEnabled defaults ON for paper (see getConfig), OFF for live.
       advisorEnabled: v.optional(v.boolean()),
       advisorVetoThreshold: v.optional(v.number()),
+      // Per-side overrides (2026-09-08): SHORT=1 blocks shorts on any single
+      // flag (every flagged short lost in the replay); LONG stays 2. Unset =
+      // fall back to advisorVetoThreshold.
+      advisorLongThreshold: v.optional(v.number()),
+      advisorShortThreshold: v.optional(v.number()),
       advisorDivergenceAgeBars: v.optional(v.number()),
       advisorVwapExtremePct: v.optional(v.number()),
       advisorRsiExtreme: v.optional(v.number()),

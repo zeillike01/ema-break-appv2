@@ -110,6 +110,36 @@ function toppingWithBearishDivergence(): Kline[] {
   return k;
 }
 
+/** Mirror: pivot A (low), bounce, lower-low pivot B (100→99.4 area) with
+ *  RSI/OBV HIGHER at B than A, then 6 bars of post-confirmation chop. */
+function bottomingWithBullishDivergence(): Kline[] {
+  const k = downtrendBase(170, 100);
+  const base = k[k.length - 1].close;
+  // pivot A (low) at idx 174
+  const down = [base, base - 0.2, base - 0.4, base - 0.6];
+  for (let i = 0; i < 4; i++) {
+    const o = down[i];
+    const c = down[i] - 0.3;
+    k.push(bar(o, o + 0.1, c - 0.1, c, 10)); // reds
+  }
+  const aLow = down[3] - 0.3;
+  // bounce bars (must stay above aLow)
+  k.push(bar(aLow + 0.05, aLow + 0.5, aLow, aLow + 0.4, 10));
+  k.push(bar(aLow + 0.4, aLow + 0.75, aLow + 0.2, aLow + 0.7, 10));
+  k.push(bar(aLow + 0.7, aLow + 1.0, aLow + 0.5, aLow + 0.95, 10));
+  // lower low pivot B at idx 180 (BIG volume on the drop so OBV stays LOW,
+  // then recovery — the indicator comparison is at the pivots)
+  const bLow = aLow - 0.6; // LOWER LOW
+  k.push(bar(aLow + 0.3, aLow + 0.7, bLow, bLow + 0.15, 100)); // 180 = pivot B, heavy volume
+  k.push(bar(bLow + 0.15, bLow + 0.55, bLow + 0.05, bLow + 0.5, 100)); // 181
+  k.push(bar(bLow + 0.5, bLow + 0.9, bLow + 0.4, bLow + 0.85, 100)); // 182 → fire
+  for (let i = 0; i < 6; i++) {
+    const p = bLow + 0.85 + i * 0.05;
+    k.push(bar(p, p + 0.3, p - 0.2, p + (i % 2 === 0 ? 0.08 : -0.04), 10));
+  }
+  return k;
+}
+
 describe("evaluateAdvisor", () => {
   it("fails open on insufficient history", () => {
     const k: Kline[] = [];
@@ -150,37 +180,38 @@ describe("evaluateAdvisor", () => {
   });
 
   it("mirrors: bullish divergence at a 4H bottom vetoes SHORT — STRONG, vetoes alone", () => {
-    const k = downtrendBase(170, 100);
-    const base = k[k.length - 1].close;
-    // pivot A (low) at idx 174
-    const down = [base, base - 0.2, base - 0.4, base - 0.6];
-    for (let i = 0; i < 4; i++) {
-      const o = down[i];
-      const c = down[i] - 0.3;
-      k.push(bar(o, o + 0.1, c - 0.1, c, 10)); // reds
-    }
-    const aLow = down[3] - 0.3;
-    // bounce bars (must stay above aLow)
-    k.push(bar(aLow + 0.05, aLow + 0.5, aLow, aLow + 0.4, 10));
-    k.push(bar(aLow + 0.4, aLow + 0.75, aLow + 0.2, aLow + 0.7, 10));
-    k.push(bar(aLow + 0.7, aLow + 1.0, aLow + 0.5, aLow + 0.95, 10));
-    // lower low pivot B at idx 180 (BIG volume on the drop so OBV stays LOW,
-    // then recovery — the indicator comparison is at the pivots)
-    const bLow = aLow - 0.6; // LOWER LOW
-    k.push(bar(aLow + 0.3, aLow + 0.7, bLow, bLow + 0.15, 100)); // 180 = pivot B, heavy volume
-    k.push(bar(bLow + 0.15, bLow + 0.55, bLow + 0.05, bLow + 0.5, 100)); // 181
-    k.push(bar(bLow + 0.5, bLow + 0.9, bLow + 0.4, bLow + 0.85, 100)); // 182 → fire
-    for (let i = 0; i < 6; i++) {
-      const p = bLow + 0.85 + i * 0.05;
-      k.push(bar(p, p + 0.3, p - 0.2, p + (i % 2 === 0 ? 0.08 : -0.04), 10));
-    }
-    const s = evaluateAdvisor(k, CFG)!;
+    const s = evaluateAdvisor(bottomingWithBullishDivergence(), CFG)!;
     expect(s).toBeDefined();
     expect(s.rsiBull).toBe(true);
     // STRONG side: bullish divergence casts 2 votes — vetoes even alone.
     expect(s.short.votes).toBeGreaterThanOrEqual(2);
     expect(s.short.status).toBe("veto");
     expect(s.short.reasons.join(" ")).toContain("RSI bullish");
+  });
+
+  it("applies per-side thresholds: LONG override gates the cluster, SHORT uses the shared value", () => {
+    const k = toppingWithBearishDivergence();
+    // Long votes ≈ 3.0 (RSI 0.5 + OBV 0.5 + A/D 1 + CMF 1):
+    //   long override 5 → ok, shared 2 → veto (fallback), shared 5 → ok.
+    expect(evaluateAdvisor(k, { ...CFG, advisorVetoThreshold: 2, advisorLongThreshold: 5 })!.long.status).toBe("ok");
+    expect(evaluateAdvisor(k, { ...CFG, advisorVetoThreshold: 2 })!.long.status).toBe("veto");
+    expect(evaluateAdvisor(k, { ...CFG, advisorVetoThreshold: 5 })!.long.status).toBe("ok");
+    // SHORT on this fixture has 0 votes — ok even at threshold 1.
+    expect(evaluateAdvisor(k, { ...CFG, advisorShortThreshold: 1 })!.short.status).toBe("ok");
+  });
+
+  it("per-side SHORT threshold: 1 vetoes the bullish flag, votes+1 does not", () => {
+    const s1 = evaluateAdvisor(bottomingWithBullishDivergence(), { ...CFG, advisorShortThreshold: 1 })!;
+    expect(s1.short.status).toBe("veto");
+    const votes = s1.short.votes;
+    expect(votes).toBeGreaterThanOrEqual(2);
+    // A threshold above the actual vote count must NOT veto (semantics, not
+    // a magic number — the fixture's bullish flags stack to >= 3 votes).
+    const sHigh = evaluateAdvisor(bottomingWithBullishDivergence(), { ...CFG, advisorShortThreshold: votes + 1 })!;
+    expect(sHigh.short.status).toBe("ok");
+    // LONG side keeps the shared threshold (2) and is unaffected by the
+    // SHORT override (0 bearish votes on this fixture).
+    expect(s1.long.status).toBe("ok");
   });
 
   it("flags VWAP exhaustion long when stretched with hot RSI and draining CMF", () => {
@@ -312,5 +343,15 @@ describe("advisorVetoFor (engine gate over the STORED flat doc shape)", () => {
     expect(advisorVetoFor(weak, "LONG", 2).status).toBe("ok");
     const cluster = { ...weak, longStatus: "veto", longVotes: 3.0 };
     expect(advisorVetoFor(cluster, "LONG", 2).status).toBe("veto");
+  });
+
+  it("per-side SHORT threshold 1 vetoes a lone 1-vote flag through the stored gate", () => {
+    // advisorShortThreshold: 1 is the replay-validated "any flagged short
+    // loses" rule — a single bullish signal (1 stored vote) must veto when
+    // the book's short threshold is 1, and stay open at the shared 2.
+    const lone = { shortStatus: "veto", shortVotes: 1, shortReasons: ["4H RSI bullish divergence (price LL, RSI HL)"] };
+    expect(advisorVetoFor(lone, "SHORT", 1).status).toBe("veto");
+    expect(advisorVetoFor(lone, "SHORT", 2).status).toBe("ok");
+    expect(advisorVetoFor(lone, "LONG", 1).status).toBe("ok"); // other side untouched
   });
 });
