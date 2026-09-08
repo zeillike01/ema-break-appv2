@@ -26,6 +26,7 @@ import {
   type StrategyConfig,
   computeLayer2Signal,
   resolveConfig,
+  resolveFundingRate,
 } from "../lib/layer2-signal";
 import { buildTradeEnrichment } from "./paperTrading";
 
@@ -287,7 +288,7 @@ async function processPair(
       closes,
       metrics.imbalance,
       metrics.flowBias,
-      metrics.fundingRate,
+      resolveFundingRate(metrics.fundingRate, metrics.fundingValid),
       metrics.atrPct,
       metrics.candleRangePct,
       metrics.spreadPct,

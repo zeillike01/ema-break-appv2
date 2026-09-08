@@ -56,6 +56,7 @@ import {
   computeLayer2Signal,
   evaluateChaseGuard,
   mergePendingSignal,
+  resolveFundingRate,
   type PendingSignal,
 } from "../lib/layer2-signal";
 import { computeOrderSize, expectedExitPrice, estimateExit } from "../lib/live-math";
@@ -403,7 +404,7 @@ async function processPairLive(
       closes,
       metrics.imbalance,
       metrics.flowBias,
-      metrics.fundingRate,
+      resolveFundingRate(metrics.fundingRate, metrics.fundingValid),
       metrics.atrPct,
       metrics.candleRangePct,
       metrics.spreadPct,

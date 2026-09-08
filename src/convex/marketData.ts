@@ -230,6 +230,7 @@ export const recordLayer1Tick = mutation({
         imbalance: v.number(),
         flowBias: v.number(),
         fundingRate: v.number(),
+        fundingValid: v.optional(v.boolean()),
         atrPct: v.number(),
         candleRangePct: v.number(),
         vol24h: v.number(),
@@ -355,6 +356,7 @@ export const marketDataTick = action({
           imbalance: number;
           flowBias: number;
           fundingRate: number;
+          fundingValid: boolean;
           atrPct: number;
           candleRangePct: number;
           vol24h: number;
@@ -398,6 +400,7 @@ export const marketDataTick = action({
                   imbalance: metrics.imbalance,
                   flowBias: metrics.flowBias,
                   fundingRate: metrics.fundingRate,
+                  fundingValid: metrics.fundingValid,
                   atrPct: metrics.atrPct,
                   candleRangePct: metrics.candleRangePct,
                   vol24h: metrics.vol24h,

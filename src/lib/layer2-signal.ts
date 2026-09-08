@@ -28,6 +28,9 @@ export interface StrategyConfig {
   feePct: number;
   bookWeight: number;
   flowWeight: number;
+  // Funding is a required agreement gate for entries. The legacy mode/weight
+  // fields remain in the config shape so older Convex rows still decode, but
+  // resolveConfig always normalizes the active policy to strict.
   fundingWeight: number;
   fundingMode: "bonus" | "strict";
   fundingBonusThreshold: number;
@@ -84,10 +87,11 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   shortSessions: [],
   bookWeight: 22,
   flowWeight: 22,
-  // Funding is a small confirmation bonus by default. The strict mode is
-  // available for comparison and vetoes only the side that disagrees.
+  // Funding is mandatory: a valid perpetual rate must be available and agree
+  // with the direction. LONG accepts negative/neutral funding; SHORT accepts
+  // positive/neutral funding. Missing funding blocks both sides.
   fundingWeight: 2,
-  fundingMode: "bonus",
+  fundingMode: "strict",
   fundingBonusThreshold: 0.00005,
   // ANALYTICS FINDING (2026-09-03, mistake taxonomy on 116 closed trades):
   // ARB + ENA are the BAD_ENTRY repeat offenders (9 + 4 of 21 BAD_ENTRY
@@ -136,7 +140,9 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     bookWeight: c.bookWeight ?? DEFAULT_CONFIG.bookWeight,
     flowWeight: c.flowWeight ?? DEFAULT_CONFIG.flowWeight,
     fundingWeight: c.fundingWeight ?? DEFAULT_CONFIG.fundingWeight,
-    fundingMode: c.fundingMode === "strict" ? "strict" : DEFAULT_CONFIG.fundingMode,
+    // Funding is always mandatory. Keep accepting legacy "bonus" rows, but
+    // never let an old stored mode weaken the paper/live entry gate.
+    fundingMode: "strict",
     fundingBonusThreshold: c.fundingBonusThreshold ?? DEFAULT_CONFIG.fundingBonusThreshold,
     blocklist: c.blocklist ?? DEFAULT_CONFIG.blocklist,
     htfShortEma: c.htfShortEma ?? DEFAULT_CONFIG.htfShortEma,
@@ -146,6 +152,16 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     maxSignalDriftPct: c.maxSignalDriftPct ?? DEFAULT_CONFIG.maxSignalDriftPct,
     signalMaxAgeMin: c.signalMaxAgeMin ?? DEFAULT_CONFIG.signalMaxAgeMin,
   };
+}
+
+/**
+ * Convert a Layer 1 funding snapshot into an entry-safe value. A numeric zero
+ * is a valid neutral funding rate only when the snapshot explicitly says the
+ * fetch succeeded; missing validity fails closed instead of becoming neutral.
+ */
+export function resolveFundingRate(rate: unknown, valid: unknown): number | undefined {
+  if (valid !== true || typeof rate !== "number" || !Number.isFinite(rate)) return undefined;
+  return rate;
 }
 
 /**
@@ -200,7 +216,7 @@ export function computeLayer2Signal(
   closes: number[],
   imbalance: number,
   flowBias: number,
-  fundingRate: number,
+  fundingRate: number | null | undefined,
   atrPct: number,
   candleRangePct: number,
   spreadPct: number,
@@ -250,25 +266,30 @@ export function computeLayer2Signal(
   shortScore -= flowScore;
   reasons.push(`Flow bias: ${flowBias.toFixed(2)}`);
 
-  // 4. Funding Rate (from Layer 1). In bonus mode funding is deliberately
-  // secondary: only a meaningful aligned rate adds a small score. In strict
-  // mode an opposite-sign rate vetoes that side, while zero remains neutral.
+  // 4. Funding Agreement (from Layer 1). Funding is a required entry
+  // criterion, not an optional score bonus. A missing/invalid rate blocks both
+  // sides because the Layer 1 fetcher uses 0 as its safe numeric fallback;
+  // callers must pass undefined when the fetch was not valid so neutral 0 is
+  // never confused with missing data.
   let longFundingBlocked = false;
   let shortFundingBlocked = false;
-  if (cfg.fundingMode === "strict") {
-    if (fundingRate > 0) {
-      longFundingBlocked = true;
-      reasons.push(`Strict funding veto for LONG (${fundingRate.toFixed(5)})`);
-    } else if (fundingRate < 0) {
-      shortFundingBlocked = true;
-      reasons.push(`Strict funding veto for SHORT (${fundingRate.toFixed(5)})`);
-    }
-  } else if (fundingRate <= -cfg.fundingBonusThreshold) {
-    longScore += cfg.fundingWeight;
-    reasons.push(`Aligned LONG funding bonus (${fundingRate.toFixed(5)})`);
-  } else if (fundingRate >= cfg.fundingBonusThreshold) {
-    shortScore += cfg.fundingWeight;
-    reasons.push(`Aligned SHORT funding bonus (${fundingRate.toFixed(5)})`);
+  const rate =
+    typeof fundingRate === "number" && Number.isFinite(fundingRate)
+      ? fundingRate
+      : undefined;
+  if (rate == null) {
+    longFundingBlocked = true;
+    shortFundingBlocked = true;
+    blockers.push("Funding rate unavailable");
+    reasons.push("No valid perpetual funding rate");
+  } else if (rate > 0) {
+    longFundingBlocked = true;
+    reasons.push(`Funding veto for LONG (${rate.toFixed(5)})`);
+  } else if (rate < 0) {
+    shortFundingBlocked = true;
+    reasons.push(`Funding veto for SHORT (${rate.toFixed(5)})`);
+  } else {
+    reasons.push("Funding is neutral (both sides allowed)");
   }
 
   // 5. Spread Quality (from Layer 1)

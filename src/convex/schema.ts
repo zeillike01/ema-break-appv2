@@ -164,6 +164,7 @@ const schema = defineSchema(
       imbalance: v.number(),                     // (bid - ask) / (bid + ask) → -1 to +1
       flowBias: v.number(),                      // (buy - sell) / (buy + sell) → -1 to +1
       fundingRate: v.number(),                   // perpetual funding rate
+      fundingValid: v.optional(v.boolean()),     // true only when MEXC returned a valid rate
       atrPct: v.number(),                        // ATR(14) as % of price on 1m candles
       candleRangePct: v.number(),                // current candle range as % of price
       vol24h: v.number(),                        // 24h quote volume
@@ -184,6 +185,7 @@ const schema = defineSchema(
           imbalance: v.number(),
           flowBias: v.number(),
           fundingRate: v.number(),
+          fundingValid: v.optional(v.boolean()),
           atrPct: v.number(),
           candleRangePct: v.number(),
           vol24h: v.number(),
