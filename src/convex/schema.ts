@@ -512,6 +512,13 @@ const schema = defineSchema(
           shortVotes: v.number(),
           longReasons: v.array(v.string()),
           shortReasons: v.array(v.string()),
+          // BTC-only regime read (2026-09-08): 1H EMA20-slope percentile
+          // classification (up/down/chop) + 1h % change, computed once per
+          // advisor tick from a single extra BTC 1H fetch. Filled only on the
+          // BTC row; other pairs leave these unset. The frontend reads this
+          // for the Advanced Data BTC behavior card — no per-render I/O.
+          btcRegime: v.optional(v.string()),
+          btcChange1h: v.optional(v.number()),
         }),
       ),
     }).index("by_timestamp", ["timestamp"]),

@@ -16,7 +16,8 @@
  *       results, so the cron is aligned to the 4H close instead: 6 runs/day
  *       instead of 24, i.e. 4x fewer MEXC kline fetches and doc writes) *   → fetchKlines(pair, "4h", 400) per tracked pair (ADVISOR_PAIRS = the 20
  *     entry pairs + BTC — BTC is the regime leader, scored so the next bleed
- *     gets a divergence/exhaustion read on the leader too)
+ *     gets a divergence/exhaustion read on the leader too) + ONE extra BTC
+ *     1H fetch per run for the live regime label (btcRegime on the BTC row)
  *     → evaluateAdvisor()  (pure logic, src/lib/htf-advisor.ts)
  *     → recordAdvisorTick (one batched doc) + prune old rows; skipped when
  *       no pair produced data (a bad tick must not clobber a good doc)
@@ -47,6 +48,41 @@ const TICK_MAX_AGE_MS = 48 * 60 * 60 * 1000; // keep advisor ticks < 48h (pruned
 // engine can then veto alt entries off BTC's verdict (regime layer) without
 // BTC itself ever taking trades.
 export const ADVISOR_PAIRS: string[] = [...LAYER1_PAIRS, "BTC"];
+
+/**
+ * BTC 1H regime classification — IDENTICAL math to paperTrading's
+ * btcTrendAtEntry enrichment (percentile of the 1H EMA20 slope: >p67 = up,
+ * <p33 = down, else chop) so the label the frontend shows matches the label
+ * mining already stores per trade. One 1H kline fetch per advisor tick (6/day)
+ * — batched into the same advisorTicks doc, so clients pay zero extra I/O.
+ */
+function btcRegimeOf(k1h: { close: number }[]): {
+  btcRegime: "up" | "down" | "chop";
+  btcChange1h: number;
+} {
+  const closes = k1h.map((k) => k.close);
+  const kFactor = 2 / 21;
+  let ema = closes[0];
+  const slopes: number[] = [];
+  for (let i = 1; i < closes.length; i++) {
+    const prevEma = ema;
+    ema = closes[i] * kFactor + ema * (1 - kFactor);
+    if (prevEma > 0) slopes.push((ema - prevEma) / prevEma);
+  }
+  let btcRegime: "up" | "down" | "chop" = "chop";
+  if (slopes.length >= 5) {
+    const sorted = [...slopes].sort((a, b) => a - b);
+    const p33 = sorted[Math.floor(sorted.length * 0.33)];
+    const p67 = sorted[Math.floor(sorted.length * 0.67)];
+    const currentSlope = slopes[slopes.length - 1];
+    btcRegime = currentSlope > p67 ? "up" : currentSlope < p33 ? "down" : "chop";
+  }
+  const btcChange1h =
+    closes.length >= 2
+      ? ((closes[closes.length - 1] - closes[closes.length - 2]) / closes[closes.length - 2]) * 100
+      : 0;
+  return { btcRegime, btcChange1h };
+}
 
 /** Serialize the pure advisor state into the stored (flat) doc shape. */
 function toStored(s: AdvisorPairState) {
@@ -166,7 +202,13 @@ export const advisorTick = action({
         ? config.advisorWeakWeight
         : 0.5;
 
-    const metrics: Record<string, ReturnType<typeof toStored>> = {};
+    // Stored per-pair shape + the BTC-only optional regime fields (filled
+    // below with one extra 1H fetch — other pairs leave them unset).
+    type StoredMetrics = ReturnType<typeof toStored> & {
+      btcRegime?: string;
+      btcChange1h?: number;
+    };
+    const metrics: Record<string, StoredMetrics> = {};
 
     await Promise.all(
       ADVISOR_PAIRS.map(async (pair) => {
@@ -207,6 +249,23 @@ export const advisorTick = action({
         }
       }),
     );
+
+    // BTC regime read — ONE extra 1H fetch per advisor run (not per pair):
+    // attach the same up/down/chop percentile classification the mining data
+    // records per trade, so the frontend's BTC behavior card shows the LIVE
+    // regime without any per-render I/O. Only fills when BTC's 4H metrics
+    // made it into the doc (skip silently otherwise — the doc stays valid).
+    if (metrics.BTC) {
+      try {
+        const k1h = await fetchKlines("BTC", "1h", 720);
+        if (k1h.length >= 20) {
+          const { btcRegime, btcChange1h } = btcRegimeOf(k1h);
+          metrics.BTC = { ...metrics.BTC, btcRegime, btcChange1h };
+        }
+      } catch (e: any) {
+        results.push(`BTC regime: error (${e?.message ?? "fetch failed"}) — skipping`);
+      }
+    }
 
     // Zero pairs with data (MEXC down / rate-limited): do NOT write — an
     // empty doc would mask the previous good one and silently disable the

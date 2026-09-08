@@ -18,6 +18,7 @@ import { useMemo } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
+import { BtcRegimeCard } from "@/components/BtcRegimeCard";
 import { summarizeBook } from "@/lib/book-summary";
 import { cn } from "@/lib/utils";
 import {
@@ -48,11 +49,13 @@ function sum(vals: number[]) {
 export function LiveAdvancedView() {
   const rows = useQuery((api as any).liveEngine.getLiveTradesRaw);
   const loading = rows === undefined;
+  // Hoisted to component scope so the BTC regime card can reuse the same
+  // closed set without a second filter pass.
+  const closed = ((rows ?? []) as any[]).filter(
+    (r) => r.status === "closed" && r.pnlUsd != null,
+  );
 
   const data = useMemo(() => {
-    const closed = ((rows ?? []) as any[]).filter(
-      (r) => r.status === "closed" && r.pnlUsd != null,
-    );
     // One shared aggregator with the paper panel — the two books can never
     // drift on session × direction / worst-cell / per-pair math. Fees are
     // summed locally (live rows carry `feesUsd`; paper carries totalFeesUsd).
@@ -108,7 +111,7 @@ export function LiveAdvancedView() {
       perPair,
       worstTrades: agg.worstTrades as any[],
     };
-  }, [rows]);
+  }, [closed]);
 
   if (loading) {
     return (
@@ -154,6 +157,9 @@ export function LiveAdvancedView() {
           />
         </div>
       </GlassCard>
+
+      {/* ── BTC Regime & Behavior ── */}
+      <BtcRegimeCard closedTrades={closed} />
 
       {/* ── Session Breakdown ── */}
       <GlassCard className="p-4">

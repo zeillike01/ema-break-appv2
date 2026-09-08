@@ -5,6 +5,7 @@
  */
 import { useMemo } from "react";
 import { GlassCard } from "@/components/GlassPanel";
+import { BtcRegimeCard } from "@/components/BtcRegimeCard";
 import { summarizeBook } from "@/lib/book-summary";
 import { cn } from "@/lib/utils";
 import {
@@ -305,6 +306,9 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
           />
         </div>
       </GlassCard>
+
+      {/* ── BTC Regime & Behavior ── */}
+      <BtcRegimeCard closedTrades={closed} />
 
       {/* ── MFE / MAE / Capture ── */}
       <GlassCard className="p-4">
