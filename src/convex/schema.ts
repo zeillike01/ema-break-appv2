@@ -202,13 +202,16 @@ const schema = defineSchema(
     // slow tick can't self-overlap and double-fetch everything).
     layer1Cache: defineTable({
       scanLockUntil: v.optional(v.number()), // run-guard lease expiry (ms epoch)
-      // Incremented when funding endpoint parsing changes so legacy fallback
-      // values are revalidated once instead of remaining fresh for 8 hours.
-      fundingCacheVersion: v.optional(v.number()),
       funding: v.optional(
         v.record(
           v.string(),
-          v.object({ rate: v.number(), fetchedAt: v.number() }),
+          v.object({
+            rate: v.number(),
+            fetchedAt: v.number(),
+            // Cache format version lets endpoint changes invalidate each pair
+            // independently, without treating legitimate zero rates as bad.
+            version: v.optional(v.number()),
+          }),
         ),
       ),
       contractSize: v.optional(
