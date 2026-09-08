@@ -114,7 +114,7 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   minScore: 8,
   minGap: 2,
   stopLossPct: 1.5,
-  takeProfitPct: 2.0,
+  takeProfitPct: 3.0, // 2R (TP = 2 × SL); was 2.0 (1.33R), drifted to 4.0 (2.67R) in stored rows — reset to 2R 2026-09-08
   spreadTight: 0.04,
   spreadWide: 0.12,
   atrSpikeMult: 2.0,

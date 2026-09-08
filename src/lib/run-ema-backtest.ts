@@ -68,7 +68,7 @@ const EMA_WINDOW = 400;   // the engine's EMA window (400 × 15m ≈ 4.2 days)
 const COOLDOWN_MS = 60 * 60_000;
 const BLOCKLIST = ["ARB", "ENA"];
 const SL_PCT = 0.015;     // cfg.stopLossPct 1.5%
-const TP_PCT = 0.02;      // cfg.takeProfitPct 2.0%
+const TP_PCT = 0.03;      // cfg.takeProfitPct 3.0% (2R as of 2026-09-08; was 2.0 then 4.0 in stored rows)
 const TAKER_FEE = 0.0006;
 const MAKER_FEE = 0.0002;
 const EXIT_SLIP = 3 / 10_000; // 3 bps
@@ -100,11 +100,21 @@ interface LogSignal {
   atrPct: number;
 }
 
+interface SimTrade {
+  coin: string;
+  side: string;
+  entryTime: number;
+  r: number;
+  pnlUsd: number;
+  exitReason: string;
+}
+
 interface SimResult {
   entries: number;
   wins: number;
   sumR: number;
   pnlUsd: number;
+  trades: SimTrade[];
 }
 
 /** Momentum + gap contributions of an EMA pair to the long/short scores. */
@@ -134,9 +144,24 @@ function sideWithEma(sig: LogSignal, fastVal: number, slowVal: number): { side: 
 
 function simStats(r: SimResult, label: string): void {
   const wr = r.entries ? (r.wins / r.entries) * 100 : 0;
+  const avgR = r.entries ? r.sumR / r.entries : 0;
   console.log(
-    `  ${label.padEnd(13)} ${String(r.entries).padStart(4)}t · WR ${wr.toFixed(1).padStart(5)}% · sumR ${r.sumR >= 0 ? "+" : ""}${r.sumR.toFixed(2).padStart(7)} · PnL ${r.pnlUsd >= 0 ? "+" : ""}$${r.pnlUsd.toFixed(2)}`,
+    `  ${label.padEnd(13)} ${String(r.entries).padStart(4)}t · WR ${wr.toFixed(1).padStart(5)}% · avgR ${avgR >= 0 ? "+" : ""}${avgR.toFixed(3).padStart(7)} · sumR ${r.sumR >= 0 ? "+" : ""}${r.sumR.toFixed(2).padStart(7)} · PnL ${r.pnlUsd >= 0 ? "+" : ""}$${r.pnlUsd.toFixed(2)}`,
   );
+}
+
+/** Max peak-to-trough drawdown of cumulative sumR over entry-ordered trades. */
+function maxDrawdown(trades: SimTrade[]): number {
+  const sorted = [...trades].sort((a, b) => a.entryTime - b.entryTime);
+  let cum = 0;
+  let peak = 0;
+  let worst = 0;
+  for (const t of sorted) {
+    cum += t.r;
+    if (cum > peak) peak = cum;
+    if (peak - cum > worst) worst = peak - cum;
+  }
+  return worst;
 }
 
 async function main(): Promise<void> {
@@ -209,7 +234,7 @@ async function main(): Promise<void> {
 
   // 3. Replay a config: per-coin sequential entries with gates + bar-walk exits.
   const replay = (fast: number, slow: number, useAdvisor: boolean): SimResult => {
-    const res: SimResult = { entries: 0, wins: 0, sumR: 0, pnlUsd: 0 };
+    const res: SimResult = { entries: 0, wins: 0, sumR: 0, pnlUsd: 0, trades: [] };
     for (const coin of coins) {
       const bars = k15[coin];
       if (!bars) continue;
@@ -278,6 +303,7 @@ async function main(): Promise<void> {
           if (r > 0) res.wins++;
           res.sumR += r;
           res.pnlUsd += gross - fees;
+          res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - fees, exitReason: exitReason ?? "EOW" });
           open = null;
         }
 
@@ -333,6 +359,7 @@ async function main(): Promise<void> {
         if (r > 0) res.wins++;
         res.sumR += r;
         res.pnlUsd += gross - notional * 2 * TAKER_FEE;
+        res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - notional * 2 * TAKER_FEE, exitReason: "EOW" });
       }
     }
     return res;
@@ -362,9 +389,86 @@ async function main(): Promise<void> {
   console.log(`  Replay 7/30: ${base7.entries}t, sumR ${base7.sumR >= 0 ? "+" : ""}${base7.sumR.toFixed(2)}, PnL ${base7.pnlUsd >= 0 ? "+" : ""}$${base7.pnlUsd.toFixed(2)}`);
   console.log(`  (difference = config-era drift + entry-price proxy + exit-tick granularity; the RELATIVE 5/20 vs 7/30 comparison is the signal)`);
 
+  // 5b. Side breakdown (advisor configs).
+  console.log(`\n── SIDE BREAKDOWN (with advisor) ──`);
+  for (const [label, r] of [
+    ["7/30 · LONG", base7Adv], ["7/30 · SHORT", base7Adv],
+    ["5/20 · LONG", ema5Adv], ["5/20 · SHORT", ema5Adv],
+  ] as [string, SimResult][]) {
+    const side = label.endsWith("LONG") ? "LONG" : "SHORT";
+    const ts = r.trades.filter((t) => t.side === side);
+    if (!ts.length) continue;
+    const wr = (ts.filter((t) => t.r > 0).length / ts.length) * 100;
+    const sum = ts.reduce((s, t) => s + t.r, 0);
+    console.log(`  ${label.padEnd(12)} ${String(ts.length).padStart(4)}t · WR ${wr.toFixed(1)}% · avgR ${(sum / ts.length).toFixed(3)} · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)}`);
+  }
+
+  // 5c. Per-coin comparison (with advisor).
+  console.log(`\n── PER-COIN (with advisor, coins with ≥ 5 trades in either) ──`);
+  const coins7 = new Map<string, SimTrade[]>();
+  const coins5 = new Map<string, SimTrade[]>();
+  for (const t of base7Adv.trades) { const a = coins7.get(t.coin) ?? []; a.push(t); coins7.set(t.coin, a); }
+  for (const t of ema5Adv.trades) { const a = coins5.get(t.coin) ?? []; a.push(t); coins5.set(t.coin, a); }
+  const coinRows: Array<[string, SimTrade[], SimTrade[]]> = [];
+  for (const c of new Set([...coins7.keys(), ...coins5.keys()])) {
+    const a = coins7.get(c) ?? [];
+    const b = coins5.get(c) ?? [];
+    if (a.length >= 5 || b.length >= 5) coinRows.push([c, a, b]);
+  }
+  coinRows.sort((x, y) => Math.abs(sumTrades(y[2]) - sumTrades(y[1])) - Math.abs(sumTrades(x[2]) - sumTrades(x[1])));
+  console.log(`  ${"COIN".padEnd(6)} ${`7/30`.padStart(14)} ${`5/20`.padStart(14)} ΔsumR`);
+  for (const [c, a, b] of coinRows) {
+    const sa = sumTrades(a);
+    const sb = sumTrades(b);
+    console.log(`  ${c.padEnd(6)} ${`${a.length}t ${sa >= 0 ? "+" : ""}${sa.toFixed(1)}R`.padStart(14)} ${`${b.length}t ${sb >= 0 ? "+" : ""}${sb.toFixed(1)}R`.padStart(14)} ${(sb - sa >= 0 ? "+" : "")}${(sb - sa).toFixed(1)}`);
+  }
+
+  // 5d. Drawdown (max peak-to-trough of cumulative sumR).
+  console.log(`\n── DRAWDOWN (max peak-to-trough, cumulative sumR) ──`);
+  for (const [label, r] of [
+    ["7/30 (no adv)", base7], ["5/20 (no adv)", ema5],
+    ["7/30 + advisor", base7Adv], ["5/20 + advisor", ema5Adv],
+  ] as [string, SimResult][]) {
+    console.log(`  ${label.padEnd(15)} ${maxDrawdown(r.trades).toFixed(2)}R`);
+  }
+
+  // 5e. Entry-level diff: trades 5/20 has that 7/30 doesn't, and vice versa.
+  console.log(`\n── ENTRY DIFF 5/20 vs 7/30 (with advisor) ──`);
+  const keyOf = (t: SimTrade) => `${t.coin}|${t.entryTime}`;
+  const set7 = new Set(base7Adv.trades.map(keyOf));
+  const set5 = new Set(ema5Adv.trades.map(keyOf));
+  const only5 = ema5Adv.trades.filter((t) => !set7.has(keyOf(t)));
+  const only7 = base7Adv.trades.filter((t) => !set5.has(keyOf(t)));
+  const sumOnly5 = sumTrades(only5);
+  const sumOnly7 = sumTrades(only7);
+  console.log(`  In 5/20 only: ${only5.length}t · sumR ${sumOnly5 >= 0 ? "+" : ""}${sumOnly5.toFixed(2)}`);
+  console.log(`  In 7/30 only: ${only7.length}t · sumR ${sumOnly7 >= 0 ? "+" : ""}${sumOnly7.toFixed(2)}`);
+  // Shared entry bars where the EMA pair changed the SIDE.
+  const byKey7 = new Map<string, SimTrade>();
+  for (const t of base7Adv.trades) byKey7.set(keyOf(t), t);
+  const byKey5 = new Map<string, SimTrade>();
+  for (const t of ema5Adv.trades) byKey5.set(keyOf(t), t);
+  const flips: Array<[SimTrade, SimTrade]> = [];
+  for (const [k, t7] of byKey7) {
+    const t5 = byKey5.get(k);
+    if (t5 && t5.side !== t7.side) flips.push([t7, t5]);
+  }
+  const flipSum7 = sumTrades(flips.map(([a]) => a));
+  const flipSum5 = sumTrades(flips.map(([, b]) => b));
+  console.log(`  Side flips at same entry bar: ${flips.length}t · 7/30 ${flipSum7 >= 0 ? "+" : ""}${flipSum7.toFixed(2)}R → 5/20 ${flipSum5 >= 0 ? "+" : ""}${flipSum5.toFixed(2)}R (Δ ${(flipSum5 - flipSum7) >= 0 ? "+" : ""}${(flipSum5 - flipSum7).toFixed(2)}R)`);
+
+  const worst = [...only5, ...only7].sort((a, b) => a.r - b.r).slice(0, 8);
+  for (const t of worst) {
+    console.log(`  ${t.coin.padEnd(6)} ${t.side.padEnd(5)} ${new Date(t.entryTime).toISOString().slice(5, 16)}  r ${t.r >= 0 ? "+" : ""}${t.r.toFixed(2)}  ${t.exitReason}`);
+  }
+
   console.log(`\n── BOTTOM LINE ──`);
   const advDelta = ema5Adv.sumR - base7Adv.sumR;
   console.log(`  With advisor: 5/20 sumR ${ema5Adv.sumR >= 0 ? "+" : ""}${ema5Adv.sumR.toFixed(2)} vs 7/30 ${base7Adv.sumR >= 0 ? "+" : ""}${base7Adv.sumR.toFixed(2)} (Δ ${advDelta >= 0 ? "+" : ""}${advDelta.toFixed(2)}R)`);
+}
+
+function sumTrades(ts: SimTrade[]): number {
+  return ts.reduce((s, t) => s + t.r, 0);
 }
 
 main().catch((e) => {
