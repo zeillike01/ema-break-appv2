@@ -105,6 +105,7 @@ export function StrategyConfigPanel() {
   const [local, setLocal] = useState<Record<string, number | string>>({});
   const [allowLong, setAllowLong] = useState(true);
   const [allowShort, setAllowShort] = useState(true);
+  const [fundingMode, setFundingMode] = useState<"bonus" | "strict">("bonus");
   // HTF 1H trend gates (paper + live shared): short gate vetoes SHORT in a
   // rising 1H; long gate (the mirror, off by default) vetoes LONG in a
   // falling 1H. Periods are the htfShortEma/htfLongEma number fields.
@@ -126,11 +127,13 @@ export function StrategyConfigPanel() {
   } | null>(null);
   const [runOutput, setRunOutput] = useState<string[]>([]);
   const [showOutput, setShowOutput] = useState(false);
-  const [running, setRunning] = useState<"layer1" | "layer2" | null>(null);
+  const [running, setRunning] = useState<"layer1" | "layer2" | "funding" | "compare" | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const runLayer1 = useAction(api.marketData.marketDataTick);
   const runLayer2 = useAction(api.strategyEngine.strategyTick);
+  const backfillFunding = useAction(api.paperTrading.backfillFundingRates as any);
+  const compareFunding = useAction(api.paperTrading.compareFundingPolicies as any);
 
   // Sync server state without clobbering a numeric edit already in progress.
   // Convex refreshes this query after every mutation, including session toggles.
@@ -143,6 +146,7 @@ export function StrategyConfigPanel() {
     setLocal(vals);
     setAllowLong((config as any).allowLong !== false);
     setAllowShort((config as any).allowShort !== false);
+    setFundingMode((config as any).fundingMode === "strict" ? "strict" : "bonus");
     setHtfGateShort((config as any).htfGateShort !== false);
     setHtfGateLong((config as any).htfGateLong === true);
     // EMPTY array = unrestricted (default). Stored docs written before this
@@ -270,6 +274,7 @@ export function StrategyConfigPanel() {
       setLocal(vals);
       setAllowLong(result.config.allowLong !== false);
       setAllowShort(result.config.allowShort !== false);
+      setFundingMode(result.config.fundingMode === "strict" ? "strict" : "bonus");
       setHtfGateShort(result.config.htfGateShort !== false);
       setHtfGateLong(result.config.htfGateLong === true);
       setLongSessions(result.config.longSessions ?? []);
@@ -318,6 +323,64 @@ export function StrategyConfigPanel() {
       setRunOutput(lines);
     } catch (e: any) {
       setRunOutput([`Layer 2 error: ${e.message}`]);
+    } finally {
+      setRunning(null);
+    }
+  };
+
+  const toggleFundingMode = async () => {
+    if (!(await askLiveConfirm("Changing the funding policy — strict mode can block entries when funding disagrees."))) return;
+    const next = fundingMode === "bonus" ? "strict" : "bonus";
+    setFundingMode(next);
+    try {
+      await updateConfig({ book, fundingMode: next } as any);
+      setSessionFlash(`funding ${next} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setFundingMode(fundingMode);
+      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
+    }
+  };
+
+  const handleBackfillFunding = async () => {
+    setRunning("funding");
+    setRunOutput(["Backfilling missing funding rates from MEXC history…"]);
+    setShowOutput(true);
+    try {
+      const result = await backfillFunding({});
+      setRunOutput([
+        "Funding backfill complete:",
+        `  Patched: ${result.patched}`,
+        `  Unavailable: ${result.unavailable}`,
+        `  Failed: ${result.failed}`,
+        `  Missing at start: ${result.totalMissing}`,
+      ]);
+    } catch (e: any) {
+      setRunOutput([`Funding backfill error: ${e?.message ?? "request failed"}`]);
+    } finally {
+      setRunning(null);
+    }
+  };
+
+  const handleCompareFunding = async () => {
+    setRunning("compare");
+    setRunOutput(["Replaying realized trades under bonus and strict funding policies…"]);
+    setShowOutput(true);
+    try {
+      const result = await compareFunding({});
+      const baselineWr = result.baseline.trades > 0 ? (result.baseline.wins / result.baseline.trades) * 100 : 0;
+      const strictWr = result.strict.trades > 0 ? (result.strict.wins / result.strict.trades) * 100 : 0;
+      setRunOutput([
+        "Funding policy comparison complete:",
+        "  Safer bonus (baseline):",
+        `    Trades: ${result.baseline.trades} · Win rate: ${baselineWr.toFixed(1)}% · PnL: $${result.baseline.pnlUsd.toFixed(2)}`,
+        "  Strict agreement replay:",
+        `    Trades: ${result.strict.trades} · Win rate: ${strictWr.toFixed(1)}% · PnL: $${result.strict.pnlUsd.toFixed(2)}`,
+        `  Strict would block: ${result.strictBlocked}`,
+        `  Missing funding: ${result.missingFunding}`,
+        "  Note: this is a realized-trade policy replay, not a candle-level backtest of skipped signals.",
+      ]);
+    } catch (e: any) {
+      setRunOutput([`Funding comparison error: ${e?.message ?? "request failed"}`]);
     } finally {
       setRunning(null);
     }
@@ -489,6 +552,30 @@ export function StrategyConfigPanel() {
           );
         })}
 
+        {/* ── Funding policy ── */}
+        <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Funding policy</h4>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                Bonus confirms aligned funding without vetoing otherwise valid signals. Strict blocks funding disagreement.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={toggleFundingMode}
+              className={cn(
+                "shrink-0 rounded-xl border px-3 py-2 text-[10px] font-bold transition-all",
+                fundingMode === "bonus"
+                  ? "border-sky-300/50 bg-sky-500/10 text-sky-700"
+                  : "border-amber-300/50 bg-amber-500/10 text-amber-700",
+              )}
+            >
+              {fundingMode === "bonus" ? "Bonus · safer" : "Strict · compare"}
+            </button>
+          </div>
+        </section>
+
         {/* ── Manual session filter ── */}
         <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
           <div className="mb-1.5 flex items-center justify-between">
@@ -558,6 +645,23 @@ export function StrategyConfigPanel() {
             >
               {running === "layer2" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
               Layer 2 · paper scan
+            </Button>
+            <Button
+              disabled={running !== null}
+              className="gap-1.5 border-emerald-200/60 bg-emerald-50/40 text-emerald-700 hover:bg-emerald-100/60"
+            >
+              {running === "funding" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+              Funding · backfill
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleCompareFunding}
+              disabled={running !== null}
+              className="gap-1.5 border-amber-200/60 bg-amber-50/40 text-amber-700 hover:bg-amber-100/60"
+            >
+              {running === "compare" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+              Funding · compare
             </Button>
             {runOutput.length > 0 && (
               <Button

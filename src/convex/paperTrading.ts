@@ -17,6 +17,7 @@ import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { latestTradeTimeByCoin, bookSeedBalance } from "../lib/trade-utils";
 import { duplicateRejection } from "../lib/strategy-utils";
+import { fetchFundingRateHistory, fundingRateAtEntry } from "../lib/mexc/mexcFetchers";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
 // Real MEXC futures fees (standard tier):
@@ -1276,6 +1277,110 @@ export const backfillBasicFields = mutation({
       }
     }
     return { patched, total: all.length };
+  },
+});
+
+/**
+ * One-time, opt-in funding backfill for existing paper trades.
+ *
+ * MEXC history is fetched once per coin and paged backwards as needed. Only
+ * trades with a missing fundingRate are patched; unavailable history and
+ * request failures remain undefined rather than becoming fabricated zeroes.
+ * The matched value is the first published settlement at/after entryTime.
+ */
+export const backfillFundingRates = action({
+  args: {},
+  handler: async (ctx): Promise<{
+    patched: number;
+    unavailable: number;
+    failed: number;
+    totalMissing: number;
+  }> => {
+    const all = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
+    const missing = all.filter((trade) => trade.fundingRate == null && Number.isFinite(trade.entryTime));
+    const byCoin = new Map<string, any[]>();
+    for (const trade of missing) {
+      const coin = String(trade.coin).toUpperCase();
+      const bucket = byCoin.get(coin) ?? [];
+      bucket.push(trade);
+      byCoin.set(coin, bucket);
+    }
+
+    let patched = 0;
+    let unavailable = 0;
+    let failed = 0;
+    for (const [coin, trades] of byCoin) {
+      try {
+        const earliest = Math.min(...trades.map((trade) => trade.entryTime));
+        const latest = Math.max(...trades.map((trade) => trade.entryTime));
+        const history = await fetchFundingRateHistory(coin, earliest, latest);
+        for (const trade of trades) {
+          const match = fundingRateAtEntry(history, trade.entryTime);
+          if (!match) {
+            unavailable++;
+            continue;
+          }
+          await ctx.runMutation(api.paperTrading.patchTradeFields, {
+            tradeId: trade._id,
+            fundingRate: match.rate,
+          });
+          patched++;
+        }
+      } catch {
+        failed += trades.length;
+      }
+    }
+    return { patched, unavailable, failed, totalMissing: missing.length };
+  },
+});
+
+/**
+ * Compare the safer bonus policy with strict funding on realized trades.
+ * This is a policy replay, not a full signal backtest: it can evaluate trades
+ * that were actually taken, but cannot include signals that were never logged.
+ */
+export const compareFundingPolicies = action({
+  args: {},
+  handler: async (ctx): Promise<{
+    baseline: { trades: number; wins: number; pnlUsd: number };
+    strict: { trades: number; wins: number; pnlUsd: number };
+    strictBlocked: number;
+    missingFunding: number;
+  }> => {
+    const all = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
+    const closed = all.filter((trade) =>
+      trade.status === "closed" && Number.isFinite(trade.pnlUsd),
+    );
+    const baseline = { trades: closed.length, wins: 0, pnlUsd: 0 };
+    const strict = { trades: 0, wins: 0, pnlUsd: 0 };
+    let strictBlocked = 0;
+    let missingFunding = 0;
+
+    for (const trade of closed) {
+      const pnl = Number(trade.pnlUsd);
+      baseline.pnlUsd += pnl;
+      if (pnl > 0) baseline.wins++;
+      const rate = trade.fundingRate;
+      if (!Number.isFinite(rate)) {
+        missingFunding++;
+        continue;
+      }
+      const agrees = trade.type === "LONG" ? rate <= 0 : rate >= 0;
+      if (!agrees) {
+        strictBlocked++;
+        continue;
+      }
+      strict.trades++;
+      strict.pnlUsd += pnl;
+      if (pnl > 0) strict.wins++;
+    }
+
+    return {
+      baseline: { ...baseline, pnlUsd: +baseline.pnlUsd.toFixed(6) },
+      strict: { ...strict, pnlUsd: +strict.pnlUsd.toFixed(6) },
+      strictBlocked,
+      missingFunding,
+    };
   },
 });
 

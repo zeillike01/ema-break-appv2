@@ -201,6 +201,71 @@ export async function fetchFundingRate(coin: string): Promise<number> {
   return (await fetchFundingRateWithStatus(coin)).rate;
 }
 
+
+/**
+ * One page of historical perpetual funding settlements from MEXC.
+ * The endpoint is paginated by page_num/page_size; an empty page ends the
+ * walk. Callers should bound the walk because old contracts may have a long
+ * listing history.
+ */
+export async function fetchFundingRateHistoryPage(
+  coin: string,
+  pageNum: number,
+  pageSize = 1000,
+): Promise<Array<{ rate: number; settleTime: number }>> {
+  const json = await fetchJsonRetry(
+    `${MEXC_BASE}/api/v1/contract/funding_rate/history?symbol=${coin}_USDT&page_num=${pageNum}&page_size=${Math.min(Math.max(pageSize, 1), 1000)}`,
+  );
+  if (json?.success === false) throw new Error(`MEXC funding history: ${json.message ?? "request failed"}`);
+  const rows = Array.isArray(json?.data?.resultList)
+    ? json.data.resultList
+    : Array.isArray(json?.data)
+      ? json.data
+      : [];
+  return rows
+    .map((row: any) => ({
+      rate: Number(row.fundingRate),
+      settleTime: Number(row.settleTime) < 1_000_000_000_000
+        ? Number(row.settleTime) * 1000
+        : Number(row.settleTime),
+    }))
+    .filter((row: { rate: number; settleTime: number }) =>
+      Number.isFinite(row.rate) && Number.isFinite(row.settleTime) && row.settleTime > 0,
+    );
+}
+
+/**
+ * Fetch enough funding history to cover a set of trade entry timestamps.
+ * A successful empty result is valid; errors are allowed to reach the caller
+ * so a failed request cannot be mistaken for a zero funding rate.
+ */
+export async function fetchFundingRateHistory(
+  coin: string,
+  earliestEntryMs: number,
+  latestEntryMs = Date.now(),
+  maxPages = 10,
+): Promise<Array<{ rate: number; settleTime: number }>> {
+  const all: Array<{ rate: number; settleTime: number }> = [];
+  for (let page = 1; page <= Math.max(1, maxPages); page++) {
+    const rows = await fetchFundingRateHistoryPage(coin, page);
+    all.push(...rows);
+    if (rows.length < 1000) break;
+    const oldest = Math.min(...rows.map((row) => row.settleTime));
+    if (oldest <= earliestEntryMs) break;
+  }
+  return all
+    .filter((row) => row.settleTime >= earliestEntryMs && row.settleTime <= latestEntryMs + 8 * 60 * 60 * 1000)
+    .sort((a, b) => a.settleTime - b.settleTime);
+}
+
+/** Match the first funding settlement at/after a trade's entry timestamp. */
+export function fundingRateAtEntry(
+  history: Array<{ rate: number; settleTime: number }>,
+  entryTime: number,
+): { rate: number; settleTime: number } | undefined {
+  return history.find((row) => row.settleTime >= entryTime);
+}
+
 /** Fetch contract size from MEXC futures. */
 export async function fetchContractSize(coin: string): Promise<number> {
   try {

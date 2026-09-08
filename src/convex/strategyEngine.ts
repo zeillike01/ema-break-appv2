@@ -146,6 +146,8 @@ export const updateConfig = mutation({
     bookWeight: v.optional(v.number()),
     flowWeight: v.optional(v.number()),
     fundingWeight: v.optional(v.number()),
+    fundingMode: v.optional(v.union(v.literal("bonus"), v.literal("strict"))),
+    fundingBonusThreshold: v.optional(v.number()),
     blocklist: v.optional(v.array(v.string())),
     // 1H HTF trend gates (2026-09-06): per-side EMA period + on/off switch.
     htfShortEma: v.optional(v.number()),

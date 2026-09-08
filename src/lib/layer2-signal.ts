@@ -192,6 +192,8 @@ export interface SignalResult {
   blockers: string[];
   emaFast: number;
   emaSlow: number;
+  longFundingBlocked: boolean;
+  shortFundingBlocked: boolean;
 }
 
 export function computeLayer2Signal(

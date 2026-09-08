@@ -277,7 +277,9 @@ const schema = defineSchema(
       // Book weight bonuses (added when Layer 1 data available)
       bookWeight: v.number(),                    // max order book imbalance score (default 22)
       flowWeight: v.number(),                    // max trade flow bias score (default 22)
-      fundingWeight: v.number(),                 // max funding rate score (default 6)
+      fundingWeight: v.number(),                 // max funding rate score (default 2)
+      fundingMode: v.optional(v.string()),       // "bonus" (default) or "strict"
+      fundingBonusThreshold: v.optional(v.number()), // meaningful rate threshold, decimal
       // Metadata
       updatedAt: v.number(),                     // last update timestamp
       updatedBy: v.optional(v.string()),         // who updated it
