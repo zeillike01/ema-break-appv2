@@ -74,6 +74,7 @@ const FIELDS: FieldDef[] = [
   { key: "bookWeight", label: "Book weight", type: "number", min: 0, max: 50, step: 1, group: "Scoring" },
   { key: "flowWeight", label: "Flow weight", type: "number", min: 0, max: 50, step: 1, group: "Scoring" },
   { key: "fundingWeight", label: "Funding weight", type: "number", min: 0, max: 20, step: 1, group: "Scoring" },
+  { key: "fundingBonusThreshold", label: "Funding threshold", type: "number", min: 0, max: 0.01, step: 0.00001, group: "Scoring" },
   // Risk
   { key: "stopLossPct", label: "Stop loss", type: "number", min: 0.1, max: 10, step: 0.1, group: "Risk", suffix: "%" },
   { key: "takeProfitPct", label: "Take profit", type: "number", min: 0.1, max: 20, step: 0.1, group: "Risk", suffix: "%" },
@@ -647,6 +648,9 @@ export function StrategyConfigPanel() {
               Layer 2 · paper scan
             </Button>
             <Button
+              size="sm"
+              variant="outline"
+              onClick={handleBackfillFunding}
               disabled={running !== null}
               className="gap-1.5 border-emerald-200/60 bg-emerald-50/40 text-emerald-700 hover:bg-emerald-100/60"
             >

@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { htfTrendFromCloses, resolveConfig, DEFAULT_CONFIG } from "../layer2-signal";
+import {
+  computeLayer2Signal,
+  htfTrendFromCloses,
+  resolveConfig,
+  DEFAULT_CONFIG,
+} from "../layer2-signal";
 
 const flat60 = Array.from({ length: 60 }, () => 100);
 
@@ -39,25 +44,77 @@ describe("htfTrendFromCloses (1H HTF gate classifier)", () => {
   });
 });
 
-describe("HTF gate config defaults + resolution", () => {
-  it("ships the short gate on EMA 15 and the long mirror off", () => {
-    expect(DEFAULT_CONFIG.htfShortEma).toBe(15);
-    expect(DEFAULT_CONFIG.htfLongEma).toBe(20);
-    expect(DEFAULT_CONFIG.htfGateShort).toBe(true);
-    expect(DEFAULT_CONFIG.htfGateLong).toBe(false);
+describe("funding policy scoring", () => {
+  const closes = Array.from({ length: 60 }, () => 100);
+
+  it("adds the aligned bonus without making funding mandatory", () => {
+    const neutral = computeLayer2Signal(closes, 0, 0, 0, 0, 0, 0.1, 1, DEFAULT_CONFIG);
+    const longAligned = computeLayer2Signal(closes, 0, 0, -0.0001, 0, 0, 0.1, 1, DEFAULT_CONFIG);
+    const shortAligned = computeLayer2Signal(closes, 0, 0, 0.0001, 0, 0, 0.1, 1, DEFAULT_CONFIG);
+
+    expect(longAligned.longScore).toBe(neutral.longScore + DEFAULT_CONFIG.fundingWeight);
+    expect(longAligned.shortScore).toBe(neutral.shortScore);
+    expect(shortAligned.shortScore).toBe(neutral.shortScore + DEFAULT_CONFIG.fundingWeight);
+    expect(shortAligned.longScore).toBe(neutral.longScore);
+    expect(longAligned.reasons.some((reason) => reason.includes("LONG funding bonus"))).toBe(true);
+    expect(shortAligned.reasons.some((reason) => reason.includes("SHORT funding bonus"))).toBe(true);
   });
 
-  it("falls back to defaults when a stored doc predates the fields", () => {
+  it("does not add a bonus for neutral or sub-threshold funding", () => {
+    const neutral = computeLayer2Signal(closes, 0, 0, 0, 0, 0, 0.1, 1, DEFAULT_CONFIG);
+    const smallRate = computeLayer2Signal(
+      closes,
+      0,
+      0,
+      DEFAULT_CONFIG.fundingBonusThreshold / 2,
+      0,
+      0,
+      0.1,
+      1,
+      DEFAULT_CONFIG,
+    );
+
+    expect(smallRate.longScore).toBe(neutral.longScore);
+    expect(smallRate.shortScore).toBe(neutral.shortScore);
+  });
+
+  it("strict mode vetoes only the side that funding disagrees with", () => {
+    const bullishCloses = Array.from({ length: 60 }, (_, i) => 100 + i);
+    const strict = resolveConfig({ fundingMode: "strict" });
+    const positiveFunding = computeLayer2Signal(
+      bullishCloses,
+      0,
+      0,
+      0.0001,
+      0,
+      0,
+      0.1,
+      1,
+      strict,
+    );
+    const negativeFunding = computeLayer2Signal(
+      bullishCloses,
+      0,
+      0,
+      -0.0001,
+      0,
+      0,
+      0.1,
+      1,
+      strict,
+    );
+
+    expect(positiveFunding.longFundingBlocked).toBe(true);
+    expect(positiveFunding.side).toBeNull();
+    expect(negativeFunding.longFundingBlocked).toBe(false);
+    expect(negativeFunding.side).toBe("LONG");
+  });
+
+  it("resolves the safer bonus policy and its defaults for legacy config rows", () => {
     const cfg = resolveConfig({ emaFast: 7, emaSlow: 30 });
-    expect(cfg.htfShortEma).toBe(15);
-    expect(cfg.htfGateShort).toBe(true);
-    expect(cfg.htfGateLong).toBe(false);
-  });
-
-  it("honours explicit overrides from the shared doc", () => {
-    const cfg = resolveConfig({ htfShortEma: 30, htfLongEma: 10, htfGateLong: true });
-    expect(cfg.htfShortEma).toBe(30);
-    expect(cfg.htfLongEma).toBe(10);
-    expect(cfg.htfGateLong).toBe(true);
+    expect(cfg.fundingMode).toBe("bonus");
+    expect(cfg.fundingWeight).toBe(2);
+    expect(cfg.fundingBonusThreshold).toBe(0.00005);
   });
 });
+
