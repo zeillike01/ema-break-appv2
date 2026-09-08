@@ -14,8 +14,9 @@
  *     → skip guard: a run within the last 30 min is a no-op (4H inputs only
  *       change at bar closes — 3 of 4 hourly runs would recompute identical
  *       results, so the cron is aligned to the 4H close instead: 6 runs/day
- *       instead of 24, i.e. 4x fewer MEXC kline fetches and doc writes)
- *     → fetchKlines(pair, "4h", 400) per tracked pair
+ *       instead of 24, i.e. 4x fewer MEXC kline fetches and doc writes) *   → fetchKlines(pair, "4h", 400) per tracked pair (ADVISOR_PAIRS = the 20
+ *     entry pairs + BTC — BTC is the regime leader, scored so the next bleed
+ *     gets a divergence/exhaustion read on the leader too)
  *     → evaluateAdvisor()  (pure logic, src/lib/htf-advisor.ts)
  *     → recordAdvisorTick (one batched doc) + prune old rows; skipped when
  *       no pair produced data (a bad tick must not clobber a good doc)
@@ -37,6 +38,15 @@ import { evaluateAdvisor, type AdvisorPairState } from "../lib/htf-advisor";
 
 const ADVISOR_4H_BARS = 400; // ~66 days — enough for pivots, RSI, VWAP, profile
 const TICK_MAX_AGE_MS = 48 * 60 * 60 * 1000; // keep advisor ticks < 48h (pruned on insert)
+
+// Advisor-scored universe: the 20 LAYER1 entry pairs PLUS BTC. BTC is NOT in
+// the entry universe (LAYER1_PAIRS) on purpose — it is the regime LEADER, and
+// 2026-09-07/08 showed it rolling over ~8h before the alt book bled. The
+// advisor now runs its full divergence/exhaustion detector on BTC's 4H klines
+// so the next bleed gets a read on the leader, not just the followers. The
+// engine can then veto alt entries off BTC's verdict (regime layer) without
+// BTC itself ever taking trades.
+export const ADVISOR_PAIRS: string[] = [...LAYER1_PAIRS, "BTC"];
 
 /** Serialize the pure advisor state into the stored (flat) doc shape. */
 function toStored(s: AdvisorPairState) {
@@ -159,7 +169,7 @@ export const advisorTick = action({
     const metrics: Record<string, ReturnType<typeof toStored>> = {};
 
     await Promise.all(
-      LAYER1_PAIRS.map(async (pair) => {
+      ADVISOR_PAIRS.map(async (pair) => {
         try {
           const klines = await fetchKlines(pair, "4h", ADVISOR_4H_BARS);
           const state = evaluateAdvisor(klines, {
@@ -205,7 +215,7 @@ export const advisorTick = action({
     if (withData === 0) {
       return {
         status: "no-data",
-        pairs: LAYER1_PAIRS.length,
+        pairs: ADVISOR_PAIRS.length,
         withData,
         vetoLong,
         vetoShort,
@@ -218,7 +228,7 @@ export const advisorTick = action({
 
     return {
       status: "ok",
-      pairs: LAYER1_PAIRS.length,
+      pairs: ADVISOR_PAIRS.length,
       withData,
       vetoLong,
       vetoShort,
