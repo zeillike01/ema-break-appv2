@@ -288,6 +288,13 @@ const schema = defineSchema(
       breakerEnabled: v.optional(v.boolean()),
       breakerMinWr: v.optional(v.number()),
       breakerMaxDailyLossPct: v.optional(v.number()),
+      // HTF advisor (2026-09-08): 4H divergence/exhaustion veto layer.
+      // advisorEnabled defaults ON for paper (see getConfig), OFF for live.
+      advisorEnabled: v.optional(v.boolean()),
+      advisorVetoThreshold: v.optional(v.number()),
+      advisorDivergenceAgeBars: v.optional(v.number()),
+      advisorVwapExtremePct: v.optional(v.number()),
+      advisorRsiExtreme: v.optional(v.number()),
       // Metadata
       updatedAt: v.number(),                     // last update timestamp
       updatedBy: v.optional(v.string()),         // who updated it
@@ -464,6 +471,39 @@ const schema = defineSchema(
       atrPct: v.number(),
       entered: v.boolean(),                      // whether a trade was actually opened
       timestamp: v.number(),
+    }).index("by_timestamp", ["timestamp"]),
+
+    // ── HTF ADVISOR (2026-09-08) ──
+    // One batched doc per advisor run (mirrors layer1Ticks): the 4H
+    // divergence / volume-exhaustion verdict for every tracked pair,
+    // computed by convex/advisor.ts from fresh MEXC 4H klines. strategyTick
+    // reads the newest doc ONCE per run and vetoes sides whose advisor votes
+    // >= advisorVetoThreshold. The UI reads the same doc for the Advisor
+    // panel readout. Rows are pruned on insert (keep <48h), like layer1Ticks.
+    advisorTicks: defineTable({
+      timestamp: v.number(),          // wall-clock ms of the advisor run
+      metrics: v.record(
+        v.string(),
+        v.object({
+          price: v.number(),          // last CLOSED 4H close
+          barTime: v.number(),        // closeTime of that bar
+          rsi: v.number(),
+          cmf: v.number(),
+          vwapDistPct: v.number(),
+          rsiBear: v.boolean(), rsiBull: v.boolean(),
+          obvBear: v.boolean(), obvBull: v.boolean(),
+          adBear: v.boolean(), adBull: v.boolean(),
+          cmfBear: v.boolean(), cmfBull: v.boolean(),
+          vwapExhaustLong: v.boolean(), vwapExhaustShort: v.boolean(),
+          thinZoneLong: v.boolean(), thinZoneShort: v.boolean(),
+          longStatus: v.string(),     // "veto" | "ok"
+          longVotes: v.number(),
+          shortStatus: v.string(),
+          shortVotes: v.number(),
+          longReasons: v.array(v.string()),
+          shortReasons: v.array(v.string()),
+        }),
+      ),
     }).index("by_timestamp", ["timestamp"]),
   },
   {

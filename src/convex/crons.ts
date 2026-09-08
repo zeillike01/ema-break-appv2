@@ -80,6 +80,18 @@ if (CRONS_ENABLED) {
     {},
   );
 
+  // ── HTF ADVISOR (2026-09-08) ──
+  // 4H divergence / volume-exhaustion layer read by strategyTick. Runs on
+  // its own 1h cadence — 4H indicators change slowly, and the strategy tick
+  // reads the newest batched doc (zero extra per-entry MEXC calls). One doc
+  // per run, pruned to <48h on insert.
+  crons.interval(
+    "advisor-htf-tick",
+    { minutes: 60 },
+    api.advisor.advisorTick,
+    {},
+  );
+
   // ── LIVE MEXC ENGINE (separate page/route, same Layer 2 auto-bot) ──
   // Entries mirror paper layer2-strategy (15m cadence, identical scoring
   // inputs); exits mirror layer2-exit-tick (5m). Both early-return cheaply

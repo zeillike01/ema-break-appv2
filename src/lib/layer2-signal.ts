@@ -74,6 +74,18 @@ export interface StrategyConfig {
   breakerEnabled: boolean;
   breakerMinWr: number;           // 0-1, default 0.30
   breakerMaxDailyLossPct: number; // 0-1, default 0.05
+  // HTF ADVISOR (2026-09-08, paper default ON): 4H divergence + volume-
+  // exhaustion veto layer IN FRONT of entries. Pure logic lives in
+  // src/lib/htf-advisor.ts; a pair's 4H state is computed by the advisor
+  // cron (convex/advisor.ts) into advisorTicks, and strategyTick vetoes a
+  // side when the advisor's votes >= advisorVetoThreshold. Live defaults
+  // OFF (validate on paper first). See getConfig in strategyEngine.ts for
+  // the paper-default handling.
+  advisorEnabled: boolean;
+  advisorVetoThreshold: number;      // votes needed to veto (default 2 = confluence)
+  advisorDivergenceAgeBars: number;  // 4H bars a confirmed divergence stays active (6 = 24h)
+  advisorVwapExtremePct: number;     // % stretch above/below 4H VWAP that flags exhaustion (3)
+  advisorRsiExtreme: number;         // RSI level counted as stretched (70)
 }
 
 export const DEFAULT_CONFIG: StrategyConfig = {
@@ -131,6 +143,16 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   breakerEnabled: true,
   breakerMinWr: 0.3,
   breakerMaxDailyLossPct: 0.05,
+  // HTF advisor defaults. Paper is defaulted ON in strategyEngine.getConfig
+  // when the stored row has never set the field; live rows inherit the base
+  // default here (OFF) until explicitly enabled from the panel. Threshold 2
+  // = RSI + at least one volume line, or two exhaustion tells — measured in
+  // run-divergence-lab.ts as the confluence needed to beat 50/50 noise.
+  advisorEnabled: false,
+  advisorVetoThreshold: 2,
+  advisorDivergenceAgeBars: 6,
+  advisorVwapExtremePct: 3,
+  advisorRsiExtreme: 70,
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -171,6 +193,11 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     breakerEnabled: c.breakerEnabled ?? DEFAULT_CONFIG.breakerEnabled,
     breakerMinWr: c.breakerMinWr ?? DEFAULT_CONFIG.breakerMinWr,
     breakerMaxDailyLossPct: c.breakerMaxDailyLossPct ?? DEFAULT_CONFIG.breakerMaxDailyLossPct,
+    advisorEnabled: c.advisorEnabled ?? DEFAULT_CONFIG.advisorEnabled,
+    advisorVetoThreshold: c.advisorVetoThreshold ?? DEFAULT_CONFIG.advisorVetoThreshold,
+    advisorDivergenceAgeBars: c.advisorDivergenceAgeBars ?? DEFAULT_CONFIG.advisorDivergenceAgeBars,
+    advisorVwapExtremePct: c.advisorVwapExtremePct ?? DEFAULT_CONFIG.advisorVwapExtremePct,
+    advisorRsiExtreme: c.advisorRsiExtreme ?? DEFAULT_CONFIG.advisorRsiExtreme,
   };
 }
 

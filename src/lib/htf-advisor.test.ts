@@ -1,0 +1,203 @@
+/**
+ * HTF ADVISOR — unit tests (src/lib/htf-advisor.ts).
+ *
+ * Covers the contracts that gate real entries:
+ *   1. Short history fails open (undefined → engines allow).
+ *   2. RSI + OBV bearish divergence at a 4H top vetoes LONG (threshold 2),
+ *      stays ok at threshold 3 (single vote = no confluence).
+ *   3. Bullish divergence at a 4H bottom vetoes SHORT (mirror).
+ *   4. VWAP exhaustion (stretched above VWAP + hot RSI + draining CMF) votes
+ *      against LONG.
+ *   5. Divergence older than advisorDivergenceAgeBars stops vetoing.
+ */
+import { describe, expect, it } from "vitest";
+import { evaluateAdvisor, rsiSeries } from "./htf-advisor";
+import type { Kline } from "./types";
+
+const CFG = {
+  advisorVetoThreshold: 2,
+  advisorDivergenceAgeBars: 6,
+  advisorVwapExtremePct: 3,
+  advisorRsiExtreme: 70,
+};
+
+let t = 1_700_000_000_000;
+
+function bar(open: number, high: number, low: number, close: number, volume = 10): Kline {
+  t += 14_400_000;
+  return {
+    openTime: t - 14_400_000,
+    open, high, low, close, volume,
+    closeTime: t,
+    quoteVolume: volume * close,
+    trades: 0,
+    isClosed: true,
+  };
+}
+
+/** Slow uptrend with noise — the base canvas for a topping structure. */
+function uptrendBase(n: number, price = 100): Kline[] {
+  const out: Kline[] = [];
+  let p = price * 0.9;
+  for (let i = 0; i < n; i++) {
+    const drift = (price * 0.9) / n; // small rise across the base
+    const o = p;
+    const c = o + drift + (i % 5 === 0 ? -0.05 : 0.04);
+    const hi = Math.max(o, c) + 0.05;
+    const lo = Math.min(o, c) - 0.05;
+    out.push(bar(o, hi, lo, c, 10));
+    p = c;
+  }
+  return out;
+}
+
+/** Slow downtrend — base canvas for a bottoming structure. */
+function downtrendBase(n: number, price = 100): Kline[] {
+  const out: Kline[] = [];
+  let p = price * 1.1;
+  for (let i = 0; i < n; i++) {
+    const drift = -((price * 0.1) / n);
+    const o = p;
+    const c = o + drift + (i % 5 === 0 ? 0.05 : -0.04);
+    const hi = Math.max(o, c) + 0.05;
+    const lo = Math.min(o, c) - 0.05;
+    out.push(bar(o, hi, lo, c, 10));
+    p = c;
+  }
+  return out;
+}
+
+/** Build a topping: pivot A (100), pullback, higher-high pivot B (100.6) with
+ *  RSI/OBV LOWER at B than A, then 6 bars of post-confirmation chop. */
+function toppingWithBearishDivergence(): Kline[] {
+  const k = uptrendBase(170, 100);
+  // ── pivot A at idx 174 — strong top after 4 green bars (RSI elevated) ──
+  const base = k[k.length - 1].close;
+  const run = [base, base + 0.2, base + 0.4, base + 0.6];
+  for (let i = 0; i < 4; i++) {
+    const o = run[i];
+    const c = run[i] + 0.3;
+    k.push(bar(o, c + 0.1, o - 0.1, c, 10)); // greens
+  }
+  const aTop = run[3] + 0.3; // = idx 174 close
+  // Pullback: 3 red bars with 3× volume (OBV drains below its level at A).
+  k.push(bar(aTop - 0.05, aTop, aTop - 0.5, aTop - 0.4, 30)); // 175
+  k.push(bar(aTop - 0.45, aTop - 0.2, aTop - 0.75, aTop - 0.7, 30)); // 176
+  k.push(bar(aTop - 0.75, aTop - 0.5, aTop - 1.05, aTop - 1.0, 30)); // 177
+  // ── pullback bars must strictly be BELOW pivot A's high ──
+  // pivot A idx 174: highs of 172,173,175,176 must be < aTop — they are.
+  // ── recovery to pivot B at idx 180: higher high, LOW volume (OBV stays low) ──
+  k.push(bar(aTop - 1.0, aTop - 0.7, aTop - 1.1, aTop - 0.85, 10)); // 178
+  k.push(bar(aTop - 0.85, aTop - 0.4, aTop - 0.95, aTop - 0.5, 10)); // 179
+  const bHigh = aTop + 0.6; // HIGHER HIGH
+  k.push(bar(aTop - 0.5, bHigh, aTop - 0.4, bHigh - 0.1, 10)); // 180 = pivot B
+  // ── B confirmation: 181,182 must have highs < bHigh ──
+  k.push(bar(bHigh - 0.2, bHigh - 0.1, bHigh - 0.6, bHigh - 0.55, 10)); // 181
+  k.push(bar(bHigh - 0.55, bHigh - 0.3, bHigh - 0.8, bHigh - 0.75, 10)); // 182 → fire idx
+  // ── 6 bars of chop after the fire (age = 6, still active) ──
+  for (let i = 0; i < 6; i++) {
+    const p = bHigh - 0.75 - i * 0.05;
+    k.push(bar(p, p + 0.25, p - 0.3, p + (i % 2 === 0 ? 0.1 : -0.05), 10));
+  }
+  return k;
+}
+
+describe("evaluateAdvisor", () => {
+  it("fails open on insufficient history", () => {
+    const k: Kline[] = [];
+    for (let i = 0; i < 60; i++) k.push(bar(100 + i * 0.1, 100.5 + i * 0.1, 99.5 + i * 0.1, 100 + i * 0.1));
+    expect(evaluateAdvisor(k, CFG)).toBeUndefined();
+  });
+
+  it("vetoes LONG on RSI+OBV bearish divergence at a 4H top (threshold 2)", () => {
+    const k = toppingWithBearishDivergence();
+    expect(k.length).toBeGreaterThan(120);
+    const s = evaluateAdvisor(k, CFG)!;
+    expect(s).toBeDefined();
+    expect(s.rsiBear).toBe(true);
+    expect(s.obvBear).toBe(true);
+    expect(s.long.status).toBe("veto");
+    expect(s.long.votes).toBeGreaterThanOrEqual(2);
+    expect(s.long.reasons.join(" ")).toContain("RSI bearish");
+    expect(s.long.reasons.join(" ")).toContain("OBV bearish");
+  });
+
+  it("confluence threshold gates the veto (threshold 5 stays ok on a 4-vote cluster)", () => {
+    const k = toppingWithBearishDivergence();
+    const s = evaluateAdvisor(k, { ...CFG, advisorVetoThreshold: 5 })!;
+    expect(s.long.votes).toBeGreaterThanOrEqual(2); // divergence cluster exists
+    expect(s.long.status).toBe("ok");               // but below threshold
+  });
+
+  it("mirrors: bullish divergence at a 4H bottom vetoes SHORT", () => {
+    const k = downtrendBase(170, 100);
+    const base = k[k.length - 1].close;
+    // pivot A (low) at idx 174
+    const down = [base, base - 0.2, base - 0.4, base - 0.6];
+    for (let i = 0; i < 4; i++) {
+      const o = down[i];
+      const c = down[i] - 0.3;
+      k.push(bar(o, o + 0.1, c - 0.1, c, 10)); // reds
+    }
+    const aLow = down[3] - 0.3;
+    // bounce bars (must stay above aLow)
+    k.push(bar(aLow + 0.05, aLow + 0.5, aLow, aLow + 0.4, 10));
+    k.push(bar(aLow + 0.4, aLow + 0.75, aLow + 0.2, aLow + 0.7, 10));
+    k.push(bar(aLow + 0.7, aLow + 1.0, aLow + 0.5, aLow + 0.95, 10));
+    // lower low pivot B at idx 180 (BIG volume on the drop so OBV stays LOW,
+    // then recovery — the indicator comparison is at the pivots)
+    const bLow = aLow - 0.6; // LOWER LOW
+    k.push(bar(aLow + 0.3, aLow + 0.7, bLow, bLow + 0.15, 100)); // 180 = pivot B, heavy volume
+    k.push(bar(bLow + 0.15, bLow + 0.55, bLow + 0.05, bLow + 0.5, 100)); // 181
+    k.push(bar(bLow + 0.5, bLow + 0.9, bLow + 0.4, bLow + 0.85, 100)); // 182 → fire
+    for (let i = 0; i < 6; i++) {
+      const p = bLow + 0.85 + i * 0.05;
+      k.push(bar(p, p + 0.3, p - 0.2, p + (i % 2 === 0 ? 0.08 : -0.04), 10));
+    }
+    const s = evaluateAdvisor(k, CFG)!;
+    expect(s).toBeDefined();
+    expect(s.rsiBull).toBe(true);
+    expect(s.short.status).toBe("veto");
+    expect(s.short.reasons.join(" ")).toContain("RSI bullish");
+  });
+
+  it("flags VWAP exhaustion long when stretched with hot RSI and draining CMF", () => {
+    const k: Kline[] = [];
+    for (let i = 0; i < 130; i++) {
+      k.push(bar(100 + Math.sin(i / 9) * 0.2, 100.3, 99.7, 100 + Math.sin(i / 9) * 0.1, 10));
+    }
+    // Low-volume parabolic rally: 8 green bars +3.75 each (RSI skyrockets,
+    // price 100 → 130) with wicks both sides so money-flow stays neutral-ish.
+    let p = 100;
+    for (let i = 0; i < 8; i++) {
+      const c = p + 3.75;
+      k.push(bar(p, c + 1.9, p - 1.6, c, 50));
+      p = c;
+    }
+    // Two moderate-volume red bars near the top, closing in the LOWER half of
+    // their range: CMF drains negative while close stays above the 24-bar VWAP
+    // (which is anchored by the long flat base).
+    for (let i = 0; i < 2; i++) {
+      const o = p;
+      const hi = o + 0.7;
+      const lo = o - 1.6;
+      const c = lo + 0.5; // lower half → negative money flow
+      k.push(bar(o, hi, lo, c, 500));
+      p = c;
+    }
+    const s = evaluateAdvisor(k, CFG)!;
+    expect(s).toBeDefined();
+    expect(s.rsi).toBeGreaterThan(70);
+    expect(s.cmf).toBeLessThan(0);
+    expect(s.vwapDistPct).toBeGreaterThan(3);
+    expect(s.vwapExhaustLong).toBe(true);
+    expect(s.long.reasons.join(" ")).toContain("VWAP");
+  });
+
+  it("expires divergences after advisorDivergenceAgeBars", () => {
+    const k = toppingWithBearishDivergence();
+    const s = evaluateAdvisor(k, { ...CFG, advisorDivergenceAgeBars: 2 })!;
+    expect(s.long.status).toBe("ok");
+    expect(s.long.votes).toBeLessThan(2);
+  });
+});

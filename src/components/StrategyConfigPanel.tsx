@@ -32,6 +32,7 @@ import {
   ShieldAlert,
   Filter,
   CircuitBoard,
+  Radar,
 } from "lucide-react";
 
 // Entry-session taxonomy — the same 5 labels the bot stamps on every trade
@@ -53,7 +54,7 @@ interface FieldDef {
   min?: number;
   max?: number;
   step?: number;
-  group: "EMA" | "Scoring" | "Risk" | "Filters" | "Breaker";
+  group: "EMA" | "Scoring" | "Risk" | "Filters" | "Breaker" | "Advisor";
   suffix?: string;
 }
 
@@ -63,6 +64,7 @@ const GROUPS: Record<FieldDef["group"], { icon: typeof Gauge; blurb: string }> =
   Risk: { icon: ShieldAlert, blurb: "SL / TP distance and fee model applied to every entry" },
   Filters: { icon: Filter, blurb: "Liquidity & volatility gates that block entries" },
   Breaker: { icon: CircuitBoard, blurb: "Pause entries while recent results degrade (paper only)" },
+  Advisor: { icon: Radar, blurb: "4H divergence & volume-exhaustion veto layer" },
 };
 
 const FIELDS: FieldDef[] = [
@@ -96,6 +98,12 @@ const FIELDS: FieldDef[] = [
   // Circuit breaker (2026-09-08, paper only): WR20 floor is 0.30 = 30%.
   { key: "breakerMinWr", label: "Min win rate (20 closes)", type: "number", min: 0, max: 0.6, step: 0.01, group: "Breaker" },
   { key: "breakerMaxDailyLossPct", label: "Max daily loss (of balance)", type: "number", min: 0, max: 0.2, step: 0.01, group: "Breaker" },
+  // HTF advisor (2026-09-08): confluence threshold + divergence/exhaustion
+  // tuning. Threshold 2 = RSI + a volume line, or two exhaustion tells.
+  { key: "advisorVetoThreshold", label: "Veto threshold", type: "number", min: 1, max: 6, step: 1, group: "Advisor" },
+  { key: "advisorDivergenceAgeBars", label: "Divergence age (4H bars)", type: "number", min: 1, max: 24, step: 1, group: "Advisor" },
+  { key: "advisorVwapExtremePct", label: "VWAP stretch %", type: "number", min: 0.5, max: 10, step: 0.5, group: "Advisor" },
+  { key: "advisorRsiExtreme", label: "RSI extreme", type: "number", min: 50, max: 90, step: 1, group: "Advisor" },
 ];
 
 export function StrategyConfigPanel() {
@@ -122,6 +130,11 @@ export function StrategyConfigPanel() {
   // Circuit breaker (paper only, 2026-09-08): toggle + live trip state.
   const [breakerEnabled, setBreakerEnabled] = useState(true);
   const breakerState = useQuery(api.strategyEngine.getBreakerState);
+  // HTF advisor (2026-09-08): per-book toggle + latest 4H veto readout.
+  const [advisorEnabled, setAdvisorEnabled] = useState(false);
+  const [advisorSaving, setAdvisorSaving] = useState(false);
+  const [advisorFlash, setAdvisorFlash] = useState<string | null>(null);
+  const advisorState = useQuery(api.advisor.getAdvisorState as any);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastSaved, setLastSaved] = useState<string>("");
@@ -136,11 +149,12 @@ export function StrategyConfigPanel() {
   } | null>(null);
   const [runOutput, setRunOutput] = useState<string[]>([]);
   const [showOutput, setShowOutput] = useState(false);
-  const [running, setRunning] = useState<"layer1" | "layer2" | "funding" | "compare" | null>(null);
+  const [running, setRunning] = useState<"layer1" | "layer2" | "funding" | "compare" | "advisor" | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const runLayer1 = useAction(api.marketData.marketDataTick);
   const runLayer2 = useAction(api.strategyEngine.strategyTick);
+  const runAdvisor = useAction(api.advisor.advisorTick as any);
   const backfillFunding = useAction(api.paperTrading.backfillFundingRates as any);
   const compareFunding = useAction(api.paperTrading.compareFundingPolicies as any);
 
@@ -159,6 +173,7 @@ export function StrategyConfigPanel() {
     setHtfGateShort((config as any).htfGateShort !== false);
     setHtfGateLong((config as any).htfGateLong === true);
     setBreakerEnabled((config as any).breakerEnabled !== false);
+    setAdvisorEnabled((config as any).advisorEnabled === true);
     // EMPTY array = unrestricted (default). Stored docs written before this
     // feature exist lack the fields, so fall back to [].
     setLongSessions((config as any).longSessions ?? []);
@@ -237,6 +252,42 @@ export function StrategyConfigPanel() {
     }
   };
 
+  const toggleAdvisor = async () => {
+    if (!(await askLiveConfirm("Changing the HTF advisor — when on, its 4H divergence/exhaustion veto gates entries on this book."))) return;
+    const next = !advisorEnabled;
+    setAdvisorEnabled(next);
+    setAdvisorSaving(true);
+    try {
+      await updateConfig({ book, advisorEnabled: next } as any);
+      setAdvisorFlash(`${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setAdvisorEnabled(!next);
+      setAdvisorFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setAdvisorSaving(false);
+    }
+  };
+
+  const handleRunAdvisor = async () => {
+    setRunning("advisor");
+    setRunOutput(["Running HTF advisor (4H divergence + volume-exhaustion scan for all tracked pairs)..."]);
+    setShowOutput(true);
+    try {
+      const result = await runAdvisor({});
+      setRunOutput([
+        `HTF advisor complete:`,
+        `  Pairs: ${result.pairs} · with 4H data: ${result.withData}`,
+        `  Vetoing LONG: ${result.vetoLong} · vetoing SHORT: ${result.vetoShort}`,
+        "",
+        ...result.results,
+      ]);
+    } catch (e: any) {
+      setRunOutput([`HTF advisor error: ${e?.message ?? "request failed"}`]);
+    } finally {
+      setRunning(null);
+    }
+  };
+
   const toggleHtfGate = async (side: "SHORT" | "LONG") => {
     if (!(await askLiveConfirm(`Changing the ${side} HTF 1H trend gate — this affects ${side === "SHORT" ? "short" : "long"} entries.`))) return;
     const next = side === "SHORT" ? !htfGateShort : !htfGateLong;
@@ -303,6 +354,7 @@ export function StrategyConfigPanel() {
       setHtfGateShort(result.config.htfGateShort !== false);
       setHtfGateLong(result.config.htfGateLong === true);
       setBreakerEnabled(result.config.breakerEnabled !== false);
+      setAdvisorEnabled(result.config.advisorEnabled === true);
       setLongSessions(result.config.longSessions ?? []);
       setShortSessions(result.config.shortSessions ?? []);
       setDirty(false);
@@ -539,6 +591,76 @@ export function StrategyConfigPanel() {
           </div>
         </section>
 
+        {/* ── HTF advisor (2026-09-08) ── */}
+        <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Radar className="size-3.5 text-sky-600" />
+                <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">HTF Advisor · 4H</h4>
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                Vetoes {book === "paper" ? "paper" : "live"} entries when 4H structure says the move is exhausted:
+                RSI/OBV/A-D/CMF divergence at 4H pivots, VWAP stretch, thin-volume zones
+                (confluence threshold below). Data refreshes hourly on its own cron.
+              </p>
+              {advisorState && (
+                <p className={cn("mt-1 text-[11px]", advisorState.ageMs > 2 * 60 * 60 * 1000 ? "text-amber-600" : "text-slate-500")}>
+                  {advisorState.ageMs > 2 * 60 * 60 * 1000
+                    ? `Stale — last scan ${Math.round(advisorState.ageMs / 3600000)}h ago`
+                    : `Last scan ${Math.max(1, Math.round(advisorState.ageMs / 60000))}m ago · ${advisorState.pairs} pairs`}
+                  {advisorEnabled
+                    ? ` · ${advisorState.vetoLong} vetoing LONG · ${advisorState.vetoShort} vetoing SHORT`
+                    : " · computing (not enforced)"}
+                </p>
+              )}
+              {!advisorState && (
+                <p className="mt-1 text-[11px] text-amber-600">No advisor data yet — run the 4H scan below.</p>
+              )}
+              {advisorSaving ? (
+                <span className="text-[10px] text-slate-400">saving…</span>
+              ) : advisorFlash ? (
+                <span className={cn("text-[10px] font-medium", advisorFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
+                  {advisorFlash}
+                </span>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={toggleAdvisor}
+              disabled={advisorSaving}
+              className={cn(
+                "shrink-0 rounded-xl border px-3 py-2 text-[10px] font-bold transition-all disabled:opacity-50",
+                advisorEnabled
+                  ? "border-sky-300/50 bg-sky-500/10 text-sky-700"
+                  : "border-slate-300/50 bg-slate-500/10 text-slate-600",
+              )}
+            >
+              {advisorEnabled ? "Enforced" : "Off"}
+            </button>
+          </div>
+          {advisorEnabled && advisorState && advisorState.vetoed.length > 0 && (
+            <div className="mt-2.5 max-h-36 space-y-1.5 overflow-y-auto rounded-xl border border-white/50 bg-white/35 p-2">
+              {advisorState.vetoed.slice(0, 10).map((v: any) => (
+                <div key={v.pair} className="flex items-start gap-2 text-[10px] leading-snug">
+                  <span className="mt-0.5 shrink-0 rounded-md border border-white/60 bg-white/60 px-1.5 py-0.5 font-mono font-bold text-slate-700">
+                    {v.pair}
+                  </span>
+                  <span className="text-slate-600">
+                    {v.longStatus === "veto" && (
+                      <span className="font-bold text-rose-600">LONG ✕ </span>
+                    )}
+                    {v.shortStatus === "veto" && (
+                      <span className="font-bold text-rose-600">SHORT ✕ </span>
+                    )}
+                    {[...(v.longReasons ?? []), ...(v.shortReasons ?? [])].slice(0, 1).join(" · ")}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         {/* ── Number groups ── */}
         {groups.map((group) => {
           const meta = GROUPS[group];
@@ -726,6 +848,16 @@ export function StrategyConfigPanel() {
             >
               {running === "layer2" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
               Layer 2 · paper scan
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleRunAdvisor}
+              disabled={running !== null}
+              className="gap-1.5 border-sky-200/60 bg-sky-50/40 text-sky-700 hover:bg-sky-100/60"
+            >
+              {running === "advisor" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+              Advisor · 4H scan
             </Button>
             <Button
               size="sm"

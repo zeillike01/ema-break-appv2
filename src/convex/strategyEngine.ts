@@ -126,7 +126,17 @@ export const getConfig = query({
   handler: async (ctx, args) => {
     const name = CONFIG_BOOK_NAME(args.book);
     const existing = await readConfigRow(ctx, name);
-    if (existing) return { ...DEFAULT_CONFIG, ...existing }; // default-merge so docs predating a new field never surface undefined/0
+    if (existing) {
+      const merged = { ...DEFAULT_CONFIG, ...existing }; // default-merge so docs predating a new field never surface undefined/0
+      // HTF advisor paper default (2026-09-08): the paper book is the
+      // validation bed, so it starts with the advisor ENFORCED; the stored
+      // row wins once the panel explicitly flips the toggle. Live keeps the
+      // DEFAULT_CONFIG base (OFF) until enabled from the panel.
+      if (name === "ema-momentum" && (existing as any).advisorEnabled == null) {
+        merged.advisorEnabled = true;
+      }
+      return merged;
+    }
     return { ...DEFAULT_CONFIG, name, updatedAt: 0 };
   },
 });
@@ -196,6 +206,12 @@ export const updateConfig = mutation({
     breakerEnabled: v.optional(v.boolean()),
     breakerMinWr: v.optional(v.number()),
     breakerMaxDailyLossPct: v.optional(v.number()),
+    // HTF advisor (2026-09-08): 4H divergence/exhaustion veto layer.
+    advisorEnabled: v.optional(v.boolean()),
+    advisorVetoThreshold: v.optional(v.number()),
+    advisorDivergenceAgeBars: v.optional(v.number()),
+    advisorVwapExtremePct: v.optional(v.number()),
+    advisorRsiExtreme: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;
@@ -284,6 +300,7 @@ async function processPair(
   balance: number,
   now: number,
   recentTrades: Map<string, number>,
+  advisor: Record<string, any> | null,
   ctx: any,
 ): Promise<{ pair: string; result: string }> {
   try {
@@ -358,6 +375,24 @@ async function processPair(
         pair,
         result: `${pair}: no ${signal.side} entry — ${entrySession} session blocked (manual session filter)`,
       };
+    }
+
+    // HTF ADVISOR (2026-09-08, paper default ON): veto the side when the 4H
+    // divergence / volume-exhaustion layer has >= advisorVetoThreshold
+    // agreeing signals. Fail-open: missing/stale advisor data stays allowed
+    // (the advisor cron runs on its own 1h cadence — an advisor hiccup can
+    // never freeze entries). Pure logic: src/lib/htf-advisor.ts.
+    if (cfg.advisorEnabled) {
+      const adv = advisor?.[pair];
+      if (adv) {
+        const sideState = signal.side === "LONG" ? adv.long : adv.short;
+        if (sideState?.status === "veto") {
+          return {
+            pair,
+            result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.votes} signals: ${sideState.reasons.join("; ")})`,
+          };
+        }
+      }
     }
 
     // HTF 1h trend gates (2026-09-06, paper + live share these exact rules):
@@ -600,12 +635,19 @@ export const strategyTick = action({
     const recentTrades = new Map<string, number>();
     for (const row of cooldownRows) recentTrades.set(row.coin, row.time);
 
+    // HTF advisor state: newest advisorTicks doc read ONCE per run, then
+    // indexed per pair inside processPair — zero extra MEXC calls per pair.
+    const advisorState: any = await ctx
+      .runQuery(api.advisor.getAdvisorState)
+      .catch(() => null);
+    const advisorMap: Record<string, any> | null = advisorState?.metrics ?? null;
+
     // Process pairs in parallel batches (max PARALLEL_BATCH_SIZE concurrent)
     for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
       const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
       const batchResults = await Promise.all(
         batch.map((metrics: any) =>
-          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, ctx)
+          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, ctx)
         ),
       );
       for (const r of batchResults) {
