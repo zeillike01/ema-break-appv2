@@ -41,7 +41,8 @@ import {
 } from "./htf-advisor";
 
 const TRADES_FILE = process.argv[2] ?? "/tmp/trades-export.json";
-const EMA_BARS = 400; // the engine's fetch size (≈4.2 days of 15m)
+const FETCH_15M = 2000;      // ≈ 20 days — covers the whole Sep 2-8 window
+const EMA_WINDOW = 400;      // the engine's EMA window (≈4.2 days of 15m)
 
 interface Trade {
   coin: string;
@@ -53,6 +54,7 @@ interface Trade {
   pnlUsd?: number;
   regime?: string;
   session?: string;
+  bidAskImbalance?: number;
 }
 
 /** Baseline (7/30) plus faster candidates. */
@@ -109,16 +111,22 @@ async function main(): Promise<void> {
   console.log(`  ${trades.length} closed trades · ${coins.length} coins`);
   console.log(`═══════════════════════════════════════════════════════════════`);
 
-  // 1. Fetch 15m klines per coin (same fetcher + window the engine uses).
+  // 1. Fetch 15m + 4H klines per coin (same fetchers/windows as the engine
+  // and the advisor cron — one fetch per coin per TF, not per trade).
   const k15: Record<string, Awaited<ReturnType<typeof fetchKlines>>> = {};
+  const k4h: Record<string, Awaited<ReturnType<typeof fetchKlines>>> = {};
   for (const coin of coins) {
     try {
-      const k = await fetchKlines(coin, "15m", EMA_BARS);
+      const k = await fetchKlines(coin, "15m", FETCH_15M);
       if (k && k.length > 100) k15[coin] = k;
       else console.log(`  ${coin}: insufficient 15m data (${k?.length ?? 0})`);
     } catch (e: any) {
-      console.log(`  ${coin}: fetch error (${e?.message ?? "?"})`);
+      console.log(`  ${coin}: 15m fetch error (${e?.message ?? "?"})`);
     }
+    try {
+      const k = await fetchKlines(coin, "4h", 300);
+      if (k && k.length > 150) k4h[coin] = k;
+    } catch { /* advisor fetch failure → fail open for this coin */ }
   }
 
   // 2. Per trade: EMA agreement per config + advisor veto (4H weighted L2/S1).
@@ -131,7 +139,9 @@ async function main(): Promise<void> {
     if (!k) continue;
     const win = k.filter((b) => b.closeTime <= t.signalTime!);
     if (win.length < 60) continue;
-    const closes = win.slice(-EMA_BARS).map((b) => b.close);
+    // Same 400-bar EMA window the engine computed over (the 400 closes it
+    // fetched at that tick, ending at the signal bar).
+    const closes = win.slice(-EMA_WINDOW).map((b) => b.close);
 
     for (const cfg of CONFIGS) {
       const agrees = emaAgrees(closes, cfg.fast, cfg.slow, t.type);
@@ -140,20 +150,18 @@ async function main(): Promise<void> {
     }
 
     // Advisor veto: 4H weighted model, per-side thresholds (L2/S1).
-    try {
-      const k4 = await fetchKlines(t.coin, "4h", 300);
-      const s4 = k4 && k4.length > 150
-        ? evaluateAdvisor(k4.filter((b) => b.closeTime <= t.signalTime!).slice(-200), {
-            advisorVetoThreshold: 2,
-            advisorLongThreshold: 2,
-            advisorShortThreshold: 1,
-            advisorDivergenceAgeBars: 6,
-            advisorVwapExtremePct: 3,
-            advisorRsiExtreme: 70,
-            advisorStrongWeight: 2,
-            advisorWeakWeight: 0.5,
-          })
-        : undefined;
+    const k4 = k4h[t.coin];
+    if (k4) {
+      const s4 = evaluateAdvisor(k4.filter((b) => b.closeTime <= t.signalTime!).slice(-200), {
+        advisorVetoThreshold: 2,
+        advisorLongThreshold: 2,
+        advisorShortThreshold: 1,
+        advisorDivergenceAgeBars: 6,
+        advisorVwapExtremePct: 3,
+        advisorRsiExtreme: 70,
+        advisorStrongWeight: 2,
+        advisorWeakWeight: 0.5,
+      });
       if (s4) {
         const m: StoredAdvisorMetrics = {
           longStatus: s4.long.status, longVotes: s4.long.votes, longReasons: s4.long.reasons,
@@ -162,13 +170,23 @@ async function main(): Promise<void> {
         const th = t.type === "LONG" ? 2 : 1;
         if (advisorVetoFor(m, t.type as "LONG" | "SHORT", th).status === "veto") advisorBlocked.push(t);
       }
-    } catch { /* advisor fetch failure → fail open */ }
+    }
   }
 
   // 3. Baseline sanity + per-config results.
   const base = trades.filter((t) => k15[t.coin]);
   console.log(`\n── BASELINE (book as run) ──`);
   stats(base, "BASELINE");
+
+  // Sanity check: the 7/30 config (the CURRENT EMA) blocking ANY trades
+  // means those entries fired despite the momentum component pointing the
+  // other way — possible only when book/flow scores overwhelm the -10
+  // penalty. Validate by comparing their recorded bidAskImbalance.
+  const bl7 = blocked["7/30 (current)"];
+  const kept7 = allowed["7/30 (current)"];
+  const avgImb = (ts: Trade[]) =>
+    ts.length ? ts.reduce((s, t) => s + Math.abs(t.bidAskImbalance ?? 0), 0) / ts.length : 0;
+  console.log(`  sanity: 7/30-blocked avg |imbalance| ${avgImb(bl7).toFixed(3)} vs kept ${avgImb(kept7).toFixed(3)} (score-overwhelm check)`);
 
   console.log(`\n── FASTER EMA COUNTERFACTUAL (trades REMOVED by each pair) ──`);
   console.log(`  (a faster EMA flips the momentum score against these entries; new\n   trades it would ADD are not measurable from the closed book)`);
