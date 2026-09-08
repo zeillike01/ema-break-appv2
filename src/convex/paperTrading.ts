@@ -350,6 +350,25 @@ export const getOpenLayer2Trades = query({
   },
 });
 
+/**
+ * Layer 2 book: the N most recent CLOSED trades (newest first). Index-scoped
+ * desc read used by the circuit breaker (strategyTick + getBreakerState) —
+ * O(n) with n = window size, never the whole book.
+ */
+export const getLayer2RecentClosed = query({
+  args: { n: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const n = Math.min(Math.max(args.n ?? 20, 1), 100);
+    return await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_entryTime", (q) =>
+        q.eq("book", "layer2").eq("status", "closed"),
+      )
+      .order("desc")
+      .take(n);
+  },
+});
+
 // ── Layer 2 closed-book summary (I/O optimization, 2026-09) ──
 // The trades tab's header stats (Balance / Closed / Win Rate) used to be
 // computed from a live subscription to the WHOLE layer2 book — a 239+ row

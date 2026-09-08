@@ -20,6 +20,7 @@ import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { fetchKlines, fetchHtfTrend1h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { resolveSignalBarTime, tryAcquireLease } from "../lib/strategy-utils";
+import { computeBreakerState } from "../lib/circuit-breaker";
 import {
   DEFAULT_CONFIG,
   type SignalResult,
@@ -49,6 +50,9 @@ const TICK_LEASE_MS = 25 * 60_000;
 const PARALLEL_BATCH_SIZE = 6; // max concurrent MEXC fetch pairs
 const EMA_KLINE_BARS = 400; // 400 × 15m = ~4.2 days of data for EMA warming
 const EMA_MIN_BARS = 60; // need at least 60 candles for EMA 30 to stabilize
+// Circuit breaker (paper only, 2026-09-08): rolling WR window over the most
+// recent N closed layer2 trades (matches the rollingWr20 tag logged at entry).
+const BREAKER_WINDOW = 20;
 
 // StrategyConfig / DEFAULT_CONFIG / computeLayer2Signal now live in
 // src/lib/layer2-signal.ts — the pure shared scoring module ALSO used by the
@@ -127,6 +131,33 @@ export const getConfig = query({
   },
 });
 
+/** Circuit breaker state for the paper book (what the next tick would do). */
+export const getBreakerState = query({
+  args: {},
+  handler: async (ctx) => {
+    const cfg = resolvePaperConfig(
+      (await readConfigRow(ctx, CONFIG_BOOK_NAME("paper"))) as any,
+    );
+    const account = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q: any) => q.eq("name", "layer2"))
+      .first();
+    const recentClosed = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_entryTime", (q: any) =>
+        q.eq("book", "layer2").eq("status", "closed"),
+      )
+      .order("desc")
+      .take(BREAKER_WINDOW);
+    return computeBreakerState({
+      recentClosed,
+      balance: (account as any)?.balance ?? 150,
+      now: Date.now(),
+      cfg,
+    });
+  },
+});
+
 export const updateConfig = mutation({
   args: {
     book: v.optional(v.union(v.literal("paper"), v.literal("live"))),
@@ -161,6 +192,10 @@ export const updateConfig = mutation({
     // signal is older than signalMaxAgeMin.
     maxSignalDriftPct: v.optional(v.number()),
     signalMaxAgeMin: v.optional(v.number()),
+    // Circuit breaker (paper only, 2026-09-08)
+    breakerEnabled: v.optional(v.boolean()),
+    breakerMinWr: v.optional(v.number()),
+    breakerMaxDailyLossPct: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;
@@ -503,6 +538,27 @@ export const strategyTick = action({
     // "layer2" account to credit, so layer2 P&L was silently dropped.)
     const account: any = await ctx.runMutation(api.paperTrading.ensureLayer2Account, {});
     const balance = account?.balance ?? 150; // fallback to $150 if no account exists
+
+    // CIRCUIT BREAKER (paper only, 2026-09-08): recomputed every tick from the
+    // last BREAKER_WINDOW closes + today's realized P&L. While tripped, skip
+    // the whole scan so the book stops bleeding ~1R stops into a degraded
+    // regime (Sep 7-8: -$142.87 in 63 closes, WR 27%). Checked BEFORE the
+    // run-guard lease so a paused tick never holds it. Re-arms automatically:
+    // WR20 recovers as new closes enter the window; daily loss resets at UTC
+    // midnight.
+    const recentClosed: any[] = await ctx.runQuery(api.paperTrading.getLayer2RecentClosed, {
+      n: BREAKER_WINDOW,
+    });
+    const breaker = computeBreakerState({ recentClosed, balance, now: Date.now(), cfg });
+    if (breaker.paused) {
+      return {
+        status: "circuit-breaker",
+        scanned: 0,
+        signals: 0,
+        entries: 0,
+        results: [`CIRCUIT BREAKER — entries paused: ${breaker.reasons.join(" | ")}`],
+      };
+    }
 
     // Run-guard lease (2026-09): strategyTick (15-min cron) and the panel's
     // manual "Run Layer 2" can overlap when a tick runs past the next cron

@@ -31,6 +31,7 @@ import {
   SlidersHorizontal,
   ShieldAlert,
   Filter,
+  CircuitBoard,
 } from "lucide-react";
 
 // Entry-session taxonomy — the same 5 labels the bot stamps on every trade
@@ -52,7 +53,7 @@ interface FieldDef {
   min?: number;
   max?: number;
   step?: number;
-  group: "EMA" | "Scoring" | "Risk" | "Filters";
+  group: "EMA" | "Scoring" | "Risk" | "Filters" | "Breaker";
   suffix?: string;
 }
 
@@ -61,6 +62,7 @@ const GROUPS: Record<FieldDef["group"], { icon: typeof Gauge; blurb: string }> =
   Scoring: { icon: SlidersHorizontal, blurb: "Min score + conviction gap, and order-flow weights" },
   Risk: { icon: ShieldAlert, blurb: "SL / TP distance and fee model applied to every entry" },
   Filters: { icon: Filter, blurb: "Liquidity & volatility gates that block entries" },
+  Breaker: { icon: CircuitBoard, blurb: "Pause entries while recent results degrade (paper only)" },
 };
 
 const FIELDS: FieldDef[] = [
@@ -91,6 +93,9 @@ const FIELDS: FieldDef[] = [
   // signal is older than signalMaxAgeMin. Paper ignores both.
   { key: "maxSignalDriftPct", label: "Max signal drift · live", type: "number", min: 0.1, max: 5, step: 0.1, group: "Filters", suffix: "%" },
   { key: "signalMaxAgeMin", label: "Signal max age · live", type: "number", min: 5, max: 240, step: 5, group: "Filters", suffix: "min" },
+  // Circuit breaker (2026-09-08, paper only): WR20 floor is 0.30 = 30%.
+  { key: "breakerMinWr", label: "Min win rate (20 closes)", type: "number", min: 0, max: 0.6, step: 0.01, group: "Breaker" },
+  { key: "breakerMaxDailyLossPct", label: "Max daily loss (of balance)", type: "number", min: 0, max: 0.2, step: 0.01, group: "Breaker" },
 ];
 
 export function StrategyConfigPanel() {
@@ -114,6 +119,9 @@ export function StrategyConfigPanel() {
   const [htfGateLong, setHtfGateLong] = useState(false);
   const [htfSaving, setHtfSaving] = useState(false);
   const [htfFlash, setHtfFlash] = useState<string | null>(null);
+  // Circuit breaker (paper only, 2026-09-08): toggle + live trip state.
+  const [breakerEnabled, setBreakerEnabled] = useState(true);
+  const breakerState = useQuery(api.strategyEngine.getBreakerState);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastSaved, setLastSaved] = useState<string>("");
@@ -150,6 +158,7 @@ export function StrategyConfigPanel() {
     setFundingMode((config as any).fundingMode === "strict" ? "strict" : "bonus");
     setHtfGateShort((config as any).htfGateShort !== false);
     setHtfGateLong((config as any).htfGateLong === true);
+    setBreakerEnabled((config as any).breakerEnabled !== false);
     // EMPTY array = unrestricted (default). Stored docs written before this
     // feature exist lack the fields, so fall back to [].
     setLongSessions((config as any).longSessions ?? []);
@@ -207,6 +216,21 @@ export function StrategyConfigPanel() {
       // revert optimistic state on failure and make the failure visible
       if (side === "LONG") setAllowLong(!next);
       else setAllowShort(!next);
+      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setSessionSaving(false);
+    }
+  };
+
+  const toggleBreaker = async () => {
+    const next = !breakerEnabled;
+    setBreakerEnabled(next);
+    setSessionSaving(true);
+    try {
+      await updateConfig({ book, breakerEnabled: next } as any);
+      setSessionFlash(`circuit breaker ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setBreakerEnabled(!next);
       setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setSessionSaving(false);
@@ -278,6 +302,7 @@ export function StrategyConfigPanel() {
       setFundingMode(result.config.fundingMode === "strict" ? "strict" : "bonus");
       setHtfGateShort(result.config.htfGateShort !== false);
       setHtfGateLong(result.config.htfGateLong === true);
+      setBreakerEnabled(result.config.breakerEnabled !== false);
       setLongSessions(result.config.longSessions ?? []);
       setShortSessions(result.config.shortSessions ?? []);
       setDirty(false);
@@ -520,10 +545,12 @@ export function StrategyConfigPanel() {
           const Icon = meta.icon;
           // Paper has funding OFF (parked 2026-09-08) — the bonus-mode
           // weight/threshold knobs are dead on that book, so hide them there.
+          // The circuit breaker is paper-only, so its knobs never show on Live.
           const fields = FIELDS.filter(
             (f) =>
               f.group === group &&
-              !(book === "paper" && (f.key === "fundingWeight" || f.key === "fundingBonusThreshold")),
+              !(book === "paper" && (f.key === "fundingWeight" || f.key === "fundingBonusThreshold")) &&
+              !(book === "live" && group === "Breaker"),
           );
           return (
             <section key={group} className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
@@ -590,6 +617,45 @@ export function StrategyConfigPanel() {
             )}
           </div>
         </section>
+
+        {/* ── Circuit breaker (paper only, 2026-09-08) ── */}
+        {book === "paper" && (
+          <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Circuit breaker</h4>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                  Pauses new entries while the book degrades: rolling win rate over the last 20 closes below the
+                  floor, or realized loss today beyond the daily cap. Re-arms automatically as closes enter the
+                  window / at UTC midnight.
+                </p>
+                {breakerState?.paused ? (
+                  <p className="mt-1 text-[11px] font-semibold text-rose-600">
+                    Tripped — {breakerState.reasons.join(" · ")}
+                  </p>
+                ) : breakerState ? (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Armed — WR20 {breakerState.wr20 === null ? "n/a" : `${Math.round(breakerState.wr20 * 100)}%`},
+                    today {breakerState.dailyPnl >= 0 ? "+" : ""}
+                    {breakerState.dailyPnl.toFixed(2)} (cap -${breakerState.maxDailyLossUsd.toFixed(2)})
+                  </p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={toggleBreaker}
+                className={cn(
+                  "shrink-0 rounded-xl border px-3 py-2 text-[10px] font-bold transition-all",
+                  breakerEnabled
+                    ? "border-emerald-300/50 bg-emerald-500/10 text-emerald-700"
+                    : "border-slate-300/50 bg-slate-500/10 text-slate-600",
+                )}
+              >
+                {breakerEnabled ? "On" : "Off"}
+              </button>
+            </div>
+          </section>
+        )}
 
         {/* Manual session filter */}
         <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">

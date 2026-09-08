@@ -66,6 +66,14 @@ export interface StrategyConfig {
   // ignores these fields — it never queues pending signals.
   maxSignalDriftPct: number;
   signalMaxAgeMin: number;
+  // CIRCUIT BREAKER (2026-09-08, paper only): pause new entries while the
+  // book's recent results degrade — rolling WR over the last 20 closes below
+  // breakerMinWr, or realized loss today exceeding breakerMaxDailyLossPct of
+  // the balance. Pure logic lives in src/lib/circuit-breaker.ts and is
+  // enforced only in strategyEngine.strategyTick; live ignores these fields.
+  breakerEnabled: boolean;
+  breakerMinWr: number;           // 0-1, default 0.30
+  breakerMaxDailyLossPct: number; // 0-1, default 0.05
 }
 
 export const DEFAULT_CONFIG: StrategyConfig = {
@@ -117,6 +125,12 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // ≈ neutral. Live-only; paper has no anchors.
   maxSignalDriftPct: 0.5,
   signalMaxAgeMin: 120,
+  // Circuit breaker defaults (paper-only enforcement): WR20 floor 30% (the
+  // breakeven WR for the ~1R loss / ~2R win profile) and a 5%-of-balance
+  // daily-loss cap. Both were breached hard during the Sep 7-8 chop.
+  breakerEnabled: true,
+  breakerMinWr: 0.3,
+  breakerMaxDailyLossPct: 0.05,
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -154,6 +168,9 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     htfGateLong: c.htfGateLong ?? DEFAULT_CONFIG.htfGateLong,
     maxSignalDriftPct: c.maxSignalDriftPct ?? DEFAULT_CONFIG.maxSignalDriftPct,
     signalMaxAgeMin: c.signalMaxAgeMin ?? DEFAULT_CONFIG.signalMaxAgeMin,
+    breakerEnabled: c.breakerEnabled ?? DEFAULT_CONFIG.breakerEnabled,
+    breakerMinWr: c.breakerMinWr ?? DEFAULT_CONFIG.breakerMinWr,
+    breakerMaxDailyLossPct: c.breakerMaxDailyLossPct ?? DEFAULT_CONFIG.breakerMaxDailyLossPct,
   };
 }
 
