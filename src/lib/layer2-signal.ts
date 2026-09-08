@@ -271,11 +271,11 @@ export function computeLayer2Signal(
   shortScore -= flowScore;
   reasons.push(`Flow bias: ${flowBias.toFixed(2)}`);
 
-  // 4. Funding Agreement (from Layer 1). Funding is a required entry
-  // criterion, not an optional score bonus. A missing/invalid rate blocks both
-  // sides because the Layer 1 fetcher uses 0 as its safe numeric fallback;
-  // callers must pass undefined when the fetch was not valid so neutral 0 is
-  // never confused with missing data.
+  // 4. Funding (from Layer 1). Paper (strict mode) requires agreement: a
+  // missing/invalid rate blocks BOTH sides because the Layer 1 fetcher uses 0
+  // as its safe numeric fallback — callers must pass undefined when the fetch
+  // was not valid so neutral 0 is never confused with missing data. Live
+  // (bonus mode) keeps funding as a small aligned score bonus.
   let longFundingBlocked = false;
   let shortFundingBlocked = false;
   const rate =

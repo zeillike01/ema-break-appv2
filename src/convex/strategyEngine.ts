@@ -489,7 +489,9 @@ export const strategyTick = action({
     let signalCount = 0;
     let entryCount = 0;
 
-    // Load strategy config (same doc + resolver as the LIVE engine)
+    // Load the PAPER config row (name "ema-momentum") through
+    // resolvePaperConfig, which forces funding into strict agreement mode —
+    // live keeps its own configurable row/policy in liveBroker.
     const configRecord: any = await ctx.runQuery(api.strategyEngine.getConfig, {});
     const cfg: StrategyConfig = resolvePaperConfig(configRecord);
 

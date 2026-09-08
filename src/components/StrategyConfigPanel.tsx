@@ -518,7 +518,13 @@ export function StrategyConfigPanel() {
         {groups.map((group) => {
           const meta = GROUPS[group];
           const Icon = meta.icon;
-          const fields = FIELDS.filter((f) => f.group === group);
+          // Paper runs strict funding (sign agreement only) — the bonus-mode
+          // weight/threshold knobs are dead on that book, so hide them there.
+          const fields = FIELDS.filter(
+            (f) =>
+              f.group === group &&
+              !(book === "paper" && (f.key === "fundingWeight" || f.key === "fundingBonusThreshold")),
+          );
           return (
             <section key={group} className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
               <div className="mb-2.5 flex items-center gap-2">

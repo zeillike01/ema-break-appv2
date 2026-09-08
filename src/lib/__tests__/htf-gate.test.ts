@@ -176,12 +176,12 @@ describe("funding policy scoring", () => {
     expect(negativeFunding.side).toBe("LONG");
   });
 
-  it("uses the mandatory funding policy defaults", () => {
+  it("keeps live bonus defaults while resolvePaperConfig forces strict", () => {
     const cfg = resolveConfig({ emaFast: 7, emaSlow: 30 });
     expect(cfg.fundingMode).toBe("bonus");
-    expect(resolvePaperConfig({ emaFast: 7, emaSlow: 30 }).fundingMode).toBe("strict");
     expect(cfg.fundingWeight).toBe(2);
     expect(cfg.fundingBonusThreshold).toBe(0.00005);
+    expect(resolvePaperConfig({ emaFast: 7, emaSlow: 30, fundingMode: "bonus" }).fundingMode).toBe("strict");
   });
 });
 
