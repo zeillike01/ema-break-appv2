@@ -26,7 +26,7 @@ import {
   fetchRecentTrades,
   fetchKlines,
   fetchTicker,
-  fetchFundingRate,
+  fetchFundingRateWithStatus,
   fetchContractSize,
 } from "../lib/mexc/mexcFetchers";
 import {
@@ -54,6 +54,9 @@ const BATCH_DELAY_MS = 300;
 // pairs get re-fetched.
 const FUNDING_TTL_MS = 8 * 60 * 60 * 1000;
 const CONTRACT_TTL_MS = 24 * 60 * 60 * 1000;
+// Bump this when the funding endpoint/normalization changes. Each cached
+// entry is then revalidated once, while a legitimate zero rate remains valid.
+const FUNDING_CACHE_VERSION = 2;
 
 // Run-guard lease (2026-09): marketDataTick (~100+ MEXC calls + batch delays)
 // can outlast the 5-min cron cadence on a slow API day, and the next fire
@@ -74,6 +77,7 @@ async function computeMetricsForPair(
   imbalance: number;
   flowBias: number;
   fundingRate: number;
+  fundingValid: boolean;
   contractSize: number;
   atrPct: number;
   candleRangePct: number;
@@ -89,7 +93,9 @@ async function computeMetricsForPair(
       fetchRecentTrades(coin),
       fetchKlines(coin, "1m", 100),
       fetchTicker(coin),
-      cachedFunding !== undefined ? Promise.resolve(cachedFunding) : fetchFundingRate(coin),
+      cachedFunding !== undefined
+        ? Promise.resolve({ rate: cachedFunding, ok: true })
+        : fetchFundingRateWithStatus(coin),
       cachedContractSize !== undefined ? Promise.resolve(cachedContractSize) : fetchContractSize(coin),
     ]);
 
@@ -108,7 +114,8 @@ async function computeMetricsForPair(
       spreadPct: book.spreadPct,
       imbalance: book.imbalance,
       flowBias: flow.bias,
-      fundingRate: funding,
+      fundingRate: funding.rate,
+      fundingValid: funding.ok,
       contractSize,
       atrPct: atrPctVal,
       candleRangePct: rangePct,
@@ -284,7 +291,14 @@ export const releaseLayer1TickLock = mutation({
 export const saveLayer1Cache = mutation({
   args: {
     funding: v.optional(
-      v.record(v.string(), v.object({ rate: v.number(), fetchedAt: v.number() })),
+      v.record(
+        v.string(),
+        v.object({
+          rate: v.number(),
+          fetchedAt: v.number(),
+          version: v.optional(v.number()),
+        }),
+      ),
     ),
     contractSize: v.optional(
       v.record(v.string(), v.object({ size: v.number(), fetchedAt: v.number() })),
@@ -293,10 +307,12 @@ export const saveLayer1Cache = mutation({
   handler: async (ctx, args) => {
     const doc = await ctx.db.query("layer1Cache").first();
     const patch: {
-      funding?: Record<string, { rate: number; fetchedAt: number }>;
+      funding?: Record<string, { rate: number; fetchedAt: number; version?: number }>;
       contractSize?: Record<string, { size: number; fetchedAt: number }>;
     } = {};
-    if (args.funding) patch.funding = { ...doc?.funding, ...args.funding };
+    if (args.funding) {
+      patch.funding = { ...doc?.funding, ...args.funding };
+    }
     if (args.contractSize) patch.contractSize = { ...doc?.contractSize, ...args.contractSize };
     if (doc) {
       if (patch.funding || patch.contractSize) await ctx.db.patch(doc._id, patch);
@@ -347,11 +363,11 @@ export const marketDataTick = action({
 
       // Load the slow-variable cache once per tick (single doc read).
       const cache: any = await ctx.runQuery(api.marketData.getLayer1Cache, {});
-      const fundingCache: Record<string, { rate: number; fetchedAt: number }> =
+      const fundingCache: Record<string, { rate: number; fetchedAt: number; version?: number }> =
         cache?.funding ?? {};
       const contractCache: Record<string, { size: number; fetchedAt: number }> =
         cache?.contractSize ?? {};
-      const newFunding: Record<string, { rate: number; fetchedAt: number }> = {};
+      const newFunding: Record<string, { rate: number; fetchedAt: number; version: number }> = {};
       const newContract: Record<string, { size: number; fetchedAt: number }> = {};
 
       // Process pairs in batches to respect MEXC rate limits
@@ -365,7 +381,9 @@ export const marketDataTick = action({
               const funding = fundingCache[pair];
               const contract = contractCache[pair];
               const fundingFresh =
-                funding != null && now - funding.fetchedAt < FUNDING_TTL_MS;
+                funding != null &&
+                funding.version === FUNDING_CACHE_VERSION &&
+                now - funding.fetchedAt < FUNDING_TTL_MS;
               const contractFresh =
                 contract != null && now - contract.fetchedAt < CONTRACT_TTL_MS;
 
@@ -385,8 +403,12 @@ export const marketDataTick = action({
                   vol24h: metrics.vol24h,
                 };
                 // Record refetches so they're persisted once, after the loop.
-                if (!fundingFresh) {
-                  newFunding[pair] = { rate: metrics.fundingRate, fetchedAt: metrics.fetchedAt };
+                if (!fundingFresh && metrics.fundingValid) {
+                  newFunding[pair] = {
+                    rate: metrics.fundingRate,
+                    fetchedAt: metrics.fetchedAt,
+                    version: FUNDING_CACHE_VERSION,
+                  };
                 }
                 if (!contractFresh) {
                   newContract[pair] = { size: metrics.contractSize, fetchedAt: metrics.fetchedAt };

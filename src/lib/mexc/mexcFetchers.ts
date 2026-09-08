@@ -175,6 +175,21 @@ export async function fetchRecentTrades(coin: string): Promise<{
   }));
 }
 
+/** Fetch the current perpetual funding rate from MEXC Futures. */
+export async function fetchFundingRateWithStatus(
+  coin: string,
+): Promise<{ rate: number; ok: boolean }> {
+  try {
+    const res = await fetch(`${MEXC_BASE}/api/v1/contract/funding_rate/${coin}_USDT`);
+    if (!res.ok) return { rate: 0, ok: false };
+    const raw = (await res.json()) as any;
+    const value = Number(raw?.data?.fundingRate);
+    return Number.isFinite(value) ? { rate: value, ok: true } : { rate: 0, ok: false };
+  } catch {
+    return { rate: 0, ok: false };
+  }
+}
+
 /**
  * Fetch the current perpetual funding rate from MEXC Futures.
  *
@@ -183,15 +198,7 @@ export async function fetchRecentTrades(coin: string): Promise<{
  * refetching all pairs on every 5-minute tick.
  */
 export async function fetchFundingRate(coin: string): Promise<number> {
-  try {
-    const res = await fetch(`${MEXC_BASE}/api/v1/contract/funding_rate/${coin}_USDT`);
-    if (!res.ok) return 0;
-    const raw = (await res.json()) as any;
-    const value = Number(raw?.data?.fundingRate);
-    return Number.isFinite(value) ? value : 0;
-  } catch {
-    return 0;
-  }
+  return (await fetchFundingRateWithStatus(coin)).rate;
 }
 
 /** Fetch contract size from MEXC futures. */
