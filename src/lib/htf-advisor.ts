@@ -79,6 +79,45 @@ export interface AdvisorPairState {
   short: AdvisorSideVerdict;
 }
 
+/**
+ * Stored-doc shape of one pair's advisor metrics (as persisted in the
+ * advisorTicks table — FLAT, see convex/advisor.ts toStored). The strategy
+ * engine gates on this shape through advisorVetoFor(); keep the two in sync.
+ */
+export interface StoredAdvisorMetrics {
+  longStatus?: string;
+  longVotes?: number;
+  longReasons?: string[];
+  shortStatus?: string;
+  shortVotes?: number;
+  shortReasons?: string[];
+}
+
+/**
+ * Read a side's veto verdict from the STORED (flat) advisor metrics. Pure
+ * and shape-safe: missing/malformed rows fail open ("ok") so a schema
+ * drift can never silently veto entries in the wrong direction.
+ *
+ * The stored status was computed with the PAPER book's threshold (the
+ * advisor tick reads paper's config — one shared doc). Each book's own
+ * threshold is applied HERE at gate time: a side is vetoed only when the
+ * stored status says "veto" AND the book's advisorVetoThreshold is met by
+ * the stored vote count. So paper can enforce 2-vote confluence while live
+ * uses 3 from its own config row, without duplicating the advisor doc.
+ */
+export function advisorVetoFor(
+  metrics: StoredAdvisorMetrics | null | undefined,
+  side: "LONG" | "SHORT",
+  threshold = 2,
+): { status: "veto" | "ok"; votes: number; reasons: string[] } {
+  if (!metrics) return { status: "ok", votes: 0, reasons: [] };
+  const stored = side === "LONG" ? metrics.longStatus : metrics.shortStatus;
+  const votes = side === "LONG" ? metrics.longVotes ?? 0 : metrics.shortVotes ?? 0;
+  const reasons = side === "LONG" ? metrics.longReasons ?? [] : metrics.shortReasons ?? [];
+  const veto = stored === "veto" && votes >= threshold;
+  return { status: veto ? "veto" : "ok", votes, reasons };
+}
+
 const PIVOT_L = 2;
 const PIVOT_R = 2;
 const MIN_PIVOT_SEP = 3;

@@ -600,13 +600,14 @@ export function StrategyConfigPanel() {
                 <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">HTF Advisor · 4H</h4>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                Vetoes {book === "paper" ? "paper" : "live"} entries when 4H structure says the move is exhausted:
-                RSI/OBV/A-D/CMF divergence at 4H pivots, VWAP stretch, thin-volume zones
-                (confluence threshold below). Data refreshes hourly on its own cron.
+                {book === "paper"
+                  ? "Vetoes paper entries when 4H structure says the move is exhausted: RSI/OBV/A-D/CMF divergence at 4H pivots, VWAP stretch, thin-volume zones (confluence threshold below)."
+                  : "Paper enforces this today; the live engine reads the same gate after validation — this toggle stores the intent."}
+                {" "}Data refreshes on the 4H bar close (6×/day, own cron).
               </p>
               {advisorState && (
-                <p className={cn("mt-1 text-[11px]", advisorState.ageMs > 2 * 60 * 60 * 1000 ? "text-amber-600" : "text-slate-500")}>
-                  {advisorState.ageMs > 2 * 60 * 60 * 1000
+                <p className={cn("mt-1 text-[11px]", advisorState.ageMs > 5 * 60 * 60 * 1000 ? "text-amber-600" : "text-slate-500")}>
+                  {advisorState.ageMs > 5 * 60 * 60 * 1000
                     ? `Stale — last scan ${Math.round(advisorState.ageMs / 3600000)}h ago`
                     : `Last scan ${Math.max(1, Math.round(advisorState.ageMs / 60000))}m ago · ${advisorState.pairs} pairs`}
                   {advisorEnabled

@@ -11,7 +11,7 @@
  *   5. Divergence older than advisorDivergenceAgeBars stops vetoing.
  */
 import { describe, expect, it } from "vitest";
-import { evaluateAdvisor, rsiSeries } from "./htf-advisor";
+import { advisorVetoFor, evaluateAdvisor } from "./htf-advisor";
 import type { Kline } from "./types";
 
 const CFG = {
@@ -199,5 +199,58 @@ describe("evaluateAdvisor", () => {
     const s = evaluateAdvisor(k, { ...CFG, advisorDivergenceAgeBars: 2 })!;
     expect(s.long.status).toBe("ok");
     expect(s.long.votes).toBeLessThan(2);
+  });
+});
+
+describe("advisorVetoFor (engine gate over the STORED flat doc shape)", () => {
+  // This is the exact shape convex/advisor.ts toStored() persists: flat
+  // longStatus/longVotes/longReasons (no nested .long/.short). The engine
+  // gate must read this — a nested-shape read here is the regression that
+  // silently disabled the veto layer (gate never fired).
+  const stored = {
+    longStatus: "veto",
+    longVotes: 2,
+    longReasons: ["4H RSI bearish divergence (price HH, RSI LH)", "4H OBV bearish divergence (price HH, OBV LH)"],
+    shortStatus: "ok",
+    shortVotes: 0,
+    shortReasons: [],
+  };
+
+  it("reads the vetoed LONG side from the flat stored shape", () => {
+    const v = advisorVetoFor(stored, "LONG");
+    expect(v.status).toBe("veto");
+    expect(v.votes).toBe(2);
+    expect(v.reasons.length).toBe(2);
+    expect(v.reasons.join(" ")).toContain("RSI bearish");
+  });
+
+  it("reads the ok SHORT side independently", () => {
+    const v = advisorVetoFor(stored, "SHORT");
+    expect(v.status).toBe("ok");
+    expect(v.votes).toBe(0);
+  });
+
+  it("applies the book's OWN threshold to the stored vote count", () => {
+    // stored status says veto (paper computed it with threshold 2); a book
+    // with threshold 3 must NOT veto on 2 votes — per-book tuning works off
+    // the shared doc without recomputing it.
+    expect(advisorVetoFor(stored, "LONG", 3).status).toBe("ok");
+    expect(advisorVetoFor(stored, "LONG", 2).status).toBe("veto");
+    expect(advisorVetoFor(stored, "LONG", 1).status).toBe("veto");
+    // A stored "ok" row never flips to veto just because the threshold drops.
+    const okRow = { longStatus: "ok", longVotes: 5, longReasons: [] };
+    expect(advisorVetoFor(okRow, "LONG", 1).status).toBe("ok");
+  });
+
+  it("fails open on missing/malformed rows (never vetoes by accident)", () => {
+    expect(advisorVetoFor(null, "LONG").status).toBe("ok");
+    expect(advisorVetoFor(undefined, "SHORT").status).toBe("ok");
+    // A row missing the side's fields (schema drift / old doc) must not veto.
+    const partial = { shortStatus: "veto", shortVotes: 1, shortReasons: ["x"] };
+    expect(advisorVetoFor(partial, "LONG").status).toBe("ok");
+    expect(advisorVetoFor(partial, "SHORT", 1).status).toBe("veto"); // book threshold 1 → 1 vote vetoes
+    // Corrupt status value fails open too.
+    const corrupt = { longStatus: "VETO", longVotes: 9, longReasons: ["x"] };
+    expect(advisorVetoFor(corrupt, "LONG").status).toBe("ok");
   });
 });

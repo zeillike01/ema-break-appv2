@@ -81,13 +81,18 @@ if (CRONS_ENABLED) {
   );
 
   // ── HTF ADVISOR (2026-09-08) ──
-  // 4H divergence / volume-exhaustion layer read by strategyTick. Runs on
-  // its own 1h cadence — 4H indicators change slowly, and the strategy tick
-  // reads the newest batched doc (zero extra per-entry MEXC calls). One doc
-  // per run, pruned to <48h on insert.
-  crons.interval(
+  // 4H divergence / volume-exhaustion layer read by strategyTick. Bar-
+  // ALIGNED to the 4H close (1 min after 00/04/08/12/16/20 UTC) — every
+  // input is a CLOSED 4H bar, so running more often would recompute
+  // identical results (an hourly cron re-fetched all 20 pairs 3x per bar
+  // for nothing). 6 runs/day = 4x fewer MEXC fetches and doc writes vs the
+  // original 60-min cadence. A 30-min dedupe guard in advisorTick also
+  // makes the panel's manual "Run now" a zero-fetch no-op right after a
+  // cron fire. The strategy tick reads the newest batched doc per run (zero
+  // extra per-entry MEXC calls). Docs pruned to <48h on insert.
+  crons.cron(
     "advisor-htf-tick",
-    { minutes: 60 },
+    "1 0,4,8,12,16,20 * * *",
     api.advisor.advisorTick,
     {},
   );

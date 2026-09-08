@@ -4,17 +4,24 @@
  * Feasibility: yes — this is the same data contract the strategy engine
  * already trusts (MEXC 4H klines, one fetch per pair) but evaluated on the
  * HIGHER timeframe so it sees the macro structure the 15m entry cannot.
- * The advisor runs on its own cadence (1h cron) and writes ONE batched
- * advisorTicks doc (mirrors layer1Ticks), so the 15-min strategy tick pays
- * ZERO extra MEXC calls to consult it.
+ * The advisor runs on its own cadence and writes ONE batched advisorTicks
+ * doc (mirrors layer1Ticks), so the 15-min strategy tick pays ZERO extra
+ * MEXC calls to consult it.
  *
  * Flow:
- *   crons "advisor-htf-tick" (60 min)  →  advisorTick (this action)
+ *   crons "advisor-htf-tick" (4H bar-aligned, 1 min after each 4H close) →
+ *     advisorTick (this action)
+ *     → skip guard: a run within the last 30 min is a no-op (4H inputs only
+ *       change at bar closes — 3 of 4 hourly runs would recompute identical
+ *       results, so the cron is aligned to the 4H close instead: 6 runs/day
+ *       instead of 24, i.e. 4x fewer MEXC kline fetches and doc writes)
  *     → fetchKlines(pair, "4h", 400) per tracked pair
  *     → evaluateAdvisor()  (pure logic, src/lib/htf-advisor.ts)
- *     → recordAdvisorTick (one batched doc) + prune old rows
+ *     → recordAdvisorTick (one batched doc) + prune old rows; skipped when
+ *       no pair produced data (a bad tick must not clobber a good doc)
  *   strategyEngine.strategyTick reads the newest doc once per run and vetoes
- *   a side when advisorVotes >= advisorVetoThreshold (fail-open when missing).
+ *   a side when advisorVotes >= advisorVetoThreshold (fail-open when missing
+ *   OR when the doc is older than ADVISOR_MAX_AGE_MS in the engine).
  *
  * Veto policy lives in htf-advisor.ts (threshold 2 = confluence: RSI + a
  * volume line, or two exhaustion tells). Paper defaults the advisor ON via
@@ -31,8 +38,8 @@ import { evaluateAdvisor, type AdvisorPairState } from "../lib/htf-advisor";
 const ADVISOR_4H_BARS = 400; // ~66 days — enough for pivots, RSI, VWAP, profile
 const TICK_MAX_AGE_MS = 48 * 60 * 60 * 1000; // keep advisor ticks < 48h (pruned on insert)
 
-/** Serialize the pure advisor state into the stored doc shape. */
-function toStored(pair: string, s: AdvisorPairState) {
+/** Serialize the pure advisor state into the stored (flat) doc shape. */
+function toStored(s: AdvisorPairState) {
   return {
     price: s.price,
     barTime: s.barTime,
@@ -59,7 +66,7 @@ export const recordAdvisorTick = mutation({
   handler: async (ctx, args) => {
     await ctx.db.insert("advisorTicks", { timestamp: args.timestamp, metrics: args.metrics });
     // Prune rows older than 48h — one delete per insert is plenty (the table
-    // grows at 24 rows/day at the hourly cadence).
+    // grows at 6 rows/day on the 4H bar-aligned cadence).
     const oldest = await ctx.db
       .query("advisorTicks")
       .withIndex("by_timestamp")
@@ -86,6 +93,25 @@ export const advisorTick = action({
     let withData = 0;
     let vetoLong = 0;
     let vetoShort = 0;
+
+    // ── Dedupe guard ──
+    // 4H inputs only change when a 4H bar closes. If a tick already ran in
+    // the last 30 min, recomputing produces the identical doc — skip with
+    // zero MEXC calls. This also makes the panel's manual "Run now" a cheap
+    // no-op right after the cron fires (both serve the same closed bars).
+    const newestTick: any = await ctx
+      .runQuery(api.advisor.getAdvisorState)
+      .catch(() => null);
+    if (newestTick && Date.now() - newestTick.timestamp < 30 * 60 * 1000) {
+      return {
+        status: "skip-recent",
+        pairs: newestTick.pairs,
+        withData: newestTick.pairs,
+        vetoLong: newestTick.vetoLong,
+        vetoShort: newestTick.vetoShort,
+        results: ["skip: advisor ran within the last 30 min — 4H bars unchanged"],
+      };
+    }
 
     // Config read: the paper book forces advisorEnabled ON via getConfig's
     // paper default; live reads its own row. Read the PAPER book's numbers so
@@ -127,7 +153,7 @@ export const advisorTick = action({
             results.push(`${pair}: skip (insufficient 4H history)`);
             return;
           }
-          metrics[pair] = toStored(pair, state);
+          metrics[pair] = toStored(state);
           withData++;
           if (state.long.status === "veto") vetoLong++;
           if (state.short.status === "veto") vetoShort++;
@@ -148,6 +174,21 @@ export const advisorTick = action({
         }
       }),
     );
+
+    // Zero pairs with data (MEXC down / rate-limited): do NOT write — an
+    // empty doc would mask the previous good one and silently disable the
+    // veto layer at the next strategy tick. Keep the old doc until it ages
+    // out via the engine's ADVISOR_MAX_AGE_MS fail-open.
+    if (withData === 0) {
+      return {
+        status: "no-data",
+        pairs: LAYER1_PAIRS.length,
+        withData,
+        vetoLong,
+        vetoShort,
+        results: ["no 4H data fetched — keeping previous advisor doc (fail-open)", ...results],
+      };
+    }
 
     const now = Date.now();
     await ctx.runMutation(api.advisor.recordAdvisorTick, { timestamp: now, metrics });

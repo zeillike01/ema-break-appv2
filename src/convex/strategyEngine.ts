@@ -21,6 +21,7 @@ import type { Kline } from "../lib/types";
 import { fetchKlines, fetchHtfTrend1h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { resolveSignalBarTime, tryAcquireLease } from "../lib/strategy-utils";
 import { computeBreakerState } from "../lib/circuit-breaker";
+import { advisorVetoFor } from "../lib/htf-advisor";
 import {
   DEFAULT_CONFIG,
   type SignalResult,
@@ -53,6 +54,11 @@ const EMA_MIN_BARS = 60; // need at least 60 candles for EMA 30 to stabilize
 // Circuit breaker (paper only, 2026-09-08): rolling WR window over the most
 // recent N closed layer2 trades (matches the rollingWr20 tag logged at entry).
 const BREAKER_WINDOW = 20;
+// HTF advisor freshness gate (2026-09-08): the advisor cron runs 1 min after
+// each 4H close (6 runs/day). A doc older than ~5h means the cron missed or
+// the deployment is stalled — the gate FAILS OPEN (no vetoes) rather than
+// enforcing divergence flags computed against 3-day-old bars.
+const ADVISOR_MAX_AGE_MS = 5 * 60 * 60 * 1000;
 
 // StrategyConfig / DEFAULT_CONFIG / computeLayer2Signal now live in
 // src/lib/layer2-signal.ts — the pure shared scoring module ALSO used by the
@@ -378,20 +384,17 @@ async function processPair(
     }
 
     // HTF ADVISOR (2026-09-08, paper default ON): veto the side when the 4H
-    // divergence / volume-exhaustion layer has >= advisorVetoThreshold
-    // agreeing signals. Fail-open: missing/stale advisor data stays allowed
-    // (the advisor cron runs on its own 1h cadence — an advisor hiccup can
-    // never freeze entries). Pure logic: src/lib/htf-advisor.ts.
+    // divergence / volume-exhaustion layer has enough agreeing signals.
+    // advisorVetoFor reads the STORED (flat) doc shape, applies THIS book's
+    // advisorVetoThreshold to the stored vote count, and fails open on
+    // missing/malformed rows. Pure logic: src/lib/htf-advisor.ts.
     if (cfg.advisorEnabled) {
-      const adv = advisor?.[pair];
-      if (adv) {
-        const sideState = signal.side === "LONG" ? adv.long : adv.short;
-        if (sideState?.status === "veto") {
-          return {
-            pair,
-            result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.votes} signals: ${sideState.reasons.join("; ")})`,
-          };
-        }
+      const sideState = advisorVetoFor(advisor?.[pair], signal.side, cfg.advisorVetoThreshold);
+      if (sideState.status === "veto") {
+        return {
+          pair,
+          result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.votes}/${cfg.advisorVetoThreshold} signals: ${sideState.reasons.join("; ")})`,
+        };
       }
     }
 
@@ -637,10 +640,16 @@ export const strategyTick = action({
 
     // HTF advisor state: newest advisorTicks doc read ONCE per run, then
     // indexed per pair inside processPair — zero extra MEXC calls per pair.
+    // FRESHNESS GATE: only enforce when the doc is newer than
+    // ADVISOR_MAX_AGE_MS; an old doc (missed cron, stalled deployment) fails
+    // open so stale divergence flags can never veto trades.
     const advisorState: any = await ctx
       .runQuery(api.advisor.getAdvisorState)
       .catch(() => null);
-    const advisorMap: Record<string, any> | null = advisorState?.metrics ?? null;
+    const advisorMap: Record<string, any> | null =
+      advisorState && Date.now() - advisorState.timestamp < ADVISOR_MAX_AGE_MS
+        ? advisorState.metrics
+        : null;
 
     // Process pairs in parallel batches (max PARALLEL_BATCH_SIZE concurrent)
     for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
