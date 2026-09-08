@@ -3,6 +3,8 @@ import {
   computeLayer2Signal,
   htfTrendFromCloses,
   resolveConfig,
+  resolvePaperConfig,
+  resolveFundingRate,
   DEFAULT_CONFIG,
 } from "../layer2-signal";
 
@@ -78,6 +80,70 @@ describe("funding policy scoring", () => {
     expect(smallRate.shortScore).toBe(neutral.shortScore);
   });
 
+  it("requires funding agreement for paper entries", () => {
+    const bullishCloses = Array.from({ length: 60 }, (_, i) => 100 + i);
+    const paper = resolvePaperConfig({ fundingMode: "bonus" });
+    const positiveFunding = computeLayer2Signal(
+      bullishCloses,
+      0,
+      0,
+      0.0001,
+      0,
+      0,
+      0.1,
+      1,
+      paper,
+    );
+    const negativeFunding = computeLayer2Signal(
+      bullishCloses,
+      0,
+      0,
+      -0.0001,
+      0,
+      0,
+      0.1,
+      1,
+      paper,
+    );
+
+    expect(paper.fundingMode).toBe("strict");
+    expect(positiveFunding.longFundingBlocked).toBe(true);
+    expect(positiveFunding.side).toBeNull();
+    expect(negativeFunding.longFundingBlocked).toBe(false);
+    expect(negativeFunding.side).toBe("LONG");
+  });
+
+  it("blocks both paper sides when funding is unavailable", () => {
+    const bullishCloses = Array.from({ length: 60 }, (_, i) => 100 + i);
+    const result = computeLayer2Signal(
+      bullishCloses,
+      0,
+      0,
+      undefined,
+      0,
+      0,
+      0.1,
+      1,
+      resolvePaperConfig(null),
+    );
+
+    expect(result.side).toBeNull();
+    expect(result.longFundingBlocked).toBe(true);
+    expect(result.shortFundingBlocked).toBe(true);
+    expect(result.blockers).toContain("Funding rate unavailable");
+  });
+
+  it("preserves a valid neutral rate while rejecting an invalid cached zero", () => {
+    expect(resolveFundingRate(0, true)).toBe(0);
+    expect(resolveFundingRate(0, false)).toBeUndefined();
+    expect(resolveFundingRate(0, undefined)).toBeUndefined();
+  });
+
+  it("keeps live legacy bonus resolution separate from paper strict resolution", () => {
+    expect(resolveConfig({ fundingMode: "bonus" }).fundingMode).toBe("bonus");
+    expect(resolvePaperConfig({ fundingMode: "bonus" }).fundingMode).toBe("strict");
+  });
+
   it("strict mode vetoes only the side that funding disagrees with", () => {
     const bullishCloses = Array.from({ length: 60 }, (_, i) => 100 + i);
     const strict = resolveConfig({ fundingMode: "strict" });
@@ -110,9 +176,10 @@ describe("funding policy scoring", () => {
     expect(negativeFunding.side).toBe("LONG");
   });
 
-  it("resolves the safer bonus policy and its defaults for legacy config rows", () => {
+  it("uses the mandatory funding policy defaults", () => {
     const cfg = resolveConfig({ emaFast: 7, emaSlow: 30 });
     expect(cfg.fundingMode).toBe("bonus");
+    expect(resolvePaperConfig({ emaFast: 7, emaSlow: 30 }).fundingMode).toBe("strict");
     expect(cfg.fundingWeight).toBe(2);
     expect(cfg.fundingBonusThreshold).toBe(0.00005);
   });

@@ -559,9 +559,16 @@ export function StrategyConfigPanel() {
             <div>
               <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Funding policy</h4>
               <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                Bonus confirms aligned funding without vetoing otherwise valid signals. Strict blocks funding disagreement.
+                {book === "paper"
+                  ? "Paper entries require a valid perpetual funding rate: LONG needs negative or neutral funding; SHORT needs positive or neutral funding. Missing funding blocks both sides."
+                  : "Bonus confirms aligned funding without vetoing otherwise valid live signals. Strict blocks funding disagreement."}
               </p>
             </div>
+            {book === "paper" ? (
+              <span className="shrink-0 rounded-xl border border-rose-300/50 bg-rose-500/10 px-3 py-2 text-[10px] font-bold text-rose-700">
+                Mandatory · agreement
+              </span>
+            ) : (
             <button
               type="button"
               onClick={toggleFundingMode}
@@ -574,6 +581,7 @@ export function StrategyConfigPanel() {
             >
               {fundingMode === "bonus" ? "Bonus · safer" : "Strict · compare"}
             </button>
+            )}
           </div>
         </section>
 

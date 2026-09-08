@@ -26,6 +26,7 @@ import {
   type StrategyConfig,
   computeLayer2Signal,
   resolveConfig,
+  resolvePaperConfig,
   resolveFundingRate,
 } from "../lib/layer2-signal";
 import { buildTradeEnrichment } from "./paperTrading";
@@ -490,7 +491,7 @@ export const strategyTick = action({
 
     // Load strategy config (same doc + resolver as the LIVE engine)
     const configRecord: any = await ctx.runQuery(api.strategyEngine.getConfig, {});
-    const cfg: StrategyConfig = resolveConfig(configRecord);
+    const cfg: StrategyConfig = resolvePaperConfig(configRecord);
 
     // Layer 2 book has its OWN paperAccount (created on first use, seeded with
     // the book's accumulated closed P&L) — size off that, never the main book.

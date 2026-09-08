@@ -56,7 +56,7 @@ const FUNDING_TTL_MS = 8 * 60 * 60 * 1000;
 const CONTRACT_TTL_MS = 24 * 60 * 60 * 1000;
 // Bump this when the funding endpoint/normalization changes. Each cached
 // entry is then revalidated once, while a legitimate zero rate remains valid.
-const FUNDING_CACHE_VERSION = 2;
+const FUNDING_CACHE_VERSION = 3;
 
 // Run-guard lease (2026-09): marketDataTick (~100+ MEXC calls + batch delays)
 // can outlast the 5-min cron cadence on a slow API day, and the next fire
