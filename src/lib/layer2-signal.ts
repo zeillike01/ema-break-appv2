@@ -29,6 +29,8 @@ export interface StrategyConfig {
   bookWeight: number;
   flowWeight: number;
   fundingWeight: number;
+  fundingMode: "bonus" | "strict";
+  fundingBonusThreshold: number;
   // Manual side kill switches (front-end panel toggles). When a side is
   // disabled the gate returns BEFORE any order is placed.
   allowLong: boolean;
@@ -82,10 +84,11 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   shortSessions: [],
   bookWeight: 22,
   flowWeight: 22,
-  // MINING FINDING (2026-09-03): negative-funding entries lost $-16.57 at
-  // 35% WR vs neutral +$125.49, and MEXC's public ticker returns fundingRate
-  // 0 for most pairs anyway. The funding bonus was noise — kill it.
-  fundingWeight: 0,
+  // Funding is a small confirmation bonus by default. The strict mode is
+  // available for comparison and vetoes only the side that disagrees.
+  fundingWeight: 2,
+  fundingMode: "bonus",
+  fundingBonusThreshold: 0.00005,
   // ANALYTICS FINDING (2026-09-03, mistake taxonomy on 116 closed trades):
   // ARB + ENA are the BAD_ENTRY repeat offenders (9 + 4 of 21 BAD_ENTRY
   // classifications — MAE <= 3 bars, the taxonomy's "entry filter is wrong"
@@ -133,6 +136,8 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     bookWeight: c.bookWeight ?? DEFAULT_CONFIG.bookWeight,
     flowWeight: c.flowWeight ?? DEFAULT_CONFIG.flowWeight,
     fundingWeight: c.fundingWeight ?? DEFAULT_CONFIG.fundingWeight,
+    fundingMode: c.fundingMode === "strict" ? "strict" : DEFAULT_CONFIG.fundingMode,
+    fundingBonusThreshold: c.fundingBonusThreshold ?? DEFAULT_CONFIG.fundingBonusThreshold,
     blocklist: c.blocklist ?? DEFAULT_CONFIG.blocklist,
     htfShortEma: c.htfShortEma ?? DEFAULT_CONFIG.htfShortEma,
     htfLongEma: c.htfLongEma ?? DEFAULT_CONFIG.htfLongEma,
@@ -243,13 +248,25 @@ export function computeLayer2Signal(
   shortScore -= flowScore;
   reasons.push(`Flow bias: ${flowBias.toFixed(2)}`);
 
-  // 4. Funding Rate (from Layer 1)
-  if (fundingRate < 0) {
+  // 4. Funding Rate (from Layer 1). In bonus mode funding is deliberately
+  // secondary: only a meaningful aligned rate adds a small score. In strict
+  // mode an opposite-sign rate vetoes that side, while zero remains neutral.
+  let longFundingBlocked = false;
+  let shortFundingBlocked = false;
+  if (cfg.fundingMode === "strict") {
+    if (fundingRate > 0) {
+      longFundingBlocked = true;
+      reasons.push(`Strict funding veto for LONG (${fundingRate.toFixed(5)})`);
+    } else if (fundingRate < 0) {
+      shortFundingBlocked = true;
+      reasons.push(`Strict funding veto for SHORT (${fundingRate.toFixed(5)})`);
+    }
+  } else if (fundingRate <= -cfg.fundingBonusThreshold) {
     longScore += cfg.fundingWeight;
-    reasons.push(`Negative funding (${fundingRate.toFixed(5)})`);
-  } else if (fundingRate > 0.0002) {
+    reasons.push(`Aligned LONG funding bonus (${fundingRate.toFixed(5)})`);
+  } else if (fundingRate >= cfg.fundingBonusThreshold) {
     shortScore += cfg.fundingWeight;
-    reasons.push(`High positive funding (${fundingRate.toFixed(5)})`);
+    reasons.push(`Aligned SHORT funding bonus (${fundingRate.toFixed(5)})`);
   }
 
   // 5. Spread Quality (from Layer 1)
@@ -285,13 +302,23 @@ export function computeLayer2Signal(
 
   // Determine side
   let side: "LONG" | "SHORT" | null = null;
-  if (longScore >= cfg.minScore && longScore >= shortScore + cfg.minGap && blockers.length === 0) {
+  if (longScore >= cfg.minScore && longScore >= shortScore + cfg.minGap && blockers.length === 0 && !longFundingBlocked) {
     side = "LONG";
-  } else if (shortScore >= cfg.minScore && shortScore >= longScore + cfg.minGap && blockers.length === 0) {
+  } else if (shortScore >= cfg.minScore && shortScore >= longScore + cfg.minGap && blockers.length === 0 && !shortFundingBlocked) {
     side = "SHORT";
   }
 
-  return { side, longScore, shortScore, reasons, blockers, emaFast: emaFastVal, emaSlow: emaSlowVal };
+  return {
+    side,
+    longScore,
+    shortScore,
+    reasons,
+    blockers,
+    emaFast: emaFastVal,
+    emaSlow: emaSlowVal,
+    longFundingBlocked,
+    shortFundingBlocked,
+  };
 }
 
 // ── Chase guard (live-only, pure) ──
