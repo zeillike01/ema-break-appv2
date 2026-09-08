@@ -41,13 +41,23 @@
  *   7/30 + advisor:         823t · WR 58.1% · sumR +280.17
  *   5/20 + advisor:         826t · WR 56.4% · sumR +250.64   (Δ -29.53R — WORSE)
  *
- *   VERDICT: 5/20 is worse on both axes. The faster pair adds ~5 whipsaw
- *   entries that net out negative (sumR drops 205→182) at lower WR; the
- *   advisor vetoes some of the damage but 7/30 + advisor still wins by
- *   ~30R. Earlier identical 7/30 == 5/20 runs were a bug: the score-delta
- *   passed the PERIODS (7,30) into emaContribution as if they were VALUES,
- *   so both configs compared identical (bearish) contributions. Fixed by
- *   recomputing real EMA values per signal bar.
+ *   VERDICT: 5/20 is worse on every axis — fewer LONGs, more SHORTs (the
+ *   bleeding side: ~22% WR, -0.51 avg R), lower sumR with and without the
+ *   advisor, and WORSE max drawdown (58R vs 48R). The delta lives almost
+ *   entirely in SIDE FLIPS at the same entry bar: 53 shared entry bars
+ *   where 5/20's faster EMA picked the opposite side — 7/30's choices
+ *   netted +29.8R, 5/20's flipped choices netted -3.0R (Δ -32.8R). The
+ *   ~65 unique entries (34 new / 31 lost) roughly cancel. Faster EMA =
+ *   faster, wronger side calls on the margin.
+ *
+ *   NOTE: absolute sums drift between runs because MEXC data is live (the
+ *   window-end force-close uses the latest fetched bar) — compare configs
+ *   WITHIN one run, not across runs.
+ *
+ *   Earlier identical 7/30 == 5/20 runs were a bug: the score-delta passed
+ *   the PERIODS (7,30) into emaContribution as if they were VALUES, so both
+ *   configs compared identical (bearish) contributions. Fixed by recomputing
+ *   real EMA values per signal bar.
  */
 
 import * as fs from "fs";
