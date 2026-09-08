@@ -134,11 +134,11 @@ export const getConfig = query({
     const existing = await readConfigRow(ctx, name);
     if (existing) {
       const merged = { ...DEFAULT_CONFIG, ...existing }; // default-merge so docs predating a new field never surface undefined/0
-      // HTF advisor paper default (2026-09-08): the paper book is the
-      // validation bed, so it starts with the advisor ENFORCED; the stored
-      // row wins once the panel explicitly flips the toggle. Live keeps the
-      // DEFAULT_CONFIG base (OFF) until enabled from the panel.
-      if (name === "ema-momentum" && (existing as any).advisorEnabled == null) {
+      // HTF advisor default (2026-09-08): paper is the validation bed and
+      // live is wired with the same veto layer (2026-09-08, replay-validated
+      // on the paper book) — both books start with the advisor ENFORCED;
+      // the stored row wins once the panel explicitly flips the toggle.
+      if ((existing as any).advisorEnabled == null) {
         merged.advisorEnabled = true;
       }
       // EMA speed migration (2026-09-08): the advisor now gates entries, so
@@ -147,8 +147,9 @@ export const getConfig = query({
       // 5/20 removes 11 net-losing entries (+$43.72 saved) without cutting
       // the +2R winners that 5/15 / 3/15 block. Rows that never tuned the
       // pair (still stock 7/30) inherit the new default; a deliberately
-      // tuned pair is respected. Paper-only like the advisor default above
-      // — live keeps 7/30 until its advisor is enabled.
+      // tuned pair is respected. Paper-only — live keeps the tuned 7/30
+      // pair (the 5/20 backtest lost; the advisor supplies live's
+      // drawdown protection instead).
       if (
         name === "ema-momentum" &&
         ((existing as any).emaFast == null || (existing as any).emaFast === 7) &&

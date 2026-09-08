@@ -59,6 +59,7 @@ import {
   type PendingSignal,
 } from "../lib/layer2-signal";
 import { computeOrderSize, expectedExitPrice, estimateExit } from "../lib/live-math";
+import { advisorVetoFor } from "../lib/htf-advisor";
 
 const MEXC_HOST = "https://contract.mexc.com";
 const COOLDOWN_MS = 60 * 60_000; // 1h cooldown between entries per pair (same as paper)
@@ -67,6 +68,12 @@ const PARALLEL_BATCH_SIZE = 6;
 const EMA_KLINE_BARS = 400;
 const EMA_MIN_BARS = 60;
 const TICK_LEASE_MS = 25 * 60_000;
+// HTF advisor freshness gate (2026-09-08, mirrors strategyEngine): the
+// advisor cron runs 1 min after each 4H close (6 runs/day). A doc older than
+// ~5h means the cron missed or the deployment is stalled — the gate FAILS
+// OPEN (no vetoes) rather than enforcing divergence flags computed against
+// 3-day-old bars.
+const ADVISOR_MAX_AGE_MS = 5 * 60 * 60 * 1000;
 // Dead-bracket backstop (2026-09): if a breached exchange-bracket row is
 // still open this long after the level was first crossed, the exchange stop
 // is presumed dead (canceled on the exchange) and the exit tick closes the
@@ -376,6 +383,7 @@ async function processPairLive(
   pendingSignals: Map<string, PendingSignal>, // chase-guard anchors (shared per tick)
   cap: { max: number; used: number }, // shared per-tick position-cap state
   errors: { count: number; messages: string[] },
+  advisorMap: Record<string, any> | null, // HTF advisor verdicts (shared per tick, fails open)
 ): Promise<{ pair: string; result: string; entered: boolean }> {
   try {
     // Cooldown (1h per pair since last live entry on this coin).
@@ -422,6 +430,26 @@ async function processPairLive(
     const allowedSessions = signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
     if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) {
       return { pair, result: `${pair}: no ${signal.side} entry — ${entrySession} session blocked (manual session filter)`, entered: false };
+    }
+    // HTF ADVISOR (2026-09-08, live): the same 4H divergence / volume-
+    // exhaustion veto layer as paper, enforced from the SHARED advisorTicks
+    // doc (the advisor cron computes votes once per 4H bar for all books).
+    // Per-side thresholds come from the LIVE config row — SHORT blocks on
+    // any single flag (replay: every flagged short lost), LONG needs the
+    // exhaustion confluence. advisorVetoFor fails open on missing/stale
+    // rows. Runs BEFORE the ticker fetch so a vetoed candidate skips that
+    // MEXC call.
+    if (cfg.advisorEnabled) {
+      const sideThreshold =
+        signal.side === "LONG" ? cfg.advisorLongThreshold : cfg.advisorShortThreshold;
+      const sideState = advisorVetoFor(advisorMap?.[pair], signal.side, sideThreshold);
+      if (sideState.status === "veto") {
+        return {
+          pair,
+          result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.votes}/${sideThreshold} signals: ${sideState.reasons.join("; ")})`,
+          entered: false,
+        };
+      }
     }
     // HTF 1h trend gates (2026-09-06) — identical to paper, from the shared
     // config: SHORT vetoed when the 1H EMA(htfShortEma) is "up" (paper mining
@@ -767,6 +795,19 @@ export const liveEntryTick = action({
       const allMetrics: any[] = await ctx.runQuery(api.strategyEngine.getAllStrategyStates);
       const freshMetrics = allMetrics.filter((m: any) => now - m.fetchedAt < STALE_METRICS_MAX_AGE_MS);
 
+      // HTF advisor state: newest advisorTicks doc read ONCE per tick, then
+      // indexed per pair inside processPairLive — zero extra MEXC calls per
+      // pair. Same freshness gate as the paper engine: an old doc (missed
+      // cron, stalled deployment) fails open so stale divergence flags can
+      // never veto live entries.
+      const advisorState: any = await ctx
+        .runQuery(api.advisor.getAdvisorState)
+        .catch(() => null);
+      const advisorMap: Record<string, any> | null =
+        advisorState && now - advisorState.timestamp < ADVISOR_MAX_AGE_MS
+          ? advisorState.metrics
+          : null;
+
       // Live equity from the exchange (never trusted from a stored doc).
       let balanceUsd = 0;
       let walletUsd = 0;
@@ -907,6 +948,7 @@ export const liveEntryTick = action({
               pendingSignals,
               cap,
               errors,
+              advisorMap,
             ),
           ),
         );
