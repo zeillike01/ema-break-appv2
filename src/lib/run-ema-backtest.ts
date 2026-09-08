@@ -22,7 +22,7 @@
  *   - 1-hour cooldown per pair, 1 open trade per pair, blocklist [ARB, ENA],
  *   - 1H HTF gate (short vs up-1H, EMA 15; long gate off),
  *   - OPTIONAL HTF advisor gate (weighted 2/0.5, per-side L2/S1),
- *   - entry at the signal bar's close, SL 1.5% / TP 2.0%,
+ *   - entry at the signal bar's close, SL 1.5% / TP 3.0% (2R),
  *   - exit by 15m bar-walk (SL with 3bps slippage, TP maker fill), force
  *     close at window end; fees taker 0.06% / maker 0.02%.
  *
@@ -34,21 +34,20 @@
  *
  * Usage: bun run src/lib/run-ema-backtest.ts [/tmp/trades-export.json] [/tmp/signals-export.json]
  *
- * ── RESULTS (2026-09-08, Sep 2-8 window) ──────────────────────────────────
+ * ── RESULTS (2026-09-08, Sep 2-8 window, TP 2R) ───────────────────────────
  *   Real book:              245t · WR 43.3% · sumR +71.11 · PnL +$98.93
- *   7/30 (no adv):          952t · WR 52.7% · sumR +205.18
- *   5/20 (no adv):          957t · WR 51.6% · sumR +182.41   (Δ -22.77R — WORSE)
- *   7/30 + advisor:         823t · WR 58.1% · sumR +280.17
- *   5/20 + advisor:         826t · WR 56.4% · sumR +250.64   (Δ -29.53R — WORSE)
+ *   7/30 (no adv):          952t · WR 49.1% · avgR +0.44 · sumR +418.09
+ *   5/20 (no adv):          957t · WR 48.3% · avgR +0.41 · sumR +392.25   (Δ -25.84R — WORSE)
+ *   7/30 + advisor:         823t · WR 54.6% · avgR +0.61 · sumR +498.32
+ *   5/20 + advisor:         826t · WR 53.1% · avgR +0.56 · sumR +459.33   (Δ -38.99R — WORSE)
  *
- *   VERDICT: 5/20 is worse on every axis — fewer LONGs, more SHORTs (the
- *   bleeding side: ~22% WR, -0.51 avg R), lower sumR with and without the
- *   advisor, and WORSE max drawdown (58R vs 48R). The delta lives almost
- *   entirely in SIDE FLIPS at the same entry bar: 53 shared entry bars
- *   where 5/20's faster EMA picked the opposite side — 7/30's choices
- *   netted +29.8R, 5/20's flipped choices netted -3.0R (Δ -32.8R). The
- *   ~65 unique entries (34 new / 31 lost) roughly cancel. Faster EMA =
- *   faster, wronger side calls on the margin.
+ *   VERDICT: 5/20 is worse on every axis. The delta lives almost entirely
+ *   in SIDE FLIPS at the same entry bar: 53 shared entry bars where 5/20's
+ *   faster EMA picked the opposite side — 7/30's choices netted +30.58R,
+ *   5/20's flipped choices netted -3.79R (Δ -34.36R). The ~65 unique
+ *   entries (34 new / 31 lost) roughly cancel. Faster EMA = faster, wronger
+ *   side calls on the margin. Advisor uplift at 2R: +80.2R on 7/30
+ *   (498.32 vs 418.09), +67.1R on 5/20.
  *
  *   NOTE: absolute sums drift between runs because MEXC data is live (the
  *   window-end force-close uses the latest fetched bar) — compare configs
