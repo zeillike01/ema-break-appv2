@@ -73,17 +73,24 @@ export function BtcChart() {
   const [error, setError] = useState<string | null>(null);
   const fetchChart = useAction((api as any).advisor.getBtcChartData);
 
+  // Guards against stale responses: a fast 7d fetch resolving after a slow
+  // 30d one (or after the tab unmounted) must not overwrite newer state.
+  const requestIdRef = useRef(0);
+
   const load = useCallback(
     async (d: number) => {
+      const id = ++requestIdRef.current;
       setLoading(true);
       setError(null);
       try {
         const res = await fetchChart({ days: d });
+        if (id !== requestIdRef.current) return;
         setData(res as any);
       } catch (e: any) {
+        if (id !== requestIdRef.current) return;
         setError(e?.message ?? "failed to load chart data");
       } finally {
-        setLoading(false);
+        if (id === requestIdRef.current) setLoading(false);
       }
     },
     [fetchChart],
@@ -93,6 +100,13 @@ export function BtcChart() {
   useEffect(() => {
     void load(days);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Invalidate any in-flight fetch when the tab closes (the card unmounts).
+  useEffect(() => {
+    return () => {
+      requestIdRef.current++;
+    };
   }, []);
 
   // (Re)build the chart whenever new data lands.

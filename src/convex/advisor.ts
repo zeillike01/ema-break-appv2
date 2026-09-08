@@ -116,7 +116,9 @@ function btcRegimeSeries(k1h: { close: number }[]): ("up" | "down" | "chop")[] {
       else hi = mid;
     }
     sorted.splice(lo, 0, slope);
-    if (sorted.length >= 30) {
+    // Same 5-slope warmup as btcRegimeOf / the mining enrichment, so the
+    // chart's labels can never disagree with the engine's live label.
+    if (sorted.length >= 5) {
       const p33 = sorted[Math.floor(sorted.length * 0.33)];
       const p67 = sorted[Math.floor(sorted.length * 0.67)];
       regimes[i] = slope > p67 ? "up" : slope < p33 ? "down" : "chop";
@@ -449,25 +451,33 @@ export const replaceBtcHistory = mutation({
 export const getBtcHistory = query({
   args: { since: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    let rows = await ctx.db
+    // Push the since-window into the index so a 7d view reads ~48 rows, not
+    // the whole ~480-row table, then filtering in memory.
+    if (args.since) {
+      const since = args.since;
+      return ctx.db
+        .query("btcAdvisorHistory")
+        .withIndex("by_barTime", (range) => range.gte("barTime", since))
+        .order("asc")
+        .collect();
+    }
+    return ctx.db
       .query("btcAdvisorHistory")
       .withIndex("by_barTime")
       .order("asc")
       .collect();
-    if (args.since) {
-      const since = args.since;
-      rows = rows.filter((r) => r.barTime >= since);
-    }
-    return rows;
   },
 });
 
 /**
- * ONE-TIME backfill: fetch ~100 days of BTC 4H klines (1 MEXC call) and
+ * One-time backfill: fetch ~100 days of BTC 4H klines (1 MEXC call) and
  * replay the EXACT evaluateAdvisor detector over every closed bar, so the
  * chart's advisor overlay (veto markers, divergence flags, RSI, votes)
  * spans the whole window instead of just the last 48h. Stored in the
  * btcAdvisorHistory table; the advisor tick keeps it current from here on.
+ * All bars share the CURRENT advisor config (a consistent lens) — if the
+ * thresholds are tuned later, only bars written after that change reflect
+ * the new config.
  */
 export const backfillBtcAdvisorHistory = action({
   args: {},
