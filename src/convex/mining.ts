@@ -16,6 +16,7 @@
  *   - regime × book breakdown (trend-up / trend-down / chop)
  *   - winner retrace profile (how deep do winners pull back, in R?)
  *   - delay stats (signal → fill, per book)
+ *   - monthly calendar buckets split into four weekly periods (UTC)
  *   - the full tagged trade dump for offline analysis
  *
  * This feeds the month-end tuning protocol: mine on weeks 1–3, validate
@@ -92,6 +93,36 @@ function groupBy(trades: Trade[], key: (t: Trade) => string | null | undefined) 
   const summarized: Record<string, ReturnType<typeof summarize>> = {};
   for (const [k, arr] of Object.entries(out)) summarized[k] = summarize(arr);
   return summarized;
+}
+
+/**
+ * Calendar-month report split into four fixed UTC periods:
+ * W1 = days 1–7, W2 = 8–14, W3 = 15–21, W4 = 22–month end.
+ * The final bucket is intentionally month-end aware rather than a fifth
+ * partial week, so an incomplete current month reports only collected rows.
+ */
+function groupByMonthWeek(trades: Trade[]) {
+  const out: Record<string, Record<"W1" | "W2" | "W3" | "W4", Trade[]>> = {};
+  for (const t of trades) {
+    if (t.entryTime == null) continue;
+    const date = new Date(t.entryTime);
+    const month = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+    const week: "W1" | "W2" | "W3" | "W4" =
+      date.getUTCDate() <= 7 ? "W1" : date.getUTCDate() <= 14 ? "W2" : date.getUTCDate() <= 21 ? "W3" : "W4";
+    (out[month] ??= { W1: [], W2: [], W3: [], W4: [] })[week].push(t);
+  }
+  return Object.fromEntries(
+    Object.entries(out).map(([month, weeks]) => [
+      month,
+      {
+        W1: summarize(weeks.W1),
+        W2: summarize(weeks.W2),
+        W3: summarize(weeks.W3),
+        W4: summarize(weeks.W4),
+        total: summarize([...weeks.W1, ...weeks.W2, ...weeks.W3, ...weeks.W4]),
+      },
+    ]),
+  );
 }
 
 /**
@@ -192,6 +223,10 @@ export const exportTrades = action({
       if (bt.length === 0) continue;
       perBook[b] = {
         summary: summarize(bt),
+        // UTC calendar month split: days 1–7, 8–14, 15–21, 22–month-end.
+        // Empty future buckets return null; incomplete current months are not
+        // projected or padded with missing days.
+        byMonthWeek: groupByMonthWeek(bt),
         bySession: groupBy(bt, (t) => t.session),
         byRegime: groupBy(bt, (t) => t.regime),
         byCoin: groupBy(bt, (t) => t.coin),
