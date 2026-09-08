@@ -236,6 +236,17 @@ export const setLiveMeta = mutation({
       ),
     ),
     totalEntryErrors: v.optional(v.number()),
+    // This tick's NEW entry errors — merged (not replaced) into the rolling
+    // log so the last 10 survive across ticks.
+    entryErrors: v.optional(
+      v.array(
+        v.object({
+          time: v.number(),
+          pair: v.string(),
+          message: v.string(),
+        }),
+      ),
+    ),
   },
   handler: async (ctx, args) => {
     const acc = await ctx.db
@@ -246,6 +257,11 @@ export const setLiveMeta = mutation({
     const patch: Record<string, any> = {};
     for (const [k, val] of Object.entries(args)) {
       if (val != null) patch[k] = val;
+    }
+    // Rolling entry-error log: append this tick's failures to the stored
+    // history and keep the last 10. Newest last, like a console tail.
+    if (args.entryErrors?.length) {
+      patch.entryErrors = [...(acc.entryErrors ?? []), ...args.entryErrors].slice(-10);
     }
     if (Object.keys(patch).length > 0) await ctx.db.patch(acc._id, patch);
     return { ok: true };

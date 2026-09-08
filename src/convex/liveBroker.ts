@@ -382,7 +382,11 @@ async function processPairLive(
   recentTimes: Map<string, number>,
   pendingSignals: Map<string, PendingSignal>, // chase-guard anchors (shared per tick)
   cap: { max: number; used: number }, // shared per-tick position-cap state
-  errors: { count: number; messages: string[] },
+  errors: {
+    count: number;
+    messages: string[];
+    log: { time: number; pair: string; message: string }[];
+  },
   advisorMap: Record<string, any> | null, // HTF advisor verdicts (shared per tick, fails open)
 ): Promise<{ pair: string; result: string; entered: boolean }> {
   try {
@@ -692,8 +696,10 @@ async function processPairLive(
     };
   } catch (e: any) {
     errors.count += 1;
-    if (errors.messages.length < 3) errors.messages.push(e?.message ?? String(e));
-    return { pair, result: `${pair}: ERROR ${e?.message ?? e}`, entered: false };
+    const msg = e?.message ?? String(e);
+    if (errors.messages.length < 3) errors.messages.push(msg);
+    errors.log.push({ time: now, pair, message: msg });
+    return { pair, result: `${pair}: ERROR ${msg}`, entered: false };
   }
 }
 
@@ -881,7 +887,14 @@ export const liveEntryTick = action({
         pendingSignals.set(coin, { side: p.side, price: p.price, time: p.time });
       }
 
-      const errors = { count: 0, messages: [] as string[] };
+      // Rolling error log (2026-09-08): count + first-3 summary for the tick
+      // diagnostics, plus a full per-failure log (time/pair/message) that
+      // setLiveMeta persists — the counter alone was a blind record.
+      const errors = {
+        count: 0,
+        messages: [] as string[],
+        log: [] as { time: number; pair: string; message: string }[],
+      };
 
       // Conservative pressure = whichever count is higher; entries only ever
       // ADD to it, so starting at the max of the two can't under-guard.
@@ -904,8 +917,10 @@ export const liveEntryTick = action({
                 return { ...r, pair: m.pair };
               } catch (e: any) {
                 errors.count += 1;
-                if (errors.messages.length < 3) errors.messages.push(e?.message ?? String(e));
-                return { result: `${m.pair}: ERROR ${e?.message ?? e}`, pending: null, pair: m.pair };
+                const msg = e?.message ?? String(e);
+                if (errors.messages.length < 3) errors.messages.push(msg);
+                errors.log.push({ time: now, pair: m.pair, message: msg });
+                return { result: `${m.pair}: ERROR ${msg}`, pending: null, pair: m.pair };
               }
             }),
           );
@@ -923,6 +938,7 @@ export const liveEntryTick = action({
           walletBalanceUsd: walletUsd,
           pendingSignals: pendingSignals.size > 0 ? Object.fromEntries(pendingSignals) : undefined,
           totalEntryErrors: (account.totalEntryErrors ?? 0) + errors.count,
+          entryErrors: errors.log.length ? errors.log : undefined,
         });
         return {
           status: "ok",
@@ -976,6 +992,7 @@ export const liveEntryTick = action({
         lastSignalTimes: Object.keys(lastSignalTimes).length > 0 ? lastSignalTimes : undefined,
         pendingSignals: pendingSignals.size > 0 ? Object.fromEntries(pendingSignals) : undefined,
         totalEntryErrors: (account.totalEntryErrors ?? 0) + errors.count,
+        entryErrors: errors.log.length ? errors.log : undefined,
       });
       return { status: "ok", scanned: freshMetrics.length, entries: entryCount, results };
     } finally {

@@ -365,6 +365,20 @@ const schema = defineSchema(
       totalEntries: v.optional(v.number()),
       totalCloses: v.optional(v.number()),
       totalEntryErrors: v.optional(v.number()),
+      // Rolling entry-error log (2026-09-08): last ~10 per-pair failures with
+      // pair + wall-clock time + message. The counter alone was blind — the
+      // messages used to live only in lastScanResult (overwritten every tick),
+      // so a rejection was undiagnosable after the fact. Kept inside the
+      // account doc so the tick's single setLiveMeta patch persists both.
+      entryErrors: v.optional(
+        v.array(
+          v.object({
+            time: v.number(),
+            pair: v.string(),
+            message: v.string(),
+          }),
+        ),
+      ),
     }).index("by_name", ["name"]),
 
     // Live closed-book summary (I/O optimization — mirrors bookStats for
