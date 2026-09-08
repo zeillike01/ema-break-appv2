@@ -101,20 +101,33 @@ export const getAllStrategyStates = query({
 
 // ── Config Endpoints ──
 
+// Per-book config rows (2026-09-08): paper gathers data under the original
+// "ema-momentum" row; live trades under its own "live" row. The strategy
+// console panel controls ONE book at a time (defaults to Live) so a session/
+// switch edit can never leak across books. New rows seed from the other
+// book's current values.
+const CONFIG_BOOK_NAME = (book: string | undefined) => (book === "live" ? "live" : "ema-momentum");
+
+async function readConfigRow(ctx: any, name: string) {
+  return ctx.db
+    .query("strategyConfig")
+    .withIndex("by_name", (q: any) => q.eq("name", name))
+    .first();
+}
+
 export const getConfig = query({
-  args: {},
-  handler: async (ctx) => {
-    const existing = await ctx.db
-      .query("strategyConfig")
-      .withIndex("by_name", (q) => q.eq("name", "ema-momentum"))
-      .first();
+  args: { book: v.optional(v.union(v.literal("paper"), v.literal("live"))) },
+  handler: async (ctx, args) => {
+    const name = CONFIG_BOOK_NAME(args.book);
+    const existing = await readConfigRow(ctx, name);
     if (existing) return { ...DEFAULT_CONFIG, ...existing }; // default-merge so docs predating a new field never surface undefined/0
-    return { ...DEFAULT_CONFIG, name: "ema-momentum", updatedAt: 0 };
+    return { ...DEFAULT_CONFIG, name, updatedAt: 0 };
   },
 });
 
 export const updateConfig = mutation({
   args: {
+    book: v.optional(v.union(v.literal("paper"), v.literal("live"))),
     emaFast: v.optional(v.number()),
     emaSlow: v.optional(v.number()),
     gapThreshold: v.optional(v.number()),
@@ -146,22 +159,29 @@ export const updateConfig = mutation({
     signalMaxAgeMin: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const existing = await ctx.db
-      .query("strategyConfig")
-      .withIndex("by_name", (q) => q.eq("name", "ema-momentum"))
-      .first();
+    const { book, ...rest } = args;
+    const name = CONFIG_BOOK_NAME(book);
+    const existing = await readConfigRow(ctx, name);
 
     const updates: Record<string, any> = { updatedAt: Date.now() };
-    for (const [key, val] of Object.entries(args)) {
+    for (const [key, val] of Object.entries(rest)) {
       if (val != null) updates[key] = val;
     }
 
     if (existing) {
       await ctx.db.patch(existing._id, updates);
     } else {
+      // New book row: seed from the other book's current values so the live
+      // row starts exactly where the shared config was (never defaults).
+      // Strip the seed doc's _id/_creationTime/name — spreading a raw row
+      // into insert would fail the document-id check.
+      const seedName = book === "live" ? "ema-momentum" : "live";
+      const seed = await readConfigRow(ctx, seedName);
+      const { _id: _s, _creationTime: _c, name: _n, ...seedValues } = (seed ?? {}) as Record<string, any>;
       await ctx.db.insert("strategyConfig", {
-        name: "ema-momentum",
+        name,
         ...DEFAULT_CONFIG,
+        ...seedValues,
         updatedAt: Date.now(),
         ...updates,
       });
@@ -171,18 +191,20 @@ export const updateConfig = mutation({
 });
 
 export const resetConfig = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const existing = await ctx.db
-      .query("strategyConfig")
-      .withIndex("by_name", (q) => q.eq("name", "ema-momentum"))
-      .first();
+  args: { book: v.optional(v.union(v.literal("paper"), v.literal("live"))) },
+  handler: async (ctx, args) => {
+    const name = CONFIG_BOOK_NAME(args.book);
+    const existing = await readConfigRow(ctx, name);
     if (existing) {
       await ctx.db.patch(existing._id, { ...DEFAULT_CONFIG, updatedAt: Date.now() });
     } else {
+      const seedName = args.book === "live" ? "ema-momentum" : "live";
+      const seed = await readConfigRow(ctx, seedName);
+      const { _id: _s, _creationTime: _c, name: _n, ...seedValues } = (seed ?? {}) as Record<string, any>;
       await ctx.db.insert("strategyConfig", {
-        name: "ema-momentum",
+        name,
         ...DEFAULT_CONFIG,
+        ...seedValues,
         updatedAt: Date.now(),
       });
     }

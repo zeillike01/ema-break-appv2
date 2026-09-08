@@ -93,7 +93,11 @@ const FIELDS: FieldDef[] = [
 ];
 
 export function StrategyConfigPanel() {
-  const config = useQuery(api.strategyEngine.getConfig);
+  // Per-book controls (2026-09-08): the panel edits ONE book at a time.
+  // Defaults to Live — paper is the data-gathering book and stays untouched
+  // unless the Paper tab is explicitly selected.
+  const [book, setBook] = useState<"paper" | "live">("live");
+  const config = useQuery(api.strategyEngine.getConfig, { book });
   const liveAccount = useQuery(api.liveEngine.getLiveAccount as any);
   const updateConfig = useMutation(api.strategyEngine.updateConfig);
   const resetConfig = useMutation(api.strategyEngine.resetConfig);
@@ -154,7 +158,8 @@ export function StrategyConfigPanel() {
   // became a dead no-op. This resolves through the portal dialog below.
   const askLiveConfirm = (description: string) =>
     new Promise<boolean>((resolve) => {
-      if (!liveAccount?.enabled || typeof window === "undefined") {
+      // Paper edits can never affect live trading — no confirm needed.
+      if (book !== "live" || !liveAccount?.enabled || typeof window === "undefined") {
         resolve(true);
         return;
       }
@@ -171,7 +176,7 @@ export function StrategyConfigPanel() {
     else setShortSessions(ordered);
     setSessionSaving(true);
     try {
-      await updateConfig(side === "LONG" ? { longSessions: ordered } : { shortSessions: ordered });
+      await updateConfig({ book, ...(side === "LONG" ? { longSessions: ordered } : { shortSessions: ordered }) } as any);
       setSessionFlash(`saved ${new Date().toLocaleTimeString()}`);
     } catch (e: any) {
       if (side === "LONG") setLongSessions(cur);
@@ -189,7 +194,7 @@ export function StrategyConfigPanel() {
     else setAllowShort(next);
     setSessionSaving(true);
     try {
-      await updateConfig(side === "LONG" ? { allowLong: next } : { allowShort: next });
+      await updateConfig({ book, ...(side === "LONG" ? { allowLong: next } : { allowShort: next }) } as any);
       setSessionFlash(
         `${side} ${next ? "allowed" : "blocked"} · ${new Date().toLocaleTimeString()}`,
       );
@@ -210,7 +215,7 @@ export function StrategyConfigPanel() {
     else setHtfGateLong(next);
     setHtfSaving(true);
     try {
-      await updateConfig(side === "SHORT" ? { htfGateShort: next } : { htfGateLong: next });
+      await updateConfig({ book, ...(side === "SHORT" ? { htfGateShort: next } : { htfGateLong: next }) } as any);
       setHtfFlash(
         `${side === "SHORT" ? "Short" : "Long"} gate ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`,
       );
@@ -242,7 +247,7 @@ export function StrategyConfigPanel() {
     setSaving(true);
     setSaveError(null);
     try {
-      await updateConfig(local as any);
+      await updateConfig({ ...local, book } as any);
       setDirty(false);
       setLastSaved(new Date().toLocaleTimeString());
     } catch (e: any) {
@@ -256,7 +261,7 @@ export function StrategyConfigPanel() {
     if (!(await askLiveConfirm("Resetting the shared strategy configuration — this can affect the next real entry."))) return;
     setSaveError(null);
     try {
-      const result = await resetConfig();
+      const result = await resetConfig({ book });
     if (result?.config) {
       const vals: Record<string, number> = {};
       for (const f of FIELDS) {
@@ -336,7 +341,7 @@ export function StrategyConfigPanel() {
     <GlassCard
       icon={<SlidersHorizontal className="size-4" />}
       title="Strategy Config"
-      subtitle="Shared by the paper bot AND the live bot — both engines read this one doc"
+      subtitle="Controls apply to one book at a time — paper gathers data, live trades"
       action={
         dirty ? (
           <Chip tone="amber">unsaved</Chip>
@@ -346,15 +351,47 @@ export function StrategyConfigPanel() {
       }
     >
       <div className="space-y-5">
-        {liveAccount?.enabled && (
+        {book === "live" && liveAccount?.enabled && (
           <div className="flex items-start gap-2.5 rounded-2xl border border-rose-400/30 bg-rose-500/10 p-3.5 text-xs font-medium text-rose-700 backdrop-blur-md shadow-xs">
             <ShieldAlert className="mt-0.5 size-4 shrink-0 text-rose-600" />
             <span className="leading-relaxed"><strong className="font-bold">Live bot armed.</strong> Numeric adjustments & session toggles directly govern upcoming real order placements.</span>
           </div>
         )}
-        <div className="flex items-start gap-2.5 rounded-2xl border border-white/60 bg-white/40 p-3 text-xs text-slate-500 backdrop-blur-md">
-          <ShieldAlert className="mt-0.5 size-4 shrink-0 text-slate-400" />
-          <span className="leading-relaxed">Shared controls: changes reflect instantaneously on paper and synchronize with live trades.</span>
+        <div className="rounded-2xl border border-white/60 bg-white/40 p-3 backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Controls apply to</span>
+            <div className="flex rounded-xl border border-white/70 bg-white/50 p-0.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)]">
+              {(["live", "paper"] as const).map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  onClick={() => {
+                    setBook(b);
+                    setDirty(false);
+                    setSaving(false);
+                    setSessionSaving(false);
+                    setSaveError(null);
+                    setSessionFlash(null);
+                  }}
+                  className={cn(
+                    "rounded-[10px] px-3 py-1 text-[11px] font-bold tracking-tight transition-all",
+                    book === b
+                      ? b === "live"
+                        ? "bg-gradient-to-r from-sky-500 to-indigo-600 text-white shadow-sm"
+                        : "bg-slate-700 text-white shadow-sm"
+                      : "text-slate-500 hover:text-slate-800",
+                  )}
+                >
+                  {b === "live" ? "Live" : "Paper"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className={cn("mt-2 text-[11px] leading-relaxed", book === "live" ? "text-slate-500" : "text-amber-700")}>
+            {book === "live"
+              ? "Live config — every change here governs real order placements. Paper is untouched."
+              : "Paper config — the data-gathering book. Live trading is untouched."}
+          </p>
         </div>
         {/* Engine readout */}
         <div className="flex items-center justify-between rounded-2xl border border-white/70 bg-white/50 px-4 py-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] text-xs text-slate-600 backdrop-blur-md">
@@ -520,7 +557,7 @@ export function StrategyConfigPanel() {
               className="gap-1.5 border-violet-200/60 bg-violet-50/40 text-violet-700 hover:bg-violet-100/60"
             >
               {running === "layer2" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-              Layer 2 · scan
+              Layer 2 · paper scan
             </Button>
             {runOutput.length > 0 && (
               <Button

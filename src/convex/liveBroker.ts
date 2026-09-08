@@ -759,7 +759,10 @@ export const liveEntryTick = action({
 
     try {
       // Shared config + Layer 1 metrics — same inputs as the paper engine.
-      const configRecord: any = await ctx.runQuery(api.strategyEngine.getConfig, {});
+      // LIVE config row (2026-09-08): paper and live now trade under separate
+      // configs — the strategy console panel controls one book at a time, so
+      // a session/switch edit can never leak across books.
+      const configRecord: any = await ctx.runQuery(api.strategyEngine.getConfig, { book: "live" });
       const cfg: any = resolveConfig(configRecord);
       const allMetrics: any[] = await ctx.runQuery(api.strategyEngine.getAllStrategyStates);
       const freshMetrics = allMetrics.filter((m: any) => now - m.fetchedAt < STALE_METRICS_MAX_AGE_MS);
