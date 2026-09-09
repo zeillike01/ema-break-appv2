@@ -223,7 +223,9 @@ export const updateConfig = mutation({
     // Short flow gate (2026-09-09, paper + live): SHORT needs flowBias < 0.
     shortFlowGate: v.optional(v.boolean()),
     // Per-side SHORT TP (2026-09-09): percent target for shorts (2.25 = 1.5R).
-    shortTakeProfitPct: v.optional(v.number()),
+    // Explicit null (blank in the panel) clears the override so shorts fall
+    // back to the shared takeProfitPct.
+    shortTakeProfitPct: v.optional(v.union(v.null(), v.number())),
     // Chase guard (2026-09-07, live only): skip cap-delayed entries that
     // drifted past maxSignalDriftPct from the first signal, or whose first
     // signal is older than signalMaxAgeMin.
@@ -256,7 +258,15 @@ export const updateConfig = mutation({
 
     const updates: Record<string, any> = { updatedAt: Date.now() };
     for (const [key, val] of Object.entries(rest)) {
-      if (val != null) updates[key] = val;
+      if (val === null) {
+        // Explicit null clears a nullable override (e.g. shortTakeProfitPct:
+        // blank in the panel = shorts fall back to the shared takeProfitPct).
+        // patch-with-undefined removes the field; getConfig's default merge
+        // then restores the null default instead of the stale number.
+        updates[key] = undefined;
+      } else if (val != null) {
+        updates[key] = val;
+      }
     }
 
     if (existing) {

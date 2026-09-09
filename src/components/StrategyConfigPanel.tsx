@@ -56,6 +56,10 @@ interface FieldDef {
   step?: number;
   group: "EMA" | "Scoring" | "Risk" | "Filters" | "Breaker" | "Advisor";
   suffix?: string;
+  // Optional numeric override: blank input is allowed and saves as null
+  // (backend falls back to the shared value). Only for fields the engine
+  // treats as nullable — e.g. shortTakeProfitPct.
+  emptyIsNull?: boolean;
 }
 
 const GROUPS: Record<FieldDef["group"], { icon: typeof Gauge; blurb: string }> = {
@@ -82,7 +86,7 @@ const FIELDS: FieldDef[] = [
   // Risk
   { key: "stopLossPct", label: "Stop loss", type: "number", min: 0.1, max: 10, step: 0.1, group: "Risk", suffix: "%" },
   { key: "takeProfitPct", label: "Take profit", type: "number", min: 0.1, max: 20, step: 0.1, group: "Risk", suffix: "%" },
-  { key: "shortTakeProfitPct", label: "TP · short (1.5R = 2.25)", type: "number", min: 0.1, max: 20, step: 0.05, group: "Risk", suffix: "%", emptyIsNull: true },
+  { key: "shortTakeProfitPct", label: "TP · short (blank = shared)", type: "number", min: 0.1, max: 20, step: 0.05, group: "Risk", suffix: "%", emptyIsNull: true },
   { key: "feePct", label: "Fees (round trip)", type: "number", min: 0, max: 1, step: 0.01, group: "Risk", suffix: "%" },
   // Filters
   { key: "spreadTight", label: "Spread tight", type: "number", min: 0, max: 0.5, step: 0.01, group: "Filters", suffix: "%" },
@@ -178,9 +182,12 @@ export function StrategyConfigPanel() {
   // Convex refreshes this query after every mutation, including session toggles.
   useEffect(() => {
     if (!config || dirty || saving || sessionSaving) return;
-    const vals: Record<string, number> = {};
+    const vals: Record<string, number | string> = {};
     for (const f of FIELDS) {
-      vals[f.key] = (config as any)[f.key] ?? 0;
+      const v = (config as any)[f.key];
+      // Optional-override fields display blank when unset (null) instead of 0
+      // so the input reads as "no override".
+      vals[f.key] = f.emptyIsNull ? (v ?? "") : (v ?? 0);
     }
     setLocal(vals);
     setAllowLong((config as any).allowLong !== false);
@@ -374,6 +381,8 @@ export function StrategyConfigPanel() {
   const handleSave = async () => {
     const invalid = FIELDS.find((field) => {
       const value = local[field.key];
+      // Optional-override fields may be blank (saves as null → shared value).
+      if (field.emptyIsNull && (value === "" || value == null)) return false;
       return value === "" || value == null || !Number.isFinite(Number(value));
     });
     if (invalid) {
@@ -384,7 +393,15 @@ export function StrategyConfigPanel() {
     setSaving(true);
     setSaveError(null);
     try {
-      await updateConfig({ ...local, book } as any);
+      // Map blank optional fields to null so the engine falls back to the
+      // shared value instead of storing an empty string.
+      const payload: Record<string, number | string | null> = { ...local, book };
+      for (const f of FIELDS) {
+        if (f.emptyIsNull && (payload[f.key] === "" || payload[f.key] == null)) {
+          payload[f.key] = null;
+        }
+      }
+      await updateConfig(payload as any);
       setDirty(false);
       setLastSaved(new Date().toLocaleTimeString());
     } catch (e: any) {
@@ -400,9 +417,10 @@ export function StrategyConfigPanel() {
     try {
       const result = await resetConfig({ book });
     if (result?.config) {
-      const vals: Record<string, number> = {};
+      const vals: Record<string, number | string> = {};
       for (const f of FIELDS) {
-        vals[f.key] = (result.config as any)[f.key] ?? 0;
+        const v = (result.config as any)[f.key];
+        vals[f.key] = f.emptyIsNull ? (v ?? "") : (v ?? 0);
       }
       setLocal(vals);
       setAllowLong(result.config.allowLong !== false);
