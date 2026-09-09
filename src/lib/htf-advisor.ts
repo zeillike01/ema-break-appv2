@@ -179,6 +179,41 @@ export function advisorVetoFor(
   return { status: veto ? "veto" : "ok", votes, reasons };
 }
 
+/** Which advisor inputs gate entries (2026-09-09). "pair" = the traded
+ *  pair's own 4H verdict (original behavior). "btc" = BTC's 4H verdict
+ *  alone (macro/regime layer). "both" = EITHER veto blocks — the
+ *  replay-validated combo (backtest: 804t · WR 58.5% · +579.7R vs
+ *  per-pair 890t · 52.6% · +484.1R, same 36.3R drawdown).
+ */
+export type AdvisorMode = "pair" | "btc" | "both";
+
+export function advisorVetoForMode(
+  metrics: StoredAdvisorMetrics | null | undefined,
+  btcMetrics: StoredAdvisorMetrics | null | undefined,
+  side: "LONG" | "SHORT",
+  threshold = 2,
+  mode: AdvisorMode = "both",
+): { status: "veto" | "ok"; votes: number; reasons: string[]; source: "pair" | "btc" | "pair+btc" | null } {
+  if (mode === "pair" || mode === "btc") {
+    const v = advisorVetoFor(mode === "pair" ? metrics : btcMetrics, side, threshold);
+    return { status: v.status, votes: v.votes, reasons: v.reasons, source: v.status === "veto" ? mode : null };
+  }
+  // "both": either veto blocks. Votes/reasons are merged so the block
+  // message shows the full picture (e.g. "3.5v: pair: ...; BTC: ...").
+  const pair = advisorVetoFor(metrics, side, threshold);
+  const btc = advisorVetoFor(btcMetrics, side, threshold);
+  const reasons: string[] = [
+    ...(pair.status === "veto" ? pair.reasons.map((r) => `pair: ${r}`) : []),
+    ...(btc.status === "veto" ? btc.reasons.map((r) => `BTC: ${r}`) : []),
+  ];
+  if (reasons.length === 0) {
+    return { status: "ok", votes: Math.max(pair.votes, btc.votes), reasons: [], source: null };
+  }
+  const source: "pair" | "btc" | "pair+btc" =
+    pair.status === "veto" && btc.status === "veto" ? "pair+btc" : pair.status === "veto" ? "pair" : "btc";
+  return { status: "veto", votes: pair.votes + btc.votes, reasons, source };
+}
+
 const PIVOT_L = 2;
 const PIVOT_R = 2;
 const MIN_PIVOT_SEP = 3;

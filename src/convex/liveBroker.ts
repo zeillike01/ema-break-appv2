@@ -59,7 +59,7 @@ import {
   type PendingSignal,
 } from "../lib/layer2-signal";
 import { computeOrderSize, expectedExitPrice, estimateExit } from "../lib/live-math";
-import { advisorVetoFor } from "../lib/htf-advisor";
+import { advisorVetoForMode } from "../lib/htf-advisor";
 
 const MEXC_HOST = "https://contract.mexc.com";
 const COOLDOWN_MS = 60 * 60_000; // 1h cooldown between entries per pair (same as paper)
@@ -446,11 +446,22 @@ async function processPairLive(
     if (cfg.advisorEnabled) {
       const sideThreshold =
         signal.side === "LONG" ? cfg.advisorLongThreshold : cfg.advisorShortThreshold;
-      const sideState = advisorVetoFor(advisorMap?.[pair], signal.side, sideThreshold);
+      // Advisor mode (2026-09-09): "pair" = the pair's own 4H verdict,
+      // "btc" = BTC's verdict alone, "both" = either blocks — the combo
+      // mode shipped on both books after the Sep 2-8 replay (804t · WR
+      // 58.5% · +579.7R vs 484.1R at the same 36.3R drawdown). BTC's row
+      // is keyed "BTC" in the shared advisorTicks doc.
+      const sideState = advisorVetoForMode(
+        advisorMap?.[pair],
+        advisorMap?.BTC,
+        signal.side,
+        sideThreshold,
+        (cfg as any).advisorMode ?? "both",
+      );
       if (sideState.status === "veto") {
         return {
           pair,
-          result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.votes}/${sideThreshold} signals: ${sideState.reasons.join("; ")})`,
+          result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.source === "btc" ? "BTC " : sideState.source === "pair+btc" ? "pair+BTC " : ""}${sideState.votes}/${sideThreshold} signals: ${sideState.reasons.join("; ")})`,
           entered: false,
         };
       }

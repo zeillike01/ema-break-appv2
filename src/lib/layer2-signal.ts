@@ -83,6 +83,12 @@ export interface StrategyConfig {
   // both books default ENFORCED via getConfig in strategyEngine.ts, and a
   // stored row wins once the panel flips the toggle.
   advisorEnabled: boolean;
+  // Advisor input mode (2026-09-09, replay-validated on the Sep 2-8
+  // signal stream): "pair" gates on the traded pair's own 4H verdict,
+  // "btc" gates on BTC's 4H verdict alone (macro regime layer), "both"
+  // blocks on EITHER — the shipped default (804t · WR 58.5% · +579.7R vs
+  // per-pair 484.1R at the SAME 36.3R drawdown).
+  advisorMode: "pair" | "btc" | "both";
   advisorVetoThreshold: number;      // SHARED votes needed to veto (default 2 = confluence)
   // Per-side overrides (2026-09-08, replay-validated): the SHORT veto is a
   // pure winner (0% WR on every flagged short) and needs no confluence —
@@ -170,6 +176,7 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // measured in run-divergence-lab.ts as the confluence needed to beat
   // 50/50 noise.
   advisorEnabled: true,
+  advisorMode: "both",
   advisorVetoThreshold: 2,
   // Per-side thresholds: LONG = 2 (needs the exhaustion confluence), SHORT
   // = 1 (replay finding: every flagged short lost — no confluence needed).
@@ -226,6 +233,7 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     breakerMinWr: c.breakerMinWr ?? DEFAULT_CONFIG.breakerMinWr,
     breakerMaxDailyLossPct: c.breakerMaxDailyLossPct ?? DEFAULT_CONFIG.breakerMaxDailyLossPct,
     advisorEnabled: c.advisorEnabled ?? DEFAULT_CONFIG.advisorEnabled,
+    advisorMode: c.advisorMode ?? DEFAULT_CONFIG.advisorMode,
     advisorVetoThreshold: c.advisorVetoThreshold ?? DEFAULT_CONFIG.advisorVetoThreshold,
     // Per-side thresholds: fall back to the RESOLVED shared threshold, so a
     // stored row that only ever set advisorVetoThreshold keeps both sides in

@@ -21,7 +21,7 @@ import type { Kline } from "../lib/types";
 import { fetchKlines, fetchHtfTrend1h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { resolveSignalBarTime, tryAcquireLease } from "../lib/strategy-utils";
 import { computeBreakerState } from "../lib/circuit-breaker";
-import { advisorVetoFor } from "../lib/htf-advisor";
+import { advisorVetoForMode } from "../lib/htf-advisor";
 import {
   DEFAULT_CONFIG,
   type SignalResult,
@@ -231,6 +231,9 @@ export const updateConfig = mutation({
     breakerMaxDailyLossPct: v.optional(v.number()),
     // HTF advisor (2026-09-08): 4H divergence/exhaustion veto layer.
     advisorEnabled: v.optional(v.boolean()),
+    // Advisor input mode (2026-09-09): "pair" | "btc" | "both" — which 4H
+    // verdicts gate entries. Default "both" (BTC macro veto + per-pair).
+    advisorMode: v.optional(v.union(v.literal("pair"), v.literal("btc"), v.literal("both"))),
     advisorVetoThreshold: v.optional(v.number()),
     // Per-side veto thresholds (SHORT=1 = any flagged short loses; LONG=2).
     advisorLongThreshold: v.optional(v.number()),
@@ -416,11 +419,22 @@ async function processPair(
       // flag (replay: every flagged short lost), LONG needs confluence.
       const sideThreshold =
         signal.side === "LONG" ? cfg.advisorLongThreshold : cfg.advisorShortThreshold;
-      const sideState = advisorVetoFor(advisor?.[pair], signal.side, sideThreshold);
+      // Advisor mode (2026-09-09): "pair" = the pair's own 4H verdict,
+      // "btc" = BTC's verdict alone, "both" = either blocks (replay-
+      // validated: 804t · WR 58.5% · +579.7R at the same 36.3R drawdown
+      // as the old per-pair gate). BTC's row is keyed "BTC" in the
+      // shared advisorTicks doc — zero extra fetches.
+      const sideState = advisorVetoForMode(
+        advisor?.[pair],
+        advisor?.BTC,
+        signal.side,
+        sideThreshold,
+        cfg.advisorMode ?? "both",
+      );
       if (sideState.status === "veto") {
         return {
           pair,
-          result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.votes}/${sideThreshold} signals: ${sideState.reasons.join("; ")})`,
+          result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.source === "btc" ? "BTC " : sideState.source === "pair+btc" ? "pair+BTC " : ""}${sideState.votes}/${sideThreshold} signals: ${sideState.reasons.join("; ")})`,
         };
       }
     }

@@ -141,6 +141,7 @@ export function StrategyConfigPanel() {
   const breakerState = useQuery(api.strategyEngine.getBreakerState);
   // HTF advisor (2026-09-08): per-book toggle + latest 4H veto readout.
   const [advisorEnabled, setAdvisorEnabled] = useState(false);
+  const [advisorMode, setAdvisorMode] = useState<"pair" | "btc" | "both">("both");
   const [advisorSaving, setAdvisorSaving] = useState(false);
   const [advisorFlash, setAdvisorFlash] = useState<string | null>(null);
   const advisorState = useQuery(api.advisor.getAdvisorState as any);
@@ -183,6 +184,7 @@ export function StrategyConfigPanel() {
     setHtfGateLong((config as any).htfGateLong === true);
     setBreakerEnabled((config as any).breakerEnabled !== false);
     setAdvisorEnabled((config as any).advisorEnabled === true);
+    setAdvisorMode((config as any).advisorMode ?? "both");
     // EMPTY array = unrestricted (default). Stored docs written before this
     // feature exist lack the fields, so fall back to [].
     setLongSessions((config as any).longSessions ?? []);
@@ -258,6 +260,29 @@ export function StrategyConfigPanel() {
       setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setSessionSaving(false);
+    }
+  };
+
+  const saveAdvisorMode = async (mode: "pair" | "btc" | "both") => {
+    if (mode === advisorMode) return;
+    const desc =
+      mode === "pair"
+        ? "gates entries on each pair's own 4H verdict"
+        : mode === "btc"
+          ? "gates ALL entries on BTC's 4H verdict alone"
+          : "gates entries on BOTH the pair's own and BTC's 4H verdicts (either blocks)";
+    if (!(await askLiveConfirm(`Switching advisor mode to ${mode.toUpperCase()} — ${desc}.`))) return;
+    const prev = advisorMode;
+    setAdvisorMode(mode);
+    setAdvisorSaving(true);
+    try {
+      await updateConfig({ book, advisorMode: mode } as any);
+      setAdvisorFlash(`mode: ${mode} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setAdvisorMode(prev);
+      setAdvisorFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setAdvisorSaving(false);
     }
   };
 
@@ -364,6 +389,7 @@ export function StrategyConfigPanel() {
       setHtfGateLong(result.config.htfGateLong === true);
       setBreakerEnabled(result.config.breakerEnabled !== false);
       setAdvisorEnabled(result.config.advisorEnabled === true);
+      setAdvisorMode(result.config.advisorMode ?? "both");
       setLongSessions(result.config.longSessions ?? []);
       setShortSessions(result.config.shortSessions ?? []);
       setDirty(false);
@@ -649,6 +675,36 @@ export function StrategyConfigPanel() {
               {advisorEnabled ? "Enforced" : "Off"}
             </button>
           </div>
+          {advisorEnabled && (
+            <div className="mt-2.5">
+              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">Advisor input mode</p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {([["pair", "Pair"], ["btc", "BTC"], ["both", "Both"]] as const).map(([m, label]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => saveAdvisorMode(m)}
+                    disabled={advisorSaving}
+                    className={cn(
+                      "rounded-lg border px-2 py-1.5 text-[10px] font-bold transition-all disabled:opacity-50",
+                      advisorMode === m
+                        ? "border-sky-300/60 bg-sky-500/15 text-sky-700"
+                        : "border-slate-300/50 bg-white/40 text-slate-600 hover:border-slate-400",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
+                {advisorMode === "pair"
+                  ? "Each pair's own 4H divergence/exhaustion veto (original behavior)."
+                  : advisorMode === "btc"
+                    ? "BTC's 4H verdict gates every entry — pure macro/regime layer."
+                    : "Either veto blocks — recommended (replay: 58.5% WR · +579.7R vs +484.1R at the same 36.3R drawdown)."}
+              </p>
+            </div>
+          )}
           {advisorEnabled && advisorState && advisorState.vetoed.length > 0 && (
             <div className="mt-2.5 max-h-36 space-y-1.5 overflow-y-auto rounded-xl border border-white/50 bg-white/35 p-2">
               {advisorState.vetoed.slice(0, 10).map((v: any) => (

@@ -291,6 +291,9 @@ const schema = defineSchema(
       // HTF advisor (2026-09-08): 4H divergence/exhaustion veto layer.
       // advisorEnabled defaults ON for paper (see getConfig), OFF for live.
       advisorEnabled: v.optional(v.boolean()),
+      // Advisor input mode (2026-09-09): "pair" | "btc" | "both" — which
+      // 4H verdicts gate entries. Defaults to "both" via DEFAULT_CONFIG.
+      advisorMode: v.optional(v.union(v.literal("pair"), v.literal("btc"), v.literal("both"))),
       advisorVetoThreshold: v.optional(v.number()),
       // Per-side overrides (2026-09-08): SHORT=1 blocks shorts on any single
       // flag (every flagged short lost in the replay); LONG stays 2. Unset =
