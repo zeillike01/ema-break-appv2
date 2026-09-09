@@ -788,6 +788,25 @@ async function main(): Promise<void> {
     const avg = sum / ts.length;
     console.log(`  ${label.padEnd(22)} SHORT ${String(ts.length).padStart(3)}t · WR ${(wr * 100).toFixed(1)}% · avgR ${avg >= 0 ? "+" : ""}${avg.toFixed(3)} · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)} · DD ${maxDrawdown(r.trades).toFixed(1)}R`);
   }
+  // PER-SESSION SHORT PROFITABILITY (2026-09-09): which sessions actually pay
+  // for shorts, per config. Live's shortSessions=[london] is the current cap.
+  console.log(`\n  ── SHORT by session (which sessions pay?) ──`);
+  for (const [label, r] of [
+    ["gate ON + TP2R", sf0_730],
+    ["gate ON + TP1.5R", stTp15],
+    ["gate OFF + TP1.5R", stTp15NoGate],
+  ] as [string, SimResult][]) {
+    console.log(`  ${label}:`);
+    for (const sess of ["asia", "london", "ldn-ny", "ny", "late"]) {
+      const ts = r.trades.filter((t) => t.side === "SHORT" && t.session === sess);
+      if (!ts.length) continue;
+      const wr = ts.filter((t) => t.r > 0).length / ts.length;
+      const sum = ts.reduce((s, t) => s + t.r, 0);
+      const avg = sum / ts.length;
+      console.log(`    ${sess.padEnd(7)} ${String(ts.length).padStart(3)}t · WR ${(wr * 100).toFixed(1).padStart(5)}% · avgR ${avg >= 0 ? "+" : ""}${avg.toFixed(3)} · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)}`);
+    }
+  }
+
   // SESSION REALITY CHECK (2026-09-09): the replay runs ALL sessions, but live
   // only takes london shorts. Show each config's SHORT funnel split the way
   // live would actually trade it (london-only) vs the full sample.
