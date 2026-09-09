@@ -145,6 +145,7 @@ interface SimResult {
   sumR: number;
   pnlUsd: number;
   trades: SimTrade[];
+  vetoed: number; // entries blocked by the advisor gate
 }
 
 /** Momentum + gap contributions of an EMA pair to the long/short scores. */
@@ -232,6 +233,10 @@ async function main(): Promise<void> {
     if (b.length > 150) k4h[coin] = b;
     if (c.length > 40) k1h[coin] = c;
   }
+  // BTC 4H bars for the "BTC as sole advisor" variant (BTC is a regime read,
+  // not an entry pair, so it isn't in the coin list above).
+  const btc4h = await fetchKlines("BTC", "4h", 300).catch(() => [] as Kline[]);
+  if (btc4h.length > 150) k4h["BTC"] = btc4h;
 
   // 2. Advisor state per (coin, signal bar) — computed once per unique bar.
   const advisorCache = new Map<string, StoredAdvisorMetrics | undefined>();
@@ -272,10 +277,11 @@ async function main(): Promise<void> {
       flowWeight?: number;    // flow-bias weight override (22 shipped)
       lateLongOnly?: boolean; // LONG entries only in the late session
       shortOff?: boolean;     // block ALL shorts (allowShort=false)
+      btcSoleAdvisor?: boolean; // gate EVERY entry on BTC's 4H advisor verdict
     } = {},
   ): SimResult => {
     const useAdvisor = opts.useAdvisor ?? false;
-    const res: SimResult = { entries: 0, wins: 0, sumR: 0, pnlUsd: 0, trades: [] };
+    const res: SimResult = { entries: 0, wins: 0, sumR: 0, pnlUsd: 0, trades: [], vetoed: 0 };
     for (const coin of coins) {
       const bars = k15[coin];
       if (!bars) continue;
@@ -392,11 +398,16 @@ async function main(): Promise<void> {
             if (trend === "up") continue;
           }
         }
-        // Advisor gate.
+        // Advisor gate. Default: the traded pair's own 4H verdict. With
+        // btcSoleAdvisor: every coin is gated by BTC's verdict instead — a
+        // pure macro/regime layer, no per-pair divergence input at all.
         if (useAdvisor) {
-          const m = advisorAt(coin, barTime);
+          const m = opts.btcSoleAdvisor ? advisorAt("BTC", barTime) : advisorAt(coin, barTime);
           const th = side === "LONG" ? 2 : 1;
-          if (m && advisorVetoFor(m, side as "LONG" | "SHORT", th).status === "veto") continue;
+          if (m && advisorVetoFor(m, side as "LONG" | "SHORT", th).status === "veto") {
+            res.vetoed++;
+            continue;
+          }
         }
         // Enter at the signal bar's close (proxy for the tick's live price).
         const entryWin = bars.filter((b) => b.closeTime <= barTime);
@@ -443,6 +454,9 @@ async function main(): Promise<void> {
   const lateLong = replay(7, 30, { useAdvisor: true, lateLongOnly: true });
   const noShort = replay(7, 30, { useAdvisor: true, shortOff: true });
   const lateNoShort = replay(7, 30, { useAdvisor: true, lateLongOnly: true, shortOff: true });
+  // BTC as the SOLE advisor: every entry gated by BTC's 4H verdict only.
+  const btcAdv = replay(7, 30, { useAdvisor: true, btcSoleAdvisor: true });
+  const btcAdvNoShort = replay(7, 30, { useAdvisor: true, btcSoleAdvisor: true, shortOff: true });
 
   console.log(`\n── REAL BOOK (as run, reference) ──`);
   const bookWins = trades.filter((t) => (t.realizedR ?? 0) > 0).length;
@@ -462,6 +476,10 @@ async function main(): Promise<void> {
   simStats(lateLong, "+ late-long only");
   simStats(noShort, "+ shorts off");
   simStats(lateNoShort, "+ late-long + no shorts");
+  console.log(`\n── BTC AS SOLE ADVISOR (7/30, gate = BTC 4H verdict only) ──`);
+  simStats(btcAdv, "BTC adv only");
+  simStats(btcAdvNoShort, "BTC adv + no shorts");
+  console.log(`  (per-pair advisor vetoed ${base7Adv.vetoed} entries · BTC-only advisor vetoed ${btcAdv.vetoed})`);
 
   // 5. Validation: how close is the 7/30 no-advisor replay to the real book?
   console.log(`\n── VALIDATION (7/30 no-advisor replay vs real book) ──`);
@@ -476,6 +494,7 @@ async function main(): Promise<void> {
     ["align · LONG", align], ["align · SHORT", align],
     ["flow8 · LONG", flow8], ["flow8 · SHORT", flow8],
     ["late · LONG", lateLong], ["late · SHORT", lateLong],
+    ["BTC-only · LONG", btcAdv], ["BTC-only · SHORT", btcAdv],
   ] as [string, SimResult][]) {
     const side = label.endsWith("LONG") ? "LONG" : "SHORT";
     const ts = r.trades.filter((t) => t.side === side);
@@ -513,6 +532,7 @@ async function main(): Promise<void> {
     ["+ EMA align gate", align], ["+ flow8 + align", flow8Align],
     ["+ late-long only", lateLong], ["+ shorts off", noShort],
     ["+ late-long, no shorts", lateNoShort],
+    ["BTC adv only", btcAdv], ["BTC adv + no shorts", btcAdvNoShort],
   ] as [string, SimResult][]) {
     console.log(`  ${label.padEnd(15)} ${maxDrawdown(r.trades).toFixed(2)}R`);
   }
