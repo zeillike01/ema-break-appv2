@@ -137,6 +137,7 @@ interface SimTrade {
   r: number;
   pnlUsd: number;
   exitReason: string;
+  flow?: number; // flowBias at entry (logged value, up to 5 min stale)
 }
 
 interface SimResult {
@@ -289,6 +290,8 @@ async function main(): Promise<void> {
       btcSoleAdvisor?: boolean; // gate EVERY entry on BTC's 4H advisor verdict
       btcPlusPair?: boolean;  // gate on BOTH BTC's verdict and the pair's own
       shortEma?: { fast: number; slow: number }; // per-side SHORT EMA pair only
+      shortFlowMin?: number; // SHORT requires flowBias < this (sell-flow confirmation)
+      flowWeightShort?: number; // per-side SHORT flow weight (0 = ignore flow)
     } = {},
   ): SimResult => {
     const useAdvisor = opts.useAdvisor ?? false;
@@ -339,7 +342,7 @@ async function main(): Promise<void> {
       });
 
       let lastEntryTime = -Infinity;
-      let open: { side: string; entryPrice: number; slPrice: number; tpPrice: number; entryBar: number } | null = null;
+      let open: { side: string; entryPrice: number; slPrice: number; tpPrice: number; entryBar: number; flow?: number } | null = null;
 
       for (const { sig, barTime, emaVals } of unique) {
         if (!emaVals) continue;
@@ -369,7 +372,7 @@ async function main(): Promise<void> {
           if (r > 0) res.wins++;
           res.sumR += r;
           res.pnlUsd += gross - fees;
-          res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - fees, exitReason: exitReason ?? "EOW" });
+          res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - fees, exitReason: exitReason ?? "EOW", flow: open.flow });
           open = null;
         }
 
@@ -410,6 +413,24 @@ async function main(): Promise<void> {
           else side = null;
         }
         if (!side) continue;
+        // SHORT flow-confirmation gate (2026-09-09): flow-bucket audit on the
+        // 5/16 shorts showed strong-sell-flow shorts are profitable (46% WR,
+        // +8.6R) while no-flow shorts bleed (23% WR, -29.5R) — so shorts
+        // require aggressive-seller confirmation (flowBias < shortFlowMin).
+        // LONG is untouched. Flow also drives the score for these entries, so
+        // a per-side weight 0 removes it from the SHORT score entirely.
+        if (side === "SHORT" && opts.shortFlowMin != null && sig.flowBias >= opts.shortFlowMin) continue;
+        if (side === "SHORT" && opts.flowWeightShort != null) {
+          // Engine: shortScore gets -flowBias*weight. Re-derive the SHORT
+          // score under the per-side weight (22 logged): delta =
+          // flowBias*(22 - flowWeightShort). LONG's flow leg is untouched.
+          shortScore = sig.shortScore + sig.flowBias * (22 - opts.flowWeightShort);
+          if (sig.blockers.length > 0) side = null;
+          else if (longScore >= 8 && longScore >= shortScore + 2) side = "LONG";
+          else if (shortScore >= 8 && shortScore >= longScore + 2) side = "SHORT";
+          else side = null;
+          if (!side) continue;
+        }
         // Candidate fix: EMA-alignment gate — the hard rule from the original
         // spec. LONG requires fast > slow, SHORT requires fast < slow. This
         // blocks entries like the 09-08 23:31 XRP LONG (fast 1.4179 < slow
@@ -461,6 +482,7 @@ async function main(): Promise<void> {
           slPrice: isLong ? entryPrice * (1 - SL_PCT) : entryPrice * (1 + SL_PCT),
           tpPrice: isLong ? entryPrice * (1 + TP_PCT) : entryPrice * (1 - TP_PCT),
           entryBar: entryBar.closeTime,
+          flow: sig.flowBias,
         };
         lastEntryTime = barTime;
       }
@@ -477,7 +499,7 @@ async function main(): Promise<void> {
         if (r > 0) res.wins++;
         res.sumR += r;
         res.pnlUsd += gross - notional * 2 * TAKER_FEE;
-        res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - notional * 2 * TAKER_FEE, exitReason: "EOW" });
+        res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - notional * 2 * TAKER_FEE, exitReason: "EOW", flow: open.flow });
       }
     }
     return res;
@@ -510,6 +532,17 @@ async function main(): Promise<void> {
   // Slow-leg sweep: SHORT 5/14 and 5/15 (LONG untouched 7/30) — 2026-09-09.
   const short514 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortEma: { fast: 5, slow: 14 } });
   const short515 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortEma: { fast: 5, slow: 15 } });
+  // Flow tunings on the 5/16 short leg (flow audit drove these): require
+  // sell-flow confirmation at 3 strictness levels + zero-weight flow.
+  const sf0 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortEma: { fast: 5, slow: 16 }, shortFlowMin: 0 });
+  const sfM1 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortEma: { fast: 5, slow: 16 }, shortFlowMin: -0.1 });
+  const sfM2 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortEma: { fast: 5, slow: 16 }, shortFlowMin: -0.2 });
+  const sfW0 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortEma: { fast: 5, slow: 16 }, flowWeightShort: 0 });
+  // Does the flow gate ALONE (7/30 shorts, no 5/16) beat it? The 5/16 leg
+  // costs the long side ~-28R via score cross-talk — the gate on 7/30 keeps
+  // the long side untouched.
+  const sf0_730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0 });
+  const sfw0_730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, flowWeightShort: 0 });
 
   console.log(`\n── REAL BOOK (as run, reference) ──`);
   const bookWins = trades.filter((t) => (t.realizedR ?? 0) > 0).length;
@@ -535,12 +568,37 @@ async function main(): Promise<void> {
   console.log(`  (per-pair advisor vetoed ${base7Adv.vetoed} entries · BTC-only advisor vetoed ${btcAdv.vetoed} · combo vetoed ${bothAdv.vetoed})`);
   simStats(bothAdv, "BTC + pair adv");
   simStats(bothAdvNoShort, "BTC + pair + no shorts");
+  // Flow-predictiveness audit (2026-09-09): does flowBias at entry predict
+  // the 5/16 short outcome? flowBias is a 5s aggressive-trade snapshot read
+  // up to 5 min late — if bearish-flow shorts are NOT better than neutral
+  // ones, the flow leg is pure lag for the short side.
+  console.log(`\n── FLOW BUCKETS (SHORT 5/16 entries, by flowBias at entry) ──`);
+  for (const [label, pred] of [
+    ["flow < -0.3 (strong sell)", (f: number | undefined) => (f ?? 0) < -0.3],
+    ["-0.3..0.3 (neutral)", (f: number | undefined) => (f ?? 0) >= -0.3 && (f ?? 0) <= 0.3],
+    ["flow > 0.3 (strong buy)", (f: number | undefined) => (f ?? 0) > 0.3],
+    ["  of which flow == 0", (f: number | undefined) => (f ?? 0) === 0],
+  ] as [string, (f: number | undefined) => boolean][]) {
+    const ts = short516.trades.filter((t) => t.side === "SHORT" && pred(t.flow));
+    if (!ts.length) continue;
+    const wr = (ts.filter((t) => t.r > 0).length / ts.length) * 100;
+    const sum = ts.reduce((s, t) => s + t.r, 0);
+    console.log(`  ${label.padEnd(28)} ${String(ts.length).padStart(4)}t · WR ${wr.toFixed(1)}% · avgR ${(sum / ts.length).toFixed(3)} · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)}`);
+  }
+
   console.log(`\n── PER-SIDE SHORT EMA (combo advisor, LONG untouched) ──`);
   simStats(short516, "7/30 + SHORT 5/16");
   simStats(short516b, "5/20 + SHORT 5/16");
   simStats(short416, "7/30 + SHORT 4/16");
   simStats(short514, "7/30 + SHORT 5/14");
   simStats(short515, "7/30 + SHORT 5/15");
+  console.log(`\n── SHORT FLOW TUNING (on SHORT 5/16, combo advisor) ──`);
+  simStats(sf0, "+ flow<0 req");
+  simStats(sfM1, "+ flow<-0.1");
+  simStats(sfM2, "+ flow<-0.2");
+  simStats(sfW0, "+ flow weight 0");
+  simStats(sf0_730, "gate on 7/30 shorts");
+  simStats(sfw0_730, "weight0 on 7/30 shorts");
 
   // 5. Validation: how close is the 7/30 no-advisor replay to the real book?
   console.log(`\n── VALIDATION (7/30 no-advisor replay vs real book) ──`);
@@ -560,6 +618,11 @@ async function main(): Promise<void> {
     ["S416 · LONG", short416], ["S416 · SHORT", short416],
     ["S514 · LONG", short514], ["S514 · SHORT", short514],
     ["S515 · LONG", short515], ["S515 · SHORT", short515],
+    ["SF0 · LONG", sf0], ["SF0 · SHORT", sf0],
+    ["SFM1 · LONG", sfM1], ["SFM1 · SHORT", sfM1],
+    ["SFW0 · LONG", sfW0], ["SFW0 · SHORT", sfW0],
+    ["SF0_730 · LONG", sf0_730], ["SF0_730 · SHORT", sf0_730],
+    ["SFW0_730 · LONG", sfw0_730], ["SFW0_730 · SHORT", sfw0_730],
   ] as [string, SimResult][]) {
     const side = label.endsWith("LONG") ? "LONG" : "SHORT";
     const ts = r.trades.filter((t) => t.side === side);
@@ -602,6 +665,8 @@ async function main(): Promise<void> {
     ["7/30 + S 5/16", short516], ["5/20 + S 5/16", short516b],
     ["7/30 + S 4/16", short416],
     ["7/30 + S 5/14", short514], ["7/30 + S 5/15", short515],
+    ["+ flow<0 req", sf0], ["+ flow<-0.2", sfM2], ["+ flow weight 0", sfW0],
+    ["gate on 7/30 shorts", sf0_730], ["weight0 on 7/30 shorts", sfw0_730],
   ] as [string, SimResult][]) {
     console.log(`  ${label.padEnd(15)} ${maxDrawdown(r.trades).toFixed(2)}R`);
   }
