@@ -70,6 +70,20 @@ export interface StrategyConfig {
   // ignores these fields — it never queues pending signals.
   maxSignalDriftPct: number;
   signalMaxAgeMin: number;
+  // EMA-STRETCH VETO (2026-09-09, both books): blocks a side when price has
+  // run more than maxEmaStretchPct away from the fast EMA on the closed
+  // signal candle (0 = disabled). The "bot chased the breakout" guard —
+  // measured on the paper ledger, the >1.5% bucket is the weakest LONG tail
+  // (46% WR / +0.07 avgR vs 82% / +1.11 inside 0.5%), while 1.0-1.5%
+  // stretched longs are still winners (64% / +0.64) — so the default is a
+  // tail cut, not a momentum killer.
+  maxEmaStretchPct: number;
+  // CIRCUIT BREAKER (2026-09-08, paper only): pause new entries while the
+  // book's recent results degrade — rolling WR over the last 20 closes below
+  // breakerMinWr, or realized loss today exceeding breakerMaxDailyLossPct of
+  // the balance. Pure logic lives in src/lib/circuit-breaker.ts and is
+  // enforced only in strategyEngine.strategyTick; live ignores these fields.
+  breakerEnabled: boolean;
   // CIRCUIT BREAKER (2026-09-08, paper only): pause new entries while the
   // book's recent results degrade — rolling WR over the last 20 closes below
   // breakerMinWr, or realized loss today exceeding breakerMaxDailyLossPct of
@@ -176,6 +190,10 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // ≈ neutral. Live-only; paper has no anchors.
   maxSignalDriftPct: 0.5,
   signalMaxAgeMin: 120,
+  // EMA-stretch veto (2026-09-09): 1.5% tail cut vs the fast EMA on the
+  // closed signal candle, both books. 0 = off. See interface comment for
+  // the ledger numbers that set the threshold.
+  maxEmaStretchPct: 1.5,
   // Circuit breaker defaults (paper-only enforcement): WR20 floor 30% (the
   // breakeven WR for the ~1R loss / ~2R win profile) and a 5%-of-balance
   // daily-loss cap. Both were breached hard during the Sep 7-8 chop.
@@ -245,6 +263,7 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     htfGateLong: c.htfGateLong ?? DEFAULT_CONFIG.htfGateLong,
     maxSignalDriftPct: c.maxSignalDriftPct ?? DEFAULT_CONFIG.maxSignalDriftPct,
     signalMaxAgeMin: c.signalMaxAgeMin ?? DEFAULT_CONFIG.signalMaxAgeMin,
+    maxEmaStretchPct: c.maxEmaStretchPct ?? DEFAULT_CONFIG.maxEmaStretchPct,
     breakerEnabled: c.breakerEnabled ?? DEFAULT_CONFIG.breakerEnabled,
     breakerMinWr: c.breakerMinWr ?? DEFAULT_CONFIG.breakerMinWr,
     breakerMaxDailyLossPct: c.breakerMaxDailyLossPct ?? DEFAULT_CONFIG.breakerMaxDailyLossPct,
@@ -335,6 +354,7 @@ export interface SignalResult {
   emaSlow: number;
   longFundingBlocked: boolean;
   shortFundingBlocked: boolean;
+  stretchBlocked: boolean; // EMA-stretch veto fired (side forced to null)
 }
 
 export function computeLayer2Signal(
@@ -460,12 +480,33 @@ export function computeLayer2Signal(
     reasons.push("No valid 24h volume data");
   }
 
+  // 7b. EMA-stretch veto (2026-09-09): price vs the fast EMA on the just-
+  // closed candle — the "bot chased the breakout" guard. Per-side: a
+  // stretched-up LONG must never block the SHORT side (and vice versa), so
+  // this is a side-specific veto like funding, not a shared blocker.
+  const lastClose = closes[closes.length - 1] ?? 0;
+  const longStretchPct =
+    emaFastVal > 0 && lastClose > 0 ? ((lastClose - emaFastVal) / emaFastVal) * 100 : 0;
+  const shortStretchPct =
+    emaFastVal > 0 && lastClose > 0 ? ((emaFastVal - lastClose) / emaFastVal) * 100 : 0;
+  const stretchEnabled = cfg.maxEmaStretchPct > 0;
+
   // Determine side
   let side: "LONG" | "SHORT" | null = null;
+  let stretchBlocked = false;
   if (longScore >= cfg.minScore && longScore >= shortScore + cfg.minGap && blockers.length === 0 && !longFundingBlocked) {
     side = "LONG";
   } else if (shortScore >= cfg.minScore && shortScore >= longScore + cfg.minGap && blockers.length === 0 && !shortFundingBlocked) {
     side = "SHORT";
+  }
+  if (side === "LONG" && stretchEnabled && longStretchPct > cfg.maxEmaStretchPct) {
+    reasons.push(`Price ${longStretchPct.toFixed(2)}% above EMA${cfg.emaFast} — over-extended (max ${cfg.maxEmaStretchPct}%)`);
+    side = null;
+    stretchBlocked = true;
+  } else if (side === "SHORT" && stretchEnabled && shortStretchPct > cfg.maxEmaStretchPct) {
+    reasons.push(`Price ${shortStretchPct.toFixed(2)}% below EMA${cfg.emaFast} — over-extended (max ${cfg.maxEmaStretchPct}%)`);
+    side = null;
+    stretchBlocked = true;
   }
 
   return {
@@ -478,6 +519,7 @@ export function computeLayer2Signal(
     emaSlow: emaSlowVal,
     longFundingBlocked,
     shortFundingBlocked,
+    stretchBlocked,
   };
 }
 

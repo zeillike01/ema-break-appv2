@@ -231,6 +231,9 @@ export const updateConfig = mutation({
     // signal is older than signalMaxAgeMin.
     maxSignalDriftPct: v.optional(v.number()),
     signalMaxAgeMin: v.optional(v.number()),
+    // EMA-stretch veto (2026-09-09): max % price may run from the fast EMA
+    // on the closed signal candle before a side is blocked. 0 = off.
+    maxEmaStretchPct: v.optional(v.number()),
     // Circuit breaker (paper only, 2026-09-08)
     breakerEnabled: v.optional(v.boolean()),
     breakerMinWr: v.optional(v.number()),
@@ -407,7 +410,10 @@ async function processPair(
     );
 
     if (!signal.side) {
-      return { pair, result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})` };
+      return {
+        pair,
+        result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}`,
+      };
     }
 
     // Side kill switch (manual, from the front-end panel). Checked BEFORE any
