@@ -258,8 +258,8 @@ async function main(): Promise<void> {
 
   // 2. Advisor state per (coin, signal bar) — computed once per unique bar.
   const advisorCache = new Map<string, StoredAdvisorMetrics | undefined>();
-  const advisorAt = (coin: string, barTime: number, tf?: "1h" | "4h"): StoredAdvisorMetrics | undefined => {
-    const key = `${coin}|${barTime}|${tf ?? "4h"}`;
+  const advisorAt = (coin: string, barTime: number, tf?: "1h" | "4h", shortThresh = 1): StoredAdvisorMetrics | undefined => {
+    const key = `${coin}|${barTime}|${tf ?? "4h"}|st${shortThresh}`;
     if (advisorCache.has(key)) return advisorCache.get(key);
     const k = (tf === "1h" ? k1h : k4h)[coin];
     let m: StoredAdvisorMetrics | undefined;
@@ -267,7 +267,7 @@ async function main(): Promise<void> {
       const s = evaluateAdvisor(k.filter((b) => b.closeTime <= barTime).slice(-200), {
         advisorVetoThreshold: 2,
         advisorLongThreshold: 2,
-        advisorShortThreshold: 1,
+        advisorShortThreshold: shortThresh,
         advisorDivergenceAgeBars: 6,
         advisorVwapExtremePct: 3,
         advisorRsiExtreme: 70,
@@ -305,6 +305,11 @@ async function main(): Promise<void> {
       allowFlip?: boolean; // opposing-side signal passing ALL gates bypasses the 1h cooldown
       htfShortOff?: boolean; // disable the HTF 1H short gate (live currently runs it off)
       advisorTf?: "1h" | "4h"; // advisor detector's HTF stream (default 4h; 1h = same detector on 1h bars)
+      shortSlPct?: number;   // per-side SHORT stop-loss (default 1.5%) — exit tuning
+      shortTpPct?: number;   // per-side SHORT take-profit (default 3%) — exit tuning
+      btcTrendShortGate?: boolean; // SHORT requires BTC 4H EMA50 trend DOWN (macro direction, not divergence)
+      shortImbMax?: number;  // SHORT requires book imbalance < this (book + tape double confirmation)
+      shortAdvThreshold?: number; // advisor SHORT veto threshold override (default 1)
       gapVetoLong?: boolean; // block LONG when the EMA gap is strongly bearish (< -gapThreshold) — the LINK 09-09 flip
       gapVetoShort?: boolean; // mirror: block SHORT when the EMA gap is strongly bullish
     } = {},
@@ -367,7 +372,7 @@ async function main(): Promise<void> {
         let closedSide: string | null = null;
         if (open) {
           // Exit walk: first 15m bar after entry breaching SL or TP.
-          const risk = open.entryPrice * SL_PCT;
+          const risk = Math.abs(open.entryPrice - open.slPrice); // honors per-side SL
           const isLong = open.side === "LONG";
           let exitPrice: number | null = null;
           let exitReason: "SL" | "TP" | null = null;
@@ -444,7 +449,7 @@ async function main(): Promise<void> {
         // thin-volume zone near 4H highs (weak resistance, low liquidity)
         // with sell-flow confirmation — the advisor's "tell with confluence".
         if (side === "SHORT" && opts.shortThinHigh) {
-          const m = advisorAt(coin, barTime, opts.advisorTf);
+          const m = advisorAt(coin, barTime, opts.advisorTf, opts.shortAdvThreshold);
           if (!m || !m.thinZoneLong) continue;
         }
         if (side === "SHORT" && opts.shortFlowMin != null && sig.flowBias >= opts.shortFlowMin) continue;
@@ -466,6 +471,21 @@ async function main(): Promise<void> {
         if (opts.alignGate) {
           if (side === "LONG" && emaFastVal <= emaSlowVal) continue;
           if (side === "SHORT" && emaFastVal >= emaSlowVal) continue;
+        }
+        // Candidate fix: SHORT book+tape double confirmation — sellers must be
+        // on BOTH the order book (imbalance < 0) and the tape (flow < 0).
+        if (side === "SHORT" && opts.shortImbMax != null && sig.imbalance >= opts.shortImbMax) continue;
+        // Candidate fix: BTC macro trend-direction gate for SHORT — the combo
+        // advisor gates on BTC's 4H DIVERGENCES; this adds BTC's 4H EMA50
+        // TREND (price below the 4H EMA50 = down). Different information.
+        if (side === "SHORT" && opts.btcTrendShortGate) {
+          const btcBars = k4h["BTC"];
+          if (btcBars) {
+            const btcCloses = btcBars.filter((b) => b.closeTime <= barTime).map((b) => b.close);
+            const btcEma50 = ema(btcCloses, 50);
+            const last = btcEma50[btcEma50.length - 1];
+            if (last == null || btcCloses[btcCloses.length - 1] >= last) continue;
+          }
         }
         // Candidate fix: STRONG-GAP veto (surgical, 2026-09-09). Only blocks
         // the flow-flip-against-trend case — LONG while the 15m EMA gap is
@@ -504,8 +524,8 @@ async function main(): Promise<void> {
         // pure macro/regime layer, no per-pair divergence input at all.
         if (useAdvisor) {
           const th = side === "LONG" ? 2 : 1;
-          const btcM = opts.btcSoleAdvisor || opts.btcPlusPair ? advisorAt("BTC", barTime, opts.advisorTf) : null;
-          const pairM = opts.btcSoleAdvisor ? null : advisorAt(coin, barTime, opts.advisorTf);
+          const btcM = opts.btcSoleAdvisor || opts.btcPlusPair ? advisorAt("BTC", barTime, opts.advisorTf, opts.shortAdvThreshold) : null;
+          const pairM = opts.btcSoleAdvisor ? null : advisorAt(coin, barTime, opts.advisorTf, opts.shortAdvThreshold);
           const btcVeto = btcM && advisorVetoFor(btcM, side as "LONG" | "SHORT", th).status === "veto";
           const pairVeto = pairM && advisorVetoFor(pairM, side as "LONG" | "SHORT", th).status === "veto";
           if (btcVeto || pairVeto) {
@@ -525,11 +545,15 @@ async function main(): Promise<void> {
         if (!entryBar) continue;
         const entryPrice = entryBar.close;
         const isLong = side === "LONG";
+        // Per-side exit tuning (2026-09-09): the SHORT leg can carry its own
+        // SL/TP — never tested before; all previous tuning was entry-side.
+        const slPct = !isLong && opts.shortSlPct != null ? opts.shortSlPct : SL_PCT;
+        const tpPct = !isLong && opts.shortTpPct != null ? opts.shortTpPct : TP_PCT;
         open = {
           side,
           entryPrice,
-          slPrice: isLong ? entryPrice * (1 - SL_PCT) : entryPrice * (1 + SL_PCT),
-          tpPrice: isLong ? entryPrice * (1 + TP_PCT) : entryPrice * (1 - TP_PCT),
+          slPrice: isLong ? entryPrice * (1 - SL_PCT) : entryPrice * (1 + slPct),
+          tpPrice: isLong ? entryPrice * (1 + TP_PCT) : entryPrice * (1 - tpPct),
           entryBar: entryBar.closeTime,
           flow: sig.flowBias,
           flip: flipping,
@@ -540,7 +564,7 @@ async function main(): Promise<void> {
       }
       // Close any trade still open at window end.
       if (open) {
-        const risk = open.entryPrice * SL_PCT;
+        const risk = Math.abs(open.entryPrice - open.slPrice);
         const isLong = open.side === "LONG";
         const exitPrice = bars[bars.length - 1].close;
         const move = isLong ? exitPrice - open.entryPrice : open.entryPrice - exitPrice;
@@ -617,6 +641,17 @@ async function main(): Promise<void> {
   // 15m EMA gap is strongly bearish (< -gapThreshold), the exact LINK 09-09
   // condition, without re-requiring full trend alignment on every long.
   const gapVetoLongShip = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, gapVetoLong: true });
+  // SHORT TUNING DIMENSIONS NEVER TESTED (2026-09-09): the short leg has only
+  // had entry-gate tuning (flow gate, advisor veto). These are the untested
+  // levers — per-side EXITS, BTC 4H TREND direction (vs divergence), book+tape
+  // double confirmation, and the advisor short veto threshold.
+  const stTp133 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortTpPct: 0.02 });   // 1.33R
+  const stTp15 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortTpPct: 0.0225 }); // 1.5R
+  const stSl12 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortSlPct: 0.012 });  // 1.2% SL
+  const stBtcTrend = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, btcTrendShortGate: true });
+  const stImb = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortImbMax: 0 });
+  const stAdv2 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortAdvThreshold: 2 });
+  const stAdv0_5 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortAdvThreshold: 0.5 });
   const sfw0_730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, flowWeightShort: 0 });
   // Thin-volume complement: flow<0 AND price in thin volume near 4H highs.
   const sft730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortThinHigh: true });
@@ -729,6 +764,27 @@ async function main(): Promise<void> {
   }
 
   console.log(`\n── FLOW-WEIGHT REBALANCE (shipped stack: 7/30 + combo advisor + flow gate) ──`);
+  console.log(`\n── SHORT TUNING — untested dimensions (shipped stack + one lever each) ──`);
+  const stSweep = [
+    ["shipped (flow gate)", sf0_730],
+    ["SHORT TP 1.33R", stTp133],
+    ["SHORT TP 1.5R", stTp15],
+    ["SHORT SL 1.2%", stSl12],
+    ["+ BTC 4H trend gate", stBtcTrend],
+    ["+ book+tape confirm", stImb],
+    ["adv SHORT thr 2", stAdv2],
+    ["adv SHORT thr 0.5", stAdv0_5],
+  ] as [string, SimResult][];
+  for (const [label, r] of stSweep) simStats(r, label);
+  for (const [label, r] of stSweep) {
+    const ts = r.trades.filter((t) => t.side === "SHORT");
+    if (!ts.length) continue;
+    const wr = ts.filter((t) => t.r > 0).length / ts.length;
+    const sum = ts.reduce((s, t) => s + t.r, 0);
+    const avg = sum / ts.length;
+    console.log(`  ${label.padEnd(22)} SHORT ${String(ts.length).padStart(3)}t · WR ${(wr * 100).toFixed(1)}% · avgR ${avg >= 0 ? "+" : ""}${avg.toFixed(3)} · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)} · DD ${maxDrawdown(r.trades).toFixed(1)}R`);
+  }
+
   console.log(`\n── ADVISOR TF (same 4H detector on 1H vs 4H bars, shipped stack) ──`);
   for (const [label, r] of [
     ["advisor 4H (shipped)", adv4h],
