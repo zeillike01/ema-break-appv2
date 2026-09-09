@@ -106,6 +106,15 @@ export interface StrategyConfig {
   // uniform voting.
   advisorStrongWeight: number;       // strong signal weight (default 2)
   advisorWeakWeight: number;         // weak signal weight (default 0.5)
+  // SHORT FLOW GATE (2026-09-09, paper + live, default ON): SHORT entries
+  // require aggressive-seller confirmation on the L1 flow snapshot
+  // (flowBias < 0). Backtested on real Sep 2-8 signals (7/30 + combo
+  // advisor): shorts with no sell flow read 23% WR (the bleeders),
+  // flow-confirmed shorts 45-46% WR (+6.1R) — total +588.8R with the
+  // lowest drawdown of any measured config (31.1R). Threshold is fixed at
+  // 0 — flowBias exactly 0 (silent 5s snapshot) blocks, because that
+  // silent bucket is the losing one. LONG untouched.
+  shortFlowGate: boolean;
 }
 
 export const DEFAULT_CONFIG: StrategyConfig = {
@@ -192,6 +201,8 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // longer veto). Thin zones near 4H highs stay 1. Both 1 = old uniform.
   advisorStrongWeight: 2,
   advisorWeakWeight: 0.5,
+  // Short flow gate: ON by default on both books (see interface comment).
+  shortFlowGate: true,
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -247,6 +258,7 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     advisorRsiExtreme: c.advisorRsiExtreme ?? DEFAULT_CONFIG.advisorRsiExtreme,
     advisorStrongWeight: c.advisorStrongWeight ?? DEFAULT_CONFIG.advisorStrongWeight,
     advisorWeakWeight: c.advisorWeakWeight ?? DEFAULT_CONFIG.advisorWeakWeight,
+    shortFlowGate: c.shortFlowGate ?? DEFAULT_CONFIG.shortFlowGate,
   };
 }
 

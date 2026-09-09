@@ -466,6 +466,21 @@ async function processPairLive(
         };
       }
     }
+    // SHORT FLOW GATE (2026-09-09) — identical to paper, from the shared
+    // config: SHORT requires aggressive-seller confirmation on the L1 flow
+    // snapshot (flowBias < 0). Backtested on real Sep 2-8 signals with the
+    // combo advisor: flow-confirmed shorts 45-46% WR (+6.1R) vs 23% WR for
+    // the no-flow bucket; total +588.8R at the lowest drawdown measured
+    // (31.1R). flowBias exactly 0 (silent 5s snapshot) blocks. Runs before
+    // the ticker fetch so a blocked candidate skips that MEXC call.
+    if (signal.side === "SHORT" && cfg.shortFlowGate && (metrics.flowBias ?? 0) >= 0) {
+      const f = typeof metrics.flowBias === "number" ? metrics.flowBias.toFixed(2) : String(metrics.flowBias ?? "?");
+      return {
+        pair,
+        result: `${pair}: SHORT blocked — no sell-flow confirmation (flowBias ${f} ≥ 0; flow gate requires aggressive sellers)`,
+        entered: false,
+      };
+    }
     // HTF 1h trend gates (2026-09-06) — identical to paper, from the shared
     // config: SHORT vetoed when the 1H EMA(htfShortEma) is "up" (paper mining
     // finding), LONG vetoed when 1H EMA(htfLongEma) is "down" (mirror, ships

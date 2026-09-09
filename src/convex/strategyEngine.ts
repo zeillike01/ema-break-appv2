@@ -220,6 +220,8 @@ export const updateConfig = mutation({
     htfLongEma: v.optional(v.number()),
     htfGateShort: v.optional(v.boolean()),
     htfGateLong: v.optional(v.boolean()),
+    // Short flow gate (2026-09-09, paper + live): SHORT needs flowBias < 0.
+    shortFlowGate: v.optional(v.boolean()),
     // Chase guard (2026-09-07, live only): skip cap-delayed entries that
     // drifted past maxSignalDriftPct from the first signal, or whose first
     // signal is older than signalMaxAgeMin.
@@ -437,6 +439,23 @@ async function processPair(
           result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.source === "btc" ? "BTC " : sideState.source === "pair+btc" ? "pair+BTC " : ""}${sideState.votes}/${sideThreshold} signals: ${sideState.reasons.join("; ")})`,
         };
       }
+    }
+
+    // SHORT FLOW GATE (2026-09-09, paper + live share this rule): SHORT
+    // entries require aggressive-seller confirmation on the L1 flow snapshot
+    // (flowBias < 0). Backtested on real Sep 2-8 signals with the combo
+    // advisor: shorts with no sell flow read 23% WR (the bleeders),
+    // flow-confirmed shorts 45-46% WR (+6.1R) — total +588.8R at the
+    // lowest drawdown of any config (31.1R). flowBias exactly 0 (silent 5s
+    // snapshot) blocks — that bucket is the losing one. Runs BEFORE the
+    // price fetch so a blocked candidate also skips that MEXC call. LONG
+    // untouched.
+    if (signal.side === "SHORT" && cfg.shortFlowGate && (metrics.flowBias ?? 0) >= 0) {
+      const f = typeof metrics.flowBias === "number" ? metrics.flowBias.toFixed(2) : String(metrics.flowBias ?? "?");
+      return {
+        pair,
+        result: `${pair}: SHORT blocked — no sell-flow confirmation (flowBias ${f} ≥ 0; flow gate requires aggressive sellers)`,
+      };
     }
 
     // HTF 1h trend gates (2026-09-06, paper + live share these exact rules):

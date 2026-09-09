@@ -136,6 +136,11 @@ export function StrategyConfigPanel() {
   const [htfGateLong, setHtfGateLong] = useState(false);
   const [htfSaving, setHtfSaving] = useState(false);
   const [htfFlash, setHtfFlash] = useState<string | null>(null);
+  // SHORT flow gate (2026-09-09, paper + live shared): SHORT requires
+  // aggressive-seller confirmation (flowBias < 0) on the L1 snapshot.
+  const [shortFlowGate, setShortFlowGate] = useState(true);
+  const [flowSaving, setFlowSaving] = useState(false);
+  const [flowFlash, setFlowFlash] = useState<string | null>(null);
   // Circuit breaker (paper only, 2026-09-08): toggle + live trip state.
   const [breakerEnabled, setBreakerEnabled] = useState(true);
   const breakerState = useQuery(api.strategyEngine.getBreakerState);
@@ -182,6 +187,7 @@ export function StrategyConfigPanel() {
     setFundingMode((config as any).fundingMode === "strict" ? "strict" : "bonus");
     setHtfGateShort((config as any).htfGateShort !== false);
     setHtfGateLong((config as any).htfGateLong === true);
+    setShortFlowGate((config as any).shortFlowGate !== false);
     setBreakerEnabled((config as any).breakerEnabled !== false);
     setAdvisorEnabled((config as any).advisorEnabled === true);
     setAdvisorMode((config as any).advisorMode ?? "both");
@@ -322,6 +328,22 @@ export function StrategyConfigPanel() {
     }
   };
 
+  const toggleShortFlowGate = async () => {
+    if (!(await askLiveConfirm("Changing the SHORT flow gate — when on, shorts require aggressive-seller flow confirmation (flowBias < 0)."))) return;
+    const next = !shortFlowGate;
+    setShortFlowGate(next);
+    setFlowSaving(true);
+    try {
+      await updateConfig({ book, shortFlowGate: next } as any);
+      setFlowFlash(`${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setShortFlowGate(!next);
+      setFlowFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setFlowSaving(false);
+    }
+  };
+
   const toggleHtfGate = async (side: "SHORT" | "LONG") => {
     if (!(await askLiveConfirm(`Changing the ${side} HTF 1H trend gate — this affects ${side === "SHORT" ? "short" : "long"} entries.`))) return;
     const next = side === "SHORT" ? !htfGateShort : !htfGateLong;
@@ -387,6 +409,7 @@ export function StrategyConfigPanel() {
       setFundingMode(result.config.fundingMode === "strict" ? "strict" : "bonus");
       setHtfGateShort(result.config.htfGateShort !== false);
       setHtfGateLong(result.config.htfGateLong === true);
+      setShortFlowGate(result.config.shortFlowGate !== false);
       setBreakerEnabled(result.config.breakerEnabled !== false);
       setAdvisorEnabled(result.config.advisorEnabled === true);
       setAdvisorMode(result.config.advisorMode ?? "both");
@@ -725,6 +748,32 @@ export function StrategyConfigPanel() {
               ))}
             </div>
           )}
+        </section>
+
+        {/* ── SHORT flow gate (2026-09-09) ── */}
+        <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+          <div className="mb-1.5 flex items-center justify-between">
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">SHORT flow gate</h4>
+            {flowSaving ? (
+              <span className="text-[10px] text-slate-400">saving…</span>
+            ) : flowFlash ? (
+              <span className={cn("text-[10px] font-medium", flowFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
+                {flowFlash}
+              </span>
+            ) : null}
+          </div>
+          <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
+            SHORT entries require aggressive-seller confirmation on the L1 flow snapshot (flowBias &lt; 0) — the gate that
+            turned the short side profitable in the Sep 2-8 replay (+6.1R · 45-46% WR vs 23% WR without flow confirmation).
+            Threshold fixed at 0; a silent snapshot (flowBias = 0) blocks, since that bucket is the losing one. LONG untouched.
+          </p>
+          <GateRow
+            title="Require sell flow for SHORT"
+            blurb={shortFlowGate ? "shorts need flowBias < 0 (aggressive sellers hitting the book)" : "shorts allowed without flow confirmation"}
+            on={shortFlowGate}
+            disabled={flowSaving}
+            onToggle={toggleShortFlowGate}
+          />
         </section>
 
         {/* ── Number groups ── */}
