@@ -93,6 +93,33 @@ export const getLiveAccount = query({
   },
 });
 
+/** Backfill-only: patch PnL fields on an already-closed live ledger row
+ *  (2026-09-09). Used by the deal-history reconciler for rows closed outside
+ *  the engine (manual closes on MEXC). Refuses to touch open rows and
+ *  refuses to overwrite a non-null pnlUsd (idempotent backfills). */
+export const patchLiveTradePnl = mutation({
+  args: {
+    id: v.id("liveTrades"),
+    exitPrice: v.optional(v.number()),
+    pnlUsd: v.number(),
+    realizedR: v.optional(v.number()),
+    feesUsd: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const trade = await ctx.db.get(args.id);
+    if (!trade) return { ok: false, reason: "not-found" };
+    if (trade.status !== "closed") return { ok: false, reason: "not-closed" };
+    if (trade.pnlUsd != null) return { ok: false, reason: "already-has-pnl" };
+    await ctx.db.patch(args.id, {
+      exitPrice: args.exitPrice ?? trade.exitPrice,
+      pnlUsd: args.pnlUsd,
+      realizedR: args.realizedR,
+      feesUsd: args.feesUsd,
+    });
+    return { ok: true };
+  },
+});
+
 /** Start / stop the live bot (the big button on the Live page). */
 export const setLiveEnabled = mutation({
   args: { enabled: v.boolean() },

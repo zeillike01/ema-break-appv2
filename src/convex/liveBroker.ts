@@ -149,6 +149,202 @@ async function privateRequest(
   return json?.data;
 }
 
+/**
+ * Fetch recent FILLS for a contract from the exchange (2026-09-09).
+ * GET /api/v1/private/order/list/order_deals/v3 — every executed deal with
+ * side (1 open long / 2 close short / 3 open short / 4 close long), price,
+ * vol, fee and the exchange's realized profit. Used to reconstruct REAL pnl
+ * for ledger rows closed outside the engine (manual closes on MEXC, TP-SL
+ * brackets placed there, liquidations) instead of reconciling at $0.
+ * Returns deals newest-first within the window; empty when none.
+ */export async function fetchRecentDeals(
+  coin: string,
+  sinceMs: number,
+): Promise<Array<{ side: number; vol: number; price: number; profit: number; fee: number; ts: number }>> {
+  const rows: any = await privateRequest(
+    "GET",
+    "/api/v1/private/order/list/order_deals/v3",
+    // Params MUST go through privateRequest's body→sorted-query-string path:
+    // the signature covers the request param string, so embedding them in the
+    // path fails with 602 Confirming-signature-failed.
+    {
+      symbol: `${coin}_USDT`,
+      start_time: sinceMs,
+      end_time: Date.now(),
+      page_num: 1,
+      page_size: 200,
+    },
+  );
+  // NOTE: this endpoint returns a BARE ARRAY of deals (verified 2026-09-09),
+  // not the {resultList} envelope the docs page shows. Accept both.
+  const list: any[] = Array.isArray(rows)
+    ? rows
+    : Array.isArray(rows?.resultList)
+      ? rows.resultList
+      : [];
+  return list.map((d: any) => ({
+    side: Number(d.side),
+    vol: Number(d.vol),
+    price: Number(d.price),
+    profit: Number(d.profit ?? 0),
+    fee: Number(d.fee ?? 0),
+    ts: Number(d.timestamp ?? 0),
+  }));
+}
+
+/**
+ * Reconstruct PnL for a ledger row whose position vanished on the exchange
+ * without engine evidence (manual close / exchange-side TP-SL / liquidation).
+ * Sums the exchange's realized profit over the trade's CLOSE fills — the
+ * deals with side 4 (close long) or 2 (close short) between entry and now,
+ * matched by volume so unrelated round-trips on the same contract don't leak
+ * in. Falls back to null when the fills can't be matched (caller then
+ * reconciles at $0 exactly as before).
+ */
+async function reconstructClosedPnl(
+  trade: {
+    coin: string;
+    type: string;
+    entryTime: number;
+    entryPrice: number;
+    volContracts: number;
+    notionalUsd: number;
+    slPrice: number;
+  },
+): Promise<{ pnlUsd: number; realizedR: number; feesUsd: number; exitPrice: number } | null> {
+  try {
+    const isLong = trade.type === "LONG";
+    const closeSide = isLong ? 4 : 2;
+    const sinceMs = Math.max(0, trade.entryTime - 60_000);
+    const deals = (await fetchRecentDeals(trade.coin, sinceMs)).filter((d) => d.side === closeSide);
+    if (!deals.length) return null;
+    // Oldest-first walk; accumulate fills until the trade's contract volume
+    // is covered (partials included). MEXC vols are in contracts — the same
+    // unit stored on the row.
+    const chrono = [...deals].sort((a, b) => a.ts - b.ts);
+    let need = trade.volContracts;
+    let pnl = 0;
+    let fees = 0;
+    let volPxVw = 0;
+    let volSum = 0;
+    for (const d of chrono) {
+      if (need <= 0) break;
+      const take = Math.min(need, d.vol);
+      const frac = d.vol > 0 ? take / d.vol : 1;
+      pnl += d.profit * frac;
+      fees += d.fee * frac;
+      volPxVw += d.price * take;
+      volSum += take;
+      need -= take;
+    }
+    if (volSum <= 0) return null;
+    const exitPrice = volPxVw / volSum;
+    // R denominator = the risk the row committed: |entry − SL| × position
+    // size (vol × contractSize). Falls back to 2% of notional when SL or
+    // contract meta is unavailable — same convention as the exit estimates.
+    const slDist = Math.abs(trade.entryPrice - trade.slPrice);
+    let riskUsd = 0;
+    if (slDist > 0) {
+      try {
+        const meta = await contractMeta(trade.coin);
+        riskUsd = volSum * meta.contractSize * slDist;
+      } catch {
+        riskUsd = 0;
+      }
+    }
+    if (!(riskUsd > 0)) riskUsd = trade.notionalUsd * 0.02;
+    const realizedR = riskUsd > 0 ? pnl / riskUsd : 0;
+    return { pnlUsd: pnl, realizedR, feesUsd: fees, exitPrice };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One-shot backfill (2026-09-09): reconstruct REAL pnl for live ledger rows
+ * that were closed outside the engine (manual closes on MEXC / exchange-side
+ * TP-SL) and currently read $0.00. Runs inside Convex so the deployment's
+ * MEXC credentials are available; patches rows via patchLiveTradePnl.
+ * Idempotent — rows already carrying pnlUsd are skipped.
+ */
+export const backfillLivePnlFromDeals = action({
+  args: {},
+  handler: async (ctx): Promise<{ scanned: number; patched: number; skipped: number; lines: string[] }> => {
+    const trades: any[] = await ctx.runQuery(api.liveEngine.getLiveTradesRaw);
+    const targets = trades.filter(
+      (t: any) => t.status === "closed" && (t.pnlUsd === undefined || t.pnlUsd === null)
+    );
+    const lines: string[] = [];
+    let patched = 0;
+    let skipped = 0;
+    for (const t of targets) {
+      const closeSide = t.type === "LONG" ? 4 : 2;
+      let rawDeals: Awaited<ReturnType<typeof fetchRecentDeals>> = [];
+      try {
+        rawDeals = await fetchRecentDeals(t.coin, Math.max(0, t.entryTime - 60_000));
+      } catch (e: any) {
+        lines.push(`${t.coin}: deal fetch failed (${e?.message ?? "?"})`);
+        skipped++;
+        continue;
+      }
+      if (rawDeals.length === 0) {
+        lines.push(
+          `${t.coin}: no deals in window at all (entry ${new Date(t.entryTime).toISOString().slice(0, 16)} · side wanted ${closeSide})`
+        );
+        skipped++;
+        continue;
+      }
+      const deals = rawDeals.filter((d) => d.side === closeSide);
+      if (!deals.length) {
+        const sides = [...new Set(rawDeals.map((d) => d.side))].sort().join(",");
+        lines.push(
+          `${t.coin}: ${rawDeals.length} fills but sides=[${sides}] (wanted ${closeSide}) — side-code mismatch`
+        );
+        skipped++;
+        continue;
+      }
+      const chrono = [...deals].sort((a, b) => a.ts - b.ts);
+      let need = t.volContracts ?? 0;
+      let pnl = 0;
+      let fees = 0;
+      let volPxVw = 0;
+      let volSum = 0;
+      for (const d of chrono) {
+        if (need <= 0) break;
+        const take = Math.min(need, d.vol);
+        const frac = d.vol > 0 ? take / d.vol : 1;
+        pnl += d.profit * frac;
+        fees += d.fee * frac;
+        volPxVw += d.price * take;
+        volSum += take;
+        need -= take;
+      }
+      if (volSum <= 0) {
+        lines.push(`${t.coin}: fill volume mismatch (${volSum} vs ${t.volContracts}) — skipped`);
+        skipped++;
+        continue;
+      }
+      const exitPrice = volPxVw / volSum;
+      const slDist = Math.abs((t.entryPrice ?? 0) - (t.slPrice ?? 0));
+      const notional = t.notionalUsd ?? volSum * exitPrice;
+      const riskUsd = slDist > 0 ? notional * (slDist / (t.entryPrice || 1)) : notional * 0.02;
+      const realizedR = riskUsd > 0 ? pnl / riskUsd : 0;
+      await ctx.runMutation(api.liveEngine.patchLiveTradePnl, {
+        id: t._id,
+        exitPrice,
+        pnlUsd: pnl,
+        realizedR,
+        feesUsd: fees,
+      });
+      patched++;
+      lines.push(
+        `${t.coin.padEnd(6)} ${t.type.padEnd(5)} pnl ${pnl >= 0 ? "+" : "−"}$${Math.abs(pnl).toFixed(2)}  R=${realizedR.toFixed(2)}  exit≈${exitPrice.toFixed(4)} (${volSum} contracts)`
+      );
+    }
+    return { scanned: targets.length, patched, skipped, lines };
+  },
+});
+
 // ── Public helpers ──
 
 async function contractMeta(coin: string): Promise<ContractMeta> {
@@ -1163,13 +1359,41 @@ export const liveExitTick = action({
             continue;
           }
         }
-        await ctx.runMutation(api.liveEngine.markLiveClosed, {
-          id: trade._id,
-          exitTime: now,
-          reason: "Closed on exchange (manual / TP-SL / liquidation)",
-        }).catch(() => {});
-        closedCount++;
-        results.push(`${trade.coin}: position not found on exchange — ledger marked closed (verify on MEXC)`);
+        // Position vanished with no bracket-breach evidence (manual close on
+        // MEXC, exchange-side TP-SL, liquidation). Try to reconstruct REAL
+        // pnl from the exchange's deal history before reconciling at $0.
+        const recon = await reconstructClosedPnl({
+          coin: trade.coin,
+          type: trade.type,
+          entryTime: trade.entryTime,
+          entryPrice: trade.entryPrice,
+          volContracts: trade.volContracts,
+          notionalUsd: trade.notionalUsd,
+          slPrice: trade.slPrice,
+        });
+        if (recon) {
+          await ctx.runMutation(api.liveEngine.markLiveClosed, {
+            id: trade._id,
+            exitPrice: recon.exitPrice,
+            exitTime: now,
+            reason: "Closed on exchange (manual / TP-SL / liquidation)",
+            pnlUsd: recon.pnlUsd,
+            realizedR: recon.realizedR,
+            feesUsd: recon.feesUsd,
+          }).catch(() => {});
+          closedCount++;
+          results.push(
+            `${trade.coin}: position not found on exchange — reconciled from deal history (pnl ${recon.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(recon.pnlUsd).toFixed(2)} @ ${recon.exitPrice.toFixed(4)})`,
+          );
+        } else {
+          await ctx.runMutation(api.liveEngine.markLiveClosed, {
+            id: trade._id,
+            exitTime: now,
+            reason: "Closed on exchange (manual / TP-SL / liquidation)",
+          }).catch(() => {});
+          closedCount++;
+          results.push(`${trade.coin}: position not found on exchange — ledger marked closed (verify on MEXC)`);
+        }
         continue;
       }
 
