@@ -233,7 +233,9 @@ async function main(): Promise<void> {
   console.log(`  ${trades.length} real trades · ${signalsRaw.length} logged signals · ${coins.length} coins · risk/trade ≈ $${riskPerTrade.toFixed(2)}`);
   console.log(`═══════════════════════════════════════════════════════════════`);
 
-  // 1. Fetch bars per coin: 15m (EMA + exits), 4h (advisor), 1h (HTF gate).
+  // 1. Fetch bars per coin: 15m (EMA + exits), 4h (advisor), 1h (HTF gate +
+  //    1H-advisor variant). 1h is fetched deep (600 ≈ 25 days) so the advisor
+  //    detector (MIN_BARS 120 + 96-bar profile + pivots) can run on it.
   const k15: Record<string, Kline[]> = {};
   const k4h: Record<string, Kline[]> = {};
   const k1h: Record<string, Kline[]> = {};
@@ -241,23 +243,25 @@ async function main(): Promise<void> {
     const [a, b, c] = await Promise.all([
       fetchKlines(coin, "15m", FETCH_15M).catch(() => [] as Kline[]),
       fetchKlines(coin, "4h", 300).catch(() => [] as Kline[]),
-      fetchKlines(coin, "1h", 100).catch(() => [] as Kline[]),
+      fetchKlines(coin, "1h", 600).catch(() => [] as Kline[]),
     ]);
     if (a.length > 100) k15[coin] = a;
     if (b.length > 150) k4h[coin] = b;
-    if (c.length > 40) k1h[coin] = c;
+    if (c.length > 120) k1h[coin] = c;
   }
   // BTC 4H bars for the "BTC as sole advisor" variant (BTC is a regime read,
   // not an entry pair, so it isn't in the coin list above).
   const btc4h = await fetchKlines("BTC", "4h", 300).catch(() => [] as Kline[]);
   if (btc4h.length > 150) k4h["BTC"] = btc4h;
+  const btc1h = await fetchKlines("BTC", "1h", 600).catch(() => [] as Kline[]);
+  if (btc1h.length > 120) k1h["BTC"] = btc1h;
 
   // 2. Advisor state per (coin, signal bar) — computed once per unique bar.
   const advisorCache = new Map<string, StoredAdvisorMetrics | undefined>();
-  const advisorAt = (coin: string, barTime: number): StoredAdvisorMetrics | undefined => {
-    const key = `${coin}|${barTime}`;
+  const advisorAt = (coin: string, barTime: number, tf?: "1h" | "4h"): StoredAdvisorMetrics | undefined => {
+    const key = `${coin}|${barTime}|${tf ?? "4h"}`;
     if (advisorCache.has(key)) return advisorCache.get(key);
-    const k = k4h[coin];
+    const k = (tf === "1h" ? k1h : k4h)[coin];
     let m: StoredAdvisorMetrics | undefined;
     if (k) {
       const s = evaluateAdvisor(k.filter((b) => b.closeTime <= barTime).slice(-200), {
@@ -300,6 +304,7 @@ async function main(): Promise<void> {
       shortThinHigh?: boolean; // SHORT requires advisor thin-volume zone near 4H highs
       allowFlip?: boolean; // opposing-side signal passing ALL gates bypasses the 1h cooldown
       htfShortOff?: boolean; // disable the HTF 1H short gate (live currently runs it off)
+      advisorTf?: "1h" | "4h"; // advisor detector's HTF stream (default 4h; 1h = same detector on 1h bars)
       gapVetoLong?: boolean; // block LONG when the EMA gap is strongly bearish (< -gapThreshold) — the LINK 09-09 flip
       gapVetoShort?: boolean; // mirror: block SHORT when the EMA gap is strongly bullish
     } = {},
@@ -439,7 +444,7 @@ async function main(): Promise<void> {
         // thin-volume zone near 4H highs (weak resistance, low liquidity)
         // with sell-flow confirmation — the advisor's "tell with confluence".
         if (side === "SHORT" && opts.shortThinHigh) {
-          const m = advisorAt(coin, barTime);
+          const m = advisorAt(coin, barTime, opts.advisorTf);
           if (!m || !m.thinZoneLong) continue;
         }
         if (side === "SHORT" && opts.shortFlowMin != null && sig.flowBias >= opts.shortFlowMin) continue;
@@ -499,8 +504,8 @@ async function main(): Promise<void> {
         // pure macro/regime layer, no per-pair divergence input at all.
         if (useAdvisor) {
           const th = side === "LONG" ? 2 : 1;
-          const btcM = opts.btcSoleAdvisor || opts.btcPlusPair ? advisorAt("BTC", barTime) : null;
-          const pairM = opts.btcSoleAdvisor ? null : advisorAt(coin, barTime);
+          const btcM = opts.btcSoleAdvisor || opts.btcPlusPair ? advisorAt("BTC", barTime, opts.advisorTf) : null;
+          const pairM = opts.btcSoleAdvisor ? null : advisorAt(coin, barTime, opts.advisorTf);
           const btcVeto = btcM && advisorVetoFor(btcM, side as "LONG" | "SHORT", th).status === "veto";
           const pairVeto = pairM && advisorVetoFor(pairM, side as "LONG" | "SHORT", th).status === "veto";
           if (btcVeto || pairVeto) {
@@ -603,6 +608,11 @@ async function main(): Promise<void> {
   // SHORT requires EMA7 < EMA30 — the original spec's trend rule. Blocks the
   // LINK-style flip where a max flow reading outvoted strongly bearish EMA.
   const alignShip = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, alignGate: true });
+  // ADVISOR TF COMPARISON (2026-09-09): the advisor is a 4H detector; does the
+  // SAME divergence logic on 1H bars veto better or noisier? Same stack
+  // (7/30 + combo advisor + flow gate), only the advisor stream differs.
+  const adv4h = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0 });
+  const adv1h = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, advisorTf: "1h" });
   // STRONG-GAP VETO on the shipped stack: surgical — blocks LONG only when the
   // 15m EMA gap is strongly bearish (< -gapThreshold), the exact LINK 09-09
   // condition, without re-requiring full trend alignment on every long.
@@ -719,6 +729,22 @@ async function main(): Promise<void> {
   }
 
   console.log(`\n── FLOW-WEIGHT REBALANCE (shipped stack: 7/30 + combo advisor + flow gate) ──`);
+  console.log(`\n── ADVISOR TF (same 4H detector on 1H vs 4H bars, shipped stack) ──`);
+  for (const [label, r] of [
+    ["advisor 4H (shipped)", adv4h],
+    ["advisor 1H", adv1h],
+  ] as [string, SimResult][]) simStats(r, label);
+  for (const [label, r] of [
+    ["advisor 4H (shipped)", adv4h],
+    ["advisor 1H", adv1h],
+  ] as [string, SimResult][]) {
+    const longs = r.trades.filter((t) => t.side === "LONG");
+    const shorts = r.trades.filter((t) => t.side === "SHORT");
+    const lw = longs.length ? longs.filter((t) => t.r > 0).length / longs.length : 0;
+    const sw = shorts.length ? shorts.filter((t) => t.r > 0).length / shorts.length : 0;
+    console.log(`  ${label.padEnd(20)} LONG ${longs.length}t WR ${(lw * 100).toFixed(1)}% ${longs.reduce((s, t) => s + t.r, 0) >= 0 ? "+" : ""}${longs.reduce((s, t) => s + t.r, 0).toFixed(1)}R · SHORT ${shorts.length}t WR ${(sw * 100).toFixed(1)}% ${shorts.reduce((s, t) => s + t.r, 0) >= 0 ? "+" : ""}${shorts.reduce((s, t) => s + t.r, 0).toFixed(1)}R · DD ${maxDrawdown(r.trades).toFixed(1)}R`);
+  }
+
   const fwSweep = [
     ["flowW 22 (shipped)", sf0_730],
     ["flowW 16", fw16],
