@@ -73,10 +73,10 @@ export interface StrategyConfig {
   // EMA-STRETCH VETO (2026-09-09, both books): blocks a side when price has
   // run more than maxEmaStretchPct away from the fast EMA on the closed
   // signal candle (0 = disabled). The "bot chased the breakout" guard —
-  // measured on the paper ledger, the >1.5% bucket is the weakest LONG tail
-  // (46% WR / +0.07 avgR vs 82% / +1.11 inside 0.5%), while 1.0-1.5%
-  // stretched longs are still winners (64% / +0.64) — so the default is a
-  // tail cut, not a momentum killer.
+  // measured on the paper ledger; tightened to 1.0% (2026-09-09, user
+  // config: >1% = no chase). The 1.0-1.5% bucket was mildly profitable
+  // (+0.64 avgR on 14 longs), so this trades some stretched winners for
+  // stricter chase rejection.
   maxEmaStretchPct: number;
   // CIRCUIT BREAKER (2026-09-08, paper only): pause new entries while the
   // book's recent results degrade — rolling WR over the last 20 closes below
@@ -184,10 +184,10 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // ≈ neutral. Live-only; paper has no anchors.
   maxSignalDriftPct: 0.5,
   signalMaxAgeMin: 120,
-  // EMA-stretch veto (2026-09-09): 1.5% tail cut vs the fast EMA on the
-  // closed signal candle, both books. 0 = off. See interface comment for
-  // the ledger numbers that set the threshold.
-  maxEmaStretchPct: 1.5,
+  // EMA-stretch veto (2026-09-09): 1.0% chase cap vs the fast EMA on the
+  // closed signal candle, both books (user config 2026-09-09; was 1.5).
+  // 0 = off.
+  maxEmaStretchPct: 1.0,
   // Circuit breaker defaults (paper-only enforcement): WR20 floor 30% (the
   // breakeven WR for the ~1R loss / ~2R win profile) and a 5%-of-balance
   // daily-loss cap. Both were breached hard during the Sep 7-8 chop.
