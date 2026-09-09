@@ -18,6 +18,11 @@ import { internalMutation } from "./_generated/server";
 
 /** Max age for retained rows (7 days, per the optimization brief). */
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+// strategySignals keep longer (2026-09-09): the signal log is the ONLY
+// record of the score's flow/book/spread snapshots — the 7-day cap made
+// backtests longer than a week impossible. 60 days of signals ≈ ~25k rows
+// (≈2,900/week), well within free-tier bounds.
+const SIGNAL_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000;
 
 /** Safety cap per run — a very large backlog gets drained over a few days. */
 const MAX_DELETIONS_PER_RUN = 2_000;
@@ -64,7 +69,7 @@ export const pruneMarketMetrics = internalMutation({
 export const pruneStrategySignals = internalMutation({
   args: {},
   handler: async (ctx) => {
-    const cutoff = Date.now() - MAX_AGE_MS;
+    const cutoff = Date.now() - SIGNAL_MAX_AGE_MS;
     const old = await ctx.db
       .query("strategySignals")
       .withIndex("by_timestamp", (q) => q.lt("timestamp", cutoff))
