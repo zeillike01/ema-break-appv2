@@ -160,13 +160,22 @@ function emaContribution(fast: number, slow: number): { l: number; s: number } {
 
 /** Signal side under a candidate EMA pair, from the logged 7/30 scores.
  *  `fastVal`/`slowVal` are the RECOMPUTED EMA values at that signal bar
- *  (from the closed 15m bars) — NOT the periods.
+ *  (from the closed 15m bars) — NOT the periods. `shortVals` optionally
+ *  overrides the SHORT leg's EMA pair only (per-side EMA, 2026-09-09):
+ *  the LONG leg keeps the main pair while the SHORT leg scores against
+ *  its own (e.g. 5/16 — faster so shorts print closer to the bounce top).
  */
-function sideWithEma(sig: LogSignal, fastVal: number, slowVal: number): { side: string | null; longScore: number; shortScore: number } {
+function sideWithEma(
+  sig: LogSignal,
+  fastVal: number,
+  slowVal: number,
+  shortVals?: { fast: number; slow: number },
+): { side: string | null; longScore: number; shortScore: number } {
   const old = emaContribution(sig.emaFast, sig.emaSlow);
-  const next = emaContribution(fastVal, slowVal);
-  const longScore = sig.longScore - old.l + next.l;
-  const shortScore = sig.shortScore - old.s + next.s;
+  const nextL = emaContribution(fastVal, slowVal);
+  const nextS = shortVals ? emaContribution(shortVals.fast, shortVals.slow) : emaContribution(fastVal, slowVal);
+  const longScore = sig.longScore - old.l + nextL.l;
+  const shortScore = sig.shortScore - old.s + nextS.s;
   if (sig.blockers.length > 0) return { side: null, longScore, shortScore };
   if (longScore >= 8 && longScore >= shortScore + 2) return { side: "LONG", longScore, shortScore };
   if (shortScore >= 8 && shortScore >= longScore + 2) return { side: "SHORT", longScore, shortScore };
@@ -279,6 +288,7 @@ async function main(): Promise<void> {
       shortOff?: boolean;     // block ALL shorts (allowShort=false)
       btcSoleAdvisor?: boolean; // gate EVERY entry on BTC's 4H advisor verdict
       btcPlusPair?: boolean;  // gate on BOTH BTC's verdict and the pair's own
+      shortEma?: { fast: number; slow: number }; // per-side SHORT EMA pair only
     } = {},
   ): SimResult => {
     const useAdvisor = opts.useAdvisor ?? false;
@@ -299,6 +309,7 @@ async function main(): Promise<void> {
           const sLow = ema(closes, 20);
           const f7 = ema(closes, 7);
           const s30 = ema(closes, 30);
+          const s16 = ema(closes, 16);
           return {
             sig: s,
             barTime,
@@ -307,6 +318,7 @@ async function main(): Promise<void> {
               s20: sLow[sLow.length - 1],
               f7: f7[f7.length - 1],
               s30: s30[s30.length - 1],
+              s16: s16[s16.length - 1],
             },
           };
         })
@@ -360,7 +372,13 @@ async function main(): Promise<void> {
         if (BLOCKLIST.includes(coin)) continue;
         const emaFastVal = fast === 5 ? emaVals.f5 : emaVals.f7;
         const emaSlowVal = slow === 20 ? emaVals.s20 : emaVals.s30;
-        let { side, longScore, shortScore } = sideWithEma(sig, emaFastVal, emaSlowVal);
+        const shortVals = opts.shortEma
+          ? {
+              fast: opts.shortEma.fast === 5 ? emaVals.f5 : emaVals.f7,
+              slow: opts.shortEma.slow === 16 ? emaVals.s16 : emaVals.s20,
+            }
+          : undefined;
+        let { side, longScore, shortScore } = sideWithEma(sig, emaFastVal, emaSlowVal, shortVals);
         // Candidate fix: flow-weight cut. The engine adds flowBias × weight
         // to LONG (mirrored to SHORT), so re-derive the score under a lower
         // weight by score-delta on the logged 22-weight contribution.
@@ -464,6 +482,11 @@ async function main(): Promise<void> {
   // Combo: BTC macro gate AND the pair's own verdict — either blocks.
   const bothAdv = replay(7, 30, { useAdvisor: true, btcPlusPair: true });
   const bothAdvNoShort = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortOff: true });
+  // Per-side SHORT EMA (2026-09-09): the SHORT leg scores against a faster
+  // pair (5/16) so shorts print closer to the bounce top; LONG keeps the
+  // main pair. Tested on both the live pair (7/30) and paper pair (5/20).
+  const short516 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortEma: { fast: 5, slow: 16 } });
+  const short516b = replay(5, 20, { useAdvisor: true, btcPlusPair: true, shortEma: { fast: 5, slow: 16 } });
 
   console.log(`\n── REAL BOOK (as run, reference) ──`);
   const bookWins = trades.filter((t) => (t.realizedR ?? 0) > 0).length;
@@ -489,6 +512,9 @@ async function main(): Promise<void> {
   console.log(`  (per-pair advisor vetoed ${base7Adv.vetoed} entries · BTC-only advisor vetoed ${btcAdv.vetoed} · combo vetoed ${bothAdv.vetoed})`);
   simStats(bothAdv, "BTC + pair adv");
   simStats(bothAdvNoShort, "BTC + pair + no shorts");
+  console.log(`\n── PER-SIDE SHORT EMA (SHORT leg = 5/16, combo advisor) ──`);
+  simStats(short516, "7/30 + SHORT 5/16");
+  simStats(short516b, "5/20 + SHORT 5/16");
 
   // 5. Validation: how close is the 7/30 no-advisor replay to the real book?
   console.log(`\n── VALIDATION (7/30 no-advisor replay vs real book) ──`);
@@ -504,6 +530,7 @@ async function main(): Promise<void> {
     ["flow8 · LONG", flow8], ["flow8 · SHORT", flow8],
     ["late · LONG", lateLong], ["late · SHORT", lateLong],
     ["BTC-only · LONG", btcAdv], ["BTC-only · SHORT", btcAdv],
+    ["S516 · LONG", short516], ["S516 · SHORT", short516],
   ] as [string, SimResult][]) {
     const side = label.endsWith("LONG") ? "LONG" : "SHORT";
     const ts = r.trades.filter((t) => t.side === side);
@@ -543,6 +570,7 @@ async function main(): Promise<void> {
     ["+ late-long, no shorts", lateNoShort],
     ["BTC adv only", btcAdv], ["BTC adv + no shorts", btcAdvNoShort],
     ["BTC + pair adv", bothAdv], ["BTC + pair + no shorts", bothAdvNoShort],
+    ["7/30 + S 5/16", short516], ["5/20 + S 5/16", short516b],
   ] as [string, SimResult][]) {
     console.log(`  ${label.padEnd(15)} ${maxDrawdown(r.trades).toFixed(2)}R`);
   }
