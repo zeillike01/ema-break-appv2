@@ -647,6 +647,9 @@ async function main(): Promise<void> {
   // double confirmation, and the advisor short veto threshold.
   const stTp133 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortTpPct: 0.02 });   // 1.33R
   const stTp15 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortTpPct: 0.0225 }); // 1.5R
+  // The user's exact ask (2026-09-09): 1H gate OFF (live's current state)
+  // + SHORT TP 1.5R — does the TP tweak make up for losing the gate?
+  const stTp15NoGate = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, htfShortOff: true, shortTpPct: 0.0225 });
   const stSl12 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortSlPct: 0.012 });  // 1.2% SL
   const stBtcTrend = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, btcTrendShortGate: true });
   const stImb = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortImbMax: 0 });
@@ -769,6 +772,7 @@ async function main(): Promise<void> {
     ["shipped (flow gate)", sf0_730],
     ["SHORT TP 1.33R", stTp133],
     ["SHORT TP 1.5R", stTp15],
+    ["1H off + TP 1.5R", stTp15NoGate],
     ["SHORT SL 1.2%", stSl12],
     ["+ BTC 4H trend gate", stBtcTrend],
     ["+ book+tape confirm", stImb],
