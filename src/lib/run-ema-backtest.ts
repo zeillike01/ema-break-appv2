@@ -140,6 +140,8 @@ interface SimTrade {
   flow?: number; // flowBias at entry (logged value, up to 5 min stale)
   session?: string;
   flip?: boolean; // entered via the flip-friendly cooldown bypass
+  emaFast?: number; // logged EMA fast value at the signal bar
+  emaSlow?: number; // logged EMA slow value at the signal bar
 }
 
 interface SimResult {
@@ -298,6 +300,8 @@ async function main(): Promise<void> {
       shortThinHigh?: boolean; // SHORT requires advisor thin-volume zone near 4H highs
       allowFlip?: boolean; // opposing-side signal passing ALL gates bypasses the 1h cooldown
       htfShortOff?: boolean; // disable the HTF 1H short gate (live currently runs it off)
+      gapVetoLong?: boolean; // block LONG when the EMA gap is strongly bearish (< -gapThreshold) — the LINK 09-09 flip
+      gapVetoShort?: boolean; // mirror: block SHORT when the EMA gap is strongly bullish
     } = {},
   ): SimResult => {
     const useAdvisor = opts.useAdvisor ?? false;
@@ -348,7 +352,7 @@ async function main(): Promise<void> {
       });
 
       let lastEntryTime = -Infinity;
-      let open: { side: string; entryPrice: number; slPrice: number; tpPrice: number; entryBar: number; flow?: number; flip?: boolean } | null = null;
+      let open: { side: string; entryPrice: number; slPrice: number; tpPrice: number; entryBar: number; flow?: number; flip?: boolean; emaFast?: number; emaSlow?: number } | null = null;
 
       for (const { sig, barTime, emaVals } of unique) {
         if (!emaVals) continue;
@@ -458,6 +462,19 @@ async function main(): Promise<void> {
           if (side === "LONG" && emaFastVal <= emaSlowVal) continue;
           if (side === "SHORT" && emaFastVal >= emaSlowVal) continue;
         }
+        // Candidate fix: STRONG-GAP veto (surgical, 2026-09-09). Only blocks
+        // the flow-flip-against-trend case — LONG while the 15m EMA gap is
+        // strongly bearish (< -gapThreshold, e.g. LINK 09-09 -0.53%) or SHORT
+        // while strongly bullish. Unlike alignGate it leaves every other
+        // entry untouched, so it doesn't rewire the short funnel.
+        if (opts.gapVetoLong && side === "LONG" && emaFastVal < emaSlowVal) {
+          const gapPctNow = emaSlowVal > 0 ? ((emaFastVal - emaSlowVal) / emaSlowVal) * 100 : 0;
+          if (gapPctNow < -0.02) continue;
+        }
+        if (opts.gapVetoShort && side === "SHORT" && emaFastVal > emaSlowVal) {
+          const gapPctNow = emaSlowVal > 0 ? ((emaFastVal - emaSlowVal) / emaSlowVal) * 100 : 0;
+          if (gapPctNow > 0.02) continue;
+        }
         // Candidate fix: late-session LONGs only (22:00-24:00 UTC — the only
         // replay-validated green window).
         if (opts.lateLongOnly && side === "LONG" && sessionOf(barTime) !== "late") continue;
@@ -511,6 +528,8 @@ async function main(): Promise<void> {
           entryBar: entryBar.closeTime,
           flow: sig.flowBias,
           flip: flipping,
+          emaFast: sig.emaFast,
+          emaSlow: sig.emaSlow,
         };
         lastEntryTime = barTime;
       }
@@ -527,7 +546,7 @@ async function main(): Promise<void> {
         if (r > 0) res.wins++;
         res.sumR += r;
         res.pnlUsd += gross - notional * 2 * TAKER_FEE;
-        res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - notional * 2 * TAKER_FEE, exitReason: "EOW", flow: open.flow, session: sessionOf(open.entryBar), flip: open.flip });
+        res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - notional * 2 * TAKER_FEE, exitReason: "EOW", flow: open.flow, session: sessionOf(open.entryBar), flip: open.flip, emaFast: open.emaFast, emaSlow: open.emaSlow });
       }
     }
     return res;
@@ -571,6 +590,23 @@ async function main(): Promise<void> {
   // the long side untouched.
   const sf0_730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0 });
   const sf0_730_htfOff = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, htfShortOff: true });
+  // FLOW-WEIGHT REBALANCE (2026-09-09): flowWeight 22 lets one 5s flow
+  // snapshot outvote strongly bearish EMA momentum (LINK 11:30 Manila: EMA
+  // gap -0.53% → LONG on flowBias +1.0). Sweep the weight on the shipped
+  // stack — does cutting flow's authority remove the conflicted longs
+  // without costing the good dip-buys?
+  const fw16 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, flowWeight: 16 });
+  const fw12 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, flowWeight: 12 });
+  const fw8 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, flowWeight: 8 });
+  const fw4 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, flowWeight: 4 });
+  // HARD EMA-ALIGNMENT GATE on the shipped stack: LONG requires EMA7 > EMA30,
+  // SHORT requires EMA7 < EMA30 — the original spec's trend rule. Blocks the
+  // LINK-style flip where a max flow reading outvoted strongly bearish EMA.
+  const alignShip = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, alignGate: true });
+  // STRONG-GAP VETO on the shipped stack: surgical — blocks LONG only when the
+  // 15m EMA gap is strongly bearish (< -gapThreshold), the exact LINK 09-09
+  // condition, without re-requiring full trend alignment on every long.
+  const gapVetoLongShip = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, gapVetoLong: true });
   const sfw0_730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, flowWeightShort: 0 });
   // Thin-volume complement: flow<0 AND price in thin volume near 4H highs.
   const sft730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortThinHigh: true });
@@ -680,6 +716,40 @@ async function main(): Promise<void> {
     const wr = (ts.filter((t) => t.r > 0).length / ts.length) * 100;
     const sum = ts.reduce((s, t) => s + t.r, 0);
     console.log(`  1H gate ${label.padEnd(3)} SHORT side: ${String(ts.length).padStart(3)}t · WR ${wr.toFixed(1)}% · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)}`);
+  }
+
+  console.log(`\n── FLOW-WEIGHT REBALANCE (shipped stack: 7/30 + combo advisor + flow gate) ──`);
+  const fwSweep = [
+    ["flowW 22 (shipped)", sf0_730],
+    ["flowW 16", fw16],
+    ["flowW 12", fw12],
+    ["flowW 8", fw8],
+    ["flowW 4", fw4],
+    ["+ alignGate (trend)", alignShip],
+    ["+ gapVetoLong (strong)", gapVetoLongShip],
+  ] as [string, SimResult][];
+  for (const [label, r] of fwSweep) simStats(r, label);
+  for (const [label, r] of fwSweep) {
+    const longs = r.trades.filter((t) => t.side === "LONG");
+    const conflicted = longs.filter((t) => t.emaFast != null && t.emaSlow != null && t.emaFast < t.emaSlow);
+    if (!longs.length) continue;
+    const lw = longs.filter((t) => t.r > 0).length / longs.length;
+    const cw = conflicted.length ? conflicted.filter((t) => t.r > 0).length / conflicted.length : 0;
+    const cSum = conflicted.reduce((s, t) => s + t.r, 0);
+    const goodSum = longs.filter((t) => !(t.emaFast != null && t.emaSlow != null && t.emaFast < t.emaSlow)).reduce((s, t) => s + t.r, 0);
+    console.log(`  ${label.padEnd(17)} LONG ${String(longs.length).padStart(4)}t · WR ${(lw * 100).toFixed(1)}% · conflicted(EMA-bearish) ${String(conflicted.length).padStart(3)}t · WR ${(cw * 100).toFixed(1)}% · ${cSum >= 0 ? "+" : ""}${cSum.toFixed(1)}R | clean ${goodSum >= 0 ? "+" : ""}${goodSum.toFixed(1)}R`);
+  }
+  for (const [label, r] of fwSweep) {
+    console.log(`  ${label.padEnd(17)} drawdown ${maxDrawdown(r.trades).toFixed(1)}R · SHORT ${r.trades.filter((t) => t.side === "SHORT").length}t`);
+  }
+  for (const [label, r] of [
+    ["shipped", sf0_730],
+    ["gapVetoLong", gapVetoLongShip],
+  ] as [string, SimResult][]) {
+    const conflicted = r.trades.filter((t) => t.side === "LONG" && t.emaFast != null && t.emaSlow != null && t.emaFast < t.emaSlow);
+    for (const t of conflicted) {
+      console.log(`  ${label.padEnd(12)} conflicted LONG: ${t.coin} ${new Date(t.entryTime).toISOString().slice(5, 16)} r ${t.r >= 0 ? "+" : ""}${t.r.toFixed(2)} · logged EMA ${t.emaFast!.toFixed(4)}/${t.emaSlow!.toFixed(4)} (gap ${(((t.emaFast! - t.emaSlow!) / t.emaSlow!) * 100).toFixed(3)}%)`);
+    }
   }
 
   // 5. Validation: how close is the 7/30 no-advisor replay to the real book?
