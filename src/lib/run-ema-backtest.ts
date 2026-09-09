@@ -311,6 +311,8 @@ async function main(): Promise<void> {
           const s30 = ema(closes, 30);
           const s16 = ema(closes, 16);
           const f4 = ema(closes, 4);
+          const s14 = ema(closes, 14);
+          const s15 = ema(closes, 15);
           return {
             sig: s,
             barTime,
@@ -321,6 +323,8 @@ async function main(): Promise<void> {
               s30: s30[s30.length - 1],
               s16: s16[s16.length - 1],
               f4: f4[f.length - 1],
+              s14: s14[s14.length - 1],
+              s15: s15[s15.length - 1],
             },
           };
         })
@@ -382,7 +386,14 @@ async function main(): Promise<void> {
                   : opts.shortEma.fast === 5
                     ? emaVals.f5
                     : emaVals.f7,
-              slow: opts.shortEma.slow === 16 ? emaVals.s16 : emaVals.s20,
+              slow:
+                opts.shortEma.slow === 14
+                  ? emaVals.s14
+                  : opts.shortEma.slow === 15
+                    ? emaVals.s15
+                    : opts.shortEma.slow === 16
+                      ? emaVals.s16
+                      : emaVals.s20,
             }
           : undefined;
         let { side, longScore, shortScore } = sideWithEma(sig, emaFastVal, emaSlowVal, shortVals);
@@ -496,6 +507,9 @@ async function main(): Promise<void> {
   const short516b = replay(5, 20, { useAdvisor: true, btcPlusPair: true, shortEma: { fast: 5, slow: 16 } });
   // Faster still: SHORT 4/16 (LONG untouched 7/30) — 2026-09-09.
   const short416 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortEma: { fast: 4, slow: 16 } });
+  // Slow-leg sweep: SHORT 5/14 and 5/15 (LONG untouched 7/30) — 2026-09-09.
+  const short514 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortEma: { fast: 5, slow: 14 } });
+  const short515 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortEma: { fast: 5, slow: 15 } });
 
   console.log(`\n── REAL BOOK (as run, reference) ──`);
   const bookWins = trades.filter((t) => (t.realizedR ?? 0) > 0).length;
@@ -525,6 +539,8 @@ async function main(): Promise<void> {
   simStats(short516, "7/30 + SHORT 5/16");
   simStats(short516b, "5/20 + SHORT 5/16");
   simStats(short416, "7/30 + SHORT 4/16");
+  simStats(short514, "7/30 + SHORT 5/14");
+  simStats(short515, "7/30 + SHORT 5/15");
 
   // 5. Validation: how close is the 7/30 no-advisor replay to the real book?
   console.log(`\n── VALIDATION (7/30 no-advisor replay vs real book) ──`);
@@ -542,6 +558,8 @@ async function main(): Promise<void> {
     ["BTC-only · LONG", btcAdv], ["BTC-only · SHORT", btcAdv],
     ["S516 · LONG", short516], ["S516 · SHORT", short516],
     ["S416 · LONG", short416], ["S416 · SHORT", short416],
+    ["S514 · LONG", short514], ["S514 · SHORT", short514],
+    ["S515 · LONG", short515], ["S515 · SHORT", short515],
   ] as [string, SimResult][]) {
     const side = label.endsWith("LONG") ? "LONG" : "SHORT";
     const ts = r.trades.filter((t) => t.side === side);
@@ -583,6 +601,7 @@ async function main(): Promise<void> {
     ["BTC + pair adv", bothAdv], ["BTC + pair + no shorts", bothAdvNoShort],
     ["7/30 + S 5/16", short516], ["5/20 + S 5/16", short516b],
     ["7/30 + S 4/16", short416],
+    ["7/30 + S 5/14", short514], ["7/30 + S 5/15", short515],
   ] as [string, SimResult][]) {
     console.log(`  ${label.padEnd(15)} ${maxDrawdown(r.trades).toFixed(2)}R`);
   }
