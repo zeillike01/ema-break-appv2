@@ -788,6 +788,27 @@ async function main(): Promise<void> {
     const avg = sum / ts.length;
     console.log(`  ${label.padEnd(22)} SHORT ${String(ts.length).padStart(3)}t · WR ${(wr * 100).toFixed(1)}% · avgR ${avg >= 0 ? "+" : ""}${avg.toFixed(3)} · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)} · DD ${maxDrawdown(r.trades).toFixed(1)}R`);
   }
+  // SESSION REALITY CHECK (2026-09-09): the replay runs ALL sessions, but live
+  // only takes london shorts. Show each config's SHORT funnel split the way
+  // live would actually trade it (london-only) vs the full sample.
+  console.log(`\n  ── SHORT funnel: all-sessions (backtest) vs london-only (live's constraint) ──`);
+  for (const [label, r] of [
+    ["gate ON + TP2R", sf0_730],
+    ["gate ON + TP1.5R", stTp15],
+    ["gate OFF + TP1.5R", stTp15NoGate],
+    ["gate OFF + TP2R (live)", sf0_730_htfOff],
+  ] as [string, SimResult][]) {
+    const all = r.trades.filter((t) => t.side === "SHORT");
+    const ldn = all.filter((t) => t.session === "london");
+    const rest = all.filter((t) => t.session !== "london");
+    const f = (ts: typeof all) => {
+      if (!ts.length) return "—";
+      const wr = ts.filter((t) => t.r > 0).length / ts.length;
+      const sum = ts.reduce((s, t) => s + t.r, 0);
+      return `${String(ts.length).padStart(3)}t · WR ${(wr * 100).toFixed(1).padStart(5)}% · ${sum >= 0 ? "+" : ""}${sum.toFixed(2)}R`;
+    };
+    console.log(`  ${label.padEnd(20)} all ${f(all).padEnd(24)} | london-only ${f(ldn).padEnd(24)} | non-london ${f(rest)}`);
+  }
 
   console.log(`\n── ADVISOR TF (same 4H detector on 1H vs 4H bars, shipped stack) ──`);
   for (const [label, r] of [
