@@ -139,6 +139,7 @@ interface SimTrade {
   exitReason: string;
   flow?: number; // flowBias at entry (logged value, up to 5 min stale)
   session?: string;
+  flip?: boolean; // entered via the flip-friendly cooldown bypass
 }
 
 interface SimResult {
@@ -295,6 +296,7 @@ async function main(): Promise<void> {
       shortFlowMin?: number; // SHORT requires flowBias < this (sell-flow confirmation)
       flowWeightShort?: number; // per-side SHORT flow weight (0 = ignore flow)
       shortThinHigh?: boolean; // SHORT requires advisor thin-volume zone near 4H highs
+      allowFlip?: boolean; // opposing-side signal passing ALL gates bypasses the 1h cooldown
     } = {},
   ): SimResult => {
     const useAdvisor = opts.useAdvisor ?? false;
@@ -345,10 +347,14 @@ async function main(): Promise<void> {
       });
 
       let lastEntryTime = -Infinity;
-      let open: { side: string; entryPrice: number; slPrice: number; tpPrice: number; entryBar: number; flow?: number } | null = null;
+      let open: { side: string; entryPrice: number; slPrice: number; tpPrice: number; entryBar: number; flow?: number; flip?: boolean } | null = null;
 
       for (const { sig, barTime, emaVals } of unique) {
         if (!emaVals) continue;
+        // Side of the position closed at the top of this iteration — the
+        // flip variant uses it to decide whether the cooldown can be
+        // bypassed (only for a genuine opposite-side reversal).
+        let closedSide: string | null = null;
         if (open) {
           // Exit walk: first 15m bar after entry breaching SL or TP.
           const risk = open.entryPrice * SL_PCT;
@@ -375,12 +381,14 @@ async function main(): Promise<void> {
           if (r > 0) res.wins++;
           res.sumR += r;
           res.pnlUsd += gross - fees;
-          res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - fees, exitReason: exitReason ?? "EOW", flow: open.flow, session: sessionOf(open.entryBar) });
+          res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - fees, exitReason: exitReason ?? "EOW", flow: open.flow, session: sessionOf(open.entryBar), flip: open.flip });
+          closedSide = open.side;
           open = null;
         }
 
-        // Entry gates.
-        if (barTime - lastEntryTime < COOLDOWN_MS) continue;
+        // Entry gates. Cooldown is DEFERRED when allowFlip is on — the final
+        // verdict (below) only bypasses it for an opposite-side reversal.
+        if (barTime - lastEntryTime < COOLDOWN_MS && !opts.allowFlip) continue;
         if (BLOCKLIST.includes(coin)) continue;
         const emaFastVal = fast === 5 ? emaVals.f5 : emaVals.f7;
         const emaSlowVal = slow === 20 ? emaVals.s20 : emaVals.s30;
@@ -480,6 +488,12 @@ async function main(): Promise<void> {
             continue;
           }
         }
+        // FLIP-FRIENDLY (2026-09-09): the position was closed at the top of
+        // this iteration — if this signal passed EVERY gate and is the
+        // opposite side, bypass the 1h cooldown and flip the coin now. Same-
+        // side re-entry still respects the cooldown.
+        const flipping: boolean = opts.allowFlip === true && closedSide != null && side !== closedSide;
+        if (barTime - lastEntryTime < COOLDOWN_MS && !flipping) continue;
         // Enter at the signal bar's close (proxy for the tick's live price).
         const entryWin = bars.filter((b) => b.closeTime <= barTime);
         const entryBar = entryWin.length ? entryWin[entryWin.length - 1] : undefined;
@@ -493,6 +507,7 @@ async function main(): Promise<void> {
           tpPrice: isLong ? entryPrice * (1 + TP_PCT) : entryPrice * (1 - TP_PCT),
           entryBar: entryBar.closeTime,
           flow: sig.flowBias,
+          flip: flipping,
         };
         lastEntryTime = barTime;
       }
@@ -509,7 +524,7 @@ async function main(): Promise<void> {
         if (r > 0) res.wins++;
         res.sumR += r;
         res.pnlUsd += gross - notional * 2 * TAKER_FEE;
-        res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - notional * 2 * TAKER_FEE, exitReason: "EOW", flow: open.flow, session: sessionOf(open.entryBar) });
+        res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - notional * 2 * TAKER_FEE, exitReason: "EOW", flow: open.flow, session: sessionOf(open.entryBar), flip: open.flip });
       }
     }
     return res;
@@ -556,6 +571,12 @@ async function main(): Promise<void> {
   // Thin-volume complement: flow<0 AND price in thin volume near 4H highs.
   const sft730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortThinHigh: true });
   const sftThinOnly = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortThinHigh: true });
+  // FLIP-FRIENDLY (2026-09-09): with the flow gate making shorts quality,
+  // does freeing the same-coin lock help? A signal that passes ALL gates and
+  // is the OPPOSITE side of the just-closed position bypasses the cooldown.
+  const flipFlow = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, allowFlip: true });
+  const flipCombo = replay(7, 30, { useAdvisor: true, btcPlusPair: true, allowFlip: true });
+  const flipOff = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortOff: true, allowFlip: true });
 
   console.log(`\n── REAL BOOK (as run, reference) ──`);
   const bookWins = trades.filter((t) => (t.realizedR ?? 0) > 0).length;
@@ -625,6 +646,24 @@ async function main(): Promise<void> {
   simStats(sfw0_730, "weight0 on 7/30 shorts");
   simStats(sft730, "+ thin-high (with flow gate)");
   simStats(sftThinOnly, "+ thin-high only");
+
+  console.log(`\n── FLIP-FRIENDLY (opposing-side signal passing all gates bypasses cooldown) ──`);
+  simStats(sf0_730, "current (flow gate)");
+  simStats(flipFlow, "current + flip");
+  simStats(flipCombo, "combo + flip (no flow gate)");
+  simStats(flipOff, "shorts off + flip");
+  for (const [label, r] of [
+    ["current + flip", flipFlow],
+    ["combo + flip", flipCombo],
+    ["shorts off + flip", flipOff],
+  ] as [string, SimResult][]) {
+    const flips = r.trades.filter((t) => t.flip);
+    if (!flips.length) continue;
+    const wr = (flips.filter((t) => t.r > 0).length / flips.length) * 100;
+    const sum = flips.reduce((s, t) => s + t.r, 0);
+    console.log(`  ${label.padEnd(20)} flip entries: ${flips.length} · WR ${wr.toFixed(1)}% · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)}`);
+  }
+  console.log(`  drawdown: current ${maxDrawdown(sf0_730.trades).toFixed(1)}R · +flip ${maxDrawdown(flipFlow.trades).toFixed(1)}R · combo+flip ${maxDrawdown(flipCombo.trades).toFixed(1)}R`);
 
   // 5. Validation: how close is the 7/30 no-advisor replay to the real book?
   console.log(`\n── VALIDATION (7/30 no-advisor replay vs real book) ──`);
