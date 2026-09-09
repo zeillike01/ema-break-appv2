@@ -297,6 +297,7 @@ async function main(): Promise<void> {
       flowWeightShort?: number; // per-side SHORT flow weight (0 = ignore flow)
       shortThinHigh?: boolean; // SHORT requires advisor thin-volume zone near 4H highs
       allowFlip?: boolean; // opposing-side signal passing ALL gates bypasses the 1h cooldown
+      htfShortOff?: boolean; // disable the HTF 1H short gate (live currently runs it off)
     } = {},
   ): SimResult => {
     const useAdvisor = opts.useAdvisor ?? false;
@@ -463,8 +464,10 @@ async function main(): Promise<void> {
         // Candidate fix: shorts off entirely (the replay's short side is a
         // -100R leak even with the 1H gate + advisor veto).
         if (opts.shortOff && side === "SHORT") continue;
-        // HTF gate: SHORT blocked when 1H trend is UP (EMA 15).
-        if (side === "SHORT") {
+        // HTF gate: SHORT blocked when 1H trend is UP (EMA 15). Off when
+        // htfShortOff — live currently runs this gate disabled, so this
+        // isolates its contribution under the flow gate.
+        if (side === "SHORT" && !opts.htfShortOff) {
           const h1 = k1h[coin];
           if (h1) {
             const trend = htfTrendFromCloses(
@@ -567,6 +570,7 @@ async function main(): Promise<void> {
   // costs the long side ~-28R via score cross-talk — the gate on 7/30 keeps
   // the long side untouched.
   const sf0_730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0 });
+  const sf0_730_htfOff = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, htfShortOff: true });
   const sfw0_730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, flowWeightShort: 0 });
   // Thin-volume complement: flow<0 AND price in thin volume near 4H highs.
   const sft730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortThinHigh: true });
@@ -664,6 +668,19 @@ async function main(): Promise<void> {
     console.log(`  ${label.padEnd(20)} flip entries: ${flips.length} · WR ${wr.toFixed(1)}% · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)}`);
   }
   console.log(`  drawdown: current ${maxDrawdown(sf0_730.trades).toFixed(1)}R · +flip ${maxDrawdown(flipFlow.trades).toFixed(1)}R · combo+flip ${maxDrawdown(flipCombo.trades).toFixed(1)}R`);
+
+  console.log(`\n── HTF 1H SHORT GATE under the flow gate (live runs it OFF) ──`);
+  simStats(sf0_730, "flow gate + 1H gate ON");
+  simStats(sf0_730_htfOff, "flow gate + 1H gate OFF (live now)");
+  for (const [label, r] of [
+    ["ON", sf0_730],
+    ["OFF", sf0_730_htfOff],
+  ] as [string, SimResult][]) {
+    const ts = r.trades.filter((t) => t.side === "SHORT");
+    const wr = (ts.filter((t) => t.r > 0).length / ts.length) * 100;
+    const sum = ts.reduce((s, t) => s + t.r, 0);
+    console.log(`  1H gate ${label.padEnd(3)} SHORT side: ${String(ts.length).padStart(3)}t · WR ${wr.toFixed(1)}% · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)}`);
+  }
 
   // 5. Validation: how close is the 7/30 no-advisor replay to the real book?
   console.log(`\n── VALIDATION (7/30 no-advisor replay vs real book) ──`);
