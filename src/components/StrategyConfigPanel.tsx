@@ -100,6 +100,9 @@ const FIELDS: FieldDef[] = [
   // signal is older than signalMaxAgeMin. Paper ignores both.
   { key: "maxSignalDriftPct", label: "Max signal drift · live", type: "number", min: 0.1, max: 5, step: 0.1, group: "Filters", suffix: "%" },
   { key: "signalMaxAgeMin", label: "Signal max age · live", type: "number", min: 5, max: 240, step: 5, group: "Filters", suffix: "min" },
+  // EMA-stretch veto (2026-09-09, both books): 0 = off. Blocks a side when
+  // price is more than this % from the fast EMA on the closed signal candle.
+  { key: "maxEmaStretchPct", label: "Max EMA stretch (0 = off)", type: "number", min: 0, max: 5, step: 0.1, group: "Filters", suffix: "%" },
   // Circuit breaker (2026-09-08, paper only): WR20 floor is 0.30 = 30%.
   { key: "breakerMinWr", label: "Min win rate (20 closes)", type: "number", min: 0, max: 0.6, step: 0.01, group: "Breaker" },
   { key: "breakerMaxDailyLossPct", label: "Max daily loss (of balance)", type: "number", min: 0, max: 0.2, step: 0.01, group: "Breaker" },

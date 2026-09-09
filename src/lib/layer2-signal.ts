@@ -84,12 +84,6 @@ export interface StrategyConfig {
   // the balance. Pure logic lives in src/lib/circuit-breaker.ts and is
   // enforced only in strategyEngine.strategyTick; live ignores these fields.
   breakerEnabled: boolean;
-  // CIRCUIT BREAKER (2026-09-08, paper only): pause new entries while the
-  // book's recent results degrade — rolling WR over the last 20 closes below
-  // breakerMinWr, or realized loss today exceeding breakerMaxDailyLossPct of
-  // the balance. Pure logic lives in src/lib/circuit-breaker.ts and is
-  // enforced only in strategyEngine.strategyTick; live ignores these fields.
-  breakerEnabled: boolean;
   breakerMinWr: number;           // 0-1, default 0.30
   breakerMaxDailyLossPct: number; // 0-1, default 0.05
   // HTF ADVISOR (2026-09-08, default ON): 4H divergence + volume-
