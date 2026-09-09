@@ -1012,8 +1012,9 @@ export const liveEntryTick = action({
   },
 });
 
-// ── Exit tick (mirrors resolveLayer2Exits; runs every 5 min, ALWAYS — even
-// when the bot is stopped, so open positions stay protected) ──
+// ── Exit tick (mirrors resolveLayer2Exits; 15m bar-aligned :01/:16/:31/:46,
+//    was 5 min until 2026-09-09 — ALWAYS runs, even when the bot is stopped,
+//    so open positions stay protected) ──
 
 export const liveExitTick = action({
   args: {},
@@ -1089,7 +1090,7 @@ export const liveExitTick = action({
         if (!positionsFetchOk) {
           // Position status UNKNOWN — the exchange fetch failed this run.
           // Never fabricate a close on missing data: keep the ledger row open
-          // (and managed) and retry on the next 5-min exit check.
+          // (and managed) and retry on the next exit check.
           results.push(
             `${trade.coin}: holding (exchange positions fetch FAILED — not closed; will retry next exit check)`,
           );
@@ -1208,7 +1209,7 @@ export const liveExitTick = action({
             }).catch(() => {});
           }
           results.push(
-            `${trade.coin}: ${trigger} level hit — exchange bracket is closing the position (ledger reconciles on the next 5-min check)`,
+            `${trade.coin}: ${trigger} level hit — exchange bracket is closing the position (ledger reconciles on the next check)`,
           );
           continue;
         }
@@ -1277,7 +1278,7 @@ export const liveExitTick = action({
         (balanceUsd ? ` · balance ${fmtUsd(balanceUsd)}` : "") +
         (positionsFetchOk
           ? ""
-          : " · ⚠ open-positions fetch failed — no positions closed (next 5-min check retries)"),
+          : " · ⚠ open-positions fetch failed — no positions closed (next check retries)"),
       balanceUsd,
       walletBalanceUsd: walletUsd,
     }).catch(() => {});
