@@ -138,6 +138,7 @@ interface SimTrade {
   pnlUsd: number;
   exitReason: string;
   flow?: number; // flowBias at entry (logged value, up to 5 min stale)
+  session?: string;
 }
 
 interface SimResult {
@@ -374,7 +375,7 @@ async function main(): Promise<void> {
           if (r > 0) res.wins++;
           res.sumR += r;
           res.pnlUsd += gross - fees;
-          res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - fees, exitReason: exitReason ?? "EOW", flow: open.flow });
+          res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - fees, exitReason: exitReason ?? "EOW", flow: open.flow, session: sessionOf(open.entryBar) });
           open = null;
         }
 
@@ -508,7 +509,7 @@ async function main(): Promise<void> {
         if (r > 0) res.wins++;
         res.sumR += r;
         res.pnlUsd += gross - notional * 2 * TAKER_FEE;
-        res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - notional * 2 * TAKER_FEE, exitReason: "EOW", flow: open.flow });
+        res.trades.push({ coin, side: open.side, entryTime: open.entryBar, r, pnlUsd: gross - notional * 2 * TAKER_FEE, exitReason: "EOW", flow: open.flow, session: sessionOf(open.entryBar) });
       }
     }
     return res;
@@ -604,6 +605,17 @@ async function main(): Promise<void> {
   simStats(short416, "7/30 + SHORT 4/16");
   simStats(short514, "7/30 + SHORT 5/14");
   simStats(short515, "7/30 + SHORT 5/15");
+  // Flow-gate shorts by session (2026-09-09): live already restricts shorts
+  // to london — does flow<0 add value beyond that, or is it a proxy for it?
+  console.log(`\n── FLOW-GATE SHORTS BY SESSION (7/30 + flow<0, combo advisor) ──`);
+  for (const sess of ["asia", "london", "ldn-ny", "ny", "late"]) {
+    const ts = sf0_730.trades.filter((t) => t.side === "SHORT" && t.session === sess);
+    if (!ts.length) continue;
+    const wr = (ts.filter((t) => t.r > 0).length / ts.length) * 100;
+    const sum = ts.reduce((s, t) => s + t.r, 0);
+    console.log(`  ${sess.padEnd(7)} ${String(ts.length).padStart(3)}t · WR ${wr.toFixed(1)}% · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)}`);
+  }
+
   console.log(`\n── SHORT FLOW TUNING (on SHORT 5/16, combo advisor) ──`);
   simStats(sf0, "+ flow<0 req");
   simStats(sfM1, "+ flow<-0.1");
