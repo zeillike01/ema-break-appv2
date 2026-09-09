@@ -423,7 +423,11 @@ async function processPairLive(
       cfg,
     );
     if (!signal.side) {
-      return { pair, result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})`, entered: false };
+      return {
+        pair,
+        result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}`,
+        entered: false,
+      };
     }
     if (signal.side === "LONG" && !cfg.allowLong) {
       return { pair, result: `${pair}: no LONG entry — long side disabled (manual switch)`, entered: false };
@@ -772,7 +776,7 @@ async function recordPendingAnchor(
   );
   if (!signal.side) {
     return {
-      result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})`,
+      result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}`,
       pending: null,
     };
   }
