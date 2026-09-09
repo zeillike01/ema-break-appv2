@@ -23,6 +23,11 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 // backtests longer than a week impossible. 60 days of signals ≈ ~25k rows
 // (≈2,900/week), well within free-tier bounds.
 const SIGNAL_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000;
+// layer1Ticks keep as long as the signal log (2026-09-09): the L1 snapshots
+// are the only *real* flowBias/imbalance/spread source that predates a
+// signal, so the 7-day cap limited the flow gate's backtest to the same
+// window as the old log. 60 days ≈ ~17k docs (288/day × 20 pairs), fine.
+const L1_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000;
 
 /** Safety cap per run — a very large backlog gets drained over a few days. */
 const MAX_DELETIONS_PER_RUN = 2_000;
@@ -30,7 +35,7 @@ const MAX_DELETIONS_PER_RUN = 2_000;
 export const pruneLayer1Ticks = internalMutation({
   args: {},
   handler: async (ctx) => {
-    const cutoff = Date.now() - MAX_AGE_MS;
+    const cutoff = Date.now() - L1_MAX_AGE_MS;
     const old = await ctx.db
       .query("layer1Ticks")
       .withIndex("by_timestamp", (q) => q.lt("timestamp", cutoff))
