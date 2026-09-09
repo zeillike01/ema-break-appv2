@@ -152,6 +152,11 @@ export interface StoredAdvisorMetrics {
   shortStatus?: string;
   shortVotes?: number;
   shortReasons?: string[];
+  // Thin-volume-zone flags (2026-09-09): price in a thin-volume bucket near
+  // recent 4H highs (thinZoneLong) or lows (thinZoneShort). Read by the
+  // short-flow backtest and the panel readout; the veto gate ignores them.
+  thinZoneLong?: boolean;
+  thinZoneShort?: boolean;
 }
 
 /**

@@ -270,6 +270,7 @@ async function main(): Promise<void> {
         m = {
           longStatus: s.long.status, longVotes: s.long.votes, longReasons: s.long.reasons,
           shortStatus: s.short.status, shortVotes: s.short.votes, shortReasons: s.short.reasons,
+          thinZoneLong: s.thinZoneLong, thinZoneShort: s.thinZoneShort,
         };
       }
     }
@@ -292,6 +293,7 @@ async function main(): Promise<void> {
       shortEma?: { fast: number; slow: number }; // per-side SHORT EMA pair only
       shortFlowMin?: number; // SHORT requires flowBias < this (sell-flow confirmation)
       flowWeightShort?: number; // per-side SHORT flow weight (0 = ignore flow)
+      shortThinHigh?: boolean; // SHORT requires advisor thin-volume zone near 4H highs
     } = {},
   ): SimResult => {
     const useAdvisor = opts.useAdvisor ?? false;
@@ -419,6 +421,13 @@ async function main(): Promise<void> {
         // require aggressive-seller confirmation (flowBias < shortFlowMin).
         // LONG is untouched. Flow also drives the score for these entries, so
         // a per-side weight 0 removes it from the SHORT score entirely.
+        // Thin-volume-high complement (2026-09-09): shorting into a
+        // thin-volume zone near 4H highs (weak resistance, low liquidity)
+        // with sell-flow confirmation — the advisor's "tell with confluence".
+        if (side === "SHORT" && opts.shortThinHigh) {
+          const m = advisorAt(coin, barTime);
+          if (!m || !m.thinZoneLong) continue;
+        }
         if (side === "SHORT" && opts.shortFlowMin != null && sig.flowBias >= opts.shortFlowMin) continue;
         if (side === "SHORT" && opts.flowWeightShort != null) {
           // Engine: shortScore gets -flowBias*weight. Re-derive the SHORT
@@ -543,6 +552,9 @@ async function main(): Promise<void> {
   // the long side untouched.
   const sf0_730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0 });
   const sfw0_730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, flowWeightShort: 0 });
+  // Thin-volume complement: flow<0 AND price in thin volume near 4H highs.
+  const sft730 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, shortThinHigh: true });
+  const sftThinOnly = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortThinHigh: true });
 
   console.log(`\n── REAL BOOK (as run, reference) ──`);
   const bookWins = trades.filter((t) => (t.realizedR ?? 0) > 0).length;
@@ -599,6 +611,8 @@ async function main(): Promise<void> {
   simStats(sfW0, "+ flow weight 0");
   simStats(sf0_730, "gate on 7/30 shorts");
   simStats(sfw0_730, "weight0 on 7/30 shorts");
+  simStats(sft730, "+ thin-high (with flow gate)");
+  simStats(sftThinOnly, "+ thin-high only");
 
   // 5. Validation: how close is the 7/30 no-advisor replay to the real book?
   console.log(`\n── VALIDATION (7/30 no-advisor replay vs real book) ──`);
@@ -623,6 +637,8 @@ async function main(): Promise<void> {
     ["SFW0 · LONG", sfW0], ["SFW0 · SHORT", sfW0],
     ["SF0_730 · LONG", sf0_730], ["SF0_730 · SHORT", sf0_730],
     ["SFW0_730 · LONG", sfw0_730], ["SFW0_730 · SHORT", sfw0_730],
+    ["SFT730 · LONG", sft730], ["SFT730 · SHORT", sft730],
+    ["SFTTHIN · LONG", sftThinOnly], ["SFTTHIN · SHORT", sftThinOnly],
   ] as [string, SimResult][]) {
     const side = label.endsWith("LONG") ? "LONG" : "SHORT";
     const ts = r.trades.filter((t) => t.side === side);
@@ -667,6 +683,7 @@ async function main(): Promise<void> {
     ["7/30 + S 5/14", short514], ["7/30 + S 5/15", short515],
     ["+ flow<0 req", sf0], ["+ flow<-0.2", sfM2], ["+ flow weight 0", sfW0],
     ["gate on 7/30 shorts", sf0_730], ["weight0 on 7/30 shorts", sfw0_730],
+    ["+ thin-high (with flow)", sft730], ["+ thin-high only", sftThinOnly],
   ] as [string, SimResult][]) {
     console.log(`  ${label.padEnd(15)} ${maxDrawdown(r.trades).toFixed(2)}R`);
   }
