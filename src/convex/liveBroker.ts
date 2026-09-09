@@ -525,6 +525,7 @@ async function processPairLive(
       riskUsd: balanceUsd * ((account.riskPct ?? LIVE_DEFAULT_RISK_PCT) / 100),
       stopLossPct: cfg.stopLossPct,
       takeProfitPct: cfg.takeProfitPct,
+      shortTakeProfitPct: cfg.shortTakeProfitPct, // per-side SHORT TP (1.5R = 2.25% on live)
       leverage,
       balanceUsd,
       contractSize: meta.contractSize,

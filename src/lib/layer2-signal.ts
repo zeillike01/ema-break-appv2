@@ -22,6 +22,10 @@ export interface StrategyConfig {
   minGap: number;
   stopLossPct: number;
   takeProfitPct: number;
+  // Per-side SHORT take-profit (2026-09-09, backtest-validated): shorts win
+  // more at 1.5R than 2R (54.5% WR +9.4R vs 48.5% +8.4R on the Sep 2-9
+  // stream). null = fall back to takeProfitPct (the long leg always uses it).
+  shortTakeProfitPct: number | null;
   spreadTight: number;
   spreadWide: number;
   atrSpikeMult: number;
@@ -203,6 +207,7 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   advisorWeakWeight: 0.5,
   // Short flow gate: ON by default on both books (see interface comment).
   shortFlowGate: true,
+  shortTakeProfitPct: null, // null = shorts use takeProfitPct (2R); live set to 2.25 (1.5R) 2026-09-09
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -259,6 +264,7 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     advisorStrongWeight: c.advisorStrongWeight ?? DEFAULT_CONFIG.advisorStrongWeight,
     advisorWeakWeight: c.advisorWeakWeight ?? DEFAULT_CONFIG.advisorWeakWeight,
     shortFlowGate: c.shortFlowGate ?? DEFAULT_CONFIG.shortFlowGate,
+    shortTakeProfitPct: c.shortTakeProfitPct ?? DEFAULT_CONFIG.shortTakeProfitPct,
   };
 }
 

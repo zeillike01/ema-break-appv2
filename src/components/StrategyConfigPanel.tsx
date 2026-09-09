@@ -82,6 +82,7 @@ const FIELDS: FieldDef[] = [
   // Risk
   { key: "stopLossPct", label: "Stop loss", type: "number", min: 0.1, max: 10, step: 0.1, group: "Risk", suffix: "%" },
   { key: "takeProfitPct", label: "Take profit", type: "number", min: 0.1, max: 20, step: 0.1, group: "Risk", suffix: "%" },
+  { key: "shortTakeProfitPct", label: "TP · short (1.5R = 2.25)", type: "number", min: 0.1, max: 20, step: 0.05, group: "Risk", suffix: "%", emptyIsNull: true },
   { key: "feePct", label: "Fees (round trip)", type: "number", min: 0, max: 1, step: 0.01, group: "Risk", suffix: "%" },
   // Filters
   { key: "spreadTight", label: "Spread tight", type: "number", min: 0, max: 0.5, step: 0.01, group: "Filters", suffix: "%" },

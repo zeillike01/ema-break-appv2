@@ -222,6 +222,8 @@ export const updateConfig = mutation({
     htfGateLong: v.optional(v.boolean()),
     // Short flow gate (2026-09-09, paper + live): SHORT needs flowBias < 0.
     shortFlowGate: v.optional(v.boolean()),
+    // Per-side SHORT TP (2026-09-09): percent target for shorts (2.25 = 1.5R).
+    shortTakeProfitPct: v.optional(v.number()),
     // Chase guard (2026-09-07, live only): skip cap-delayed entries that
     // drifted past maxSignalDriftPct from the first signal, or whose first
     // signal is older than signalMaxAgeMin.
@@ -502,9 +504,14 @@ async function processPair(
       return { pair, result: `${pair}: skip (no price)` };
     }
 
-    // Calculate SL/TP from config
+    // Calculate SL/TP from config. Per-side SHORT TP (2026-09-09): shorts
+    // use shortTakeProfitPct when set (live: 2.25 = 1.5R), else the shared
+    // takeProfitPct. LONG always uses the shared TP.
     const slPct = cfg.stopLossPct / 100;
-    const tpPct = cfg.takeProfitPct / 100;
+    const tpPct =
+      signal.side === "SHORT" && cfg.shortTakeProfitPct != null
+        ? cfg.shortTakeProfitPct / 100
+        : cfg.takeProfitPct / 100;
     const slPrice = signal.side === "LONG"
       ? entryPrice * (1 - slPct)
       : entryPrice * (1 + slPct);

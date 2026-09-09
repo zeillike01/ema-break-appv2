@@ -33,6 +33,10 @@ export interface OrderSizeInput {
   riskUsd: number; // equity × (riskPct / 100)
   stopLossPct: number; // PERCENT, e.g. 1.5 = 1.5% stop distance
   takeProfitPct: number; // PERCENT, e.g. 2.0 = 2.0% target distance
+  // Per-side SHORT TP override (2026-09-09): when set, SHORT uses this
+  // target instead of takeProfitPct (e.g. 2.25 = 1.5R). null/undefined =
+  // shorts keep the shared takeProfitPct. LONG always uses takeProfitPct.
+  shortTakeProfitPct?: number | null;
   leverage: number;
   balanceUsd: number; // live equity (for the margin guard)
   contractSize: number; // USDT value per contract (contract/detail)
@@ -59,7 +63,10 @@ export type OrderSizeResult =
  */
 export function computeOrderSize(input: OrderSizeInput): OrderSizeResult {
   const slPct = input.stopLossPct / 100;
-  const tpPct = input.takeProfitPct / 100;
+  const tpPct =
+    input.side === "SHORT" && input.shortTakeProfitPct != null
+      ? input.shortTakeProfitPct / 100
+      : input.takeProfitPct / 100;
   const slPrice =
     input.side === "LONG" ? input.entryPrice * (1 - slPct) : input.entryPrice * (1 + slPct);
   const tpPrice =
