@@ -10,8 +10,8 @@
  *   - live-entry: SAME bar-aligned schedule as paper (:01/:16/:31/:46 UTC) —
  *     real MEXC orders, only when the live bot is armed from the /live page
  *     AND MEXC creds are configured
- *   - live-exit: 5 min (manages open live positions to SL/TP; ALWAYS runs so
- *     stopped-bot positions stay protected)
+ *   - live-exit: 15m BAR-ALIGNED (:01/:16/:31/:46 — same slot as entries;
+ *     exchange brackets do the real SL/TP work, this tick is the backstop)
  *   - scalper-tick: DISABLED (paused)
  *
  * Removed: meanrev, ravs, session-spike, volume-spike, fibonacci (2026-09)
@@ -108,9 +108,16 @@ if (CRONS_ENABLED) {
     api.liveBroker.liveEntryTick,
     {},
   );
-  crons.interval(
+  // live-exit (2026-09-09): 5 min → 15m BAR-ALIGNED (same :01/:16/:31/:46
+  // slot as entries). Safe because the SL/TP brackets are attached ON the
+  // exchange — this tick is the backstop (bracket-failure recovery + ledger
+  // settlement), not the primary protection, so checking at each 15m close
+  // cuts its reads 3x (288 → 96/day) with zero additional risk. Paper's
+  // exit tick stays at 5 min: it has NO exchange bracket, so it is the
+  // primary exit path there.
+  crons.cron(
     "live-exit",
-    { minutes: 5 },
+    "1,16,31,46 * * * *",
     api.liveBroker.liveExitTick,
     {},
   );
