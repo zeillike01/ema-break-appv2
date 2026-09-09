@@ -25,7 +25,7 @@ import { tryAcquireLease } from "../lib/strategy-utils";
 // "Also save as defaults"), so a reset account keeps the values the user last
 // chose. Risk seeds at 1% (user requirement) rather than mirroring paper's
 // 2.5% engine risk.
-export const LIVE_DEFAULT_LEVERAGE = 50;
+export const LIVE_DEFAULT_LEVERAGE = 60; // 60x (2026-09-09): user config — liq ≈1.67% vs 1.5% stop
 export const LIVE_DEFAULT_RISK_PCT = 1;
 // Concurrent live-position cap. User: "3 for now — we will add more when we
 // get more funds" — stored on the account doc + editable in the /live Risk

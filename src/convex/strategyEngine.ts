@@ -35,8 +35,8 @@ import { buildTradeEnrichment } from "./paperTrading";
 
 // ── Constants ──
 
-const LEVERAGE = 50;
-const RISK_PCT = 0.025; // 2.5% risk per trade
+const LEVERAGE = 60; // 60x (2026-09-09): user config — liq ≈1.67% vs 1.5% stop
+const RISK_PCT = 0.01; // 1% risk per trade (user config 2026-09-09)
 // Metrics freshness gate. Was 5 min — equal to the Layer 1 cadence, so a
 // single jittered tick silently excluded the whole universe (scanned: 0,
 // status still "ok"). 8 min = 1.6× the cadence, so one missed/slow L1 tick
