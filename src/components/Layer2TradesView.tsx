@@ -72,6 +72,12 @@ export function Layer2TradesView() {
   const ensureStats = useMutation((api as any).paperTrading.ensureLayer2Stats);
   const getOpenPnl = useAction((api as any).paperTrading.getLayer2OpenPnl);
   const closeManual = useAction(api.paperTrading.closeTradeManual);
+  // Account doc = the engine's single source of truth for balance (sizing
+  // risks RISK_PCT × balance). Reading it here keeps the header consistent
+  // with the engine AND reflects manual refills; falls back to the derived
+  // START_BALANCE + realized PnL when the doc is still seeding.
+  const accountQuery = useQuery((api as any).paperTrading.getLayer2Account);
+  const refill = useMutation((api as any).paperTrading.refillPaperBalance);
 
   // Closed-trades list: one keyset-paginated subscription for the page the
   // user is on. `cursors[k]` = cursor that fetched page k (page 0 = null).
@@ -93,6 +99,8 @@ export function Layer2TradesView() {
   const [livePnl, setLivePnl] = useState<any>(null);
   const [closing, setClosing] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [refilling, setRefilling] = useState(false);
+  const [refillFlash, setRefillFlash] = useState<string | null>(null);
   const ensuredRef = useRef(false);
 
   const openTrades = openTradesQuery ?? [];
@@ -108,8 +116,31 @@ export function Layer2TradesView() {
   const totalFees = stats?.totalFeesUsd ?? 0;
   const winRate = closedCount > 0 ? (wins / closedCount) * 100 : 0;
   const avgPnl = closedCount > 0 ? totalPnl / closedCount : 0;
-  const balance = START_BALANCE + totalPnl;
-  const ret = ((balance - START_BALANCE) / START_BALANCE) * 100;
+  // Balance from the account doc (engine truth, includes refills); fall back
+  // to the derived value only while the doc is seeding.
+  const account = accountQuery ?? null;
+  const deposits = (account as any)?.deposits ?? 0;
+  const balance = account?.balance != null ? account.balance : START_BALANCE + totalPnl;
+  // Return = PnL only — deposits (manual refills) never inflate it.
+  const ret = ((balance - START_BALANCE - deposits) / START_BALANCE) * 100;
+
+  const handleRefill = async () => {
+    if (refilling) return;
+    setRefilling(true);
+    try {
+      const r = await refill({});
+      setRefillFlash(
+        r?.ok
+          ? `+$${Number(r.added ?? 0).toFixed(2)} → $${Number(r.balance ?? 0).toFixed(2)}`
+          : "refill failed",
+      );
+    } catch (e: any) {
+      setRefillFlash(`failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setRefilling(false);
+      window.setTimeout(() => setRefillFlash(null), 4000);
+    }
+  };
 
   // Seed the stats doc once (idempotent, cheap when present). Until a doc
   // exists the header shows "…" — never a fake zero.
@@ -231,7 +262,21 @@ export function Layer2TradesView() {
             label="Balance"
             value={statsReady && stats ? `$${balance.toFixed(2)}` : "…"}
             tone={balance >= START_BALANCE ? "up" : "down"}
-            sub={`from $${START_BALANCE} seed`}
+            sub={
+              <span className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleRefill}
+                  disabled={refilling}
+                  className="rounded-md border border-sky-300/60 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 transition-all hover:bg-sky-500/20 disabled:opacity-50"
+                >
+                  {refilling ? "Refilling…" : "↻ Refill $150"}
+                </button>
+                <span className={cn("font-medium", refillFlash ? (refillFlash.startsWith("failed") ? "text-rose-600" : "text-emerald-600") : "text-slate-400")}>
+                  {refillFlash ?? (deposits > 0 ? `${deposits.toFixed(0)} deposited` : `from $${START_BALANCE} seed`)}
+                </span>
+              </span>
+            }
           />
           <Stat
             label="Return"

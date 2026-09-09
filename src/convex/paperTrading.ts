@@ -640,6 +640,31 @@ export const getLayer2Account = query({
       .first(),
 });
 
+/** Refill the Layer 2 paper account (2026-09-09). Paper is the unfiltered
+ *  data-gathering instrument, so a drawdown can burn the balance down to
+ *  dust-sized positions; this tops the balance back up WITHOUT wiping the
+ *  trade history (the data stays). Sets balance to `amount` (default
+ *  START_BALANCE) and accumulates `deposits` so the UI can separate
+ *  injected capital from real PnL. */
+export const refillPaperBalance = mutation({
+  args: { amount: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "layer2"))
+      .first();
+    if (!acc) return { ok: false, balance: null, added: 0, reason: "no account" };
+    const target = args.amount && args.amount > 0 ? args.amount : START_BALANCE;
+    const added = Math.max(0, target - acc.balance);
+    await ctx.db.patch(acc._id, {
+      balance: target,
+      deposits: ((acc as any).deposits ?? 0) + added,
+      lastRefillAt: Date.now(),
+    });
+    return { ok: true, balance: target, added };
+  },
+});
+
 /** Mining export: ALL trades across all books, unfiltered. */
 export const getAllTradesRaw = query({
   args: {},

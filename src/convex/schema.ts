@@ -54,6 +54,10 @@ const schema = defineSchema(
       totalEnabledMs: v.optional(v.number()),  // accumulated bot runtime across all runs
       firstEnabledAt: v.optional(v.number()),  // very first time the bot was started
       strategyVersion: v.optional(v.string()),  // "reversal-v1" = new config active
+      // Refill tracking (2026-09-09): cumulative manual deposits + last
+      // refill time, so stats can separate PnL from injected capital.
+      deposits: v.optional(v.number()),
+      lastRefillAt: v.optional(v.number()),
     }).index("by_name", ["name"]),
 
     // Paper trades (simulated — no orders ever placed)
