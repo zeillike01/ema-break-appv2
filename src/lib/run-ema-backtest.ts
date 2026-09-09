@@ -278,6 +278,7 @@ async function main(): Promise<void> {
       lateLongOnly?: boolean; // LONG entries only in the late session
       shortOff?: boolean;     // block ALL shorts (allowShort=false)
       btcSoleAdvisor?: boolean; // gate EVERY entry on BTC's 4H advisor verdict
+      btcPlusPair?: boolean;  // gate on BOTH BTC's verdict and the pair's own
     } = {},
   ): SimResult => {
     const useAdvisor = opts.useAdvisor ?? false;
@@ -402,9 +403,12 @@ async function main(): Promise<void> {
         // btcSoleAdvisor: every coin is gated by BTC's verdict instead — a
         // pure macro/regime layer, no per-pair divergence input at all.
         if (useAdvisor) {
-          const m = opts.btcSoleAdvisor ? advisorAt("BTC", barTime) : advisorAt(coin, barTime);
           const th = side === "LONG" ? 2 : 1;
-          if (m && advisorVetoFor(m, side as "LONG" | "SHORT", th).status === "veto") {
+          const btcM = opts.btcSoleAdvisor || opts.btcPlusPair ? advisorAt("BTC", barTime) : null;
+          const pairM = opts.btcSoleAdvisor ? null : advisorAt(coin, barTime);
+          const btcVeto = btcM && advisorVetoFor(btcM, side as "LONG" | "SHORT", th).status === "veto";
+          const pairVeto = pairM && advisorVetoFor(pairM, side as "LONG" | "SHORT", th).status === "veto";
+          if (btcVeto || pairVeto) {
             res.vetoed++;
             continue;
           }
@@ -457,6 +461,9 @@ async function main(): Promise<void> {
   // BTC as the SOLE advisor: every entry gated by BTC's 4H verdict only.
   const btcAdv = replay(7, 30, { useAdvisor: true, btcSoleAdvisor: true });
   const btcAdvNoShort = replay(7, 30, { useAdvisor: true, btcSoleAdvisor: true, shortOff: true });
+  // Combo: BTC macro gate AND the pair's own verdict — either blocks.
+  const bothAdv = replay(7, 30, { useAdvisor: true, btcPlusPair: true });
+  const bothAdvNoShort = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortOff: true });
 
   console.log(`\n── REAL BOOK (as run, reference) ──`);
   const bookWins = trades.filter((t) => (t.realizedR ?? 0) > 0).length;
@@ -479,7 +486,9 @@ async function main(): Promise<void> {
   console.log(`\n── BTC AS SOLE ADVISOR (7/30, gate = BTC 4H verdict only) ──`);
   simStats(btcAdv, "BTC adv only");
   simStats(btcAdvNoShort, "BTC adv + no shorts");
-  console.log(`  (per-pair advisor vetoed ${base7Adv.vetoed} entries · BTC-only advisor vetoed ${btcAdv.vetoed})`);
+  console.log(`  (per-pair advisor vetoed ${base7Adv.vetoed} entries · BTC-only advisor vetoed ${btcAdv.vetoed} · combo vetoed ${bothAdv.vetoed})`);
+  simStats(bothAdv, "BTC + pair adv");
+  simStats(bothAdvNoShort, "BTC + pair + no shorts");
 
   // 5. Validation: how close is the 7/30 no-advisor replay to the real book?
   console.log(`\n── VALIDATION (7/30 no-advisor replay vs real book) ──`);
@@ -533,6 +542,7 @@ async function main(): Promise<void> {
     ["+ late-long only", lateLong], ["+ shorts off", noShort],
     ["+ late-long, no shorts", lateNoShort],
     ["BTC adv only", btcAdv], ["BTC adv + no shorts", btcAdvNoShort],
+    ["BTC + pair adv", bothAdv], ["BTC + pair + no shorts", bothAdvNoShort],
   ] as [string, SimResult][]) {
     console.log(`  ${label.padEnd(15)} ${maxDrawdown(r.trades).toFixed(2)}R`);
   }
