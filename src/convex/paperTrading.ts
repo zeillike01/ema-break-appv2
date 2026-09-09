@@ -684,6 +684,36 @@ export const refillPaperBalance = mutation({
   },
 });
 
+/** Restore the Layer 2 balance from its own ledger: START_BALANCE + sum of
+ *  closed PnL. Used 2026-09-09 after an accidental Refill press trimmed the
+ *  balance from $322.48 to $150 (the refill sets balance = target even when
+ *  the account was ahead). Safe to re-run — it reconciles to the ledger
+ *  rather than hard-coding a number, so it's a no-op once balanced. */
+export const restoreLayer2Balance = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const acc = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", "layer2"))
+      .first();
+    if (!acc) return { ok: false, reason: "no layer2 account" };
+    const closed = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status", (q) => q.eq("book", "layer2").eq("status", "closed"))
+      .collect();
+    const ledgerBalance = bookSeedBalance(
+      START_BALANCE,
+      closed.filter((t) => t.status === "closed")
+    );
+    const delta = ledgerBalance - acc.balance;
+    if (Math.abs(delta) < 0.005) {
+      return { ok: true, balance: acc.balance, delta: 0, reason: "already balanced" };
+    }
+    await ctx.db.patch(acc._id, { balance: ledgerBalance });
+    return { ok: true, balance: ledgerBalance, delta, closedTrades: closed.length };
+  },
+});
+
 /** Mining export: ALL trades across all books, unfiltered. */
 export const getAllTradesRaw = query({
   args: {},
