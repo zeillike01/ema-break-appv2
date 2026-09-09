@@ -589,6 +589,25 @@ export const getLayer2Cooldowns = query({
 });
 
 /**
+ * Open-coin lock for the layer2 book (2026-09-09, I/O fix): coins with an
+ * OPEN position, so strategyTick can skip their signal computation + MEXC
+ * fetches. insertTrade's openDup would reject those entries anyway — but
+ * only AFTER the klines + price fetch + enrichment (~3 MEXC calls per open
+ * coin per 15m tick, 10-26 open positions = 30-80 calls). One DB read per
+ * tick, mirrors live's openCoinSet skip.
+ */
+export const getLayer2OpenCoins = query({
+  args: {},
+  handler: async (ctx) => {
+    const rows = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_coin", (q) => q.eq("book", "layer2").eq("status", "open"))
+      .collect();
+    return rows.map((r) => r.coin);
+  },
+});
+
+/**
  * Internal: find or create the Layer 2 book account.
  *
  * The layer2 account was missing entirely — layer2 closes used to call

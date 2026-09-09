@@ -335,6 +335,7 @@ async function processPair(
   now: number,
   recentTrades: Map<string, number>,
   advisor: Record<string, any> | null,
+  openCoinSet: Set<string>,
   ctx: any,
 ): Promise<{ pair: string; result: string }> {
   try {
@@ -343,6 +344,16 @@ async function processPair(
     if (lastTradeTime && now - lastTradeTime < COOLDOWN_MS) {
       const cooldownLeft = Math.round((COOLDOWN_MS - (now - lastTradeTime)) / 60_000);
       return { pair, result: `${pair}: cooldown (${cooldownLeft}m left)` };
+    }
+
+    // Open-position lock (2026-09-09, I/O fix): a coin with an OPEN position
+    // can't enter regardless of signal — insertTrade's openDup would reject
+    // it anyway, but only after the klines + price fetch + enrichment. The
+    // skip here saves ~3 MEXC calls per open coin per tick. Trade-off: the
+    // entered:false signal-log row for locked coins is no longer written
+    // (those rows were the only place the lock's rejected signals showed).
+    if (openCoinSet.has(pair)) {
+      return { pair, result: `${pair}: skip — open position already exists (locked)` };
     }
 
     // Fetch 15m candles for EMA computation (400 bars ≈ 4.2 days)
@@ -698,6 +709,14 @@ export const strategyTick = action({
     const recentTrades = new Map<string, number>();
     for (const row of cooldownRows) recentTrades.set(row.coin, row.time);
 
+    // Open-position lock (2026-09-09, I/O fix): skip coins already holding an
+    // OPEN layer2 position — insertTrade's openDup would reject them anyway,
+    // but only AFTER the klines fetch + price fetch + enrichment (~3 MEXC
+    // calls per open coin per tick). One DB read per tick, mirrors live's
+    // openCoinSet skip.
+    const openCoins = await ctx.runQuery(api.paperTrading.getLayer2OpenCoins, {});
+    const openCoinSet = new Set(openCoins);
+
     // HTF advisor state: newest advisorTicks doc read ONCE per run, then
     // indexed per pair inside processPair — zero extra MEXC calls per pair.
     // FRESHNESS GATE: only enforce when the doc is newer than
@@ -716,7 +735,7 @@ export const strategyTick = action({
       const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
       const batchResults = await Promise.all(
         batch.map((metrics: any) =>
-          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, ctx)
+          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx)
         ),
       );
       for (const r of batchResults) {
