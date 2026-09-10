@@ -913,11 +913,15 @@ export function StrategyConfigPanel() {
           // Paper has funding OFF (parked 2026-09-08) — the bonus-mode
           // weight/threshold knobs are dead on that book, so hide them there.
           // The circuit breaker is paper-only, so its knobs never show on Live.
+          // riskPct is also paper-only here: the LIVE engine sizes from the
+          // liveAccount doc's riskPct (edited on the Live page), so a
+          // strategyConfig value for the live book would be a dead knob.
           const fields = FIELDS.filter(
             (f) =>
               f.group === group &&
               !(book === "paper" && (f.key === "fundingWeight" || f.key === "fundingBonusThreshold")) &&
-              !(book === "live" && group === "Breaker"),
+              !(book === "live" && group === "Breaker") &&
+              !(book === "live" && f.key === "riskPct"),
           );
           return (
             <section key={group} className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
