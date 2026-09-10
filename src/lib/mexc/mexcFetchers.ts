@@ -148,6 +148,34 @@ export async function fetchTicker(coin: string): Promise<{ last: number; volume2
   };
 }
 
+/**
+ * Batch ticker: MEXC's contract ticker endpoint returns ALL listed contracts
+ * in one unauthenticated call when `symbol` is omitted. One request replaces
+ * N per-pair `fetchTicker` calls in the Layer-1 tick (biggest single cron I/O
+ * saver available). Returns a map keyed by base coin ("BTC") with `last`,
+ * `amount24` (USD 24h volume — same field fetchTicker reads) and `holdVol`
+ * (open interest in contracts). Pairs MEXC doesn't list are simply absent;
+ * callers must treat missing keys as "no data" (fail-open) rather than 0.
+ */
+export async function fetchAllTickers(): Promise<
+  Map<string, { last: number; volume24: number; holdVol?: number }>
+> {
+  const out = new Map<string, { last: number; volume24: number; holdVol?: number }>();
+  const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker`);
+  if (!res.ok) return out;
+  const json = (await res.json()) as any;
+  const rows: any[] = json?.data ?? [];
+  for (const r of rows) {
+    const sym = typeof r?.symbol === "string" ? r.symbol : "";
+    if (!sym.endsWith("_USDT")) continue;
+    const last = Number(r?.lastPrice ?? 0);
+    const volume24 = Number(r?.amount24 ?? 0);
+    const holdVol = r?.holdVol != null ? Number(r.holdVol) : undefined;
+    if (last > 0) out.set(sym.slice(0, -5), { last, volume24, holdVol });
+  }
+  return out;
+}
+
 /** Fetch 20-level order book from MEXC futures. */
 export async function fetchDepth(coin: string): Promise<{
   bids: { price: number; size: number }[];

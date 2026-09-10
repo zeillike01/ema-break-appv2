@@ -26,6 +26,7 @@ import {
   fetchRecentTrades,
   fetchKlines,
   fetchTicker,
+  fetchAllTickers,
   fetchFundingRateWithStatus,
   fetchContractSize,
 } from "../lib/mexc/mexcFetchers";
@@ -391,25 +392,27 @@ export const marketDataTick = action({
       return { status: "skip", pairs: 0, errors: 0 };
     }
 
-    // Open-interest snapshot (2026-09-09): ONE full-universe contract ticker
-    // fetch covers every pair's holdVol (OI in contracts) — the historical
-    // series the entry enrichment uses for its 4h OI delta. Best-effort: a
-    // failed fetch leaves `oi` unset for this tick and the enrichment falls
-    // back to the previous tick's snapshot.
+    // Full-universe ticker snapshot (2026-09-10, consolidated): ONE batch
+    // call now feeds THREE consumers that each used to make their own calls —
+    //   1. OI snapshot (holdVol) — the 2026-09-09 full-universe fetch that
+    //      already existed here,
+    //   2. vol24h — previously a per-pair fetchTicker call inside
+    //      computeMetricsForPair (20 extra MEXC calls per tick),
+    //   3. entryPrice — the strategy tick's per-pair ticker fetch now reads
+    //      this snapshot instead (see strategyEngine.processPair).
+    // Best-effort: a failed fetch leaves the maps empty and every consumer
+    // falls back to its previous per-pair behavior (fail-open).
     let oiMap: Record<string, number> = {};
+    let tickerMap: Record<string, { last: number; volume24: number }> = {};
     try {
-      const uni: any = await (await fetch("https://contract.mexc.com/api/v1/contract/ticker")).json();
-      const rows: any[] = Array.isArray(uni?.data) ? uni.data : [];
-      for (const r of rows) {
-        const sym = String(r?.symbol ?? "");
-        // strip exactly "_USDT" (5 chars) — slice(0,-6) was an off-by-one that
-        // mangled every key ("SOL_USDT" → "SO") and only matched by collision.
-        if (sym.endsWith("_USDT") && r?.holdVol != null) {
-          oiMap[sym.replace(/_USDT$/, "")] = Number(r.holdVol);
-        }
+      const uni = await fetchAllTickers();
+      for (const [coin, t] of uni) {
+        tickerMap[coin] = { last: t.last, volume24: t.volume24 };
+        if (t.holdVol != null) oiMap[coin] = t.holdVol;
       }
     } catch {
       oiMap = {};
+      tickerMap = {};
     }
 
     try {
