@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_CONFIG, computeLayer2Signal, resolveConfig } from "../layer2-signal";
+
+// Realistic thresholds so the "score compensation" leak is proven, not assumed:
+// minScore 8 + minGap 2 with EMA7/EMA30. Stretch + RSI isolated off in the
+// uptrend tests so ONLY the trend gate decides (mirrors rsi-guard.test.ts).
+const BASE_CFG = resolveConfig({
+  minScore: 8,
+  minGap: 2,
+  maxEmaStretchPct: 0,
+  rsiLongGuard: false,
+});
+
+/** Downtrend closes: EMA7 < EMA30. */
+function downCloses(n = 60, base = 100): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(base - i * 0.5);
+  return out;
+}
+
+/** Uptrend closes with small pullbacks so RSI stays under 78 (isolated anyway). */
+function upCloses(n = 60, base = 100): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(base + i * 0.5 + (i % 2) * 0.3);
+  return out;
+}
+
+describe("LONG hard trend gate (longTrendGate, 2026-09-10)", () => {
+  it("default config ships the gate ON", () => {
+    expect(DEFAULT_CONFIG.longTrendGate).toBe(true);
+    expect(resolveConfig({}).longTrendGate).toBe(true);
+    expect(resolveConfig({ longTrendGate: false }).longTrendGate).toBe(false);
+  });
+
+  it("blocks LONG when EMA fast <= EMA slow despite score compensation (the 09-02..10 leak)", () => {
+    // Downtrend EMAs + heavy positive book/flow: longScore = -10 (EMA down)
+    // + 0.9*22 (book) + 0.9*22 (flow) + 4 (tight spread) = 33.6 >= 8 and >=
+    // shortScore + 2 — the OLD compensating model would enter this LONG.
+    const s = computeLayer2Signal(downCloses(), 0.9, 0.9, null, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    expect(s.longScore).toBeGreaterThanOrEqual(8);
+    expect(s.side).toBeNull();
+    expect(s.trendBlocked).toBe(true);
+    expect(s.reasons.join(" ")).toMatch(/trend gate/i);
+  });
+
+  it("blocks LONG on an exact EMA tie (gate is emaFast > emaSlow, strict)", () => {
+    // Flat closes → EMA7 === EMA30 === 100. Book/flow alone carries the score
+    // to LONG; the tie must veto. The trend gate runs FIRST (before stretch/
+    // RSI), so trendBlocked reports even though RSI would also be extreme.
+    const flat = Array.from({ length: 60 }, () => 100);
+    const s = computeLayer2Signal(flat, 0.9, 0.9, null, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    expect(s.side).toBeNull();
+    expect(s.trendBlocked).toBe(true);
+  });
+
+  it("does not block LONG when EMA fast > EMA slow", () => {
+    const s = computeLayer2Signal(upCloses(), 0.5, 0.5, null, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    expect(s.side).toBe("LONG");
+    expect(s.trendBlocked).toBe(false);
+  });
+
+  it("does not touch SHORT (no mirror gate shipped)", () => {
+    // Uptrend EMAs + heavy seller flow → SHORT; the long-only gate must stay out.
+    const s = computeLayer2Signal(upCloses(), -0.9, -0.9, null, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    expect(s.side).toBe("SHORT");
+    expect(s.trendBlocked).toBe(false);
+  });
+
+  it("gate disabled (longTrendGate=false) restores the old compensating behavior", () => {
+    const cfg = resolveConfig({ ...BASE_CFG, longTrendGate: false });
+    const s = computeLayer2Signal(downCloses(), 0.9, 0.9, null, 0.5, 0.4, 0.02, 1e8, cfg);
+    expect(s.side).toBe("LONG");
+    expect(s.trendBlocked).toBe(false);
+  });
+});
