@@ -579,6 +579,7 @@ export const updateLiveEnrichment = mutation({
       distToSwingSr: v.optional(v.number()),
       fundingRate: v.optional(v.number()),
       openInterestDelta: v.optional(v.number()),
+      oiAtEntry: v.optional(v.number()),
       bidAskImbalance: v.optional(v.number()),
       pairVsBtc1h: v.optional(v.number()),
     }),

@@ -389,8 +389,10 @@ export const marketDataTick = action({
       const rows: any[] = Array.isArray(uni?.data) ? uni.data : [];
       for (const r of rows) {
         const sym = String(r?.symbol ?? "");
+        // strip exactly "_USDT" (5 chars) — slice(0,-6) was an off-by-one that
+        // mangled every key ("SOL_USDT" → "SO") and only matched by collision.
         if (sym.endsWith("_USDT") && r?.holdVol != null) {
-          oiMap[sym.slice(0, -6)] = Number(r.holdVol);
+          oiMap[sym.replace(/_USDT$/, "")] = Number(r.holdVol);
         }
       }
     } catch {
