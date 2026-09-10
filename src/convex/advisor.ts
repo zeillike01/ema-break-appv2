@@ -35,7 +35,11 @@ import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import { LAYER1_PAIRS } from "../lib/tracked-pairs";
 import { fetchKlines } from "../lib/mexc/mexcFetchers";
-import { evaluateAdvisor, type AdvisorPairState } from "../lib/htf-advisor";
+import {
+  evaluateAdvisor,
+  ADVISOR_MACD_DEFAULTS,
+  type AdvisorPairState,
+} from "../lib/htf-advisor";
 
 const ADVISOR_4H_BARS = 400; // ~66 days — enough for pivots, RSI, VWAP, profile
 const TICK_MAX_AGE_MS = 48 * 60 * 60 * 1000; // keep advisor ticks < 48h (pruned on insert)
@@ -165,6 +169,28 @@ function advisorConfigFrom(config: any) {
       typeof config?.advisorWeakWeight === "number"
         ? config.advisorWeakWeight
         : 0.5,
+    // MACD family (2026-09-10): enabled + normal weight (1) by default —
+    // the lab's measured best integration for the 6/14/10 proposal.
+    advisorMacdEnabled:
+      typeof config?.advisorMacdEnabled === "boolean"
+        ? config.advisorMacdEnabled
+        : true,
+    advisorMacdWeight:
+      typeof config?.advisorMacdWeight === "number"
+        ? config.advisorMacdWeight
+        : 1,
+    advisorMacdFast:
+      typeof config?.advisorMacdFast === "number"
+        ? config.advisorMacdFast
+        : ADVISOR_MACD_DEFAULTS.fast,
+    advisorMacdSlow:
+      typeof config?.advisorMacdSlow === "number"
+        ? config.advisorMacdSlow
+        : ADVISOR_MACD_DEFAULTS.slow,
+    advisorMacdSignal:
+      typeof config?.advisorMacdSignal === "number"
+        ? config.advisorMacdSignal
+        : ADVISOR_MACD_DEFAULTS.signal,
   };
 }
 
@@ -182,6 +208,8 @@ function toStored(s: AdvisorPairState) {
     cmfBear: s.cmfBear, cmfBull: s.cmfBull,
     vwapExhaustLong: s.vwapExhaustLong, vwapExhaustShort: s.vwapExhaustShort,
     thinZoneLong: s.thinZoneLong, thinZoneShort: s.thinZoneShort,
+    macdBearDiv: s.macdBearDiv, macdBullDiv: s.macdBullDiv,
+    histXDown: s.histXDown, histXUp: s.histXUp,
     longStatus: s.long.status,
     longVotes: s.long.votes,
     shortStatus: s.short.status,
@@ -284,6 +312,11 @@ export const advisorTick = action({
             advisorRsiExtreme: rsiExtreme,
             advisorStrongWeight: strongWeight,
             advisorWeakWeight: weakWeight,
+            advisorMacdEnabled: cfg.advisorMacdEnabled,
+            advisorMacdWeight: cfg.advisorMacdWeight,
+            advisorMacdFast: cfg.advisorMacdFast,
+            advisorMacdSlow: cfg.advisorMacdSlow,
+            advisorMacdSignal: cfg.advisorMacdSignal,
           });
           if (!state) {
             results.push(`${pair}: skip (insufficient 4H history)`);
@@ -541,6 +574,8 @@ export const getBtcChartData = action({
       adBear: r.adBear, adBull: r.adBull, cmfBear: r.cmfBear, cmfBull: r.cmfBull,
       vwapExhaustLong: r.vwapExhaustLong, vwapExhaustShort: r.vwapExhaustShort,
       thinZoneLong: r.thinZoneLong, thinZoneShort: r.thinZoneShort,
+      macdBearDiv: r.macdBearDiv ?? false, macdBullDiv: r.macdBullDiv ?? false,
+      histXDown: r.histXDown ?? false, histXUp: r.histXUp ?? false,
       longStatus: r.longStatus, longVotes: r.longVotes,
       shortStatus: r.shortStatus, shortVotes: r.shortVotes,
       longReasons: r.longReasons ?? [], shortReasons: r.shortReasons ?? [],

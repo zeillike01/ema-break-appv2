@@ -254,6 +254,13 @@ export const updateConfig = mutation({
     // Weighted-vote model (2026-09-08): strong/weak signal weights.
     advisorStrongWeight: v.optional(v.number()),
     advisorWeakWeight: v.optional(v.number()),
+    // MACD vote family (2026-09-10): divergence + hist-flip flags on the 4H
+    // filter TF, normal weight by default (lab-validated, see htf-advisor.ts).
+    advisorMacdEnabled: v.optional(v.boolean()),
+    advisorMacdWeight: v.optional(v.number()),
+    advisorMacdFast: v.optional(v.number()),
+    advisorMacdSlow: v.optional(v.number()),
+    advisorMacdSignal: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;

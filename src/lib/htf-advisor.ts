@@ -46,6 +46,12 @@
  * +$68.44 vs uniform +$55.99 at threshold 2. Config knobs:
  * advisorStrongWeight / advisorWeakWeight.
  *
+ * MACD family (2026-09-10): MACD-line divergence (same pivot machinery) plus
+ * fresh 4H histogram sign flips, computed with configurable params (default
+ * 6/14/10 per the user's proposal; the sweep's best 5/13/8 is within noise).
+ * Weighted NORMAL (1) — the integration replay showed +$62.49 marginal
+ * (+$34.21 LONG, +$28.28 SHORT) vs $0 at weak and less net at strong.
+ *
  * Contracts:
  *   - PURE: no I/O, no Convex imports — shared by the paper engine
  *     (strategyEngine) and later the live engine (liveBroker).
@@ -82,6 +88,21 @@ export interface AdvisorConfig {
   // old uniform model. Replay: weighted nets +$68.44 vs uniform +$55.99.
   advisorStrongWeight: number;       // strong signal vote weight (default 2)
   advisorWeakWeight: number;         // weak signal vote weight (default 0.5)
+  // MACD vote family (2026-09-10): MACD-line divergence (pivot-based, same
+  // R=2 confirm as the other divergence flags) + fresh histogram sign flips
+  // on the 4H filter TF. Lab (run-macd-advisor-lab.ts, layer2 book replay):
+  // MACD(6,14,10) at NORMAL weight adds +$62.49 marginal on vetoes the
+  // shipped stack missed (10 new LONG vetoes net +$34.21, 16 new SHORT
+  // vetoes net +$28.28). Flag buckets: SHORT macd bull-div 0% WR (6t),
+  // SHORT hist flip-up 20% WR (20t, +$49.88 saved), LONG hist flip-down
+  // 43% WR with +$63.70 PnL when vetoed. At weak (0.5) it never crosses a
+  // threshold (SHORT veto needs 1) — dead weight; at strong (2) it adds
+  // more collateral for less net (+$53.53). Default: enabled, weight 1.
+  advisorMacdEnabled: boolean;
+  advisorMacdWeight: number;         // vote weight per MACD flag (default 1, normal)
+  advisorMacdFast: number;           // default 6
+  advisorMacdSlow: number;           // default 14
+  advisorMacdSignal: number;         // default 10
 }
 
 /** Per-signal vote weights — the classification table for the weighted model. */
@@ -90,6 +111,9 @@ export interface AdvisorSignalWeights {
   rsiBull: number; obvBull: number; adBull: number; cmfBull: number;
   vwapExhaustLong: number; vwapExhaustShort: number;
   thinZoneLong: number; thinZoneShort: number;
+  // MACD family (2026-09-10) — normal weight by default (measured, see
+  // AdvisorConfig.advisorMacdWeight for the lab evidence).
+  macdBearDiv: number; macdBullDiv: number; histXDown: number; histXUp: number;
 }
 
 /**
@@ -103,14 +127,16 @@ export interface AdvisorSignalWeights {
  * replay showed thin-zone-near-highs is only a tell WITH confluence (20% WR
  * at 2 votes) and noise alone (38% WR as a single veto).
  */
-export function advisorSignalWeights(cfg: Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight">): AdvisorSignalWeights {
+export function advisorSignalWeights(cfg: Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorMacdWeight">): AdvisorSignalWeights {
   const strong = cfg.advisorStrongWeight;
   const weak = cfg.advisorWeakWeight;
+  const macdW = cfg.advisorMacdWeight;
   return {
     rsiBear: weak, obvBear: weak, adBear: 1, cmfBear: 1,
     rsiBull: strong, obvBull: strong, adBull: strong, cmfBull: strong,
     vwapExhaustLong: 1, vwapExhaustShort: 1,
     thinZoneLong: 1, thinZoneShort: strong,
+    macdBearDiv: macdW, macdBullDiv: macdW, histXDown: macdW, histXUp: macdW,
   };
 }
 
@@ -136,6 +162,12 @@ export interface AdvisorPairState {
   vwapExhaustShort: boolean; // stretched below VWAP + RSI cold + CMF loading
   thinZoneLong: boolean;     // price in thin volume bucket near recent highs
   thinZoneShort: boolean;    // price in thin volume bucket near recent lows
+  // MACD flags (2026-09-10) — divergence (pivot R=2 confirmed) + fresh
+  // histogram sign flips within MACD_HIST_FLIP_BARS closed 4H bars.
+  macdBearDiv: boolean;
+  macdBullDiv: boolean;
+  histXDown: boolean;
+  histXUp: boolean;
   long: AdvisorSideVerdict;
   short: AdvisorSideVerdict;
 }
@@ -157,6 +189,12 @@ export interface StoredAdvisorMetrics {
   // short-flow backtest and the panel readout; the veto gate ignores them.
   thinZoneLong?: boolean;
   thinZoneShort?: boolean;
+  // MACD(6,14,10) flags (2026-09-10) — divergence (pivot R=2 confirmed) and
+  // fresh histogram sign flips. Normal-weight votes; see AdvisorConfig.
+  macdBearDiv?: boolean;
+  macdBullDiv?: boolean;
+  histXDown?: boolean;
+  histXUp?: boolean;
 }
 
 /**
@@ -226,6 +264,10 @@ const VWAP_BARS = 24;    // 4 days of 4H bars
 const PROFILE_BARS = 96; // 16 days of 4H bars for the volume profile
 const PROFILE_BINS = 20;
 const MIN_BARS = 120;    // below this, fail open
+const MACD_HIST_FLIP_BARS = 3; // histogram flip is "fresh" within N closed bars (lab parity)
+
+/** Default MACD params (the user's proposal; the lab's 5/13/8 is within noise). */
+export const ADVISOR_MACD_DEFAULTS = { fast: 6, slow: 14, signal: 10 } as const;
 
 // ── Indicator series ──
 
@@ -300,6 +342,49 @@ function vwapSeries(k: Kline[], period: number): number[] {
     if (i >= period - 1 && vol > 0) out[i] = pv / vol;
   }
   return out;
+}
+
+/** EMA series seeded with an SMA of the first `period` closes. */
+function emaSeries(values: number[], period: number): number[] {
+  const out = new Array(values.length).fill(NaN);
+  if (values.length < period) return out;
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += values[i];
+  let prev = sum / period;
+  out[period - 1] = prev;
+  const k = 2 / (period + 1);
+  for (let i = period; i < values.length; i++) {
+    prev = values[i] * k + prev * (1 - k);
+    out[i] = prev;
+  }
+  return out;
+}
+
+/**
+ * MACD line + histogram (line − signal EMA of the line). The signal EMA is
+ * computed over the line's valid (non-NaN) segment so the warm-up matches
+ * the lab's macdSeries exactly.
+ */
+export function macdSeries(
+  closes: number[],
+  fast: number,
+  slow: number,
+  signal: number,
+): { line: number[]; hist: number[] } {
+  const f = emaSeries(closes, fast);
+  const s = emaSeries(closes, slow);
+  const line = closes.map((_, i) =>
+    Number.isFinite(f[i]) && Number.isFinite(s[i]) ? f[i] - s[i] : NaN,
+  );
+  const firstValid = line.findIndex((v) => Number.isFinite(v));
+  const compact = firstValid >= 0 ? line.slice(firstValid) : [];
+  const sigCompact = emaSeries(compact, signal);
+  const hist = new Array(closes.length).fill(NaN);
+  for (let i = 0; i < sigCompact.length; i++) {
+    const idx = firstValid + i;
+    if (Number.isFinite(sigCompact[i])) hist[idx] = line[idx] - sigCompact[i];
+  }
+  return { line, hist };
 }
 
 // ── Pivots + divergence ──
@@ -389,7 +474,7 @@ export function evaluateAdvisor(
   cfg: Pick<
     AdvisorConfig,
     "advisorVetoThreshold" | "advisorDivergenceAgeBars" | "advisorVwapExtremePct" | "advisorRsiExtreme"
-  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold">>,
+  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold" | "advisorMacdEnabled" | "advisorMacdWeight" | "advisorMacdFast" | "advisorMacdSlow" | "advisorMacdSignal">>,
 ): AdvisorPairState | undefined {
   if (!klines || klines.length < MIN_BARS) return undefined;
 
@@ -421,6 +506,34 @@ export function evaluateAdvisor(
   const adBull = withinAge(adBullFire, lastIdx, age);
   const cmfBear = withinAge(cmfBearFire, lastIdx, age);
   const cmfBull = withinAge(cmfBullFire, lastIdx, age);
+
+  // ── MACD family (2026-09-10) ──
+  // Divergence on the MACD line with the same pivot rules (R=2, min sep 3),
+  // plus a fresh histogram sign flip within the last 3 closed bars. Disabled
+  // (or misconfigured) → all-false, zero votes: a config typo must never
+  // silently veto entries.
+  const macdEnabled =
+    cfg.advisorMacdEnabled !== false &&
+    (cfg.advisorMacdFast ?? ADVISOR_MACD_DEFAULTS.fast) > 0 &&
+    (cfg.advisorMacdSlow ?? ADVISOR_MACD_DEFAULTS.slow) > (cfg.advisorMacdFast ?? ADVISOR_MACD_DEFAULTS.fast) &&
+    (cfg.advisorMacdSignal ?? ADVISOR_MACD_DEFAULTS.signal) > 0;
+  let macdBearDiv = false, macdBullDiv = false, histXDown = false, histXUp = false;
+  const mFast = cfg.advisorMacdFast ?? ADVISOR_MACD_DEFAULTS.fast;
+  const mSlow = cfg.advisorMacdSlow ?? ADVISOR_MACD_DEFAULTS.slow;
+  const mSig = cfg.advisorMacdSignal ?? ADVISOR_MACD_DEFAULTS.signal;
+  if (macdEnabled) {
+    const { line: macdLine, hist: macdHist } = macdSeries(closes, mFast, mSlow, mSig);
+    const macdBearFire = lastDivergence(highs, macdLine, "bearish");
+    const macdBullFire = lastDivergence(lows, macdLine, "bullish");
+    macdBearDiv = withinAge(macdBearFire, lastIdx, age);
+    macdBullDiv = withinAge(macdBullFire, lastIdx, age);
+    for (let i = Math.max(1, lastIdx - MACD_HIST_FLIP_BARS + 1); i <= lastIdx; i++) {
+      const a = macdHist[i - 1], b = macdHist[i];
+      if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+      if (a > 0 && b <= 0) histXDown = true;
+      if (a < 0 && b >= 0) histXUp = true;
+    }
+  }
 
   const rsiVal = rsi[lastIdx];
   const cmfVal = cmf[lastIdx];
@@ -455,13 +568,15 @@ export function evaluateAdvisor(
   // advisorSignalWeights() classifies each flag: strong (thin zones, bullish
   // divergence), normal (A/D/CMF bearish, VWAP stretch), weak (RSI/OBV
   // bearish). Uniform weights (1/1) reproduce the original model.
-  const w = advisorSignalWeights({ advisorStrongWeight: strongWeight, advisorWeakWeight: weakWeight });
+  const w = advisorSignalWeights({ advisorStrongWeight: strongWeight, advisorWeakWeight: weakWeight, advisorMacdWeight: cfg.advisorMacdWeight ?? 1 });
   const longVotes = (rsiBear ? w.rsiBear : 0) + (obvBear ? w.obvBear : 0) +
     (adBear ? w.adBear : 0) + (cmfBear ? w.cmfBear : 0) +
-    (vwapExhaustLong ? w.vwapExhaustLong : 0) + (thin.long ? w.thinZoneLong : 0);
+    (vwapExhaustLong ? w.vwapExhaustLong : 0) + (thin.long ? w.thinZoneLong : 0) +
+    (macdBearDiv ? w.macdBearDiv : 0) + (histXDown ? w.histXDown : 0);
   const shortVotes = (rsiBull ? w.rsiBull : 0) + (obvBull ? w.obvBull : 0) +
     (adBull ? w.adBull : 0) + (cmfBull ? w.cmfBull : 0) +
-    (vwapExhaustShort ? w.vwapExhaustShort : 0) + (thin.short ? w.thinZoneShort : 0);
+    (vwapExhaustShort ? w.vwapExhaustShort : 0) + (thin.short ? w.thinZoneShort : 0) +
+    (macdBullDiv ? w.macdBullDiv : 0) + (histXUp ? w.histXUp : 0);
 
   const longReasons: string[] = [];
   if (rsiBear) longReasons.push("4H RSI bearish divergence (price HH, RSI LH)");
@@ -470,6 +585,8 @@ export function evaluateAdvisor(
   if (cmfBear) longReasons.push("4H CMF bearish divergence (price HH, CMF LH)");
   if (vwapExhaustLong) longReasons.push(`Stretched ${vwapDistPct.toFixed(1)}% above 4H VWAP with RSI ${rsiVal.toFixed(0)} & draining CMF`);
   if (thin.long) longReasons.push("Price in thin-volume zone near 4H highs");
+  if (macdBearDiv) longReasons.push(`4H MACD(${mFast}/${mSlow}/${mSig}) bearish divergence (price HH, MACD line LH)`);
+  if (histXDown) longReasons.push(`4H MACD histogram flipped down within ${MACD_HIST_FLIP_BARS} bars`);
 
   const shortReasons: string[] = [];
   if (rsiBull) shortReasons.push("4H RSI bullish divergence (price LL, RSI HL)");
@@ -478,6 +595,8 @@ export function evaluateAdvisor(
   if (cmfBull) shortReasons.push("4H CMF bullish divergence (price LL, CMF HL)");
   if (vwapExhaustShort) shortReasons.push(`Stretched ${Math.abs(vwapDistPct).toFixed(1)}% below 4H VWAP with RSI ${rsiVal.toFixed(0)} & loading CMF`);
   if (thin.short) shortReasons.push("Price in thin-volume zone near 4H lows");
+  if (macdBullDiv) shortReasons.push(`4H MACD(${mFast}/${mSlow}/${mSig}) bullish divergence (price LL, MACD line HL)`);
+  if (histXUp) shortReasons.push(`4H MACD histogram flipped up within ${MACD_HIST_FLIP_BARS} bars`);
 
   return {
     price,
@@ -492,6 +611,7 @@ export function evaluateAdvisor(
     vwapExhaustLong, vwapExhaustShort,
     thinZoneLong: thin.long,
     thinZoneShort: thin.short,
+    macdBearDiv, macdBullDiv, histXDown, histXUp,
     long: {
       status: longVotes >= longThreshold ? "veto" : "ok",
       votes: longVotes,
