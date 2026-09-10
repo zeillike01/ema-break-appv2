@@ -515,20 +515,30 @@ export function computeLayer2Signal(
     emaFastVal > 0 && lastClose > 0 ? ((emaFastVal - lastClose) / emaFastVal) * 100 : 0;
   const stretchEnabled = cfg.maxEmaStretchPct > 0;
 
-  // RSI(7) wick guard (2026-09-09, LONG side only): Wilder RSI on the last
-  // 8 closes — exactly the bar the signal fires on. Long-only because the
-  // measured short-side mirror blocked profitable trades (see config docs).
+  // RSI(7) wick guard (2026-09-09, LONG side only): WILDER-smoothed RSI over
+  // the full closed-15m series, anchored to the last closed bar. Long-only
+  // because the measured short-side mirror blocked profitable trades (see
+  // config docs). (2026-09-10 audit: this was a simple 7-bar window mean
+  // (Cutler-style) while BOTH validating backtests replayed Wilder smoothing
+  // — the 78 threshold is calibrated to Wilder, so the engine now matches it
+  // exactly. Same O(n) cost; the (6/7)^k seed decay makes the 400-bar series
+  // indistinguishable from the backtests' 1000-bar replay.)
   let rsi7: number | null = null;
   if (closes.length >= 8) {
     let avgG = 0;
     let avgL = 0;
-    for (let i = closes.length - 7; i < closes.length; i++) {
+    for (let i = 1; i <= 7 && i < closes.length; i++) {
       const ch = closes[i] - closes[i - 1];
       if (ch >= 0) avgG += ch;
       else avgL -= ch;
     }
     avgG /= 7;
     avgL /= 7;
+    for (let i = 8; i < closes.length; i++) {
+      const ch = closes[i] - closes[i - 1];
+      avgG = (avgG * 6 + Math.max(ch, 0)) / 7;
+      avgL = (avgL * 6 + Math.max(-ch, 0)) / 7;
+    }
     rsi7 = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
   }
 
