@@ -19,7 +19,9 @@
  *   - Second pass with advisorMacdEnabled:false attributes how much of the
  *     gating comes from the newly shipped MACD family.
  *
- * Usage: bun run src/lib/run-15m-macd-htf-lab.ts
+ * Usage: bun run src/lib/run-15m-macd-htf-lab.ts [signalsExport.json] [tf=15m|1h]
+ *
+ * Passes: raw (no gate) → + advisor (MACD on) → + advisor (MACD off).
  */
 
 import * as fs from "fs";
@@ -33,12 +35,13 @@ import {
 } from "./htf-advisor";
 
 const SIGNALS_FILE = process.argv[2] ?? "/tmp/signals-export.json";
+const TF = process.argv[3] === "1h" ? "1h" : "15m";
 const SL_PCT = 0.015;
 const TP_PCT = 0.03;
 const FEE_R = 0.08;
 const MAX_HOLD = 200;
 const WARMUP = 40;
-const BARS_15M = 1150;
+const BARS_SIG = 1150; // 15m ≈ 12 days · 1h ≈ 48 days
 const BARS_4H = 400;
 
 const VARIANTS = [
@@ -202,28 +205,34 @@ async function main(): Promise<void> {
   const raw: any[] = doc.signals ?? doc;
   const pairs = [...new Set(raw.map((s) => s.pair).filter(Boolean))];
   console.log(
-    `universe: ${pairs.length} pairs · last ${BARS_15M} 15m bars (~12d) · SL 1.5%/TP 3% (2R) · fees ${FEE_R}R · one position/pair · advisor L2/S1 both-mode`,
+    `universe: ${pairs.length} pairs · last ${BARS_SIG} ${TF} bars (${TF === "1h" ? "~48d" : "~12d"}) · SL 1.5%/TP 3% (2R) · fees ${FEE_R}R · one position/pair · advisor L2/S1 both-mode`,
   );
 
-  const k15 = new Map<string, Kline[]>();
+  const kSig = new Map<string, Kline[]>();
   const k4h = new Map<string, Kline[]>();
   for (const p of pairs) {
-    try { k15.set(p, await fetchKlines(p, "15m", BARS_15M)); } catch { /* skip */ }
+    try { kSig.set(p, await fetchKlines(p, TF, BARS_SIG)); } catch { /* skip */ }
     try { k4h.set(p, await fetchKlines(p, "4h", BARS_4H)); } catch { /* fail open */ }
   }
   let btc4h: Kline[] = [];
   try { btc4h = await fetchKlines("BTC", "4h", BARS_4H); } catch { /* fail open */ }
 
-  for (const macdOn of [true, false] as const) {
-    console.log(`\n══ flip + advisor (advisorMacdEnabled: ${macdOn}) ══`);
-    const btcStates = btc4h.length ? advisorStates4h(btc4h, macdOn) : undefined;
+  const passes = [
+    { label: "raw (no gate)", gate: false, macdOn: true },
+    { label: "+ advisor", gate: true, macdOn: true },
+    { label: "+ advisor, MACD off", gate: true, macdOn: false },
+  ] as const;
+  for (const pass of passes) {
+    console.log(`\n══ flip(${TF}) ${pass.label} ══`);
+    const btcStates = pass.gate && btc4h.length ? advisorStates4h(btc4h, pass.macdOn) : undefined;
     for (const v of VARIANTS) {
       const agg: WalkResult = { trades: [], vetoes: 0, shadowR: 0 };
       for (const p of pairs) {
-        const kl = k15.get(p);
+        const kl = kSig.get(p);
         const k4 = k4h.get(p);
         if (!kl || kl.length < WARMUP + 10) continue;
-        const adv = k4 && k4.length >= 140 ? advisorStates4h(k4, macdOn) : undefined;
+        // Pairs without usable 4H history fail open (no gate), like production.
+        const adv = pass.gate && k4 && k4.length >= 140 ? advisorStates4h(k4, pass.macdOn) : undefined;
         const hist = macdHist(kl.map((k) => k.close), v.f, v.s, v.g);
         const res = runPair(kl, hist, adv, btcStates);
         agg.trades.push(...res.trades);
