@@ -808,6 +808,11 @@ export function StrategyConfigPanel() {
                     ? "BTC's 4H verdict gates every entry — pure macro/regime layer."
                     : "Either veto blocks — recommended (replay: 58.5% WR · +579.7R vs +484.1R at the same 36.3R drawdown)."}
               </p>
+              <p className="mt-1.5 text-[10px] leading-relaxed text-slate-400">
+                Vote pool: RSI/OBV/A-D/CMF divergence · VWAP stretch · thin zones ·
+                <span className="font-semibold text-slate-600"> MACD(6,14,10) divergence + histogram flips</span> (weight 1 —
+                lab: +$62.49 marginal, SHORT bull-div 0% WR). Tune in the Advisor group above.
+              </p>
             </div>
           )}
           {advisorEnabled && advisorState && advisorState.vetoed.length > 0 && (
