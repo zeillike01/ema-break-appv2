@@ -47,6 +47,10 @@ type AdvisorRow = {
   cmfBear: boolean; cmfBull: boolean;
   vwapExhaustLong: boolean; vwapExhaustShort: boolean;
   thinZoneLong: boolean; thinZoneShort: boolean;
+  // MACD family (2026-09-10) — present on rows written after the MACD
+  // integration; optional so pre-MACD history rows stay assignable.
+  macdBearDiv?: boolean; macdBullDiv?: boolean;
+  histXDown?: boolean; histXUp?: boolean;
   longStatus: string;
   longVotes: number;
   shortStatus: string;
@@ -156,8 +160,8 @@ export function BtcChart() {
     const markers: any[] = [];
     for (const a of data.advisor) {
       const t = Math.floor(a.barTime / 1000) as UTCTimestamp;
-      const bearish = a.rsiBear || a.obvBear || a.adBear || a.cmfBear;
-      const bullish = a.rsiBull || a.obvBull || a.adBull || a.cmfBull;
+      const bearish = a.rsiBear || a.obvBear || a.adBear || a.cmfBear || a.macdBearDiv || a.histXDown;
+      const bullish = a.rsiBull || a.obvBull || a.adBull || a.cmfBull || a.macdBullDiv || a.histXUp;
       if (a.longStatus === "veto") {
         markers.push({
           time: t, position: "aboveBar", color: BEAR, shape: "arrowDown",
