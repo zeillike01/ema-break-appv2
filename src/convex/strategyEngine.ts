@@ -528,6 +528,18 @@ async function processPair(
     const stopDistPrice = entryPrice * slPct;
     const sizeCoin = riskAmount / stopDistPrice;
 
+    // ANALYTICS FINDING (2026-09-03): blocklisted pairs (ENA) are negative in
+    // both config eras and BAD_ENTRY-concentrated. Tunable via updateConfig.
+    // (2026-09-10 audit: moved ABOVE the enrichment — a blocked pair used to
+    // burn the full 6-fetch enrichment + OI query before its result was
+    // discarded; blocklisted pairs signal regularly, so this was pure waste.)
+    if ((cfg.blocklist ?? []).includes(pair)) {
+      return {
+        pair,
+        result: `${pair}: blocked — on config blocklist (${(cfg.blocklist ?? []).join(", ")})`,
+      };
+    }
+
     // buildTradeEnrichment still records htfTrend1h (EMA-20 read) on every
     // stored trade for analytics continuity — the GATE itself no longer reads
     // it; it evaluates the per-side period above, before the price fetch.
@@ -537,15 +549,6 @@ async function processPair(
       buildTradeEnrichment(pair, klines, signalBarTime),
       ctx.runQuery(api.marketData.getOiContext, { pair }).catch(() => null),
     ]);
-
-    // ANALYTICS FINDING (2026-09-03): blocklisted pairs (ENA) are negative in
-    // both config eras and BAD_ENTRY-concentrated. Tunable via updateConfig.
-    if ((cfg.blocklist ?? []).includes(pair)) {
-      return {
-        pair,
-        result: `${pair}: blocked — on config blocklist (${(cfg.blocklist ?? []).join(", ")})`,
-      };
-    }
 
     // Insert trade
     const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {

@@ -234,19 +234,32 @@ export const getOiContext = query({
       .collect();
     let oiNow: number | undefined;
     let oi4hAgo: number | undefined;
+    let oi4hAgoAt = 0;
     for (const t of ticks) {
       const oi = t.metrics?.[args.pair]?.oi;
       if (typeof oi !== "number" || oi <= 0) continue;
-      if (oi4hAgo === undefined) oi4hAgo = oi;
+      if (oi4hAgo === undefined) {
+        oi4hAgo = oi;
+        oi4hAgoAt = t.timestamp;
+      }
       oiNow = oi;
     }
     if (oiNow == null || oi4hAgo == null || oi4hAgo <= 0) {
       return { oiNow: oiNow ?? null, oi4hAgo: null, deltaPct: null };
     }
+    const deltaPct = +(((oiNow - oi4hAgo) / oi4hAgo) * 100).toFixed(3);
+    // Sanity guards (2026-09-10 audit):
+    // 1. Universe OI never moves ±25% in 4h — a bigger delta means a poisoned
+    //    row (pre-fix symbol-mangling bug, a fetch hiccup, or a delisting);
+    //    log the snapshot but not a nonsense delta.
+    // 2. The oldest sample must be ≥3h old, else "4hAgo" is really "a few
+    //    minutes ago" and the near-zero delta washes out the series until
+    //    real history accumulates.
+    const saneDelta = Math.abs(deltaPct) <= 25 && now - oi4hAgoAt >= 3 * 3600 * 1000;
     return {
       oiNow,
       oi4hAgo,
-      deltaPct: +(((oiNow - oi4hAgo) / oi4hAgo) * 100).toFixed(3),
+      deltaPct: saneDelta ? deltaPct : null,
     };
   },
 });

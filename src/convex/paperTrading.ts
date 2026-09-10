@@ -329,10 +329,12 @@ export async function buildTradeEnrichment(
   }
 
   // OI (2026-09-09): openInterestDelta = true % change vs the Layer-1 tick
-  // ~4h ago (caller-supplied from the tick OI series); oiAtEntry = raw
-  // holdVol snapshot (oiCtx's live read wins over the entry-ticker fallback).
+  // ~4h ago (caller-supplied from the tick OI series). oiAtEntry (2026-09-10
+  // audit): the entry-ticker holdVol is the FRESHEST read (taken at the entry
+  // moment; the newest tick can be ≤5 min stale), so it wins — the tick
+  // series value is only a fallback when the ticker snapshot is missing.
   if (oiCtx?.deltaPct != null) openInterestDelta = oiCtx.deltaPct;
-  if (oiCtx?.oiNow != null) oiAtEntry = oiCtx.oiNow;
+  if (oiAtEntry === undefined && oiCtx?.oiNow != null) oiAtEntry = oiCtx.oiNow;
 
   return {
     session, regime, volPct, spreadPct, btcTrendAtEntry, btcChange1h, atrPctAtEntry: volPct,
