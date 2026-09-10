@@ -31,7 +31,8 @@
  */
 
 import * as fs from "fs";
-import { fetchKlines, type Kline } from "./mexc/mexcFetchers";
+import type { Kline } from "./mexc/types";
+import { fetchKlines } from "./mexc/mexcFetchers";
 
 const SIGNALS_FILE = process.argv[2] ?? "/tmp/signals-export.json";
 const TRADES_FILE = process.argv[3] ?? "/tmp/trades-export2.json";
