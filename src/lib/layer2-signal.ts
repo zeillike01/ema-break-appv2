@@ -133,6 +133,16 @@ export interface StrategyConfig {
   // uniform voting.
   advisorStrongWeight: number;       // strong signal weight (default 2)
   advisorWeakWeight: number;         // weak signal weight (default 0.5)
+  // MACD vote family (2026-09-10): MACD-line divergence + fresh histogram
+  // sign flips on the 4H filter TF. NORMAL weight (1) by default — the
+  // integration replay measured +$62.49 marginal for 6/14/10 at weight 1
+  // (weight 0.5 never crosses a threshold; strong 2 nets less on LONG).
+  // Pure logic in htf-advisor.ts (ADVISOR_MACD_DEFAULTS = 6/14/10).
+  advisorMacdEnabled: boolean;
+  advisorMacdWeight: number;         // per-flag vote weight (default 1, normal)
+  advisorMacdFast: number;           // default 6
+  advisorMacdSlow: number;           // default 14 (must stay > fast or family disables)
+  advisorMacdSignal: number;         // default 10
   // SHORT FLOW GATE (2026-09-09, paper + live, default ON): SHORT entries
   // require aggressive-seller confirmation on the L1 flow snapshot
   // (flowBias < 0). Backtested on real Sep 2-8 signals (7/30 + combo
@@ -253,6 +263,13 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // longer veto). Thin zones near 4H highs stay 1. Both 1 = old uniform.
   advisorStrongWeight: 2,
   advisorWeakWeight: 0.5,
+  // MACD family: enabled, NORMAL weight (lab-validated for 6/14/10; see
+  // AdvisorConfig in htf-advisor.ts for the bucket economics).
+  advisorMacdEnabled: true,
+  advisorMacdWeight: 1,
+  advisorMacdFast: 6,
+  advisorMacdSlow: 14,
+  advisorMacdSignal: 10,
   // Short flow gate: ON by default on both books (see interface comment).
   shortFlowGate: true,
   // Hard EMA trend gates: ON by default (see interface comment) — both ship
@@ -323,6 +340,11 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     advisorRsiExtreme: c.advisorRsiExtreme ?? DEFAULT_CONFIG.advisorRsiExtreme,
     advisorStrongWeight: c.advisorStrongWeight ?? DEFAULT_CONFIG.advisorStrongWeight,
     advisorWeakWeight: c.advisorWeakWeight ?? DEFAULT_CONFIG.advisorWeakWeight,
+    advisorMacdEnabled: c.advisorMacdEnabled ?? DEFAULT_CONFIG.advisorMacdEnabled,
+    advisorMacdWeight: c.advisorMacdWeight ?? DEFAULT_CONFIG.advisorMacdWeight,
+    advisorMacdFast: c.advisorMacdFast ?? DEFAULT_CONFIG.advisorMacdFast,
+    advisorMacdSlow: c.advisorMacdSlow ?? DEFAULT_CONFIG.advisorMacdSlow,
+    advisorMacdSignal: c.advisorMacdSignal ?? DEFAULT_CONFIG.advisorMacdSignal,
     shortFlowGate: c.shortFlowGate ?? DEFAULT_CONFIG.shortFlowGate,
     longTrendGate: c.longTrendGate ?? DEFAULT_CONFIG.longTrendGate,
     shortTrendGate: c.shortTrendGate ?? DEFAULT_CONFIG.shortTrendGate,

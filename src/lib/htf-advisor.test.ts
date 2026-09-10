@@ -397,3 +397,40 @@ describe("advisorVetoFor (engine gate over the STORED flat doc shape)", () => {
     expect(advisorVetoFor(lone, "LONG", 1).status).toBe("ok"); // other side untouched
   });
 });
+
+describe("MACD vote family (2026-09-10 — divergence + fresh hist flips, normal weight)", () => {
+  // The MACD family adds NORMAL (1) votes to the existing pool. On the
+  // topping canvas the MACD line (fast 6/14/10) must fire a bearish
+  // divergence or a fresh histogram flip-down, its reason must surface, and
+  // disabling the family must drop both votes and reasons (a config change
+  // can never silently leave stale flags in the stored doc).
+  it("fires a MACD flag on the topping canvas and casts weight 1 in the table", () => {
+    const k = toppingWithBearishDivergence();
+    const s = evaluateAdvisor(k, CFG)!;
+    expect(s.macdBearDiv || s.histXDown).toBe(true);
+    expect(s.long.reasons.some((r) => r.includes("MACD"))).toBe(true);
+    const w = advisorSignalWeights({ advisorStrongWeight: 2, advisorWeakWeight: 0.5, advisorMacdWeight: 1 });
+    expect(w.macdBearDiv).toBe(1);
+    expect(w.histXDown).toBe(1);
+  });
+
+  it("disabling MACD (advisorMacdEnabled=false) drops its votes and reasons", () => {
+    const k = toppingWithBearishDivergence();
+    const on = evaluateAdvisor(k, CFG)!;
+    const off = evaluateAdvisor(k, { ...CFG, advisorMacdEnabled: false })!;
+    expect(off.macdBearDiv).toBe(false);
+    expect(off.macdBullDiv).toBe(false);
+    expect(off.histXDown).toBe(false);
+    expect(off.histXUp).toBe(false);
+    expect(off.long.votes).toBeLessThanOrEqual(on.long.votes);
+    expect(off.long.reasons.join(";")).not.toContain("MACD");
+  });
+
+  it("misconfigured params (slow <= fast) fail safe: no MACD votes", () => {
+    const k = toppingWithBearishDivergence();
+    const s = evaluateAdvisor(k, { ...CFG, advisorMacdSlow: 3 })!; // slow < fast → disabled
+    expect(s.macdBearDiv).toBe(false);
+    expect(s.histXDown).toBe(false);
+    expect(s.long.reasons.join(";")).not.toContain("MACD");
+  });
+});
