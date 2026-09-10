@@ -296,6 +296,40 @@ export const exportTrades = action({
   },
 });
 
+/**
+ * Offline signal-log dump for A/B replays of the scoring formula.
+ *
+ *   bun convex run mining:exportSignals > /tmp/signals.json
+ *
+ * strategySignals is the ONLY table that stores the decision-time inputs of
+ * every fired signal (imbalance, flowBias, spreadPct, atrPct, the EMA
+ * values, long/short scores) — the trade ledger keeps outcomes but not the
+ * full flow snapshot. Dumping both lets a candidate formula be replayed
+ * against the exact stream the engine acted on (see run-*-ab.ts scripts).
+ * Optional args bound the window: sinceMs / untilMs (epoch ms).
+ */
+export const exportSignals = query({
+  args: {
+    sinceMs: v.optional(v.number()),
+    untilMs: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("strategySignals")
+      .withIndex("by_timestamp", (q) =>
+        args.sinceMs != null && args.untilMs != null
+          ? q.gte("timestamp", args.sinceMs).lte("timestamp", args.untilMs)
+          : args.sinceMs != null
+            ? q.gte("timestamp", args.sinceMs)
+            : args.untilMs != null
+              ? q.lt("timestamp", args.untilMs)
+              : q,
+      )
+      .collect();
+    return { exportedAt: Date.now(), count: rows.length, signals: rows };
+  },
+});
+
 /** Lightweight query: return all paper trades (no enrichment). Used by verifyTrades action. */
 export const getAllTrades = query({
   args: {},
