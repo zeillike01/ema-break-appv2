@@ -128,7 +128,10 @@ const schema = defineSchema(
       distToSwingSr: v.optional(v.number()),      // distance % to nearest swing S/R level
       // ── Tier 3: market microstructure (logged at entry) ──
       fundingRate: v.optional(v.number()),        // perpetual funding rate at entry
-      openInterestDelta: v.optional(v.number()),  // OI change % over last 4 bars
+      // OI (2026-09-09): openInterestDelta = true % change vs the Layer-1
+      // tick ~4h ago (from the tick OI series); oiAtEntry = raw holdVol.
+      openInterestDelta: v.optional(v.number()),
+      oiAtEntry: v.optional(v.number()),
       bidAskImbalance: v.optional(v.number()),    // bid volume / (bid+ask) ratio 0-1
       liquidationProx: v.optional(v.number()),    // distance % to nearest liquidation cluster
       // ── Tier 4: portfolio risk (logged at entry) ──
@@ -197,6 +200,11 @@ const schema = defineSchema(
           atrPct: v.number(),
           candleRangePct: v.number(),
           vol24h: v.number(),
+          // Open interest snapshot (MEXC holdVol, contracts) from ONE
+          // full-universe ticker fetch per tick — the per-pair OI series
+          // entries use for their 4h delta. Optional: only present when the
+          // universe fetch succeeded.
+          oi: v.optional(v.number()),
         }),
       ),
     }).index("by_timestamp", ["timestamp"]),
@@ -466,7 +474,10 @@ const schema = defineSchema(
       htfVol4hAvg: v.optional(v.number()),
       distToSwingSr: v.optional(v.number()),
       fundingRate: v.optional(v.number()),
+      // OI (2026-09-09): openInterestDelta = true % change vs the Layer-1
+      // tick ~4h ago; oiAtEntry = raw holdVol snapshot (contracts).
       openInterestDelta: v.optional(v.number()),
+      oiAtEntry: v.optional(v.number()),
       bidAskImbalance: v.optional(v.number()),
       pairVsBtc1h: v.optional(v.number()),
       entryError: v.optional(v.string()),   // set when the exchange rejected the order

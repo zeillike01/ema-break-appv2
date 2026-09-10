@@ -172,11 +172,18 @@ function classifyRegime4h(k4h: Kline[]): string {
 /**
  * Build the enrichment record for a new trade. Best-effort: any failure
  * returns undefined fields — enrichment must NEVER block an entry.
+ *
+ * `oiCtx` (optional, 2026-09-09): the pair's OI context from the Layer-1
+ * tick series (marketData.getOiContext) — { oiNow, oi4hAgo, deltaPct }.
+ * Passed in by the caller because this helper has no db access. When absent
+ * or the series doesn't cover the pair yet, `openInterestDelta` stays
+ * undefined and `oiAtEntry` falls back to the entry-ticker holdVol snapshot.
  */
 export async function buildTradeEnrichment(
   coin: string,
   k15: Kline[],
   signalTime: number,
+  oiCtx?: { oiNow: number | null; oi4hAgo: number | null; deltaPct: number | null } | null,
 ): Promise<Record<string, any>> {
   const session = sessionOf(signalTime);
   const volPct = atrPct(k15);
@@ -200,6 +207,7 @@ export async function buildTradeEnrichment(
   let distToSwingSr: number | undefined;
   let fundingRate: number | undefined;
   let openInterestDelta: number | undefined;
+  let oiAtEntry: number | undefined;
   let bidAskImbalance: number | undefined;
   let pairVsBtc1h: number | undefined;
 
@@ -249,9 +257,10 @@ export async function buildTradeEnrichment(
         fundingRate = td.fundingRate != null ? +Number(td.fundingRate).toFixed(6) : undefined;
         // 2026-09-09 FIX: MEXC's contract ticker has NO `openInterest` field
         // (checked live — that's why openInterestDelta logged 0/303 trades).
-        // The OI snapshot lives in `holdVol` (contracts). Stored raw; mining
-        // derives deltas from consecutive rows per coin.
-        if (td.holdVol != null) openInterestDelta = +Number(td.holdVol).toFixed(2);
+        // The OI snapshot lives in `holdVol` (contracts). Stored as oiAtEntry
+        // (raw snapshot); the true % DELTA comes from the caller's oiCtx —
+        // the Layer-1 tick series — not from this point-in-time snapshot.
+        if (td.holdVol != null) oiAtEntry = +Number(td.holdVol).toFixed(2);
       })
       .catch(() => {}),
     // 1h coin klines → htfTrend1h (EMA20 vs prior close)
@@ -319,10 +328,16 @@ export async function buildTradeEnrichment(
     pairVsBtc1h = +((pairRet1h - btcRet) * 100).toFixed(4);
   }
 
+  // OI (2026-09-09): openInterestDelta = true % change vs the Layer-1 tick
+  // ~4h ago (caller-supplied from the tick OI series); oiAtEntry = raw
+  // holdVol snapshot (oiCtx's live read wins over the entry-ticker fallback).
+  if (oiCtx?.deltaPct != null) openInterestDelta = oiCtx.deltaPct;
+  if (oiCtx?.oiNow != null) oiAtEntry = oiCtx.oiNow;
+
   return {
     session, regime, volPct, spreadPct, btcTrendAtEntry, btcChange1h, atrPctAtEntry: volPct,
     htfEma20_4h, htfEma50_4h, htfTrend1h, htfVol4h, htfVol4hAvg, distToSwingSr,
-    fundingRate, openInterestDelta, bidAskImbalance,
+    fundingRate, openInterestDelta, oiAtEntry, bidAskImbalance,
     pairVsBtc1h,
   };
 }
@@ -980,6 +995,7 @@ export const insertTrade = mutation({
     distToSwingSr: v.optional(v.number()),
     fundingRate: v.optional(v.number()),
     openInterestDelta: v.optional(v.number()),
+    oiAtEntry: v.optional(v.number()),
     bidAskImbalance: v.optional(v.number()),
     consecutiveStreak: v.optional(v.number()),
     rollingWr20: v.optional(v.number()),

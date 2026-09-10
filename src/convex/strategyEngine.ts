@@ -531,7 +531,12 @@ async function processPair(
     // buildTradeEnrichment still records htfTrend1h (EMA-20 read) on every
     // stored trade for analytics continuity — the GATE itself no longer reads
     // it; it evaluates the per-side period above, before the price fetch.
-    const enrich = await buildTradeEnrichment(pair, klines, signalBarTime);
+    // OI context (2026-09-09) comes from the Layer-1 tick series so entries
+    // log a true 4h OI % delta (openInterestDelta) + raw snapshot (oiAtEntry).
+    const [enrich, oiCtx] = await Promise.all([
+      buildTradeEnrichment(pair, klines, signalBarTime),
+      ctx.runQuery(api.marketData.getOiContext, { pair }).catch(() => null),
+    ]);
 
     // ANALYTICS FINDING (2026-09-03): blocklisted pairs (ENA) are negative in
     // both config eras and BAD_ENTRY-concentrated. Tunable via updateConfig.

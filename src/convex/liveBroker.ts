@@ -883,7 +883,12 @@ async function processPairLive(
     // latency can never delay a real entry, and both are best-effort: a
     // failure leaves the trade intact, only the analytics context missing.
     try {
-      const enrich = await buildTradeEnrichment(pair, klines as any, signalBarTime);
+      const [enrich, oiCtx] = await Promise.all([
+        buildTradeEnrichment(pair, klines as any, signalBarTime),
+        ctx
+          .runQuery(api.marketData.getOiContext, { pair })
+          .catch(() => null),
+      ]);
       await ctx
         .runMutation(api.liveEngine.updateLiveEnrichment, { id: rec.id, enrichment: enrich })
         .catch(() => {});

@@ -216,6 +216,42 @@ export const upsertMarketMetrics = mutation({
 });
 
 /**
+ * OI context for an entry (2026-09-09): the pair's newest OI snapshot from
+ * the layer1Ticks series and the oldest snapshot within the trailing ~4h
+ * window, plus the % change between them. The engine calls this once per
+ * actual entry (not per scan) — one indexed read. Null fields when the
+ * series doesn't cover the pair yet (first 4h after deploy).
+ */
+export const getOiContext = query({
+  args: { pair: v.string() },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const windowStart = now - 4 * 3600 * 1000 - 15 * 60 * 1000; // 4h + slack
+    const ticks = await ctx.db
+      .query("layer1Ticks")
+      .withIndex("by_timestamp", (q) => q.gte("timestamp", windowStart))
+      .order("asc")
+      .collect();
+    let oiNow: number | undefined;
+    let oi4hAgo: number | undefined;
+    for (const t of ticks) {
+      const oi = t.metrics?.[args.pair]?.oi;
+      if (typeof oi !== "number" || oi <= 0) continue;
+      if (oi4hAgo === undefined) oi4hAgo = oi;
+      oiNow = oi;
+    }
+    if (oiNow == null || oi4hAgo == null || oi4hAgo <= 0) {
+      return { oiNow: oiNow ?? null, oi4hAgo: null, deltaPct: null };
+    }
+    return {
+      oiNow,
+      oi4hAgo,
+      deltaPct: +(((oiNow - oi4hAgo) / oi4hAgo) * 100).toFixed(3),
+    };
+  },
+});
+
+/**
  * Layer 1 batched write (2026-09): all pairs' metrics in ONE doc per tick.
  * The strategy engine reads the newest doc, so this single insert replaces
  * the old 20-upsert loop (~5.7k writes/day → 288 writes/day).
@@ -234,6 +270,7 @@ export const recordLayer1Tick = mutation({
         atrPct: v.number(),
         candleRangePct: v.number(),
         vol24h: v.number(),
+        oi: v.optional(v.number()), // MEXC holdVol snapshot (contracts)
       }),
     ),
   },
@@ -341,6 +378,25 @@ export const marketDataTick = action({
       return { status: "skip", pairs: 0, errors: 0 };
     }
 
+    // Open-interest snapshot (2026-09-09): ONE full-universe contract ticker
+    // fetch covers every pair's holdVol (OI in contracts) — the historical
+    // series the entry enrichment uses for its 4h OI delta. Best-effort: a
+    // failed fetch leaves `oi` unset for this tick and the enrichment falls
+    // back to the previous tick's snapshot.
+    let oiMap: Record<string, number> = {};
+    try {
+      const uni: any = await (await fetch("https://contract.mexc.com/api/v1/contract/ticker")).json();
+      const rows: any[] = Array.isArray(uni?.data) ? uni.data : [];
+      for (const r of rows) {
+        const sym = String(r?.symbol ?? "");
+        if (sym.endsWith("_USDT") && r?.holdVol != null) {
+          oiMap[sym.slice(0, -6)] = Number(r.holdVol);
+        }
+      }
+    } catch {
+      oiMap = {};
+    }
+
     try {
       // I/O optimization (2026-09): ONE layer1Ticks doc per 5-min tick instead
       // of 20 per-pair marketMetrics upserts (~5.7k writes/day → 288/day), and
@@ -404,6 +460,7 @@ export const marketDataTick = action({
                   atrPct: metrics.atrPct,
                   candleRangePct: metrics.candleRangePct,
                   vol24h: metrics.vol24h,
+                  ...(oiMap[metrics.pair] != null ? { oi: oiMap[metrics.pair] } : {}),
                 };
                 // Record refetches so they're persisted once, after the loop.
                 if (!fundingFresh && metrics.fundingValid) {
