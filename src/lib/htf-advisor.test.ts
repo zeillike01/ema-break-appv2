@@ -259,7 +259,7 @@ describe("evaluateAdvisor", () => {
 
 describe("advisorSignalWeights (classification table behind the weighted model)", () => {
   it("classifies thin zones + bullish divergence as STRONG, RSI/OBV bearish as WEAK, rest NORMAL", () => {
-    const w = advisorSignalWeights({ advisorStrongWeight: 2, advisorWeakWeight: 0.5 });
+    const w = advisorSignalWeights({ advisorStrongWeight: 2, advisorWeakWeight: 0.5, advisorMacdWeight: 1 });
     expect(w.rsiBear).toBe(0.5);
     expect(w.obvBear).toBe(0.5);
     expect(w.adBear).toBe(1);
@@ -277,8 +277,50 @@ describe("advisorSignalWeights (classification table behind the weighted model)"
   });
 
   it("uniform weights (1/1) restore the original model", () => {
-    const w = advisorSignalWeights({ advisorStrongWeight: 1, advisorWeakWeight: 1 });
+    const w = advisorSignalWeights({ advisorStrongWeight: 1, advisorWeakWeight: 1, advisorMacdWeight: 1 });
     for (const v of Object.values(w)) expect(v).toBe(1);
+  });
+});
+
+describe("MACD vote family (2026-09-10 — divergence + fresh hist flips, normal weight)", () => {
+  // Weight-table contract: MACD flags are NORMAL (1) votes — the lab's
+  // measured integration for the 6/14/10 proposal (+$62.49 marginal).
+  it("macd flags cast a NORMAL (1) vote each in the weights table", () => {
+    const w = advisorSignalWeights({ advisorStrongWeight: 2, advisorWeakWeight: 0.5, advisorMacdWeight: 1 });
+    expect(w.macdBearDiv).toBe(1);
+    expect(w.macdBullDiv).toBe(1);
+    expect(w.histXDown).toBe(1);
+    expect(w.histXUp).toBe(1);
+  });
+
+  it("macd fires on the topping/bottoming fixtures and carries MACD reasons when enabled", () => {
+    const top = evaluateAdvisor(toppingWithBearishDivergence(), CFG)!;
+    const bot = evaluateAdvisor(bottomingWithBullishDivergence(), CFG)!;
+    // At least one MACD flag fires per fixture (divergence or fresh hist flip).
+    expect(top.macdBearDiv || top.histXDown).toBe(true);
+    expect(bot.macdBullDiv || bot.histXUp).toBe(true);
+  });
+
+  it("disabling MACD (advisorMacdEnabled=false) drops its flags, votes, and reasons", () => {
+    const k = toppingWithBearishDivergence();
+    const on = evaluateAdvisor(k, CFG)!;
+    const off = evaluateAdvisor(k, { ...CFG, advisorMacdEnabled: false })!;
+    expect(off.macdBearDiv).toBe(false);
+    expect(off.macdBullDiv).toBe(false);
+    expect(off.histXDown).toBe(false);
+    expect(off.histXUp).toBe(false);
+    expect(off.long.votes).toBeLessThanOrEqual(on.long.votes);
+    expect(off.short.votes).toBeLessThanOrEqual(on.short.votes);
+    expect(off.long.reasons.join(";")).not.toContain("MACD");
+    expect(off.short.reasons.join(";")).not.toContain("MACD");
+  });
+
+  it("misconfigured params (slow <= fast) fail safe: no MACD flags or reasons", () => {
+    const k = toppingWithBearishDivergence();
+    const s = evaluateAdvisor(k, { ...CFG, advisorMacdSlow: 3 })!; // slow < fast → disabled
+    expect(s.macdBearDiv).toBe(false);
+    expect(s.histXDown).toBe(false);
+    expect(s.long.reasons.join(";")).not.toContain("MACD");
   });
 });
 

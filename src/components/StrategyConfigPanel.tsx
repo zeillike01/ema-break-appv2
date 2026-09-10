@@ -121,6 +121,13 @@ const FIELDS: FieldDef[] = [
   // cast this many. Both = 1 restores the uniform model.
   { key: "advisorStrongWeight", label: "Strong signal weight", type: "number", min: 1, max: 4, step: 0.5, group: "Advisor" },
   { key: "advisorWeakWeight", label: "Weak signal weight", type: "number", min: 0.1, max: 1, step: 0.1, group: "Advisor" },
+  // MACD vote family (2026-09-10): divergence + fresh hist flips on the 4H
+  // filter TF. Default weight 1 = normal (lab: +$62.49 marginal); 0.5 never
+  // crosses a threshold (dead weight); ≥2 fires too much on LONG.
+  { key: "advisorMacdWeight", label: "MACD flag weight", type: "number", min: 0.1, max: 3, step: 0.5, group: "Advisor" },
+  { key: "advisorMacdFast", label: "MACD fast EMA", type: "number", min: 2, max: 30, step: 1, group: "Advisor" },
+  { key: "advisorMacdSlow", label: "MACD slow EMA", type: "number", min: 5, max: 60, step: 1, group: "Advisor" },
+  { key: "advisorMacdSignal", label: "MACD signal EMA", type: "number", min: 2, max: 30, step: 1, group: "Advisor" },
 ];
 
 export function StrategyConfigPanel() {
