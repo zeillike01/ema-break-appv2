@@ -93,6 +93,14 @@ export interface StrategyConfig {
   breakerEnabled: boolean;
   breakerMinWr: number;           // 0-1, default 0.30
   breakerMaxDailyLossPct: number; // 0-1, default 0.05
+  // LIVE CIRCUIT BREAKER (2026-09-10): N consecutive losses pause live
+  // entries for liveBreakerCooldownMin minutes, then the scan resumes. Pure
+  // logic in src/lib/live-breaker.ts; state persisted on the liveAccount doc
+  // (liveBreakerPausedUntil / liveBreakerTriggeredAt) so a cooldown survives
+  // ticks and cannot re-trip forever on stale streaks.
+  liveBreakerEnabled: boolean;
+  liveBreakerMaxLossStreak: number;
+  liveBreakerCooldownMin: number;
   // HTF ADVISOR (2026-09-08, default ON): 4H divergence + volume-
   // exhaustion veto layer IN FRONT of entries. Pure logic lives in
   // src/lib/htf-advisor.ts; a pair's 4H state is computed by the advisor
@@ -203,6 +211,11 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   breakerEnabled: true,
   breakerMinWr: 0.3,
   breakerMaxDailyLossPct: 0.05,
+  // Live breaker defaults (2026-09-10 user spec): 3 consecutive losses →
+  // 12h cooldown. Shipped OFF by default — the user arms it per book.
+  liveBreakerEnabled: true,
+  liveBreakerMaxLossStreak: 3,
+  liveBreakerCooldownMin: 720,
   // HTF advisor defaults. Both books default ENFORCED via getConfig in
   // strategyEngine.ts when the stored row has never set the field (the
   // advisor is not optional — it is the replay-validated drawdown layer).
@@ -272,6 +285,11 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     breakerEnabled: c.breakerEnabled ?? DEFAULT_CONFIG.breakerEnabled,
     breakerMinWr: c.breakerMinWr ?? DEFAULT_CONFIG.breakerMinWr,
     breakerMaxDailyLossPct: c.breakerMaxDailyLossPct ?? DEFAULT_CONFIG.breakerMaxDailyLossPct,
+    liveBreakerEnabled: c.liveBreakerEnabled ?? DEFAULT_CONFIG.liveBreakerEnabled,
+    liveBreakerMaxLossStreak:
+      c.liveBreakerMaxLossStreak ?? DEFAULT_CONFIG.liveBreakerMaxLossStreak,
+    liveBreakerCooldownMin:
+      c.liveBreakerCooldownMin ?? DEFAULT_CONFIG.liveBreakerCooldownMin,
     advisorEnabled: c.advisorEnabled ?? DEFAULT_CONFIG.advisorEnabled,
     advisorMode: c.advisorMode ?? DEFAULT_CONFIG.advisorMode,
     advisorVetoThreshold: c.advisorVetoThreshold ?? DEFAULT_CONFIG.advisorVetoThreshold,

@@ -251,6 +251,10 @@ export const setLiveMeta = mutation({
     lastScanResult: v.optional(v.string()),
     lastExitAt: v.optional(v.number()),
     lastExitResult: v.optional(v.string()),
+    // LIVE circuit breaker persisted state (2026-09-10) — written by the
+    // entry tick when the loss-streak breaker trips. Nulls clear a pause.
+    liveBreakerPausedUntil: v.optional(v.union(v.null(), v.number())),
+    liveBreakerTriggeredAt: v.optional(v.union(v.null(), v.number())),
     lastSignalTimes: v.optional(v.record(v.string(), v.number())),
     pendingSignals: v.optional(
       v.record(

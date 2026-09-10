@@ -152,6 +152,14 @@ export function StrategyConfigPanel() {
   // Circuit breaker (paper only, 2026-09-08): toggle + live trip state.
   const [breakerEnabled, setBreakerEnabled] = useState(true);
   const breakerState = useQuery(api.strategyEngine.getBreakerState);
+  // LIVE circuit breaker (2026-09-10): loss-streak cooldown state comes from
+  // the liveAccount doc the useQuery below already subscribes to.
+  const [liveBreakerEnabled, setLiveBreakerEnabled] = useState(true);
+  const liveBreaker = {
+    enabled: liveBreakerEnabled,
+    pausedUntil: (liveAccount as any)?.liveBreakerPausedUntil ?? null,
+    triggeredAt: (liveAccount as any)?.liveBreakerTriggeredAt ?? null,
+  };
   // HTF advisor (2026-09-08): per-book toggle + latest 4H veto readout.
   const [advisorEnabled, setAdvisorEnabled] = useState(false);
   const [advisorMode, setAdvisorMode] = useState<"pair" | "btc" | "both">("both");
@@ -200,6 +208,7 @@ export function StrategyConfigPanel() {
     setHtfGateLong((config as any).htfGateLong === true);
     setShortFlowGate((config as any).shortFlowGate !== false);
     setBreakerEnabled((config as any).breakerEnabled !== false);
+    setLiveBreakerEnabled((config as any).liveBreakerEnabled !== false);
     setAdvisorEnabled((config as any).advisorEnabled === true);
     setAdvisorMode((config as any).advisorMode ?? "both");
     // EMPTY array = unrestricted (default). Stored docs written before this
@@ -274,6 +283,21 @@ export function StrategyConfigPanel() {
       setSessionFlash(`circuit breaker ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
     } catch (e: any) {
       setBreakerEnabled(!next);
+      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setSessionSaving(false);
+    }
+  };
+
+  const toggleLiveBreaker = async () => {
+    const next = !liveBreakerEnabled;
+    setLiveBreakerEnabled(next);
+    setSessionSaving(true);
+    try {
+      await updateConfig({ book, liveBreakerEnabled: next } as any);
+      setSessionFlash(`live loss-streak breaker ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setLiveBreakerEnabled(!next);
       setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setSessionSaving(false);
@@ -433,6 +457,7 @@ export function StrategyConfigPanel() {
       setHtfGateLong(result.config.htfGateLong === true);
       setShortFlowGate(result.config.shortFlowGate !== false);
       setBreakerEnabled(result.config.breakerEnabled !== false);
+      setLiveBreakerEnabled(result.config.liveBreakerEnabled !== false);
       setAdvisorEnabled(result.config.advisorEnabled === true);
       setAdvisorMode(result.config.advisorMode ?? "both");
       setLongSessions(result.config.longSessions ?? []);
@@ -911,6 +936,52 @@ export function StrategyConfigPanel() {
                 )}
               >
                 {breakerEnabled ? "On" : "Off"}
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* ── LIVE loss-streak circuit breaker (2026-09-10) ── */}
+        {book === "live" && (
+          <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Loss-streak breaker · live</h4>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                  After 3 consecutive losses, ALL entry signals are vetoed for 12 hours. The scan resumes
+                  automatically when the cooldown ends (a fresh post-cooldown loss re-trips it); exits and
+                  SL/TP protection always stay active.
+                </p>
+                {(() => {
+                  const until = liveBreaker.pausedUntil;
+                  const active = typeof until === "number" && until > Date.now();
+                  if (active) {
+                    const mins = Math.ceil(((until as number) - Date.now()) / 60000);
+                    const hrs = Math.floor(mins / 60), rem = mins % 60;
+                    return (
+                      <p className="mt-1 text-[11px] font-semibold text-rose-600">
+                        Paused — entries resume in ~{hrs}h {rem}m (tripped {liveBreaker.triggeredAt ? new Date(liveBreaker.triggeredAt).toLocaleTimeString() : "—"})
+                      </p>
+                    );
+                  }
+                  return (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {liveBreaker.triggeredAt ? `Last trip ${new Date(liveBreaker.triggeredAt).toLocaleString()} · ` : ""}Armed
+                    </p>
+                  );
+                })()}
+              </div>
+              <button
+                type="button"
+                onClick={toggleLiveBreaker}
+                className={cn(
+                  "shrink-0 rounded-xl border px-3 py-2 text-[10px] font-bold transition-all",
+                  liveBreakerEnabled
+                    ? "border-emerald-300/50 bg-emerald-500/10 text-emerald-700"
+                    : "border-slate-300/50 bg-slate-500/10 text-slate-600",
+                )}
+              >
+                {liveBreakerEnabled ? "On" : "Off"}
               </button>
             </div>
           </section>

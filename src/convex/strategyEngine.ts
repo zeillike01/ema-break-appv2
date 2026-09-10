@@ -222,10 +222,18 @@ export const updateConfig = mutation({
     // EMA-stretch veto (2026-09-09): max % price may run from the fast EMA
     // on the closed signal candle before a side is blocked. 0 = off.
     maxEmaStretchPct: v.optional(v.number()),
+    // RSI wick guard (2026-09-09, LONG side): block longs when 15m RSI(7)
+    // on the signal bar exceeds maxRsiLong.
+    rsiLongGuard: v.optional(v.boolean()),
+    maxRsiLong: v.optional(v.number()),
     // Circuit breaker (paper only, 2026-09-08)
     breakerEnabled: v.optional(v.boolean()),
     breakerMinWr: v.optional(v.number()),
     breakerMaxDailyLossPct: v.optional(v.number()),
+    // LIVE circuit breaker (2026-09-10): loss-streak pause for live entries.
+    liveBreakerEnabled: v.optional(v.boolean()),
+    liveBreakerMaxLossStreak: v.optional(v.number()),
+    liveBreakerCooldownMin: v.optional(v.number()),
     // HTF advisor (2026-09-08): 4H divergence/exhaustion veto layer.
     advisorEnabled: v.optional(v.boolean()),
     // Advisor input mode (2026-09-09): "pair" | "btc" | "both" — which 4H

@@ -304,6 +304,12 @@ const schema = defineSchema(
       breakerEnabled: v.optional(v.boolean()),
       breakerMinWr: v.optional(v.number()),
       breakerMaxDailyLossPct: v.optional(v.number()),
+      // LIVE circuit breaker (2026-09-10): N consecutive losses pause live
+      // entries for a cooldown, then the scan resumes. State persisted on
+      // the liveAccount doc (see liveAccount.liveBreakerPausedUntil).
+      liveBreakerEnabled: v.optional(v.boolean()),
+      liveBreakerMaxLossStreak: v.optional(v.number()),
+      liveBreakerCooldownMin: v.optional(v.number()),
       // HTF advisor (2026-09-08): 4H divergence/exhaustion veto layer.
       // advisorEnabled defaults ON for paper (see getConfig), OFF for live.
       advisorEnabled: v.optional(v.boolean()),
@@ -350,6 +356,11 @@ const schema = defineSchema(
       riskPct: v.number(),                  // % of live USDT equity risked per trade (default 1 — or the saved liveDefaults doc; editable in Risk settings)
       maxOpenPositions: v.optional(v.number()), // concurrent live-position cap (default 3 — raised in Risk settings when more funds land)
       scanLockUntil: v.optional(v.number()),// run-guard lease expiry (ms) — mirrors acquireStrategyTickLock
+      // LIVE circuit breaker persisted state (2026-09-10): when a loss-streak
+      // trip fires, the engine writes these so the cooldown survives ticks.
+      // pausedUntil in the past + no fresh post-trigger losses = re-armed.
+      liveBreakerPausedUntil: v.optional(v.number()),
+      liveBreakerTriggeredAt: v.optional(v.number()),
       enabledSince: v.optional(v.number()),
       firstEnabledAt: v.optional(v.number()),
       totalEnabledMs: v.optional(v.number()),

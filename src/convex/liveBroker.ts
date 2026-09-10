@@ -60,6 +60,7 @@ import {
 } from "../lib/layer2-signal";
 import { computeOrderSize, expectedExitPrice, estimateExit } from "../lib/live-math";
 import { advisorVetoForMode } from "../lib/htf-advisor";
+import { computeLiveBreakerState } from "../lib/live-breaker";
 
 const MEXC_HOST = "https://contract.mexc.com";
 const COOLDOWN_MS = 60 * 60_000; // 1h cooldown between entries per pair (same as paper)
@@ -1030,6 +1031,39 @@ export const liveEntryTick = action({
       // a session/switch edit can never leak across books.
       const configRecord: any = await ctx.runQuery(api.strategyEngine.getConfig, { book: "live" });
       const cfg: any = resolveConfig(configRecord);
+
+      // LIVE CIRCUIT BREAKER (2026-09-10): N consecutive losses veto ALL
+      // entry signals for a cooldown (default 3 losses / 12h), then the scan
+      // resumes. Checked BEFORE the metrics fetch so a paused bot skips the
+      // whole scan (kline fetches included). Exit protection is unaffected —
+      // liveExitTick is a separate cron and always runs. A new trip persists
+      // pausedUntil/triggeredAt on the account doc so the cooldown survives
+      // ticks; an expired cooldown re-arms unless FRESH post-trigger losses
+      // re-trip it (see src/lib/live-breaker.ts for the state machine).
+      if (cfg.liveBreakerEnabled) {
+        const recentClosed: any[] = await ctx.runQuery(api.liveEngine.getLiveClosedTrades, { limit: 20 });
+        const breaker = computeLiveBreakerState(
+          cfg,
+          recentClosed,
+          { pausedUntil: account.liveBreakerPausedUntil, triggeredAt: account.liveBreakerTriggeredAt },
+          now,
+        );
+        if (breaker.paused) {
+          if (breaker.shouldTrip) {
+            await ctx.runMutation(api.liveEngine.setLiveMeta, {
+              liveBreakerPausedUntil: breaker.pausedUntil,
+              liveBreakerTriggeredAt: breaker.triggeredAt,
+            }).catch(() => {});
+          }
+          const note = `CIRCUIT BREAKER — entries vetoed: ${breaker.reason}`;
+          await ctx.runMutation(api.liveEngine.setLiveMeta, {
+            lastScanAt: now,
+            lastScanResult: note,
+          }).catch(() => {});
+          return { status: "breaker", scanned: 0, entries: 0, results: [note] };
+        }
+      }
+
       const allMetrics: any[] = await ctx.runQuery(api.strategyEngine.getAllStrategyStates);
       const freshMetrics = allMetrics.filter((m: any) => now - m.fetchedAt < STALE_METRICS_MAX_AGE_MS);
 
