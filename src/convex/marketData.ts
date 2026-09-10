@@ -72,6 +72,7 @@ async function computeMetricsForPair(
   coin: string,
   cachedFunding: number | undefined,
   cachedContractSize: number | undefined,
+  cachedTicker: { last: number; volume24: number } | undefined,
 ): Promise<{
   pair: string;
   spreadPct: number;
@@ -87,13 +88,17 @@ async function computeMetricsForPair(
 } | null> {
   try {
     // Funding + contract size come from the slow-variable cache when fresh
-    // (8h / 24h TTLs); undefined means stale/missing → fetch now. Everything
-    // else is fast-moving and fetched every tick.
+    // (8h / 24h TTLs); undefined means stale/missing → fetch now. Ticker
+    // (last/volume24) comes from the batch universe snapshot (2026-09-10);
+    // undefined = snapshot failed this tick → per-pair fetch fallback. The
+    // remaining fast-moving fetches (depth/trades/klines) run every tick.
     const [depth, trades, klines, ticker, funding, contractSize] = await Promise.all([
       fetchDepth(coin),
       fetchRecentTrades(coin),
       fetchKlines(coin, "1m", 100),
-      fetchTicker(coin),
+      cachedTicker !== undefined
+        ? Promise.resolve(cachedTicker)
+        : fetchTicker(coin),
       cachedFunding !== undefined
         ? Promise.resolve({ rate: cachedFunding, ok: true })
         : fetchFundingRateWithStatus(coin),
@@ -467,6 +472,7 @@ export const marketDataTick = action({
                 pair,
                 fundingFresh ? funding.rate : undefined,
                 contractFresh ? contract.size : undefined,
+                tickerMap[pair],
               );
               if (metrics) {
                 metricsMap[metrics.pair] = {

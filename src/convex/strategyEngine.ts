@@ -386,6 +386,18 @@ async function processPair(
       return { pair, result: `${pair}: skip — open position already exists (locked)` };
     }
 
+    // Blocklist (2026-09-03 config, moved up 2026-09-10 audit): a blocked
+    // pair previously burned the full 400-bar klines fetch + 1h trend fetch
+    // + ticker fetch before its result was discarded — ~3 MEXC calls per
+    // tick for pairs that can never trade. Checked with the other free
+    // gates, before any MEXC I/O.
+    if ((cfg.blocklist ?? []).includes(pair)) {
+      return {
+        pair,
+        result: `${pair}: blocked — on config blocklist (${(cfg.blocklist ?? []).join(", ")})`,
+      };
+    }
+
     // Fetch 15m candles for EMA computation (400 bars ≈ 4.2 days)
     const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
     if (klines.length < EMA_MIN_BARS) {
@@ -561,15 +573,8 @@ async function processPair(
 
     // ANALYTICS FINDING (2026-09-03): blocklisted pairs (ENA) are negative in
     // both config eras and BAD_ENTRY-concentrated. Tunable via updateConfig.
-    // (2026-09-10 audit: moved ABOVE the enrichment — a blocked pair used to
-    // burn the full 6-fetch enrichment + OI query before its result was
-    // discarded; blocklisted pairs signal regularly, so this was pure waste.)
-    if ((cfg.blocklist ?? []).includes(pair)) {
-      return {
-        pair,
-        result: `${pair}: blocked — on config blocklist (${(cfg.blocklist ?? []).join(", ")})`,
-      };
-    }
+    // (2026-09-10 audit: the check now runs BEFORE the klines fetch, at the
+    // top of processPair with the other free gates.)
 
     // buildTradeEnrichment still records htfTrend1h (EMA-20 read) on every
     // stored trade for analytics continuity — the GATE itself no longer reads
