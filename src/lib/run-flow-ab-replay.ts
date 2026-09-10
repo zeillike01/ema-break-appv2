@@ -79,10 +79,17 @@ console.log(
 );
 console.log(`Ledger: ${trades.length} closed layer2 trades\n`);
 
-// ── Join: entered signals ↔ outcomes (timestamp == entryTime identity) ──
+// ── Join: entered signals ↔ outcomes (coin + entryTime identity) ──
+//
+// BUGFIX (2026-09-10 audit): this used to key on entryTime ALONE. All pairs
+// close their 15m bar at the same wall-clock second, so 66/183 timestamps
+// carry 2-18 trades; the Map collapse assigned the SAME (last-written)
+// trade's PnL to every signal on that timestamp, inflating the LONG baseline
+// from the true $154.41 (204t) to a fake $392.02 (207t). Keying on
+// coin|entryTime restores one-signal→one-trade attribution.
 
-const outcomesByTime = new Map<number, TradeRow>();
-for (const t of trades) outcomesByTime.set(t.entryTime, t);
+const outcomesByTime = new Map<string, TradeRow>();
+for (const t of trades) outcomesByTime.set(`${t.coin}|${t.entryTime}`, t);
 
 interface Joined extends SignalRow {
   pnl: number | null; // null = entered but not closed yet
@@ -93,7 +100,7 @@ interface Joined extends SignalRow {
 const all: Joined[] = signals
   .filter((s) => s.entered)
   .map((s) => {
-    const t = outcomesByTime.get(s.timestamp);
+    const t = outcomesByTime.get(`${s.pair}|${s.timestamp}`);
     return {
       ...s,
       coin: t?.coin ?? s.pair,

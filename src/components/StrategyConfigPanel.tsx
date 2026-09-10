@@ -834,9 +834,9 @@ export function StrategyConfigPanel() {
           </div>
           <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
             LONG entries require EMA fast &gt; EMA slow on the just-closed 15m bar — a hard structural gate, not score
-            compensation. Sep 2-10 A/B replay: 14 bad-trend longs leaked through the old compensating score at 21.4% WR
-            (−$35.16); removing them lifts the book to ~+$427 · PF 1.57. SHORT untouched (already gated by the 1H HTF gate
-            and the SHORT flow gate).
+            compensation. Sep 2-10 A/B replay (coin|entryTime join): 12 bad-trend longs leaked through the old
+            compensating score at 16.7% WR (−$37.25); removing them lifts the long book +$154.41 → +$191.66 · PF 1.23.
+            SHORT untouched (already gated by the 1H HTF gate and the SHORT flow gate).
           </p>
           <GateRow
             title="Require rising EMAs for LONG"

@@ -144,14 +144,16 @@ export interface StrategyConfig {
   shortFlowGate: boolean;
   // LONG TREND GATE (2026-09-10, paper + live, default ON): LONG entries
   // require emaFast > emaSlow on the just-closed 15m bar — a HARD gate, not
-  // score compensation. A/B replay over the Sep 2-10 stream (207 closed
-  // longs, run-flow-ab-replay.ts): 14 longs cleared minScore/minGap with the
-  // fast EMA below the slow one (book/flow terms out-weighed the -10 trend
-  // penalty) and lost at 21.4% WR (-$35.16); the full candidate restructure
-  // (flow hard gates + extension cap) never fired once and was rejected.
-  // Every other candidate gate (flowBias>0, flowScore>=20, extension<=1ATR)
-  // measured profit-NEGATIVE on the same sample — this is the only shipped
-  // piece. SHORT untouched (already gated by htfGateShort + shortFlowGate).
+  // score compensation. A/B replay over the Sep 2-10 stream (run-flow-ab-
+  // replay.ts, coin|entryTime join; 204 closed longs): 12 longs cleared
+  // minScore/minGap with the fast EMA below the slow one (book/flow terms
+  // out-weighed the -10 trend penalty) and lost at 16.7% WR (-$37.25); the
+  // gate lifts the long book +$154.41 → +$191.66, PF 1.17 → 1.23 and turns
+  // the Sep 9 bleed from -13.9R to -7.8R. Every other candidate gate
+  // (flowBias>0, flowScore>=20, imb>0, extension<=1ATR) measured profit-
+  // NEGATIVE on the same sample; the full restructure never fired once —
+  // this is the only shipped piece. SHORT untouched (already gated by
+  // htfGateShort + shortFlowGate).
   longTrendGate: boolean;
 }
 
