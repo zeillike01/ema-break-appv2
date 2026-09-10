@@ -247,7 +247,11 @@ export async function buildTradeEnrichment(
           if (mid > 0) spreadPct = ((ask - bid) / mid) * 100;
         }
         fundingRate = td.fundingRate != null ? +Number(td.fundingRate).toFixed(6) : undefined;
-        if (td.openInterest != null) openInterestDelta = +Number(td.openInterest).toFixed(2);
+        // 2026-09-09 FIX: MEXC's contract ticker has NO `openInterest` field
+        // (checked live — that's why openInterestDelta logged 0/303 trades).
+        // The OI snapshot lives in `holdVol` (contracts). Stored raw; mining
+        // derives deltas from consecutive rows per coin.
+        if (td.holdVol != null) openInterestDelta = +Number(td.holdVol).toFixed(2);
       })
       .catch(() => {}),
     // 1h coin klines → htfTrend1h (EMA20 vs prior close)

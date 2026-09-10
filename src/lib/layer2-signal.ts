@@ -77,6 +77,14 @@ export interface StrategyConfig {
   // loosened from 1.0% after the TP target was cut to 1:1.5R, so stretched
   // entries now reach a smaller TP more often).
   maxEmaStretchPct: number;
+  // RSI WICK GUARD (2026-09-09, LONG side only): block a LONG when 15m
+  // RSI(7) on the just-closed signal candle exceeds maxRsiLong — the bot
+  // was entering blow-off wicks. Measured on the 303-trade paper ledger:
+  // RSI7 > 78 longs = 36% WR, -$1.10/trade vs +$1.19 for the rest; the
+  // SHORT mirror FAILED (blocked bucket was profitable), so this ships
+  // long-only. 0 or rsiLongGuard=false disables.
+  rsiLongGuard: boolean;
+  maxRsiLong: number;
   // CIRCUIT BREAKER (2026-09-08, paper only): pause new entries while the
   // book's recent results degrade — rolling WR over the last 20 closes below
   // breakerMinWr, or realized loss today exceeding breakerMaxDailyLossPct of
@@ -187,6 +195,8 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // closed signal candle, both books (user config 2026-09-09, loosened from
   // 1.0% after TP dropped to 1:1.5R). 0 = off.
   maxEmaStretchPct: 1.5,
+  rsiLongGuard: true,
+  maxRsiLong: 78,
   // Circuit breaker defaults (paper-only enforcement): WR20 floor 30% (the
   // breakeven WR for the ~1R loss / ~2R win profile) and a 5%-of-balance
   // daily-loss cap. Both were breached hard during the Sep 7-8 chop.
@@ -257,6 +267,8 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     maxSignalDriftPct: c.maxSignalDriftPct ?? DEFAULT_CONFIG.maxSignalDriftPct,
     signalMaxAgeMin: c.signalMaxAgeMin ?? DEFAULT_CONFIG.signalMaxAgeMin,
     maxEmaStretchPct: c.maxEmaStretchPct ?? DEFAULT_CONFIG.maxEmaStretchPct,
+    rsiLongGuard: c.rsiLongGuard ?? DEFAULT_CONFIG.rsiLongGuard,
+    maxRsiLong: c.maxRsiLong ?? DEFAULT_CONFIG.maxRsiLong,
     breakerEnabled: c.breakerEnabled ?? DEFAULT_CONFIG.breakerEnabled,
     breakerMinWr: c.breakerMinWr ?? DEFAULT_CONFIG.breakerMinWr,
     breakerMaxDailyLossPct: c.breakerMaxDailyLossPct ?? DEFAULT_CONFIG.breakerMaxDailyLossPct,
@@ -348,6 +360,7 @@ export interface SignalResult {
   longFundingBlocked: boolean;
   shortFundingBlocked: boolean;
   stretchBlocked: boolean; // EMA-stretch veto fired (side forced to null)
+  rsiLongBlocked: boolean; // RSI(7) wick-guard veto fired (long side only)
 }
 
 export function computeLayer2Signal(
@@ -484,9 +497,27 @@ export function computeLayer2Signal(
     emaFastVal > 0 && lastClose > 0 ? ((emaFastVal - lastClose) / emaFastVal) * 100 : 0;
   const stretchEnabled = cfg.maxEmaStretchPct > 0;
 
+  // RSI(7) wick guard (2026-09-09, LONG side only): Wilder RSI on the last
+  // 8 closes — exactly the bar the signal fires on. Long-only because the
+  // measured short-side mirror blocked profitable trades (see config docs).
+  let rsi7: number | null = null;
+  if (closes.length >= 8) {
+    let avgG = 0;
+    let avgL = 0;
+    for (let i = closes.length - 7; i < closes.length; i++) {
+      const ch = closes[i] - closes[i - 1];
+      if (ch >= 0) avgG += ch;
+      else avgL -= ch;
+    }
+    avgG /= 7;
+    avgL /= 7;
+    rsi7 = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
+  }
+
   // Determine side
   let side: "LONG" | "SHORT" | null = null;
   let stretchBlocked = false;
+  let rsiLongBlocked = false;
   if (longScore >= cfg.minScore && longScore >= shortScore + cfg.minGap && blockers.length === 0 && !longFundingBlocked) {
     side = "LONG";
   } else if (shortScore >= cfg.minScore && shortScore >= longScore + cfg.minGap && blockers.length === 0 && !shortFundingBlocked) {
@@ -496,6 +527,13 @@ export function computeLayer2Signal(
     reasons.push(`Price ${longStretchPct.toFixed(2)}% above EMA${cfg.emaFast} — over-extended (max ${cfg.maxEmaStretchPct}%)`);
     side = null;
     stretchBlocked = true;
+  }
+  // RSI guard runs AFTER the stretch veto so a stretched entry reports the
+  // distance veto (primary cause) rather than the RSI symptom.
+  if (side === "LONG" && cfg.rsiLongGuard && cfg.maxRsiLong > 0 && rsi7 != null && rsi7 > cfg.maxRsiLong) {
+    reasons.push(`RSI(7) ${rsi7.toFixed(1)} > ${cfg.maxRsiLong} — blow-off wick, long blocked`);
+    side = null;
+    rsiLongBlocked = true;
   } else if (side === "SHORT" && stretchEnabled && shortStretchPct > cfg.maxEmaStretchPct) {
     reasons.push(`Price ${shortStretchPct.toFixed(2)}% below EMA${cfg.emaFast} — over-extended (max ${cfg.maxEmaStretchPct}%)`);
     side = null;
@@ -513,6 +551,7 @@ export function computeLayer2Signal(
     longFundingBlocked,
     shortFundingBlocked,
     stretchBlocked,
+    rsiLongBlocked,
   };
 }
 

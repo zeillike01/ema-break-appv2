@@ -400,7 +400,7 @@ async function processPair(
     if (!signal.side) {
       return {
         pair,
-        result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}`,
+        result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}${signal.rsiLongBlocked ? " · RSI wick veto" : ""}`,
       };
     }
 

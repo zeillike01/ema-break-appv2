@@ -54,6 +54,10 @@ const schema = defineSchema(
       totalEnabledMs: v.optional(v.number()),  // accumulated bot runtime across all runs
       firstEnabledAt: v.optional(v.number()),  // very first time the bot was started
       strategyVersion: v.optional(v.string()),  // "reversal-v1" = new config active
+      // RSI wick-guard (2026-09-09, longs only): block LONG when 15m RSI(7)
+      // on the signal candle exceeds maxRsiLong. See layer2-signal.ts.
+      rsiLongGuard: v.optional(v.boolean()),
+      maxRsiLong: v.optional(v.number()),
       // Refill tracking (2026-09-09): cumulative manual deposits + last
       // refill time, so stats can separate PnL from injected capital.
       deposits: v.optional(v.number()),

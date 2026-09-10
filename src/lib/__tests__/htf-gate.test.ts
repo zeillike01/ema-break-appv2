@@ -82,7 +82,10 @@ describe("funding policy scoring", () => {
 
   it("ignores funding on paper while the gate is off (no veto, no bonus)", () => {
     const bullishCloses = Array.from({ length: 60 }, (_, i) => 100 + i);
-    const paper = resolvePaperConfig({ fundingMode: "bonus" });
+    // rsiLongGuard/maxEmaStretch disabled: these fixtures isolate FUNDING
+    // policy, and monotone rising closes print RSI(7)=100 (would trip the
+    // wick guard shipped 2026-09-09).
+    const paper = resolvePaperConfig({ fundingMode: "bonus", rsiLongGuard: false, maxEmaStretchPct: 0 });
     const positiveFunding = computeLayer2Signal(
       bullishCloses,
       0,
@@ -137,7 +140,7 @@ describe("funding policy scoring", () => {
       0,
       0.1,
       1,
-      resolvePaperConfig(null),
+      resolvePaperConfig({ rsiLongGuard: false, maxEmaStretchPct: 0 }),
     );
 
     expect(result.side).toBe("LONG");
@@ -161,7 +164,7 @@ describe("funding policy scoring", () => {
 
   it("strict mode vetoes only the side that funding disagrees with", () => {
     const bullishCloses = Array.from({ length: 60 }, (_, i) => 100 + i);
-    const strict = resolveConfig({ fundingMode: "strict" });
+    const strict = resolveConfig({ fundingMode: "strict", rsiLongGuard: false, maxEmaStretchPct: 0 });
     const positiveFunding = computeLayer2Signal(
       bullishCloses,
       0,
