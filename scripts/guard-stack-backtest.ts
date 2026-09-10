@@ -21,7 +21,7 @@ import { evaluateAdvisor, advisorVetoForMode, type StoredAdvisorMetrics } from "
 
 const client = new ConvexHttpClient(process.env.VITE_CONVEX_URL!);
 
-const WINDOW_START = Date.UTC(2026, 8, 1); // Sep 1 00:00 UTC
+const WINDOW_START = Date.UTC(2026, 8, 6); // Sep 6 00:00 UTC
 const BAR_MS = 15 * 60 * 1000;
 
 const cfg: any = await client.query((api as any).strategyEngine.getConfig, { book: "paper" });
