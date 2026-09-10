@@ -65,6 +65,10 @@ export function BtcRegimeCard({ closedTrades }: { closedTrades: any[] }) {
   const exhaust = ["vwapExhaustLong", "vwapExhaustShort", "thinZoneLong", "thinZoneShort"].filter(
     (k) => btc?.[k],
   ).length;
+  // MACD family (2026-09-10): divergence + fresh hist flips — surfaced per
+  // side so the readout matches what the veto math actually counted.
+  const macdBear = ["macdBearDiv", "histXDown"].filter((k) => btc?.[k]).length;
+  const macdBull = ["macdBullDiv", "histXUp"].filter((k) => btc?.[k]).length;
 
   const regimeColor =
     regime === "up"
@@ -97,8 +101,13 @@ export function BtcRegimeCard({ closedTrades }: { closedTrades: any[] }) {
               </span>
             )}
             <span className="text-[11px] text-slate-500">
-              bearish {bears} · bullish {bulls} · exhaustion {exhaust}
+              bearish {bears + macdBear} · bullish {bulls + macdBull} · exhaustion {exhaust}
             </span>
+            {(macdBear > 0 || macdBull > 0) && (
+              <span className="rounded-md border border-indigo-300/50 bg-indigo-100/70 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                MACD {macdBear > 0 ? "bear" : ""}{macdBear > 0 && macdBull > 0 ? "+" : ""}{macdBull > 0 ? "bull" : ""}
+              </span>
+            )}
             {btc.longStatus === "veto" && (
               <span className="rounded-md border border-rose-300/40 bg-rose-100/80 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
                 LONG ✕ ({Number(btc.longVotes).toFixed(1)}v)

@@ -40,6 +40,22 @@
  *   Threshold sweep: 2 is still right (3 vetoes only $17.80 of losers).
  *   Sep 7-8 drawdown window: uniform Δ +$89.27 · weighted Δ +$77.26.
  *
+ * ── RESULTS (2026-09-10, 319 closed layer2 trades, Sep 2-10, MACD stack) ─
+ * Baseline (no advisor):           319t | WR 40.1% | sumR +65.92 | PF 1.34 | PnL +$113.25
+ * UNIFORM (1/1):  43 vetoes → net +$58.96
+ * WEIGHTED/SPLIT: 40 vetoes (27.5% WR, PF 0.88) → net +$71.41 · allowed PF 1.42
+ * STACK (split + MACD 6/14/10 w1) ← CURRENT DEFAULT — WINS:
+ *   VETOED:   67t | WR 26.9% | sumR -7.96 | PF 0.84 | PnL -$137.25
+ *   ALLOWED: 252t | WR 43.7% | sumR +73.88 | PF 1.51 | PnL +$250.50
+ *   → net advisor effect +$137.25 — nearly DOUBLE the pre-MACD stack.
+ *   MACD marginal: +27 vetoes / 0 removed, added set 25.9% WR → +$65.84 net
+ *   (SHORT 16t +$28.28 · LONG 11t +$37.56). Reproduces the lab's +$62.49
+ *   estimate on the smaller export (one extra trade since — consistent).
+ *   Sep 7-8 drawdown: STACK allowed-only -$47.81 (Δ +$136.06) vs split's
+ *   -$103.63 — cuts the bleed by ~74%, the best of every model tested.
+ *   Caveat: in-sample replay on the book that tuned the weights; the real
+ *   test is forward paper performance from the next 4H advisor tick.
+ *
  * Why the weighted classification wins: bullish divergence + thin zones
  * near 4H LOWS weigh 2 (any flagged short loses); RSI/OBV bearish weigh 0.5
  * (they fired at continuation points); thin zones near 4H HIGHS stay 1
@@ -114,11 +130,15 @@ interface Trade {
  *   split    — weighted votes + PER-SIDE thresholds (LONG 2 / SHORT 1): the
  *              replay finding that every flagged short lost (0% WR), so
  *              shorts veto on any single flag while longs keep confluence.
+ *   stack    — split + the MACD(6,14,10) vote family at normal weight (the
+ *              2026-09-10 update). Historical models run MACD-OFF so their
+ *              documented baselines stay reproducible; only `stack` includes it.
  */
-const MODELS: Record<string, { label: string; strong: number; weak: number; longTh: number; shortTh: number }> = {
+const MODELS: Record<string, { label: string; strong: number; weak: number; longTh: number; shortTh: number; macd?: boolean }> = {
   uniform: { label: "UNIFORM (1/1)", strong: 1, weak: 1, longTh: 2, shortTh: 2 },
   weighted: { label: "WEIGHTED (2/0.5)", strong: 2, weak: 0.5, longTh: 2, shortTh: 2 },
   split: { label: "SPLIT (L2/S1)", strong: 2, weak: 0.5, longTh: 2, shortTh: 1 },
+  stack: { label: "STACK (split + MACD 6/14/10 w1) — CURRENT", strong: 2, weak: 0.5, longTh: 2, shortTh: 1, macd: true },
 };
 
 /**
@@ -149,7 +169,7 @@ const SIDE_SIGNALS: Record<
   ],
 };
 
-function cfgFor(model: { strong: number; weak: number; longTh: number; shortTh: number }) {
+function cfgFor(model: { strong: number; weak: number; longTh: number; shortTh: number; macd?: boolean }) {
   return {
     advisorVetoThreshold: 2,
     advisorLongThreshold: model.longTh,
@@ -159,6 +179,11 @@ function cfgFor(model: { strong: number; weak: number; longTh: number; shortTh: 
     advisorRsiExtreme: 70,
     advisorStrongWeight: model.strong,
     advisorWeakWeight: model.weak,
+    // Historical models run MACD-OFF so their documented baselines remain
+    // reproducible; `stack` (the current shipped config) runs MACD at the
+    // lab-validated normal weight 1 with the proposal params 6/14/10.
+    advisorMacdEnabled: model.macd === true,
+    advisorMacdWeight: 1,
   };
 }
 
@@ -260,6 +285,7 @@ async function main(): Promise<void> {
     uniform: { 1: { vetoed: [], allowed: [] }, 2: { vetoed: [], allowed: [] }, 3: { vetoed: [], allowed: [] } },
     weighted: { 1: { vetoed: [], allowed: [] }, 2: { vetoed: [], allowed: [] }, 3: { vetoed: [], allowed: [] } },
     split: { 1: { vetoed: [], allowed: [] }, 2: { vetoed: [], allowed: [] }, 3: { vetoed: [], allowed: [] } },
+    stack: { 1: { vetoed: [], allowed: [] }, 2: { vetoed: [], allowed: [] }, 3: { vetoed: [], allowed: [] } },
   };
   // Reason → trades it fired on (for the mistake-taxonomy pass, weighted @2).
   const reasonTrades: Record<string, Trade[]> = {};
@@ -284,18 +310,20 @@ async function main(): Promise<void> {
       uniform: evaluateAdvisor(win, cfgFor(MODELS.uniform)),
       weighted: evaluateAdvisor(win, cfgFor(MODELS.weighted)),
       split: evaluateAdvisor(win, cfgFor(MODELS.split)),
+      stack: evaluateAdvisor(win, cfgFor(MODELS.stack)),
     };
     for (const key of Object.keys(MODELS)) {
       const state = states[key];
       if (!state) continue;
       const m = flat(state);
-      if (key === "split") {
+      if (key === "split" || key === "stack") {
         // Per-side thresholds: LONG=2 (confluence), SHORT=1 (any flag).
         const side = t.type as "LONG" | "SHORT";
-        const th = side === "LONG" ? MODELS.split.longTh : MODELS.split.shortTh;
+        const model = MODELS[key];
+        const th = side === "LONG" ? model.longTh : model.shortTh;
         const veto = advisorVetoFor(m, side, th);
-        if (veto.status === "veto") byModel.split[2].vetoed.push(t);
-        else byModel.split[2].allowed.push(t);
+        if (veto.status === "veto") byModel[key][2].vetoed.push(t);
+        else byModel[key][2].allowed.push(t);
         continue;
       }
       for (const th of THRESHOLDS) {
@@ -343,23 +371,51 @@ async function main(): Promise<void> {
   if (u2.vetoed.length) {
     console.log(`  → net advisor effect +$${netEffect(u2.vetoed).toFixed(2)}`);
   }
-  console.log(`  WEIGHTED (2/0.5) — SHIPPED DEFAULT:`);
+  console.log(`  WEIGHTED (2/0.5) — prior default:`);
   stats(w2.vetoed, "  VETOED");
   stats(w2.allowed, "  ALLOWED");
   if (w2.vetoed.length) {
     console.log(`  → net advisor effect +$${netEffect(w2.vetoed).toFixed(2)}`);
   }
   const sp2 = byModel.split[2];
-  console.log(`  SPLIT (L2/S1) — per-side thresholds (SHORT vetoes on ANY flag):`);
+  console.log(`  SPLIT (L2/S1) — pre-MACD stack:`);
   stats(sp2.vetoed, "  VETOED");
   stats(sp2.allowed, "  ALLOWED");
   if (sp2.vetoed.length) {
     console.log(`  → net advisor effect +$${netEffect(sp2.vetoed).toFixed(2)}`);
-    const wvSet = new Set(w2.vetoed);
-    const added = sp2.vetoed.filter((t) => !wvSet.has(t));
-    const removed = w2.vetoed.filter((t) => !sp2.vetoed.includes(t));
-    console.log(`  vs WEIGHTED @2: adds ${added.length} vetoes (${added.map((t) => `${t.coin} ${t.type} ${(t.realizedR ?? 0).toFixed(2)}R`).join(", ") || "none"})`);
-    console.log(`                  drops ${removed.length} vetoes (${removed.map((t) => `${t.coin} ${t.type} ${(t.realizedR ?? 0).toFixed(2)}R`).join(", ") || "none"})`);
+  }
+  const sk2 = byModel.stack[2];
+  console.log(`  STACK (split + MACD 6/14/10 w1) — CURRENT:`);
+  stats(sk2.vetoed, "  VETOED");
+  stats(sk2.allowed, "  ALLOWED");
+  if (sk2.vetoed.length) {
+    console.log(`  → net advisor effect +$${netEffect(sk2.vetoed).toFixed(2)}`);
+  }
+
+  // 3.5 MARGINAL EFFECT OF THE MACD UPDATE — stack (current) vs split (pre-MACD)
+  // at the shipped thresholds. Isolates exactly what MACD adds/removes.
+  {
+    const st2 = byModel.stack[2];
+    const pre = byModel.split[2];
+    const preSet = new Set(pre.vetoed);
+    const added = st2.vetoed.filter((t) => !preSet.has(t));
+    const removed = pre.vetoed.filter((t) => !st2.vetoed.includes(t));
+    console.log(`\n── MACD UPDATE: STACK vs SPLIT (marginal effect of MACD 6/14/10 @ weight 1) ──`);
+    console.log(`  vetoes ${pre.vetoed.length} → ${st2.vetoed.length} (adds ${added.length}, removes ${removed.length})`);
+    console.log(`  added vetoes:`);
+    stats(added, "  added");
+    console.log(`  → marginal net (saved − forgone on added): ${netEffect(added) >= 0 ? "+" : ""}$${netEffect(added).toFixed(2)}`);
+    if (removed.length) {
+      stats(removed, "  removed");
+      console.log(`  → marginal loss from removed vetoes: ${netEffect(removed) >= 0 ? "+" : ""}$${netEffect(removed).toFixed(2)}`);
+    }
+    const bySideAdd: Record<string, Trade[]> = {};
+    for (const t of added) (bySideAdd[t.type] ??= []).push(t);
+    for (const [side, ts] of Object.entries(bySideAdd)) {
+      const r = ts.reduce((s, t) => s + (t.realizedR ?? 0), 0);
+      const w = ts.filter((t) => (t.realizedR ?? 0) > 0).length;
+      console.log(`    ${side.padEnd(6)} ${String(ts.length).padStart(3)}t · WR ${((w / ts.length) * 100).toFixed(0).padStart(3)}% · sumR ${r >= 0 ? "+" : ""}${r.toFixed(2)} · net ${netEffect(ts) >= 0 ? "+" : ""}$${netEffect(ts).toFixed(2)}`);
+    }
   }
 
   // 4. Drawdown analysis for the weighted model.
@@ -499,7 +555,7 @@ async function main(): Promise<void> {
     stats(allowed, "  allowed");
   }
 
-  // 8. The drawdown window (Sep 7-8) specifically, both models.
+  // 8. The drawdown window (Sep 7-8) specifically: prior stack vs current.
   const ddStart = Date.parse("2026-09-07T00:00:00Z");
   const ddTrades = base.filter((t) => t.signalTime! >= ddStart);
   const ddPnl = ddTrades.reduce((s, t) => s + (t.pnlUsd ?? 0), 0);
