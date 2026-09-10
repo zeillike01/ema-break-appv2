@@ -142,19 +142,20 @@ export interface StrategyConfig {
   // 0 — flowBias exactly 0 (silent 5s snapshot) blocks, because that
   // silent bucket is the losing one. LONG untouched.
   shortFlowGate: boolean;
-  // LONG TREND GATE (2026-09-10, paper + live, default ON): LONG entries
-  // require emaFast > emaSlow on the just-closed 15m bar — a HARD gate, not
-  // score compensation. A/B replay over the Sep 2-10 stream (run-flow-ab-
-  // replay.ts, coin|entryTime join; 204 closed longs): 12 longs cleared
-  // minScore/minGap with the fast EMA below the slow one (book/flow terms
-  // out-weighed the -10 trend penalty) and lost at 16.7% WR (-$37.25); the
-  // gate lifts the long book +$154.41 → +$191.66, PF 1.17 → 1.23 and turns
-  // the Sep 9 bleed from -13.9R to -7.8R. Every other candidate gate
-  // (flowBias>0, flowScore>=20, imb>0, extension<=1ATR) measured profit-
-  // NEGATIVE on the same sample; the full restructure never fired once —
-  // this is the only shipped piece. SHORT untouched (already gated by
-  // htfGateShort + shortFlowGate).
+  // HARD EMA TREND GATES (2026-09-10, paper + live, default ON): the
+  // just-closed 15m bar must agree with the entry side — LONG needs
+  // emaFast > emaSlow, SHORT needs emaFast < emaSlow (ties block). These are
+  // structural vetoes, not score compensation. Long evidence (run-flow-ab-
+  // replay.ts, coin|entryTime join, 204 closed longs Sep 2-10): 12 bad-
+  // trend longs cleared minScore/minGap via book/flow terms and lost at
+  // 16.7% WR (-$37.25); the gate lifts the long book +$154.41 → +$191.66,
+  // PF 1.17 → 1.23 and trims the Sep 9 bleed -13.9R → -7.8R. SHORT mirror
+  // added 2026-09-10 per user decision (same 15m EMA structure requirement,
+  // short book A/B measured in the same harness). Every other candidate
+  // gate from the flow-score restructure (flowBias>0, flowScore>=20, imb>0,
+  // extension<=1ATR) measured profit-NEGATIVE and was rejected.
   longTrendGate: boolean;
+  shortTrendGate: boolean;
 }
 
 export const DEFAULT_CONFIG: StrategyConfig = {
@@ -254,9 +255,10 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   advisorWeakWeight: 0.5,
   // Short flow gate: ON by default on both books (see interface comment).
   shortFlowGate: true,
-  // Long trend gate: ON by default (see interface comment) — ships enforced
-  // on both books via resolveConfig.
+  // Hard EMA trend gates: ON by default (see interface comment) — both ship
+  // enforced on both books via resolveConfig; stored rows can flip either.
   longTrendGate: true,
+  shortTrendGate: true,
   shortTakeProfitPct: null, // null = shorts use takeProfitPct (2R); live set to 2.25 (1.5R) 2026-09-09
 };
 
@@ -323,6 +325,7 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     advisorWeakWeight: c.advisorWeakWeight ?? DEFAULT_CONFIG.advisorWeakWeight,
     shortFlowGate: c.shortFlowGate ?? DEFAULT_CONFIG.shortFlowGate,
     longTrendGate: c.longTrendGate ?? DEFAULT_CONFIG.longTrendGate,
+    shortTrendGate: c.shortTrendGate ?? DEFAULT_CONFIG.shortTrendGate,
     shortTakeProfitPct: c.shortTakeProfitPct ?? DEFAULT_CONFIG.shortTakeProfitPct,
   };
 }
@@ -396,7 +399,7 @@ export interface SignalResult {
   shortFundingBlocked: boolean;
   stretchBlocked: boolean; // EMA-stretch veto fired (side forced to null)
   rsiLongBlocked: boolean; // RSI(7) wick-guard veto fired (long side only)
-  trendBlocked: boolean;   // LONG trend gate fired (emaFast <= emaSlow)
+  trendBlocked: boolean;   // hard EMA trend gate fired (either side)
 }
 
 export function computeLayer2Signal(
@@ -570,11 +573,19 @@ export function computeLayer2Signal(
   } else if (shortScore >= cfg.minScore && shortScore >= longScore + cfg.minGap && blockers.length === 0 && !shortFundingBlocked) {
     side = "SHORT";
   }
-  // LONG TREND GATE (2026-09-10) runs FIRST — it is the structural veto the
-  // stretch/RSI guards assume (they fire on symptom of a bad entry, this one
-  // on the cause). Ties block too: the gate is emaFast > emaSlow, strict.
+  // HARD EMA TREND GATES (2026-09-10) run FIRST — they are the structural
+  // veto the stretch/RSI guards assume (those fire on the symptom of a bad
+  // entry, these on the cause). Ties block: LONG needs emaFast > emaSlow,
+  // SHORT needs emaFast < emaSlow — both strict.
   if (side === "LONG" && cfg.longTrendGate && emaFastVal <= emaSlowVal) {
     reasons.push(`EMA${cfg.emaFast} <= EMA${cfg.emaSlow} — hard trend gate blocks LONG (no score compensation)`);
+    side = null;
+    trendBlocked = true;
+  }
+  // SHORT mirror (2026-09-10, user decision): SHORT requires emaFast <
+  // emaSlow strictly — the same structural requirement as the long leg.
+  if (side === "SHORT" && cfg.shortTrendGate && emaFastVal >= emaSlowVal) {
+    reasons.push(`EMA${cfg.emaFast} >= EMA${cfg.emaSlow} — hard trend gate blocks SHORT (no score compensation)`);
     side = null;
     trendBlocked = true;
   }

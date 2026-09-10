@@ -149,9 +149,10 @@ export function StrategyConfigPanel() {
   const [shortFlowGate, setShortFlowGate] = useState(true);
   const [flowSaving, setFlowSaving] = useState(false);
   const [flowFlash, setFlowFlash] = useState<string | null>(null);
-  // LONG trend gate (2026-09-10, paper + live shared): LONG requires the
-  // fast EMA above the slow EMA on the signal bar (hard gate).
+  // Hard EMA trend gates (2026-09-10, paper + live shared): LONG requires
+  // emaFast > emaSlow, SHORT requires emaFast < emaSlow (hard gates).
   const [longTrendGate, setLongTrendGate] = useState(true);
+  const [shortTrendGate, setShortTrendGate] = useState(true);
   const [trendSaving, setTrendSaving] = useState(false);
   const [trendFlash, setTrendFlash] = useState<string | null>(null);
   // Circuit breaker (paper only, 2026-09-08): toggle + live trip state.
@@ -213,6 +214,7 @@ export function StrategyConfigPanel() {
     setHtfGateLong((config as any).htfGateLong === true);
     setShortFlowGate((config as any).shortFlowGate !== false);
     setLongTrendGate((config as any).longTrendGate !== false);
+    setShortTrendGate((config as any).shortTrendGate !== false);
     setBreakerEnabled((config as any).breakerEnabled !== false);
     setLiveBreakerEnabled((config as any).liveBreakerEnabled !== false);
     setAdvisorEnabled((config as any).advisorEnabled === true);
@@ -369,16 +371,18 @@ export function StrategyConfigPanel() {
     }
   };
 
-  const toggleLongTrendGate = async () => {
-    if (!(await askLiveConfirm("Changing the LONG trend gate — when on, longs require EMA fast above EMA slow on the signal bar (hard gate, no score compensation)."))) return;
-    const next = !longTrendGate;
-    setLongTrendGate(next);
+  const toggleTrendGate = async (side: "LONG" | "SHORT") => {
+    if (!(await askLiveConfirm(`Changing the ${side} trend gate — when on, ${side === "LONG" ? "longs" : "shorts"} require the fast EMA ${side === "LONG" ? "above" : "below"} the slow EMA on the signal bar (hard gate, no score compensation).`))) return;
+    const next = side === "LONG" ? !longTrendGate : !shortTrendGate;
+    if (side === "LONG") setLongTrendGate(next);
+    else setShortTrendGate(next);
     setTrendSaving(true);
     try {
-      await updateConfig({ book, longTrendGate: next } as any);
-      setTrendFlash(`${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
+      await updateConfig({ book, ...(side === "LONG" ? { longTrendGate: next } : { shortTrendGate: next }) } as any);
+      setTrendFlash(`${side === "LONG" ? "Long" : "Short"} gate ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
     } catch (e: any) {
-      setLongTrendGate(!next);
+      if (side === "LONG") setLongTrendGate(!next);
+      else setShortTrendGate(!next);
       setTrendFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setTrendSaving(false);
@@ -479,6 +483,7 @@ export function StrategyConfigPanel() {
       setHtfGateLong(result.config.htfGateLong === true);
       setShortFlowGate(result.config.shortFlowGate !== false);
       setLongTrendGate(result.config.longTrendGate !== false);
+      setShortTrendGate(result.config.shortTrendGate !== false);
       setBreakerEnabled(result.config.breakerEnabled !== false);
       setLiveBreakerEnabled(result.config.liveBreakerEnabled !== false);
       setAdvisorEnabled(result.config.advisorEnabled === true);
@@ -820,10 +825,10 @@ export function StrategyConfigPanel() {
           )}
         </section>
 
-        {/* ── LONG trend gate (2026-09-10) ── */}
+        {/* ── Hard EMA trend gates (2026-09-10) ── */}
         <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
           <div className="mb-1.5 flex items-center justify-between">
-            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">LONG trend gate</h4>
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Trend gate</h4>
             {trendSaving ? (
               <span className="text-[10px] text-slate-400">saving…</span>
             ) : trendFlash ? (
@@ -833,18 +838,26 @@ export function StrategyConfigPanel() {
             ) : null}
           </div>
           <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
-            LONG entries require EMA fast &gt; EMA slow on the just-closed 15m bar — a hard structural gate, not score
-            compensation. Sep 2-10 A/B replay (coin|entryTime join): 12 bad-trend longs leaked through the old
-            compensating score at 16.7% WR (−$37.25); removing them lifts the long book +$154.41 → +$191.66 · PF 1.23.
-            SHORT untouched (already gated by the 1H HTF gate and the SHORT flow gate).
+            The just-closed 15m bar must agree with the entry side — a hard structural gate, not score compensation.
+            LONG: EMA fast &gt; EMA slow. SHORT: EMA fast &lt; EMA slow. Sep 2-10 A/B replay (coin|entryTime join): the
+            LONG gate removes 12 bad-trend longs at 16.7% WR (−$37.25), lifting the long book +$154.41 → +$191.66 · PF 1.23.
           </p>
-          <GateRow
-            title="Require rising EMAs for LONG"
-            blurb={longTrendGate ? "longs need EMA fast > EMA slow (hard gate)" : "longs allowed against EMA structure (score only)"}
-            on={longTrendGate}
-            disabled={trendSaving}
-            onToggle={toggleLongTrendGate}
-          />
+          <div className="space-y-2">
+            <GateRow
+              title="Require rising EMAs for LONG"
+              blurb={longTrendGate ? "longs need EMA fast > EMA slow (hard gate)" : "longs allowed against EMA structure (score only)"}
+              on={longTrendGate}
+              disabled={trendSaving}
+              onToggle={() => toggleTrendGate("LONG")}
+            />
+            <GateRow
+              title="Require falling EMAs for SHORT"
+              blurb={shortTrendGate ? "shorts need EMA fast < EMA slow (hard gate)" : "shorts allowed against EMA structure (score only)"}
+              on={shortTrendGate}
+              disabled={trendSaving}
+              onToggle={() => toggleTrendGate("SHORT")}
+            />
+          </div>
         </section>
 
         {/* ── SHORT flow gate (2026-09-09) ── */}

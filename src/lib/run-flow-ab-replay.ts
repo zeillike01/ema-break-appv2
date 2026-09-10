@@ -318,3 +318,42 @@ for (const day of days) {
   console.log(`${day}  baseline ${bR >= 0 ? "+" : ""}${bR.toFixed(1)}R   trend-gated ${cR >= 0 ? "+" : ""}${cR.toFixed(1)}R   (blocked ${b.length - c.length})`);
 }
 console.log(`\nDays trend-gate beats baseline: ${tp}/${days.length}`);
+
+// ── SHORT MIRROR GATE (2026-09-10) — the hard EMA-trend gate mirrored to
+// SHORT (emaFast < emaSlow required), measured on the same corrected join.
+const shorts = closed.filter((t) => t.side === "SHORT");
+console.log(`\nClosed SHORT sample: ${shorts.length} trades, PnL $${shorts.reduce((a, t) => a + t.pnl, 0).toFixed(2)}\n`);
+
+show("S0. SHORT baseline (as-shipped)", stats(shorts));
+
+const shortMirror = (t: Joined) => t.emaFast < t.emaSlow;
+show("S1. SHORT with hard trend gate", stats(shorts.filter(shortMirror)));
+const sBlocked = shorts.filter((t) => !shortMirror(t));
+const sKept = shorts.filter((t) => shortMirror(t));
+console.log(
+  `   (mirror blocks ${sBlocked.length} shorts — blocked PnL $${sBlocked.reduce((a, t) => a + t.pnl, 0).toFixed(2)} at WR ${stats(sBlocked).wr}% · kept ${sKept.length} at WR ${stats(sKept).wr}% / PF ${sKept.length ? stats(sKept).pf : 0})\n`,
+);
+
+// Short mirror per-day persistence
+console.log("── SHORT mirror, per-day PnL (R) ──");
+const sDays = [...new Set(shorts.map((t) => new Date(t.timestamp).toISOString().slice(0, 10)))].sort();
+let sp = 0;
+for (const day of sDays) {
+  const b = shorts.filter((t) => new Date(t.timestamp).toISOString().slice(0, 10) === day);
+  const c = shorts.filter((t) => new Date(t.timestamp).toISOString().slice(0, 10) === day && shortMirror(t));
+  const bR = b.reduce((a, t) => a + (t.realizedR ?? 0), 0);
+  const cR = c.reduce((a, t) => a + (t.realizedR ?? 0), 0);
+  if (cR > bR) sp++;
+  console.log(`${day}  baseline n=${String(b.length).padStart(3)} ${bR >= 0 ? "+" : ""}${bR.toFixed(1)}R   gated n=${String(c.length).padStart(3)} ${cR >= 0 ? "+" : ""}${cR.toFixed(1)}R   (blocked ${b.length - c.length})`);
+}
+console.log(`\nDays SHORT mirror beats baseline: ${sp}/${sDays.length}`);
+
+// ── Full book (LONG + SHORT) with BOTH hard trend gates — the current
+// shipped strategy ──
+console.log("\n── Full book (LONG + SHORT), with both hard trend gates ──");
+show("F0. Full book baseline", stats(closed));
+const bothGated = longs.filter((t) => t.emaFast > t.emaSlow).concat(shorts.filter((t) => t.emaFast < t.emaSlow));
+show("F1. Full book with both gates", stats(bothGated));
+console.log(
+  `   (both gates block ${closed.length - bothGated.length} total trades)`,
+);
