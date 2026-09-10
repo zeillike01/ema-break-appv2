@@ -84,6 +84,9 @@ const FIELDS: FieldDef[] = [
   { key: "fundingWeight", label: "Funding weight", type: "number", min: 0, max: 20, step: 1, group: "Scoring" },
   { key: "fundingBonusThreshold", label: "Funding threshold", type: "number", min: 0, max: 0.01, step: 0.00001, group: "Scoring" },
   // Risk
+  // Risk per trade (2026-09-10): % of book balance risked per entry. Paper
+  // compounds (balance rolls with PnL); live has its own knob on the Live page.
+  { key: "riskPct", label: "Risk per trade", type: "number", min: 0.1, max: 10, step: 0.1, group: "Risk", suffix: "%" },
   { key: "stopLossPct", label: "Stop loss", type: "number", min: 0.1, max: 10, step: 0.1, group: "Risk", suffix: "%" },
   { key: "takeProfitPct", label: "Take profit", type: "number", min: 0.1, max: 20, step: 0.1, group: "Risk", suffix: "%" },
   { key: "shortTakeProfitPct", label: "TP · short (blank = shared)", type: "number", min: 0.1, max: 20, step: 0.05, group: "Risk", suffix: "%", emptyIsNull: true },

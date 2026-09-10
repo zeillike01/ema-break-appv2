@@ -26,6 +26,12 @@ export interface StrategyConfig {
   // more at 1.5R than 2R (54.5% WR +9.4R vs 48.5% +8.4R on the Sep 2-9
   // stream). null = fall back to takeProfitPct (the long leg always uses it).
   shortTakeProfitPct: number | null;
+  // Risk per trade as a percent of the book balance (2026-09-10): the paper
+  // engine sizes positions as balance × riskPct/100, compounding with the
+  // rolling account balance exactly like before — the constant is now a
+  // per-book config knob (live has had its own UI-editable riskPct on the
+  // liveAccount doc since launch; this brings paper to parity). 1 = 1%.
+  riskPct: number;
   spreadTight: number;
   spreadWide: number;
   atrSpikeMult: number;
@@ -277,6 +283,7 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   longTrendGate: true,
   shortTrendGate: true,
   shortTakeProfitPct: null, // null = shorts use takeProfitPct (2R); live set to 2.25 (1.5R) 2026-09-09
+  riskPct: 1, // 1% of balance per trade (was the hardcoded RISK_PCT constant, 2026-09-09)
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -349,6 +356,7 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     longTrendGate: c.longTrendGate ?? DEFAULT_CONFIG.longTrendGate,
     shortTrendGate: c.shortTrendGate ?? DEFAULT_CONFIG.shortTrendGate,
     shortTakeProfitPct: c.shortTakeProfitPct ?? DEFAULT_CONFIG.shortTakeProfitPct,
+    riskPct: c.riskPct ?? DEFAULT_CONFIG.riskPct,
   };
 }
 

@@ -36,6 +36,9 @@ import { buildTradeEnrichment } from "./paperTrading";
 // ── Constants ──
 
 const LEVERAGE = 60; // 60x (2026-09-09): user config — liq ≈1.67% vs 1.5% stop
+// Risk per trade (2026-09-10): now a per-book config knob (cfg.riskPct,
+// StrategyConfigPanel → Risk group). This fallback only applies if a stored
+// row somehow predates the field AND the default merge fails — normally dead.
 const RISK_PCT = 0.01; // 1% risk per trade (user config 2026-09-09)
 // Metrics freshness gate. Was 5 min — equal to the Layer 1 cadence, so a
 // single jittered tick silently excluded the whole universe (scanned: 0,
@@ -219,6 +222,10 @@ export const updateConfig = mutation({
     // Explicit null (blank in the panel) clears the override so shorts fall
     // back to the shared takeProfitPct.
     shortTakeProfitPct: v.optional(v.union(v.null(), v.number())),
+    // Risk per trade (2026-09-10): percent of book balance risked per entry.
+    // Paper engine sizes as balance × riskPct/100 (compounding); live keeps
+    // its own UI knob on the liveAccount doc.
+    riskPct: v.optional(v.number()),
     // Chase guard (2026-09-07, live only): skip cap-delayed entries that
     // drifted past maxSignalDriftPct from the first signal, or whose first
     // signal is older than signalMaxAgeMin.
@@ -543,8 +550,12 @@ async function processPair(
       ? entryPrice * (1 + tpPct)
       : entryPrice * (1 - tpPct);
 
-    // Position sizing — read actual balance, risk RISK_PCT of it
-    const riskAmount = balance * RISK_PCT;
+    // Position sizing — read actual balance, risk cfg.riskPct % of it
+    // (config knob 2026-09-10; compounding unchanged: paper balance already
+    // rolls with closed PnL). Clamp to a sane band so a panel typo can't
+    // 100× the size — 0.1%..10%.
+    const riskPct = Math.min(10, Math.max(0.1, cfg.riskPct ?? RISK_PCT * 100));
+    const riskAmount = (balance * riskPct) / 100;
     const stopDistPrice = entryPrice * slPct;
     const sizeCoin = riskAmount / stopDistPrice;
 
