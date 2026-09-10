@@ -142,6 +142,17 @@ export interface StrategyConfig {
   // 0 — flowBias exactly 0 (silent 5s snapshot) blocks, because that
   // silent bucket is the losing one. LONG untouched.
   shortFlowGate: boolean;
+  // LONG TREND GATE (2026-09-10, paper + live, default ON): LONG entries
+  // require emaFast > emaSlow on the just-closed 15m bar — a HARD gate, not
+  // score compensation. A/B replay over the Sep 2-10 stream (207 closed
+  // longs, run-flow-ab-replay.ts): 14 longs cleared minScore/minGap with the
+  // fast EMA below the slow one (book/flow terms out-weighed the -10 trend
+  // penalty) and lost at 21.4% WR (-$35.16); the full candidate restructure
+  // (flow hard gates + extension cap) never fired once and was rejected.
+  // Every other candidate gate (flowBias>0, flowScore>=20, extension<=1ATR)
+  // measured profit-NEGATIVE on the same sample — this is the only shipped
+  // piece. SHORT untouched (already gated by htfGateShort + shortFlowGate).
+  longTrendGate: boolean;
 }
 
 export const DEFAULT_CONFIG: StrategyConfig = {
@@ -241,6 +252,9 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   advisorWeakWeight: 0.5,
   // Short flow gate: ON by default on both books (see interface comment).
   shortFlowGate: true,
+  // Long trend gate: ON by default (see interface comment) — ships enforced
+  // on both books via resolveConfig.
+  longTrendGate: true,
   shortTakeProfitPct: null, // null = shorts use takeProfitPct (2R); live set to 2.25 (1.5R) 2026-09-09
 };
 
@@ -306,6 +320,7 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     advisorStrongWeight: c.advisorStrongWeight ?? DEFAULT_CONFIG.advisorStrongWeight,
     advisorWeakWeight: c.advisorWeakWeight ?? DEFAULT_CONFIG.advisorWeakWeight,
     shortFlowGate: c.shortFlowGate ?? DEFAULT_CONFIG.shortFlowGate,
+    longTrendGate: c.longTrendGate ?? DEFAULT_CONFIG.longTrendGate,
     shortTakeProfitPct: c.shortTakeProfitPct ?? DEFAULT_CONFIG.shortTakeProfitPct,
   };
 }
@@ -379,6 +394,7 @@ export interface SignalResult {
   shortFundingBlocked: boolean;
   stretchBlocked: boolean; // EMA-stretch veto fired (side forced to null)
   rsiLongBlocked: boolean; // RSI(7) wick-guard veto fired (long side only)
+  trendBlocked: boolean;   // LONG trend gate fired (emaFast <= emaSlow)
 }
 
 export function computeLayer2Signal(
@@ -546,10 +562,19 @@ export function computeLayer2Signal(
   let side: "LONG" | "SHORT" | null = null;
   let stretchBlocked = false;
   let rsiLongBlocked = false;
+  let trendBlocked = false;
   if (longScore >= cfg.minScore && longScore >= shortScore + cfg.minGap && blockers.length === 0 && !longFundingBlocked) {
     side = "LONG";
   } else if (shortScore >= cfg.minScore && shortScore >= longScore + cfg.minGap && blockers.length === 0 && !shortFundingBlocked) {
     side = "SHORT";
+  }
+  // LONG TREND GATE (2026-09-10) runs FIRST — it is the structural veto the
+  // stretch/RSI guards assume (they fire on symptom of a bad entry, this one
+  // on the cause). Ties block too: the gate is emaFast > emaSlow, strict.
+  if (side === "LONG" && cfg.longTrendGate && emaFastVal <= emaSlowVal) {
+    reasons.push(`EMA${cfg.emaFast} <= EMA${cfg.emaSlow} — hard trend gate blocks LONG (no score compensation)`);
+    side = null;
+    trendBlocked = true;
   }
   if (side === "LONG" && stretchEnabled && longStretchPct > cfg.maxEmaStretchPct) {
     reasons.push(`Price ${longStretchPct.toFixed(2)}% above EMA${cfg.emaFast} — over-extended (max ${cfg.maxEmaStretchPct}%)`);
@@ -580,6 +605,7 @@ export function computeLayer2Signal(
     shortFundingBlocked,
     stretchBlocked,
     rsiLongBlocked,
+    trendBlocked,
   };
 }
 

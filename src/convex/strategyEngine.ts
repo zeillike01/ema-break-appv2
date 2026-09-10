@@ -210,6 +210,9 @@ export const updateConfig = mutation({
     htfGateLong: v.optional(v.boolean()),
     // Short flow gate (2026-09-09, paper + live): SHORT needs flowBias < 0.
     shortFlowGate: v.optional(v.boolean()),
+    // Long trend gate (2026-09-10, paper + live): LONG requires emaFast >
+    // emaSlow on the signal bar (hard gate, no score compensation).
+    longTrendGate: v.optional(v.boolean()),
     // Per-side SHORT TP (2026-09-09): percent target for shorts (2.25 = 1.5R).
     // Explicit null (blank in the panel) clears the override so shorts fall
     // back to the shared takeProfitPct.
@@ -408,7 +411,7 @@ async function processPair(
     if (!signal.side) {
       return {
         pair,
-        result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}${signal.rsiLongBlocked ? " · RSI wick veto" : ""}`,
+        result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}${signal.rsiLongBlocked ? " · RSI wick veto" : ""}${signal.trendBlocked ? " · long trend-gate veto" : ""}`,
       };
     }
 
