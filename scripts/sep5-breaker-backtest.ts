@@ -240,6 +240,7 @@ const stack = simulate(stackGuards, false);
 const stackBrk = simulate(stackGuards, true);
 const allFour = simulate(stackAllFour, false);
 const allFourBrk = simulate(stackAllFour, true);
+const baselineSim = simulate(passAll, true);
 
 stats("STACK (rsi+short gate+advisor)", stack.entered);
 stats("STACK + BREAKER", stackBrk.entered);
@@ -264,3 +265,42 @@ console.log(
   `breaker vetoed ${stackBrk.breakerBlocked.length} guard-passing entries · their real outcome: ${bbWins}W/${stackBrk.breakerBlocked.length - bbWins}L, PnL ${bbPnl >= 0 ? "+" : ""}$${bbPnl.toFixed(2)} (${bbPnl < 0 ? "saved" : "given up"})`
 );
 console.log(`pause coverage: ${stackBrk.trips.reduce((a, x) => a + 12, 0)}h of pause across ${stackBrk.trips.length} trip(s)`);
+
+// ── Resume quality: does the 12h expiry land in a profitable session? ──
+// Session reference = baseline exp per session (this window). For every trip
+// in a config, report the resume session + its baseline expectancy, and what
+// the baseline actually did in the first 3h after resume + gap to next trip.
+console.log("\n=== RESUME QUALITY: where does the 12h expiry land? ===");
+const sessionExp = new Map<string, { pnl: number; n: number }>();
+for (const t of rows) {
+  const s = t.session ?? "?";
+  const e = sessionExp.get(s) ?? { pnl: 0, n: 0 };
+  e.pnl += t.pnlUsd ?? 0;
+  e.n++;
+  sessionExp.set(s, e);
+}
+const sesName = (ms: number) => {
+  const h = new Date(ms).getUTCHours();
+  return h < 7 ? "asia" : h < 13 ? "london" : h < 17 ? "ldn-ny" : h < 22 ? "ny" : "late";
+};
+const sesRef = (s: string) => {
+  const e = sessionExp.get(s);
+  return e ? `${s} (baseline exp ${((e.pnl / e.n) >= 0 ? "+" : "")}${(e.pnl / e.n).toFixed(2)})` : s;
+};
+const report = (label: string, trips: { at: number; resume: number }[]) => {
+  console.log(`\n--- ${label} ---");
+  for (let i = 0; i < trips.length; i++) {
+    const trip = trips[i];
+    const resumeSes = sesName(trip.resume);
+    const next = trips[i + 1];
+    const gapH = next ? ((next.at - trip.resume) / 3600000).toFixed(1) : "end";
+    const after = rows.filter((t) => t.entryTime >= trip.resume && t.entryTime < trip.resume + 3 * 3600000);
+    const afterPnl = pnlOf(after);
+    const afterW = after.filter((t) => (t.pnlUsd ?? 0) > 0).length;
+    console.log(
+      `resume ${new Date(trip.resume).toISOString().slice(5, 16).replace("T", " ")} : ${sesRef(resumeSes).padEnd(34)} | next 3h baseline: ${String(after.length).padStart(2)} tr ${afterW}W/${after.length - afterW}L ${afterPnl >= 0 ? "+" : ""}$${afterPnl.toFixed(2)} | re-trip after ${gapH}h`
+    );
+  }
+};
+report("BASELINE breaker (no guards)", baselineSim.trips);
+report("LIVE config (STACK + BREAKER)", stackBrk.trips);
