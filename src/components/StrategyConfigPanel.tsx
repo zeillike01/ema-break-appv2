@@ -152,6 +152,9 @@ export function StrategyConfigPanel() {
   // falling 1H. Periods are the htfShortEma/htfLongEma number fields.
   const [htfGateShort, setHtfGateShort] = useState(true);
   const [htfGateLong, setHtfGateLong] = useState(false);
+  // Editable copies of the gate periods (htfShortEma/htfLongEma in config).
+  const [htfShortEma, setHtfShortEma] = useState(15);
+  const [htfLongEma, setHtfLongEma] = useState(30);
   const [htfSaving, setHtfSaving] = useState(false);
   const [htfFlash, setHtfFlash] = useState<string | null>(null);
   // SHORT flow gate (2026-09-09, paper + live shared): SHORT requires
@@ -222,6 +225,8 @@ export function StrategyConfigPanel() {
     setFundingMode((config as any).fundingMode === "strict" ? "strict" : "bonus");
     setHtfGateShort((config as any).htfGateShort !== false);
     setHtfGateLong((config as any).htfGateLong === true);
+    setHtfShortEma((config as any).htfShortEma ?? 15);
+    setHtfLongEma((config as any).htfLongEma ?? 30);
     setShortFlowGate((config as any).shortFlowGate !== false);
     setLongTrendGate((config as any).longTrendGate !== false);
     setShortTrendGate((config as any).shortTrendGate !== false);
@@ -435,6 +440,29 @@ export function StrategyConfigPanel() {
     }
   };
 
+  const setHtfEmaPeriod = async (side: "SHORT" | "LONG", value: string) => {
+    const parsed = Number(value);
+    // Panel range matches the Filters group fields (5–200). Save only valid
+    // values; empty/partial input waits for a complete number.
+    if (!Number.isFinite(parsed) || parsed < 5 || parsed > 200) return;
+    if (!(await askLiveConfirm(`Changing the ${side} HTF 1H gate EMA period to ${parsed}.`))) return;
+    const key = side === "SHORT" ? "htfShortEma" : "htfLongEma";
+    const prev = side === "SHORT" ? htfShortEma : htfLongEma;
+    if (side === "SHORT") setHtfShortEma(parsed);
+    else setHtfLongEma(parsed);
+    setHtfSaving(true);
+    try {
+      await updateConfig({ book, [key]: parsed } as any);
+      setHtfFlash(`${side === "SHORT" ? "Short" : "Long"} gate EMA ${parsed} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      if (side === "SHORT") setHtfShortEma(prev);
+      else setHtfLongEma(prev);
+      setHtfFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setHtfSaving(false);
+    }
+  };
+
   const handleChange = (key: string, value: string) => {
     setLocal((prev) => ({ ...prev, [key]: value === "" ? "" : Number(value) }));
     setDirty(true);
@@ -491,6 +519,8 @@ export function StrategyConfigPanel() {
       setFundingMode(result.config.fundingMode === "strict" ? "strict" : "bonus");
       setHtfGateShort(result.config.htfGateShort !== false);
       setHtfGateLong(result.config.htfGateLong === true);
+      setHtfShortEma(result.config.htfShortEma ?? 15);
+      setHtfLongEma(result.config.htfLongEma ?? 30);
       setShortFlowGate(result.config.shortFlowGate !== false);
       setLongTrendGate(result.config.longTrendGate !== false);
       setShortTrendGate(result.config.shortTrendGate !== false);
@@ -716,6 +746,48 @@ export function StrategyConfigPanel() {
           <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
             Vetoes entries that trade against the coin's 1H trend (EMA{` ${local.htfShortEma ?? "?"}`} short / EMA{` ${local.htfLongEma ?? "?"}`} long).
           </p>
+          <div className="mb-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-white/60 bg-white/30 px-3 py-2">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-600">Short gate EMA</div>
+                <div className="text-[10px] text-slate-400">1H trend period · 5–200</div>
+              </div>
+              <input
+                type="number"
+                min={5}
+                max={200}
+                step={1}
+                defaultValue={htfShortEma}
+                key={`htf-short-${book}-${htfShortEma}`}
+                disabled={htfSaving}
+                onBlur={(e) => {
+                  const v = e.target.value;
+                  if (Number(v) !== htfShortEma) void setHtfEmaPeriod("SHORT", v);
+                }}
+                className="w-16 rounded-lg border border-white/70 bg-white/50 px-2 py-1 text-right text-xs font-semibold text-slate-600 tabular-nums outline-none focus:ring-2 focus:ring-sky-300 disabled:opacity-50"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-white/60 bg-white/30 px-3 py-2">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-600">Long gate EMA</div>
+                <div className="text-[10px] text-slate-400">1H trend period · 5–200</div>
+              </div>
+              <input
+                type="number"
+                min={5}
+                max={200}
+                step={1}
+                defaultValue={htfLongEma}
+                key={`htf-long-${book}-${htfLongEma}`}
+                disabled={htfSaving}
+                onBlur={(e) => {
+                  const v = e.target.value;
+                  if (Number(v) !== htfLongEma) void setHtfEmaPeriod("LONG", v);
+                }}
+                className="w-16 rounded-lg border border-white/70 bg-white/50 px-2 py-1 text-right text-xs font-semibold text-slate-600 tabular-nums outline-none focus:ring-2 focus:ring-sky-300 disabled:opacity-50"
+              />
+            </div>
+          </div>
           <div className="space-y-2">
             <GateRow
               title="Short gate"
