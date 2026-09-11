@@ -51,6 +51,14 @@ const COOLDOWN_MS = 60 * 60_000; // 1 hour cooldown between trades per pair
 // the 15-min cron cadence so a slow tick blocks the next fire, but a dead
 // tick can never deadlock the book.
 const TICK_LEASE_MS = 25 * 60_000;
+// Tick-summary "signals" classifier (audit fix): a pair PRODUCED a signal when
+// the entry logic qualified a side — either it entered, or it was blocked by a
+// gate that runs AFTER computeLayer2Signal (trend / stretch / RSI / advisor /
+// flow / HTF / session / side switch / dedupe). Pre-scoring outcomes are
+// excluded by name. The previous counter matched "no signal" and incremented
+// on it, i.e. it reported the pairs that produced NOTHING as "signals".
+const NO_SIGNAL_RE =
+  /(no signal|cooldown|skip|blocklist|open position already exists|error)/;
 const PARALLEL_BATCH_SIZE = 6; // max concurrent MEXC fetch pairs
 const EMA_KLINE_BARS = 400; // 400 × 15m = ~4.2 days of data for EMA warming
 const EMA_MIN_BARS = 60; // need at least 60 candles for EMA 30 to stabilize
@@ -856,7 +864,8 @@ export const strategyTick = action({
       for (const r of batchResults) {
         results.push(r.result);
         if (r.result.includes("ENTERED")) entryCount++;
-        if (r.result.includes("no signal")) signalCount++;
+        // Count QUALIFIED signals, not silent pairs (see NO_SIGNAL_RE).
+        if (!NO_SIGNAL_RE.test(r.result)) signalCount++;
       }
     }
 
