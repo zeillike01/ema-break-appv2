@@ -335,6 +335,18 @@ async function main(): Promise<void> {
         addedIn.length ? (((addedIn.filter((x) => (x.realizedR ?? 0) > 0).length / addedIn.length) * 100).toFixed(1)) : "n/a"
       }%  PnL $${addedIn.reduce((s, x) => s + (x.pnlUsd ?? 0), 0).toFixed(2)}`,
     );
+    // CONCENTRATION: an edge carried by a couple of full-TP trades is a
+    // different claim from one spread across the sample. Split the big winners
+    // out so the verdict can't quietly rest on 4-5 fills.
+    const bigIn = addedIn.filter((x) => (x.realizedR ?? 0) >= 3);
+    const restIn = addedIn.filter((x) => (x.realizedR ?? 0) < 3);
+    console.log(
+      `      concentration: ${bigIn.length}t >=+3R carry ${bigIn
+        .reduce((s, x) => s + (x.realizedR ?? 0), 0)
+        .toFixed(2)}R  ·  other ${restIn.length}t carry ${restIn
+        .reduce((s, x) => s + (x.realizedR ?? 0), 0)
+        .toFixed(2)}R  [${bigIn.map((x) => `${x.coin} ${(x.realizedR ?? 0).toFixed(1)}R`).join(", ")}]`,
+    );
     console.log(`    newly blocked:   ${removed.length}t  sumR ${removed.reduce((s, x) => s + (x.realizedR ?? 0), 0).toFixed(2)}`);
     if (added.length) {
       console.log(
