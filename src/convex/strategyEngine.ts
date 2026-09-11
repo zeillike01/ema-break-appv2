@@ -830,22 +830,19 @@ export const strategyTick = action({
         ? advisorState.metrics
         : null;
 
-    // FAIL CLOSED (audit fix 2026-09-11): when the advisor is ENABLED but its
-    // data is missing or stale, the veto layer is silently absent — the exact
-    // conditions (stalled cron, degraded deployment) in which you most want
-    // it. Block entries and say so instead of trading unguarded. The
-    // deliberate way to trade without the advisor is to turn it OFF
-    // (advisorEnabled=false), which this check respects.
+    // FAIL OPEN (reverted 2026-09-11): a missing/stale advisor doc must NOT
+    // halt the whole book. The previous "fail closed" version turned ANY
+    // advisor-cron hiccup — one missed/delayed 4H run, a fresh deployment
+    // with no doc yet, a manual reset — into a total entry blackout on paper
+    // AND live (scanned: 0, status "advisor-stale"), which is exactly the
+    // "paper and live show no signals" symptom. Degradation is now LOUD but
+    // non-blocking: the scan proceeds with the veto layer absent (processPair
+    // treats a null map as "no veto"), and the reason is surfaced in the tick
+    // results so the stalled cron is visible instead of silent.
     if (cfg.advisorEnabled && !advisorMap) {
-      return {
-        status: "advisor-stale",
-        scanned: 0,
-        signals: 0,
-        entries: 0,
-        results: [
-          "HTF ADVISOR DATA MISSING/STALE — entries blocked (advisorEnabled=true but no fresh advisor tick; fix the advisor cron or disable the advisor to trade without it)",
-        ],
-      };
+      results.push(
+        "WARNING: HTF ADVISOR DATA MISSING/STALE — scanning WITHOUT the 4H veto layer (fix the advisor cron; entries are NOT blocked)",
+      );
     }
 
     // Process pairs in parallel batches (max PARALLEL_BATCH_SIZE concurrent)

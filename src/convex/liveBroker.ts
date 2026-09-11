@@ -1122,16 +1122,19 @@ export const liveEntryTick = action({
           ? advisorState.metrics
           : null;
 
-      // FAIL CLOSED (audit fix 2026-09-11): advisor enabled + stale/missing
-      // data = the veto layer is silently gone. Block entries and surface it
-      // rather than trading unguarded through a stalled cron.
+      // FAIL OPEN (reverted 2026-09-11): mirror of the paper engine — a
+      // missing/stale advisor doc must not blackout live entries. The earlier
+      // fail-closed version returned status "advisor-stale" with scanned: 0,
+      // so one missed 4H advisor run silently stopped the live book. Degrade
+      // loudly (results + lastScanResult) and keep scanning with the veto
+      // layer absent instead of halting the book.
       if (cfg.advisorEnabled && !advisorMap) {
         const note =
-          "HTF ADVISOR DATA MISSING/STALE — entries blocked (advisorEnabled=true but no fresh advisor tick; fix the advisor cron or disable the advisor)";
+          "WARNING: HTF ADVISOR DATA MISSING/STALE — scanning WITHOUT the 4H veto layer (fix the advisor cron; entries are NOT blocked)";
+        results.push(note);
         await ctx
           .runMutation(api.liveEngine.setLiveMeta, { lastScanAt: now, lastScanResult: note })
           .catch(() => {});
-        return { status: "advisor-stale", scanned: 0, entries: 0, results: [note] };
       }
 
       // Live equity from the exchange (never trusted from a stored doc).
