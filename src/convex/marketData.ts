@@ -189,6 +189,71 @@ export const getStaleMetrics = query({
   },
 });
 
+/**
+ * EXPORT THE L1 SNAPSHOT ARCHIVE for the entry audit (2026-09-11).
+ *
+ * The entry score is dominated by the ±22-point order-book-imbalance and
+ * taker-flow terms. Those inputs only ever exist as live 5-min snapshots, so
+ * the entry has always been described as "untestable" — but cleanup.ts keeps
+ * layer1Ticks for 60 days (L1_MAX_AGE_MS), so 60 days of the full entry
+ * function IS reconstructable. This query is the bridge: it pages the raw
+ * ticks out in a COMPACT payload so a lab script can join them to 15m candles
+ * and score with the real computeLayer2Signal.
+ *
+ * Compact shape (keeps the payload ~10x smaller than the raw docs):
+ *   rows: [ timestamp, [ [pair, imbalance, flowBias, spreadPct, atrPct,
+ *                         candleRangePct, vol24h, fundingRate, fundingValid], ... ] ]
+ * fundingValid is 0/1 (Convex numbers) so the caller can apply
+ * resolveFundingRate()'s fail-closed rule without a second field.
+ *
+ * Page with `nextStart` until it returns null. Ascending order so a single
+ * pass produces a sorted tick series. Bounded take() keeps every call under
+ * the read limit; the lab walks days, not the whole window at once.
+ */
+export const exportLayer1Ticks = query({
+  args: {
+    startMs: v.number(),
+    endMs: v.number(),
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const limit = Math.min(Math.max(args.limit ?? 288, 1), 576);
+    const docs = await ctx.db
+      .query("layer1Ticks")
+      .withIndex("by_timestamp", (q) =>
+        q.gte("timestamp", args.startMs).lt("timestamp", args.endMs),
+      )
+      .order("asc")
+      .take(limit);
+    const rows = docs.map((r) => [
+      r.timestamp,
+      Object.entries(r.metrics).map(([pair, m]) => {
+        const x = m as any;
+        return [
+          pair,
+          x.imbalance,
+          x.flowBias,
+          x.spreadPct,
+          x.atrPct,
+          x.candleRangePct,
+          x.vol24h,
+          x.fundingRate,
+          x.fundingValid === true ? 1 : 0,
+        ];
+      }),
+    ]);
+    const last = docs.length > 0 ? docs[docs.length - 1].timestamp : null;
+    return {
+      rows,
+      count: docs.length,
+      nextStart:
+        docs.length === limit && last != null && last + 1 < args.endMs
+          ? last + 1
+          : null,
+    };
+  },
+});
+
 // ── Mutations ──
 
 /**
