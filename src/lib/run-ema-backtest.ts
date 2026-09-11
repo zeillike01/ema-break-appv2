@@ -304,6 +304,9 @@ async function main(): Promise<void> {
       shortThinHigh?: boolean; // SHORT requires advisor thin-volume zone near 4H highs
       allowFlip?: boolean; // opposing-side signal passing ALL gates bypasses the 1h cooldown
       htfShortOff?: boolean; // disable the HTF 1H short gate (live currently runs it off)
+      gateMode?: "off" | "old-slope" | "price-ema"; // HTF 1H gate semantics (default price-ema — shipped 2026-09-11)
+      htfLongEma?: number; // LONG-side 1H gate EMA period; 0 = long gate off (default 0)
+      htfShortEma?: number; // SHORT-side 1H gate EMA period (default HTF_SHORT_EMA 15)
       advisorTf?: "1h" | "4h"; // advisor detector's HTF stream (default 4h; 1h = same detector on 1h bars)
       shortSlPct?: number;   // per-side SHORT stop-loss (default 1.5%) — exit tuning
       shortTpPct?: number;   // per-side SHORT take-profit (default 3%) — exit tuning
@@ -506,18 +509,41 @@ async function main(): Promise<void> {
         // Candidate fix: shorts off entirely (the replay's short side is a
         // -100R leak even with the 1H gate + advisor veto).
         if (opts.shortOff && side === "SHORT") continue;
-        // HTF gate (price-vs-EMA, mirrors the engines since 2026-09-11):
-        // SHORT blocked when the last closed 1h close is above 1H EMA 15.
-        // Off when htfShortOff — live currently runs this gate disabled, so
-        // this isolates its contribution under the flow gate.
-        if (side === "SHORT" && !opts.htfShortOff) {
-          const h1 = k1h[coin];
-          if (h1) {
-            const trend = htfTrendFromCloses(
-              h1.filter((b) => b.closeTime <= barTime).slice(-60).map((b) => b.close),
-              HTF_SHORT_EMA,
-            );
-            if (trend === "up") continue;
+        // HTF 1H gate — three semantics for A/B/C (2026-09-11):
+        //   off        no 1h gate at all
+        //   old-slope  the pre-09-11 rule: EMA(period) vs the PRIOR 1h close
+        //              (lets counter-trend entries through while the EMA lags)
+        //   price-ema  the shipped rule: last closed 1h CLOSE vs EMA(period)
+        // SHORT blocked when trend reads "up"; LONG blocked when it reads
+        // "down" (only when htfLongEma > 0). htfShortOff keeps priority for
+        // the legacy configs above.
+        {
+          const gateMode = opts.gateMode ?? "price-ema";
+          const shortEma = opts.htfShortEma ?? HTF_SHORT_EMA;
+          const longEma = opts.htfLongEma ?? 0;
+          const gateApplies =
+            gateMode !== "off" &&
+            !opts.htfShortOff &&
+            (side === "SHORT" ? true : longEma > 0);
+          if (gateApplies) {
+            const h1 = k1h[coin];
+            if (h1) {
+              const closes = h1.filter((b) => b.closeTime <= barTime).slice(-60).map((b) => b.close);
+              const period = side === "SHORT" ? shortEma : longEma;
+              let trend: "up" | "down" | "flat" | undefined;
+              if (gateMode === "price-ema") {
+                trend = htfTrendFromCloses(closes, period);
+              } else if (closes.length >= 20) {
+                // old-slope: EMA vs the prior 1h close (the rule that let the
+                // 09-11 counter-trend long wave through)
+                const e = ema(closes, period);
+                const lastE = e[e.length - 1];
+                const prevC = closes[closes.length - 2];
+                trend = lastE > prevC ? "up" : lastE < prevC ? "down" : "flat";
+              }
+              if (side === "SHORT" && trend === "up") continue;
+              if (side === "LONG" && trend === "down") continue;
+            }
           }
         }
         // Advisor gate. Default: the traded pair's own 4H verdict. With
@@ -666,6 +692,16 @@ async function main(): Promise<void> {
   const flipFlow = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, allowFlip: true });
   const flipCombo = replay(7, 30, { useAdvisor: true, btcPlusPair: true, allowFlip: true });
   const flipOff = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortOff: true, allowFlip: true });
+  // 1H GATE SEMANTICS A/B/C (2026-09-11): the day's 0-for-10 counter-trend
+  // long wave (every stop entered with the last closed 1h close BELOW the 1h
+  // EMA30) prompted the price-vs-EMA rewrite. Does it hold up over the whole
+  // Sep 2-11 window, and how does it compare to the old slope rule it
+  // replaced? Short side: EMA 15 (long-standing lab setting); long side: 30
+  // (the user's pick), plus a 25 variant.
+  const gOff = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, gateMode: "off" });
+  const gOld = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, gateMode: "old-slope", htfLongEma: 30 });
+  const gNew = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, gateMode: "price-ema", htfLongEma: 30 });
+  const gNew25 = replay(7, 30, { useAdvisor: true, btcPlusPair: true, shortFlowMin: 0, gateMode: "price-ema", htfLongEma: 25 });
 
   console.log(`\n── REAL BOOK (as run, reference) ──`);
   const bookWins = trades.filter((t) => (t.realizedR ?? 0) > 0).length;
@@ -757,17 +793,45 @@ async function main(): Promise<void> {
   console.log(`\n── HTF 1H SHORT GATE under the flow gate (live runs it OFF) ──`);
   simStats(sf0_730, "flow gate + 1H gate ON");
   simStats(sf0_730_htfOff, "flow gate + 1H gate OFF (live now)");
-  for (const [label, r] of [
-    ["ON", sf0_730],
-    ["OFF", sf0_730_htfOff],
-  ] as [string, SimResult][]) {
-    const ts = r.trades.filter((t) => t.side === "SHORT");
-    const wr = (ts.filter((t) => t.r > 0).length / ts.length) * 100;
-    const sum = ts.reduce((s, t) => s + t.r, 0);
-    console.log(`  1H gate ${label.padEnd(3)} SHORT side: ${String(ts.length).padStart(3)}t · WR ${wr.toFixed(1)}% · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)}`);
+
+  // 1H GATE SEMANTICS A/B/C (2026-09-11): same signal stream, same advisor,
+  // same exits — only the 1h gate differs. "off" = no 1h gate; "old-slope" =
+  // EMA vs prior 1h close (the pre-09-11 rule); "price-ema" = last closed 1h
+  // close vs EMA (shipped). Sides reported separately: the long side is where
+  // the 09-11 damage happened (0-for-10 counter-trend wave).
+  console.log(`\n── 1H GATE SEMANTICS A/B/C (shipped stack; SHORT EMA15 · LONG EMA30) ──`);
+  const gRows = [
+    ["no gate", gOff],
+    ["old slope (pre-0911)", gOld],
+    ["price-vs-EMA (shipped)", gNew],
+    ["price-vs-EMA, long E25", gNew25],
+  ] as [string, SimResult][];
+  for (const [label, r] of gRows) simStats(r, label);
+  for (const [label, r] of gRows) {
+    for (const side of ["LONG", "SHORT"] as const) {
+      const ts = r.trades.filter((t) => t.side === side);
+      if (!ts.length) continue;
+      const wr = ts.filter((t) => t.r > 0).length / ts.length;
+      const sum = ts.reduce((s, t) => s + t.r, 0);
+      const avg = sum / ts.length;
+      console.log(`  ${label.padEnd(24)} ${side.padEnd(5)} ${String(ts.length).padStart(4)}t · WR ${(wr * 100).toFixed(1).padStart(5)}% · avgR ${avg >= 0 ? "+" : ""}${avg.toFixed(3)} · sumR ${sum >= 0 ? "+" : ""}${sum.toFixed(2)} · DD ${maxDrawdown(r.trades).toFixed(1)}R`);
+    }
+  }
+  // Block-quality check: what did each gate variant REMOVE vs the no-gate
+  // baseline, and did removing it help? (sumR of removed trades + stops count)
+  {
+    const key = (t: SimTrade) => `${t.coin}|${t.side}|${t.entryTime}`;
+    const base = new Map(gOff.trades.map((t) => [key(t), t]));
+    for (const [label, r] of [["old slope", gOld], ["price-vs-EMA", gNew]] as [string, SimResult][]) {
+      const keptKeys = new Set(r.trades.map(key));
+      const removed = gOff.trades.filter((t) => !keptKeys.has(key(t)));
+      const removedSum = removed.reduce((s, t) => s + t.r, 0);
+      const removedStops = removed.filter((t) => t.exitReason === "SL").length;
+      const added = r.trades.filter((t) => !base.has(key(t)));
+      console.log(`  ${label}: removed ${removed.length}t (${removed.filter((t) => t.side === "LONG").length}L/${removed.filter((t) => t.side === "SHORT").length}S) worth ${removedSum >= 0 ? "+" : ""}${removedSum.toFixed(1)}R · ${removedStops} stops avoided · newly-unlocked ${added.length}t ${added.reduce((s, t) => s + t.r, 0) >= 0 ? "+" : ""}${added.reduce((s, t) => s + t.r, 0).toFixed(1)}R`);
+    }
   }
 
-  console.log(`\n── FLOW-WEIGHT REBALANCE (shipped stack: 7/30 + combo advisor + flow gate) ──`);
   console.log(`\n── SHORT TUNING — untested dimensions (shipped stack + one lever each) ──`);
   const stSweep = [
     ["shipped (flow gate)", sf0_730],
