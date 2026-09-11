@@ -213,7 +213,11 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // -1.06R on 4 in the live TP=2.0R era incl. 3 BAD_ENTRY) and only profits
   // in the old 0.3% SL era whose exit path was demonstrably broken (missed
   // hour-long TP windows). ENA is negative in both eras (-3.4R/8, -1.4R/6).
-  blocklist: ["ARB", "ENA"],
+  // 2026-09-11: ARB re-added to the tradeable universe by user request and
+  // dropped from the default blocklist to match the stored config (live rows
+  // already govern themselves — they block only ENA + JASMY). ENA stays: it
+  // is both blocklisted and out of the tracked universe.
+  blocklist: ["ENA"],
   // 1H HTF gates: see interface comment. Short gate = the 2026-09-03 mining
   // finding (SHORT vs up-1H: 19-22% WR) retuned to EMA 15 by the 09-06 sweep.
   // Long mirror default OFF — measured to destroy long PnL at every period.

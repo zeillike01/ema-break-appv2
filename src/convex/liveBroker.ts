@@ -95,6 +95,10 @@ interface ContractMeta {
   maxVol: number;
   volUnit: number;
   priceUnit: number; // price tick (e.g. 0.01) — stop prices must land on it
+  /** Contract's max leverage — MEXC rejects the order outright when the
+   *  payload exceeds it (error 2006: WIF caps at 50x while the account
+   *  defaults to 60x). Clamped before sizing + order submission. */
+  maxLeverage: number;
 }
 
 function creds(): { key: string; secret: string } | null {
@@ -364,6 +368,8 @@ async function contractMeta(coin: string): Promise<ContractMeta> {
     minVol: Number(row?.minVol ?? 1) || 1,
     maxVol: Number(row?.maxVol ?? 10_000_000) || 10_000_000,
     volUnit: Number(row?.volUnit ?? 1) || 1,
+    // Missing/zero maxLeverage → MEXC's global per-order cap (125).
+    maxLeverage: Number(row?.maxLeverage) > 0 ? Number(row.maxLeverage) : 125,
     priceUnit:
       rawUnit > 0
         ? rawUnit
@@ -720,7 +726,10 @@ async function processPairLive(
     // Sizing identical to paper: risk RISK_PCT of live equity at the SL
     // distance, in MEXC contracts. Pure math lives in src/lib/live-math.ts
     // (unit-tested — this is real-money arithmetic).
-    const leverage = account.leverage ?? 50;
+    // Clamp to the contract's own leverage cap — MEXC rejects the whole
+    // order with error 2006 otherwise (WIF maxes at 50x vs the 60x account
+    // default; see entryErrors on the liveAccount doc).
+    const leverage = Math.min(account.leverage ?? 50, meta.maxLeverage);
     const size = computeOrderSize({
       side: signal.side as "LONG" | "SHORT",
       entryPrice,
