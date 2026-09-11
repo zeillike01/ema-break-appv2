@@ -49,6 +49,19 @@ import {
 
 const ADVISOR_BARS = 300; // ~50 days of 4H
 
+// 4H klines are pure history (the replay anchors on past signalTimes), so cache
+// them: the first run pays the 26 network calls, reruns are instant. Delete the
+// file to force a refresh.
+const K4H_CACHE = "/tmp/k4h-cache.json";
+
+function loadK4hCache(): Record<string, Awaited<ReturnType<typeof fetchKlines>>> {
+  try {
+    return JSON.parse(fs.readFileSync(K4H_CACHE, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
 const TRADES_FILE = process.argv[2] ?? "/tmp/trades-export.json";
 
 interface Trade {
@@ -102,9 +115,12 @@ interface Config {
 }
 
 const CONFIGS: Config[] = [
-  { key: "current", label: "CURRENT  mode=both  LONG=2  SHORT=1", mode: "both", longTh: 2, shortTh: 1 },
-  { key: "short2", label: "B        mode=both  LONG=2  SHORT=2", mode: "both", longTh: 2, shortTh: 2 },
-  { key: "pair", label: "A        mode=pair  LONG=2  SHORT=1", mode: "pair", longTh: 2, shortTh: 1 },
+  { key: "current", label: "CURRENT  both/S1", mode: "both", longTh: 2, shortTh: 1 },
+  { key: "short2", label: "both/S2", mode: "both", longTh: 2, shortTh: 2 },
+  { key: "pair", label: "pair/S1", mode: "pair", longTh: 2, shortTh: 1 },
+  { key: "pairS2", label: "pair/S2", mode: "pair", longTh: 2, shortTh: 2 },
+  { key: "btcS1", label: "btc/S1", mode: "btc", longTh: 2, shortTh: 1 },
+  { key: "btcS2", label: "btc/S2", mode: "btc", longTh: 2, shortTh: 2 },
 ];
 
 /** Flat (stored-doc) shape of one pair's verdicts — what the engines gate on. */
@@ -216,14 +232,37 @@ async function main(): Promise<void> {
 
   // 1. 4H klines per coin + BTC (BTC is required for advisorMode "both").
   const k4h = new Map<string, Awaited<ReturnType<typeof fetchKlines>>>();
-  for (const coin of [...coins, "BTC"]) {
+  const cache = loadK4hCache();
+  const want = [...coins, "BTC"];
+  const missing = want.filter((c) => !(Array.isArray(cache[c]) && cache[c].length > 150));
+  for (const coin of want) {
+    if (!missing.includes(coin)) k4h.set(coin, cache[coin]);
+  }
+  if (missing.length) {
+    // Parallel: 26 sequential MEXC round-trips blows the terminal timeout.
+    const got = await Promise.all(
+      missing.map(async (coin) => {
+        try {
+          const k = await fetchKlines(coin, "4h", ADVISOR_BARS);
+          if (k && k.length > 150) {
+            cache[coin] = k;
+            return [coin, k] as const;
+          }
+          console.log(`  ${coin}: insufficient 4H data (${k?.length ?? 0} bars)`);
+        } catch (e: any) {
+          console.log(`  ${coin}: fetch error (${e?.message ?? "?"})`);
+        }
+        return null;
+      }),
+    );
+    for (const g of got) if (g) k4h.set(g[0], g[1]);
     try {
-      const k = await fetchKlines(coin, "4h", ADVISOR_BARS);
-      if (k && k.length > 150) k4h.set(coin, k);
-      else console.log(`  ${coin}: insufficient 4H data (${k?.length ?? 0} bars)`);
+      fs.writeFileSync(K4H_CACHE, JSON.stringify(cache));
     } catch (e: any) {
-      console.log(`  ${coin}: fetch error (${e?.message ?? "?"})`);
+      console.log(`  (cache write failed: ${e?.message ?? "?"})`);
     }
+  } else {
+    console.log(`  (4H klines from cache: ${K4H_CACHE})`);
   }
   const btcK = k4h.get("BTC");
   if (!btcK) {
@@ -310,7 +349,7 @@ async function main(): Promise<void> {
   const universe = new Set(LAYER1_PAIRS);
   console.log("");
   console.log("── SHORT-SIDE DELTA vs CURRENT ──");
-  for (const key of ["short2", "pair"]) {
+  for (const key of ["short2", "pair", "pairS2", "btcS1", "btcS2"]) {
     const b = byConfig[key];
     const allowedSet = new Map(b.shortAllowed.map((t) => [`${t.coin}|${t.signalTime}`, t]));
     const added = b.shortAllowed.filter((t) => !curShortAllowed.has(`${t.coin}|${t.signalTime}`));
