@@ -223,8 +223,11 @@ export interface StoredAdvisorMetrics {
   stochD?: number;
   stochK?: number;
   // Thin-volume-zone flags (2026-09-09): price in a thin-volume bucket near
-  // recent 4H highs (thinZoneLong) or lows (thinZoneShort). Read by the
-  // short-flow backtest and the panel readout; the veto gate ignores them.
+  // recent 4H highs (thinZoneLong) or lows (thinZoneShort). Stored for the
+  // short-flow backtest and the panel readout. The gate itself does not
+  // re-read these booleans — it reads longVotes/shortVotes, into which the
+  // thin-zone weights are already folded by evaluateAdvisor() (see
+  // advisorSignalWeights: long = normal, short = strong). So they DO veto.
   thinZoneLong?: boolean;
   thinZoneShort?: boolean;
   // MACD(6,14,10) flags (2026-09-10) — divergence (pivot R=2 confirmed) and
