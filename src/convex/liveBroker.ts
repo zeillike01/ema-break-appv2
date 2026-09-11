@@ -50,7 +50,7 @@ import { api } from "./_generated/api";
 import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEngine";
 import { fetchKlines, fetchHtfTrend1h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { buildTradeEnrichment } from "./paperTrading";
-import { resolveSignalBarTime } from "../lib/strategy-utils";
+import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
 import {
   resolveConfig,
   computeLayer2Signal,
@@ -58,7 +58,7 @@ import {
   mergePendingSignal,
   type PendingSignal,
 } from "../lib/layer2-signal";
-import { computeOrderSize, expectedExitPrice, estimateExit } from "../lib/live-math";
+import { computeOrderSize, expectedExitPrice, estimateExit, maxSafeLeverage } from "../lib/live-math";
 import { advisorVetoForMode } from "../lib/htf-advisor";
 import { computeLiveBreakerState } from "../lib/live-breaker";
 import { toMexcSymbol, fromMexcSymbol } from "../lib/tracked-pairs";
@@ -606,6 +606,12 @@ async function processPairLive(
     if (!klines || klines.length < EMA_MIN_BARS) {
       return { pair, result: `${pair}: skip (only ${klines?.length ?? 0}/${EMA_MIN_BARS} candles)`, entered: false };
     }
+    // CANDLE INTEGRITY (audit fix 2026-09-11): fail CLOSED on partial/gappy
+    // or impossible candle data before any signal math or a real order.
+    const integrity = validateKlines(klines, { intervalMs: 15 * 60_000, minBars: EMA_MIN_BARS, now });
+    if (!integrity.ok) {
+      return { pair, result: `${pair}: skip — bad candle data (${integrity.reason})`, entered: false };
+    }
     const closes = klines.map((k: any) => k.close);
 
     // Deterministic signal key = newest CLOSED 15m bar (same rule as paper).
@@ -730,7 +736,17 @@ async function processPairLive(
     // Clamp to the contract's own leverage cap — MEXC rejects the whole
     // order with error 2006 otherwise (WIF maxes at 50x vs the 60x account
     // default; see entryErrors on the liveAccount doc).
-    const leverage = Math.min(account.leverage ?? 50, meta.maxLeverage);
+    // LIQUIDATION-DISTANCE CAP (audit fix 2026-09-11): the default 60x put
+    // liquidation ~17bps past a 1.5% stop — fees/slippage could liquidate the
+    // position before the stop ever filled, losing the WHOLE margin instead of
+    // 1R. Cap the effective leverage so liquidation always clears the stop.
+    const requestedLev = account.leverage ?? 50;
+    const safeLev = maxSafeLeverage(cfg.stopLossPct);
+    const leverage = Math.min(requestedLev, meta.maxLeverage, safeLev);
+    const leverageNote =
+      leverage < requestedLev
+        ? ` · leverage capped ${requestedLev}x→${leverage}x (liquidation would precede the ${cfg.stopLossPct}% stop)`
+        : "";
     const size = computeOrderSize({
       side: signal.side as "LONG" | "SHORT",
       entryPrice,
@@ -934,7 +950,7 @@ async function processPairLive(
         `${pair}: ENTERED ${signal.side} @ ${entryPx.toFixed(4)} ${fmtUsd(notionalUsd)} notional ` +
         `(${vol} contracts · SL ${bracketSl.toFixed(4)} · TP ${bracketTp.toFixed(4)} · ` +
         `${exchangeStop ? "bracket SL/TP attached on exchange" : "NO exchange bracket — 5-min monitor backstop"}` +
-        `${bracketNote || ""} · ` +
+        `${bracketNote || ""}${leverageNote} · ` +
         `L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)} · order ${orderId})`,
       entered: true,
     };
@@ -972,6 +988,10 @@ async function recordPendingAnchor(
   const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
   if (!klines || klines.length < EMA_MIN_BARS) {
     return { result: `${pair}: no candles (${klines?.length ?? 0})`, pending: null };
+  }
+  const integrity = validateKlines(klines, { intervalMs: 15 * 60_000, minBars: EMA_MIN_BARS });
+  if (!integrity.ok) {
+    return { result: `${pair}: bad candle data (${integrity.reason})`, pending: null };
   }
   const closes = klines.map((k: any) => k.close);
   const signalBarTime = resolveSignalBarTime(klines);
@@ -1078,6 +1098,17 @@ export const liveEntryTick = action({
       const allMetrics: any[] = await ctx.runQuery(api.strategyEngine.getAllStrategyStates);
       const freshMetrics = allMetrics.filter((m: any) => now - m.fetchedAt < STALE_METRICS_MAX_AGE_MS);
 
+      // VISIBLE DEGRADATION (audit fix 2026-09-11): all-stale metrics used to
+      // mean a silent zero-pair scan reported as success. Surface it instead
+      // of appearing to run normally while the marketData cron is down.
+      if (freshMetrics.length === 0) {
+        const note = `LAYER 1 METRICS STALE — no pair metrics newer than ${STALE_METRICS_MAX_AGE_MS / 60_000} min; scan skipped (check the marketData cron)`;
+        await ctx
+          .runMutation(api.liveEngine.setLiveMeta, { lastScanAt: now, lastScanResult: note })
+          .catch(() => {});
+        return { status: "stale-metrics", scanned: 0, entries: 0, results: [note] };
+      }
+
       // HTF advisor state: newest advisorTicks doc read ONCE per tick, then
       // indexed per pair inside processPairLive — zero extra MEXC calls per
       // pair. Same freshness gate as the paper engine: an old doc (missed
@@ -1090,6 +1121,18 @@ export const liveEntryTick = action({
         advisorState && now - advisorState.timestamp < ADVISOR_MAX_AGE_MS
           ? advisorState.metrics
           : null;
+
+      // FAIL CLOSED (audit fix 2026-09-11): advisor enabled + stale/missing
+      // data = the veto layer is silently gone. Block entries and surface it
+      // rather than trading unguarded through a stalled cron.
+      if (cfg.advisorEnabled && !advisorMap) {
+        const note =
+          "HTF ADVISOR DATA MISSING/STALE — entries blocked (advisorEnabled=true but no fresh advisor tick; fix the advisor cron or disable the advisor)";
+        await ctx
+          .runMutation(api.liveEngine.setLiveMeta, { lastScanAt: now, lastScanResult: note })
+          .catch(() => {});
+        return { status: "advisor-stale", scanned: 0, entries: 0, results: [note] };
+      }
 
       // Live equity from the exchange (never trusted from a stored doc).
       let balanceUsd = 0;

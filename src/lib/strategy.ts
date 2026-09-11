@@ -227,6 +227,15 @@ export function scanForSignals(
   /** Right-side pivot bars (default = pivotLookback, i.e. full confirmation). */
   pivotRightLookback?: number,
 ): Signal[] {
+  // ⚠️ CAUSALITY CONTRACT (2026-09-11 red-team audit) ⚠️
+  // A returned signal's `index`/`time` point at the PIVOT BAR, but a pivot is
+  // only knowable `pivotRightLookback ?? pivotLookback` bars LATER (detectPivots
+  // requires that many right-side bars). A simulated entry at pivot+1 is
+  // therefore ~4-5 bars (60-75 min) of LOOK-AHEAD and will not be reproducible
+  // live. Any consumer that ACTS on a signal must delay execution to the bar
+  // after confirmation — `runBacktest` now does this by default via
+  // `confirmLag` (lag = pivotLookback). Do not add a new consumer that enters
+  // on `signal.index` directly.
   const closes15m = klines15m.map((k) => k.close);
   const ema50_15m = calculateEMA(closes15m, emaPeriod15m);
   const closes4h = klines4h.map((k) => k.close);

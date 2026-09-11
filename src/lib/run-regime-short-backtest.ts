@@ -37,15 +37,18 @@ import { toMexcSymbol } from "./tracked-pairs";
 import { ema } from "./layer2-signal";
 import { LAYER1_PAIRS } from "./tracked-pairs";
 import type { Kline } from "./types";
+import { COSTS, breakEvenWinRate } from "./costs";
 
 const BARS_15M = 2000; // ≈ 20.8 days
 const BARS_1H = 600;
 const BARS_4H = 300; // EMA200 needs 200 closed bars + warmup
 
 const ATR_PERIOD = 14;
-const TAKER_FEE = 0.0006;
-const MAKER_FEE = 0.0002;
-const SLIP = 3 / 10_000;
+// Shared cost model (2026-09-11 audit) — one source of truth with every other
+// lab and both engines.
+const TAKER_FEE = COSTS.takerFeePct / 100;
+const MAKER_FEE = COSTS.makerFeePct / 100;
+const SLIP = COSTS.entrySlipPct / 100;
 const RISK_PCT = 0.005;
 const START_BALANCE = 1000;
 
@@ -406,6 +409,11 @@ async function main(): Promise<void> {
   const probe = simulate(BASE);
   const feesPer = probe.trades.length ? probe.trades.reduce((s, t) => s + t.feesR, 0) / probe.trades.length : 0;
   console.log(`  average cost per trade: ${feesPer.toFixed(3)}R → a variant needs OOS avgR > ~${(feesPer + 0.05).toFixed(2)} to clear costs with margin`);
+  // Audit fix 2026-09-11 (F-16): make the fee drag unambiguous — with a 2R
+  // target and the MEASURED per-trade cost, anything under this win rate is
+  // paying fees to test a moving average, not trading an edge.
+  const beWr = breakEvenWinRate(2, feesPer) * 100;
+  console.log(`  break-even WR at a 2R target, net of costs: ${beWr.toFixed(1)}% — a claimed edge below this is fee drag`);
   console.log(`  at 0.5% risk on $${START_BALANCE}: 1R = $${(START_BALANCE * RISK_PCT).toFixed(2)}`);
 }
 

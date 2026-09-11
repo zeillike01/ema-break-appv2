@@ -81,7 +81,12 @@ export interface BacktestResult {
   winRate: number;
   avgPnl: number;
   maxDrawdown: number;
+  /** NON-COMPOUNDED sum of per-trade leveraged P&L percents (a raw sum, not a
+   *  return — do not read it as "account gained X%"). Use totalReturnPct. */
   totalPnl: number;
+  /** Compounded return of the fixed-fractional equity curve, percent. */
+  totalReturnPct: number;
+  /** Per-trade Sharpe annualized by trades/year (NOT by 15m bars). */
   sharpeRatio: number;
   profitFactor: number;
   startDate: number;

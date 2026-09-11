@@ -32,7 +32,16 @@ export interface RecentClosedLike {
 }
 
 export interface BreakerInput {
-  recentClosed: RecentClosedLike[]; // newest-first preferred (any order works)
+  recentClosed: RecentClosedLike[]; // WR window (last N closes)
+  /**
+   * EVERY close since the start of the UTC day — used for the daily-loss cap.
+   * AUDIT FIX (2026-09-11): this used to be derived from `recentClosed`, which
+   * the engine fetched as only the last 20 closes ordered by ENTRY time. On a
+   * busy day (>20 closes) the cap could never see the day's full loss and
+   * never fired. Callers must pass the complete day set here; when omitted
+   * the old behaviour (recentClosed) is preserved for tests/back-compat.
+   */
+  dailyClosed?: RecentClosedLike[];
   balance: number;
   now: number;
   cfg: BreakerConfig;
@@ -56,6 +65,7 @@ function startOfUtcDay(now: number): number {
 
 export function computeBreakerState(input: BreakerInput): BreakerState {
   const { recentClosed, balance, now, cfg } = input;
+  const dailyClosed = input.dailyClosed ?? recentClosed;
   const reasons: string[] = [];
 
   // Rolling win rate over the most recent BREAKER_WINDOW closes.
@@ -66,10 +76,11 @@ export function computeBreakerState(input: BreakerInput): BreakerState {
   const wins = window.filter((t) => (t.pnlUsd ?? 0) > 0).length;
   const wr20 = window.length > 0 ? wins / window.length : null;
 
-  // Realized P&L since the start of the UTC day.
+  // Realized P&L since the start of the UTC day — over the FULL day set, not
+  // the truncated WR window (audit fix).
   const dayStart = startOfUtcDay(now);
-  const dailyPnl = recentClosed
-    .filter((t) => (t.exitTime ?? 0) >= dayStart && t.exitTime !== undefined)
+  const dailyPnl = dailyClosed
+    .filter((t) => t.exitTime !== undefined && (t.exitTime ?? 0) >= dayStart)
     .reduce((s, t) => s + (t.pnlUsd ?? 0), 0);
 
   const maxDailyLossUsd = cfg.breakerEnabled ? balance * cfg.breakerMaxDailyLossPct : 0;

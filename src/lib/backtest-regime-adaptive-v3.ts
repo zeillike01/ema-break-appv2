@@ -8,13 +8,19 @@
  * 4. Proper compounding with floor
  */
 
+import { COSTS, BARS_PER_8H } from "./costs";
+
 const MEXC_BASE = "https://contract.mexc.com";
 const LEV = 50;
 const RISK_PCT = 0.025;
 const START_BALANCE = 150;
-const TAKER_FEE_PCT = 0.0004;
-const FUNDING_8H_PCT = 0.0001;
-const SLIPPAGE_PCT = 0.0002;
+// AUDIT FIX 2026-09-11: this lab charged 0.04% taker (the real MEXC taker is
+// 0.06%), 2bps slip and 0.01% funding while other labs used different numbers.
+// Costs now come from the one shared model so results are comparable and
+// honest.
+const TAKER_FEE_PCT = COSTS.takerFeePct / 100;
+const FUNDING_8H_PCT = COSTS.fundingPctPer8h / 100;
+const SLIPPAGE_PCT = COSTS.entrySlipPct / 100;
 
 interface Kline {
   openTime: number; closeTime: number;
@@ -46,6 +52,10 @@ async function fetchKlines(coin: string, interval: string, bars: number): Promis
   return collected.slice(-bars);
 }
 
+// SURVIVORSHIP CAVEAT (2026-09-11 audit): this is a hand-picked list of coins
+// that still exist and were the movers of the test period. Delisted, renamed
+// and dead pairs are absent, which flatters any long-biased momentum edge. A
+// real validation must replay the point-in-time universe for the sample.
 const PAIRS = ["SOL", "ADA", "PEPE", "OP", "NEAR", "INJ", "FARTCOIN", "ARB", "JTO", "GRASS", "JASMY", "PYTH", "WIF", "PENDLE", "AVAX", "DOT", "ENA", "DOGE", "LINK", "SUI", "HYPE", "XRP", "FET", "FLOKI", "RENDER", "TIA", "APT", "SEI", "WLD"];
 
 // ── Indicators ──
@@ -184,7 +194,15 @@ interface TradeResult {
   coin: string; type: string; regime: string; entryPrice: number; exitPrice: number;
   exitReason: string; pnlUsd: number; rMultiple: number; mfeR: number; maeR: number;
   barsHeld: number; adx: number; feesPaid: number; fundingPaid: number;
+  /** Bar index the position exited on — used to model real concurrency. */
+  exitIdx: number;
 }
+
+// Real portfolios cannot be in every pair at once. The live bot caps open
+// positions at 3 (liveEngine.LIVE_DEFAULT_MAX_OPEN_POSITIONS); the lab used to
+// take every signal serially with no cap, which is not a portfolio that can
+// exist. AUDIT FIX 2026-09-11.
+const MAX_CONCURRENT = 3;
 
 function simTrade(coin: string, sig: any, klines: Kline[], idx: number, balance: number): TradeResult | null {
   if (balance <= 0) return null; // HALT: no more trading
@@ -198,10 +216,12 @@ function simTrade(coin: string, sig: any, klines: Kline[], idx: number, balance:
 
   let exitPrice = 0, exitReason = "", mfeR = 0, maeR = 0;
   let fees = sizeCoin * entry * TAKER_FEE_PCT, funding = 0, bars = 0;
+  // Exit bar index: defaults to the last bar (End of Data / Max Hold at end).
+  let exitIdx = klines.length - 1;
 
   for (let i = idx + 1; i < klines.length; i++) {
-    const bar = klines[i]; bars++;
-    if (bars % 32 === 0) funding += sizeCoin * entry * FUNDING_8H_PCT;
+    const bar = klines[i]; bars++; exitIdx = i;
+    if (bars % BARS_PER_8H === 0) funding += sizeCoin * entry * FUNDING_8H_PCT;
     if (isLong) {
       const mae = (entry - bar.low) / sd; if (mae > maeR) maeR = mae;
       const mfe = (bar.high - entry) / sd; if (mfe > mfeR) mfeR = mfe;
@@ -229,6 +249,7 @@ function simTrade(coin: string, sig: any, klines: Kline[], idx: number, balance:
     mfeR: +mfeR.toFixed(3), maeR: +maeR.toFixed(3),
     barsHeld: bars, adx: +sig.adx.toFixed(1),
     feesPaid: +fees.toFixed(4), fundingPaid: +funding.toFixed(4),
+    exitIdx,
   };
 }
 
@@ -243,12 +264,19 @@ function runScenario(pairData: Record<string, Kline[]>, filter: Filter, confirm:
   let balance = START_BALANCE, peak = START_BALANCE, maxDd = 0;
   const trades: TradeResult[] = [];
   let haltedAt = -1;
+  let skippedConcurrency = 0;
+  // Open positions as their exit bar indices (a real, capped portfolio).
+  let open: number[] = [];
 
   for (const { coin, sig } of allSignals) {
     if (balance <= 0) { if (haltedAt < 0) haltedAt = trades.length; continue; }
+    // Release slots whose position already closed by this bar.
+    if (open.length > 0) open = open.filter((e) => e > sig.idx);
+    if (open.length >= MAX_CONCURRENT) { skippedConcurrency++; continue; }
     const klines = pairData[coin];
     const r = simTrade(coin, sig, klines, sig.idx, balance);
     if (!r) continue;
+    open.push(r.exitIdx);
     trades.push(r);
     balance += r.pnlUsd;
     if (balance > peak) peak = balance;
@@ -279,6 +307,7 @@ function runScenario(pairData: Record<string, Kline[]>, filter: Filter, confirm:
     totalFees: +totalFees.toFixed(2),
     totalFunding: +totalFunding.toFixed(2),
     haltedAt,
+    skippedConcurrency,
     allTrades: trades,
   };
 }
@@ -305,6 +334,7 @@ async function main() {
 
   const r1 = runScenario(pairData, { adxMin: 20, adxMax: 30, regime: "trend" }, true, "Trend 20-30 confirm");
   console.log(`  Trades:        ${r1.trades} (halted at trade #${r1.haltedAt ?? "never"})`);
+  console.log(`  Skipped (cap): ${r1.skippedConcurrency} signals dropped at ${MAX_CONCURRENT} concurrent positions`);
   console.log(`  Winners:       ${r1.wins} (${r1.wr}%)`);
   console.log(`  PnL:           $${r1.pnl}`);
   console.log(`  Final balance: $${r1.balance}`);
@@ -374,15 +404,30 @@ async function main() {
     testD[c] = k.slice(TRAIN, TRAIN + TEST);
   }
 
-  const train = runScenario(trainD, { adxMin: 20, adxMax: 30, regime: "trend" }, true, "train 20-30");
-  const test = runScenario(testD, { adxMin: 20, adxMax: 30, regime: "trend" }, true, "test 20-30");
+  // NESTED WALK-FORWARD (audit fix 2026-09-11): the band is chosen on TRAIN
+  // ONLY and then evaluated, unseen, on TEST. The old version swept every band
+  // over the whole sample (Test 4) and then "validated" 20-30 on a slice of
+  // that same sample — the test number was in-sample with extra steps.
+  const bands: Array<[number, number]> = [[15, 20], [20, 25], [25, 30], [20, 30], [30, 40], [20, 40]];
+  let best: { lo: number; hi: number; score: number } | null = null;
+  for (const [lo, hi] of bands) {
+    const r = runScenario(trainD, { adxMin: lo, adxMax: hi, regime: "trend" }, true, `train ${lo}-${hi}`);
+    // Selection criterion: train avg R (comparable across band widths).
+    if (!best || r.avgR > best.score) best = { lo, hi, score: r.avgR };
+  }
+  const chosen = best ?? { lo: 20, hi: 30, score: 0 };
+  console.log(`  Band chosen on TRAIN only: ADX ${chosen.lo}-${chosen.hi} (train AvgR ${chosen.score.toFixed(3)})\n`);
+
+  const train = runScenario(trainD, { adxMin: chosen.lo, adxMax: chosen.hi, regime: "trend" }, true, "chosen-train");
+  const test = runScenario(testD, { adxMin: chosen.lo, adxMax: chosen.hi, regime: "trend" }, true, "chosen-test");
   console.log(`  Train (60d): ${train.trades} trades  WR ${train.wr}%  PF ${train.pf}  AvgR ${train.avgR}  PnL $${train.pnl}`);
   console.log(`  Test  (30d): ${test.trades} trades  WR ${test.wr}%  PF ${test.pf}  AvgR ${test.avgR}  PnL $${test.pnl}`);
-  console.log(`  Train→Test decay: PF ${train.pf} → ${test.pf}  |  AvgR ${train.avgR} → ${test.avgR}`);
+  console.log(`  TRAIN→TEST decay (honest OOS): PF ${train.pf} → ${test.pf}  |  AvgR ${train.avgR} → ${test.avgR}`);
 
   // ═══ VERDICT ═══
   console.log("\n═══════════════════════════════════════════════════════════════");
-  console.log(`  VERDICT: Trend ADX 20-30 → PnL $${r1.pnl} | PF ${r1.pf} | ${r1.trades} trades | WR ${r1.wr}% | AvgR ${r1.avgR}`);
+  console.log(`  VERDICT (IN-SAMPLE, full period, 20-30): PnL $${r1.pnl} | PF ${r1.pf} | ${r1.trades} trades | WR ${r1.wr}% | AvgR ${r1.avgR}`);
+  console.log(`  VERDICT (OUT-OF-SAMPLE, ${chosen.lo}-${chosen.hi} chosen on train): AvgR ${test.avgR} · ${test.trades} trades · WR ${test.wr}% · PnL $${test.pnl}`);
   console.log("═══════════════════════════════════════════════════════════════\n");
 }
 

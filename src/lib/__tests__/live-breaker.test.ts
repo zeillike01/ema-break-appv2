@@ -28,8 +28,13 @@ describe("computeLiveLossStreak", () => {
     expect(computeLiveLossStreak([trade(-1, 1), trade(2, 2), trade(-1, 3)])).toBe(1);
   });
 
-  it("skips unreconciled (null pnl) rows instead of treating them as wins or losses", () => {
-    expect(computeLiveLossStreak([trade(-1, 1), { exitTime: NOW - 2 * H }, trade(-1, 3)])).toBe(2);
+  it("counts unreconciled (null pnl) rows as losses (conservative)", () => {
+    // Audit fix 2026-09-11: an unknown-PnL close must never hide a real loss.
+    expect(computeLiveLossStreak([trade(-1, 1), { exitTime: NOW - 2 * H }, trade(-1, 3)])).toBe(3);
+  });
+
+  it("a confirmed win still ends the streak even after a null row", () => {
+    expect(computeLiveLossStreak([trade(2, 1), { exitTime: NOW - 2 * H }, trade(-1, 3)])).toBe(0);
   });
 
   it("returns 0 for an empty book", () => {
@@ -104,6 +109,18 @@ describe("computeLiveBreakerState", () => {
     );
     expect(s.paused).toBe(false);
     expect(s.shouldTrip).toBe(false);
+  });
+
+  it("trips on null-PnL closes when they follow real losses", () => {
+    const s = computeLiveBreakerState(
+      cfg,
+      [trade(-1, 1), { exitTime: NOW - 2 * H }, { exitTime: NOW - 3 * H }],
+      {},
+      NOW,
+    );
+    expect(s.lossStreak).toBe(3);
+    expect(s.paused).toBe(true);
+    expect(s.shouldTrip).toBe(true);
   });
 
   it("does nothing when disabled", () => {

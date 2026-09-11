@@ -381,13 +381,37 @@ export const getLayer2RecentClosed = query({
   args: { n: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const n = Math.min(Math.max(args.n ?? 20, 1), 100);
+    // Audit fix 2026-09-11: order by EXIT time. "The last N closes" means the
+    // last N things that closed — the old entryTime ordering mixed a
+    // long-held loser that closed minutes ago with trades entered days later.
     return await ctx.db
       .query("paperTrades")
-      .withIndex("by_book_status_entryTime", (q) =>
+      .withIndex("by_book_status_exitTime", (q) =>
         q.eq("book", "layer2").eq("status", "closed"),
       )
       .order("desc")
       .take(n);
+  },
+});
+
+/**
+ * EVERY layer2 trade closed since `since` (ms epoch), by exit time ascending.
+ *
+ * Audit fix 2026-09-11: the circuit breaker's daily-loss cap used to be summed
+ * from the same truncated last-20-closes read as its win-rate window, so on a
+ * busy day (>20 closes — the Sep 7-8 bleed was 63 closes in two days) the
+ * day's real loss could never be seen and the cap never fired. This query
+ * ranges the exit-time index so the caller always sums the COMPLETE day.
+ */
+export const getLayer2ClosedSince = query({
+  args: { since: v.number() },
+  handler: async (ctx, args) => {
+    return await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_exitTime", (q) =>
+        q.eq("book", "layer2").eq("status", "closed").gte("exitTime", args.since),
+      )
+      .collect();
   },
 });
 

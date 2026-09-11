@@ -155,6 +155,11 @@ const schema = defineSchema(
       .index("by_book_status", ["book", "status"])
       .index("by_book_entryTime", ["book", "entryTime"]) // recency-bounded history reads (cooldown seed + prune)
       .index("by_book_status_entryTime", ["book", "status", "entryTime"]) // closed-list keyset paging (desc)
+      // Audit fix 2026-09-11: "last N closes" and "everything closed today"
+      // must order/range on EXIT time, not entry time. The previous breaker
+      // read the last 20 by entryTime, so a busy day (>20 closes) hid losses
+      // from the daily-loss cap and long-held losers looked out of window.
+      .index("by_book_status_exitTime", ["book", "status", "exitTime"])
       .index("by_book_status_coin", ["book", "status", "coin"]) // O(1) open-duplicate check
       // Idempotency-key dedupe (2026-09): (book, coin, signalTime) is the
       // natural key of one strategy signal — the close of the 15m bar the
@@ -606,7 +611,20 @@ const schema = defineSchema(
       shortVotes: v.number(),
       longReasons: v.array(v.string()),
       shortReasons: v.array(v.string()),
-    }).index("by_barTime", ["barTime"]),
+    })      .index("by_barTime", ["barTime"]),
+
+    // ── AUDIT FIX (2026-09-11): ledger archive before destructive purge ──
+    // purgeLiveLedger used to DELETE the entire real-money ledger with no
+    // copy anywhere. One mis-click destroyed the only record of what the bot
+    // actually did. Every purge now writes the full ledger (plus the stats
+    // doc) into ONE archive row first, so history is recoverable.
+    liveLedgerArchive: defineTable({
+      purgedAt: v.number(),
+      reason: v.optional(v.string()),
+      tradeCount: v.number(),
+      trades: v.array(v.any()),   // raw liveTrades rows as they were
+      stats: v.optional(v.any()), // liveStats doc at purge time
+    }).index("by_purgedAt", ["purgedAt"]),
   },
   {
     schemaValidation: false,

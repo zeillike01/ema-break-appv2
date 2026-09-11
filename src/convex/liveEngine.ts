@@ -25,7 +25,14 @@ import { tryAcquireLease } from "../lib/strategy-utils";
 // "Also save as defaults"), so a reset account keeps the values the user last
 // chose. Risk seeds at 1% (user requirement) rather than mirroring paper's
 // 2.5% engine risk.
-export const LIVE_DEFAULT_LEVERAGE = 60; // 60x (2026-09-09): user config — liq ≈1.67% vs 1.5% stop
+// 20x (audit fix 2026-09-11). The old 60x default put liquidation ~1.67%
+// (minus maintenance) from entry against a 1.5% stop — barely past it, so
+// fees/slippage could liquidate the position BEFORE the stop filled, losing
+// the whole margin instead of 1R. 20x gives liquidation ~5% away, comfortably
+// clearing the stop plus costs. The entry path additionally clamps any
+// configured leverage to maxSafeLeverage(stopLossPct) (see live-math.ts), so
+// a stale 60x account row is capped automatically on the next entry.
+export const LIVE_DEFAULT_LEVERAGE = 20;
 export const LIVE_DEFAULT_RISK_PCT = 1;
 // Concurrent live-position cap. User: "3 for now — we will add more when we
 // get more funds" — stored on the account doc + editable in the /live Risk
@@ -286,8 +293,17 @@ export const setLiveMeta = mutation({
       .first();
     if (!acc) return { ok: false, reason: "no-account" };
     const patch: Record<string, any> = {};
+    // NULLABLE fields must honour an explicit `null`: it is the documented way
+    // to CLEAR a breaker pause. The generic loop below skips nulls, so a pause
+    // could never be cleared (2026-09-11 audit). Handle them separately.
+    const NULLABLE_CLEAR = ["liveBreakerPausedUntil", "liveBreakerTriggeredAt"] as const;
     for (const [k, val] of Object.entries(args)) {
+      if ((NULLABLE_CLEAR as readonly string[]).includes(k)) continue;
       if (val != null) patch[k] = val;
+    }
+    for (const k of NULLABLE_CLEAR) {
+      const val = (args as Record<string, unknown>)[k];
+      if (val !== undefined) patch[k] = val ?? undefined; // null → remove the field
     }
     // Rolling entry-error log: append this tick's failures to the stored
     // history and keep the last 10. Newest last, like a console tail.
@@ -368,12 +384,26 @@ export const getLiveTradesRaw = query({
  * no open exchange positions; the caller stops live first.
  */
 export const purgeLiveLedger = mutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { reason: v.optional(v.string()) },
+  handler: async (ctx, args) => {
     const trades = await ctx.db.query("liveTrades").collect();
-    for (const t of trades) await ctx.db.delete(t._id);
-
     const stats = await ctx.db.query("liveStats").first();
+
+    // ARCHIVE BEFORE DELETE (audit fix 2026-09-11): the purge used to destroy
+    // the only record of what the bot did with real money, with no copy and no
+    // audit trail. Write the whole ledger (+ stats) into liveLedgerArchive
+    // first so a mis-click is recoverable.
+    if (trades.length > 0 || stats) {
+      await ctx.db.insert("liveLedgerArchive", {
+        purgedAt: Date.now(),
+        reason: args.reason,
+        tradeCount: trades.length,
+        trades: trades as any[],
+        stats: stats ?? undefined,
+      });
+    }
+
+    for (const t of trades) await ctx.db.delete(t._id);
     if (stats) await ctx.db.delete(stats._id);
 
     const acc = await ctx.db

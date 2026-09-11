@@ -21,6 +21,43 @@ export const LIVE_EXIT_SLIP_BPS = 3;
 // Sizing guard: never let one entry's isolated margin exceed 90% of equity.
 const MAX_MARGIN_FRACTION_OF_BALANCE = 0.9;
 
+// ── LIQUIDATION-DISTANCE GUARD (2026-09-11 red-team audit fix) ──────────────
+// The dangerous failure mode on a leveraged perp is not the stop — it is
+// LIQUIDATION firing BEFORE the stop. For isolated margin the liquidation
+// distance is approximately (100 / leverage) − maintenanceMarginPct, so a
+// 1.5% stop at 60x leaves roughly 1.67% − maintenance ≈ 1.0-1.2% — i.e. the
+// position is liquidated before the stop can ever fill, and you lose the
+// whole margin instead of 1R. Fees and slippage make it worse.
+//
+// We therefore cap the leverage of any single order so the liquidation
+// distance clears the stop PLUS round-trip costs PLUS a slippage buffer.
+// Assumed maintenance margin is deliberately conservative (alts, small
+// positions): the real tier varies by symbol and notional.
+export const LIVE_ASSUMED_MAINTENANCE_PCT = 1.0;
+// Extra room beyond the stop for fees + entry/exit slippage on the liquidation side.
+export const LIVE_LIQ_SAFETY_BUFFER_PCT =
+  2 * LIVE_TAKER_FEE * 100 + LIVE_EXIT_SLIP_BPS / 100 + 0.3;
+
+/**
+ * Highest leverage whose isolated liquidation distance still clears the stop
+ * plus costs and a safety buffer. `stopLossPct` is in PERCENT (1.5 = 1.5%).
+ * Returns at least 1.
+ */
+export function maxSafeLeverage(stopLossPct: number): number {
+  const stop = Math.max(stopLossPct, 0.05);
+  const denom = stop + LIVE_LIQ_SAFETY_BUFFER_PCT + LIVE_ASSUMED_MAINTENANCE_PCT;
+  return Math.max(1, Math.floor(100 / denom));
+}
+
+/**
+ * Isolated liquidation distance as a percent of price for a given leverage,
+ * net of maintenance margin. Used by the tests and the entry guard.
+ */
+export function liquidationDistancePct(leverage: number): number {
+  if (leverage <= 0) return 0;
+  return 100 / leverage - LIVE_ASSUMED_MAINTENANCE_PCT;
+}
+
 /** Floor a volume to `scale` decimal places (never rounds up → never oversizes). */
 export function roundVol(vol: number, scale: number): number {
   const f = Math.pow(10, Math.max(0, Math.floor(scale)));
@@ -71,6 +108,16 @@ export function computeOrderSize(input: OrderSizeInput): OrderSizeResult {
     input.side === "LONG" ? input.entryPrice * (1 - slPct) : input.entryPrice * (1 + slPct);
   const tpPrice =
     input.side === "LONG" ? input.entryPrice * (1 + tpPct) : input.entryPrice * (1 - tpPct);
+
+  // Liquidation guard: refuse any order whose liquidation would trigger
+  // before its own stop (defense in depth — the caller also clamps leverage).
+  const safeLev = maxSafeLeverage(input.stopLossPct);
+  if (input.leverage > safeLev) {
+    return {
+      ok: false,
+      reason: `leverage ${input.leverage}x > safe max ${safeLev}x for a ${input.stopLossPct}% stop (liquidation would precede the stop)`,
+    };
+  }
 
   const notionalUsd = input.riskUsd / slPct; // risk ÷ SL distance → full notional
   const volRaw = notionalUsd / input.entryPrice / input.contractSize;

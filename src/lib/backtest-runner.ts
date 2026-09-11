@@ -138,11 +138,12 @@ async function main() {
     console.log(`  Avg loss:        -${avgLoss.toFixed(2)}%`);
     console.log(`  Risk : Reward:   1 : ${rr}`);
     console.log(`  Avg PnL/trade:   ${result.avgPnl >= 0 ? "+" : ""}${result.avgPnl.toFixed(2)}%`);
-    console.log(`  Total PnL:       ${result.totalPnl >= 0 ? "+" : ""}${result.totalPnl.toFixed(2)}%`);
+    console.log(`  Sum of trade %:  ${result.totalPnl >= 0 ? "+" : ""}${result.totalPnl.toFixed(2)}% (non-compounded)`);
+    console.log(`  Compounded ret:  ${result.totalReturnPct >= 0 ? "+" : ""}${result.totalReturnPct.toFixed(2)}%`);
     console.log(`  Profit factor:   ${result.profitFactor === Infinity ? "∞" : result.profitFactor.toFixed(2)}`);
     console.log(`  Max drawdown:    ${result.maxDrawdown.toFixed(2)}%`);
     console.log(`  Sharpe (annual): ${result.sharpeRatio.toFixed(2)}`);
-    console.log(`  Net profitable:  ${result.totalPnl > 0 ? "✅ YES" : "❌ NO"}`);
+    console.log(`  Net profitable:  ${result.totalReturnPct > 0 ? "✅ YES" : "❌ NO"}`);
     console.log(`  Starting cap:    $${STARTING_CAPITAL.toFixed(2)}`);
     console.log(`  Final equity:    $${result.finalEquity.toFixed(2)}`);
     console.log(`  Return:          ${result.finalEquity >= STARTING_CAPITAL ? "+" : ""}${((result.finalEquity - STARTING_CAPITAL) / STARTING_CAPITAL * 100).toFixed(1)}%\n`);

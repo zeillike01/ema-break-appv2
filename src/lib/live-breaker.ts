@@ -28,7 +28,11 @@ export interface LiveBreakerConfig {
 }
 
 export interface LiveBreakerTrade {
-  pnlUsd?: number;  // undefined/null rows (unreconciled closes) are skipped
+  /** null/undefined = unreconciled close. Counted as a LOSS for the streak
+   *  (2026-09-11 audit fix): an exchange outage / manual close / liquidation
+   *  leaves pnl unknown, and ignoring those hid real losses from the breaker
+   *  exactly when infrastructure was degraded. Conservative by design. */
+  pnlUsd?: number;
   exitTime?: number;
 }
 
@@ -48,14 +52,18 @@ export interface LiveBreakerState {
 
 const MINUTE_MS = 60_000;
 
-/** Consecutive losses scanning newest-first (null-pnl rows are skipped). */
+/**
+ * Consecutive losses scanning newest-first. UNRECONCILED closes (pnlUsd
+ * null/undefined) count as losses — see LiveBreakerTrade. Only a confirmed
+ * WIN ends the streak.
+ */
 export function computeLiveLossStreak(recentClosed: LiveBreakerTrade[]): number {
   const closed = recentClosed
-    .filter((t) => t.exitTime !== undefined && t.pnlUsd != null)
+    .filter((t) => t.exitTime !== undefined)
     .sort((a, b) => (b.exitTime ?? 0) - (a.exitTime ?? 0));
   let streak = 0;
   for (const t of closed) {
-    if ((t.pnlUsd ?? 0) > 0) break; // a win ends the streak
+    if (t.pnlUsd != null && t.pnlUsd > 0) break; // a confirmed win ends the streak
     streak++;
   }
   return streak;
@@ -105,7 +113,7 @@ export function computeLiveBreakerState(
   //    Otherwise the same old streak would re-pause forever with no trades.
   if (persistedTrigger != null) {
     const closed = recentClosed
-      .filter((t) => t.exitTime !== undefined && t.pnlUsd != null && (t.pnlUsd ?? 0) <= 0)
+      .filter((t) => t.exitTime !== undefined && (t.pnlUsd == null || t.pnlUsd <= 0))
       .sort((a, b) => (b.exitTime ?? 0) - (a.exitTime ?? 0));
     const hasFresh = closed.slice(0, streak).some((t) => (t.exitTime ?? 0) > persistedTrigger);
     if (!hasFresh) {

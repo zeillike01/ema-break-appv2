@@ -20,6 +20,9 @@ import {
   computeOrderSize,
   expectedExitPrice,
   estimateExit,
+  maxSafeLeverage,
+  liquidationDistancePct,
+  LIVE_ASSUMED_MAINTENANCE_PCT,
   type OrderSizeInput,
 } from "../live-math";
 
@@ -32,7 +35,9 @@ function orderInput(overrides: Partial<OrderSizeInput> = {}): OrderSizeInput {
     riskUsd: 25, // 2.5% of a $1,000 balance
     stopLossPct: 1.5,
     takeProfitPct: 2.0,
-    leverage: 50,
+    // 20x (post-audit default), NOT the old 50x: the liquidation guard now
+    // rejects any leverage whose liquidation would precede the stop.
+    leverage: 20,
     balanceUsd: 1_000,
     contractSize: META.contractSize,
     volScale: META.volScale,
@@ -67,12 +72,12 @@ describe("computeOrderSize", () => {
     const r = computeOrderSize(orderInput());
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    // risk 25 / SL 1.5% → notional 1666.67, vol 16 contracts @ $100, margin at 50x
+    // risk 25 / SL 1.5% → notional 1666.67, vol 16 contracts @ $100, margin at 20x
     expect(r.slPrice).toBeCloseTo(98.5, 6);
     expect(r.tpPrice).toBeCloseTo(102, 6);
     expect(r.notionalUsd).toBeCloseTo(1666.6667, 4);
     expect(r.vol).toBe(16);
-    expect(r.marginUsd).toBeCloseTo(33.3333, 4);
+    expect(r.marginUsd).toBeCloseTo(83.3333, 4);
   });
 
   it("anchors a short's SL above entry and TP below entry", () => {
@@ -106,6 +111,13 @@ describe("computeOrderSize", () => {
     expect(r.ok).toBe(false);
   });
 
+  it("rejects leverage whose liquidation would fire before the stop", () => {
+    const r = computeOrderSize(orderInput({ leverage: 60 }));
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.reason).toContain("safe max");
+  });
+
   it("rejects when one entry's isolated margin would exceed 90% of balance", () => {
     // $100 balance, $10 risked at a 0.1% stop → notional $10,000 → margin
     // $10,000 at 1x — far past the 90% guard.
@@ -115,6 +127,27 @@ describe("computeOrderSize", () => {
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.reason).toContain("90%");
+  });
+});
+
+// ── liquidation guard ──
+
+describe("maxSafeLeverage", () => {
+  it("caps leverage so liquidation clears the stop plus costs", () => {
+    const lev = maxSafeLeverage(1.5);
+    expect(lev).toBeLessThan(60);
+    // Liquidation distance at the cap must exceed the stop by the safety buffer.
+    expect(liquidationDistancePct(lev)).toBeGreaterThan(1.5 + 2 * LIVE_TAKER_FEE * 100);
+  });
+
+  it("allows more leverage for tighter stops but never zero/negative", () => {
+    expect(maxSafeLeverage(0.3)).toBeGreaterThan(maxSafeLeverage(3));
+    expect(maxSafeLeverage(0)).toBeGreaterThanOrEqual(1);
+  });
+
+  it("liquidation distance shrinks with leverage", () => {
+    expect(liquidationDistancePct(10)).toBeCloseTo(10 - LIVE_ASSUMED_MAINTENANCE_PCT, 6);
+    expect(liquidationDistancePct(50)).toBeLessThan(liquidationDistancePct(20));
   });
 });
 

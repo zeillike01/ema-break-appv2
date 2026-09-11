@@ -1,5 +1,6 @@
 import type { Kline, Signal, Trade, BacktestResult } from "./types";
 import { scanForSignals, scanReversalSignals, calculateEMA, calculateMACD, checkEma3mFilter, type FilterType } from "./strategy";
+import { COSTS } from "./costs";
 
 export interface BacktestConfig {
   pivotLookback: number;
@@ -70,10 +71,19 @@ const DEFAULT_CONFIG: BacktestConfig = {
   leverage: 50,
   startingCapital: 300,
   riskPct: 0.025,
+  // ── CAUSALITY + COSTS (2026-09-11 red-team audit) ──────────────────────
+  // A pivot low/high is only knowable `pivotLookback` bars after it prints
+  // (detectPivots requires that many right-side bars). Entering on the bar
+  // after the pivot bar was therefore ~4-5 bars (60-75 min) of look-ahead.
+  // Confirmation lag is now the DEFAULT so results are achievable live; a
+  // lab comparing against the old optimistic numbers must opt out explicitly
+  // with `confirmLag: false`. Slippage/funding are no longer zero by default
+  // (see src/lib/costs.ts) — a 50x run with free fills is not a backtest.
+  confirmLag: true,
+  entrySlipPct: COSTS.entrySlipPct,
+  exitSlipPct: COSTS.exitSlipPct,
+  fundingPctPer8h: COSTS.fundingPctPer8h,
 };
-
-// Approximate 15-minute bars per year (365 * 24 * 4)
-const BARS_PER_YEAR = 35040;
 
 /**
  * Run a backtest on historical data.
@@ -88,10 +98,10 @@ export function runBacktest(
   config: Partial<BacktestConfig> = {},
 ): BacktestResult {
   const cfg = { ...DEFAULT_CONFIG, ...config };
-  // Real MEXC futures fees: taker 0.06% (market entry + SL trigger exit),
-  // maker 0.02% (TP limit exit). Conservative round trips: SL 0.12%, TP 0.08%.
-  const TAKER_FEE_PCT = 0.06;
-  const MAKER_FEE_PCT = 0.02;
+  // Real MEXC futures fees come from the shared cost model (src/lib/costs.ts)
+  // so every lab and both engines charge the same thing.
+  const TAKER_FEE_PCT = COSTS.takerFeePct;
+  const MAKER_FEE_PCT = COSTS.makerFeePct;
   // Find signals
   const signals =
     cfg.variant === "reversal"
@@ -153,8 +163,10 @@ export function runBacktest(
     }
   }
 
-  // Confirmed-signal entries are delayed by `lb` bars under confirm-lag / hybrid baselines
-  const lag = cfg.confirmLag || hybrid ? (cfg.confirmLagBars ?? lb) : 0;
+  // Confirmed-signal entries are delayed by `lb` bars under confirm-lag / hybrid baselines.
+  // DEFAULT_CONFIG.confirmLag is true, so lag defaults to pivotLookback unless a
+  // caller explicitly opts into the (non-causal) `confirmLag: false` fast path.
+  const lag = cfg.confirmLag !== false || hybrid ? (cfg.confirmLagBars ?? lb) : 0;
   // Early entries consume their own structure's later confirmed signal
   const suppressed = new Set<string>();
 
@@ -170,6 +182,11 @@ export function runBacktest(
   // Per-position stop level / risk distance (differs from nominal when structure-anchored)
   let curSl = 0;
   let curRiskDist = 0;
+  // Wall-clock (bar closeTime) of the bar the position was ACTUALLY filled on.
+  // With confirmation lag the signal bar and the entry bar are different, so
+  // recording the signal bar as the entry time mis-stated holding period,
+  // funding accrual and trade ordering (2026-09-11 audit).
+  let curEntryTime = 0;
   // Retest-limit entries are maker fills
   let curEntryMaker = false;
 
@@ -209,8 +226,9 @@ export function runBacktest(
         ? ((slipped - currentSignal.price) / currentSignal.price) * 100
         : ((currentSignal.price - slipped) / currentSignal.price) * 100;
 
-    // Funding: % of notional per full 8h window held
-    const fundingPct = Math.floor((time - currentSignal.time) / (8 * 3600_000)) * (cfg.fundingPctPer8h ?? 0);
+    // Funding: % of notional per full 8h window held (from the ACTUAL fill bar)
+    const heldFrom = curEntryTime > 0 ? curEntryTime : currentSignal.time;
+    const fundingPct = Math.floor((time - heldFrom) / (8 * 3600_000)) * (cfg.fundingPctPer8h ?? 0);
 
     // Subtract round-trip fees (exit fee depends on exit type) + funding, then apply leverage
     const exitFeePct = reason === "Take Profit" ? MAKER_FEE_PCT : TAKER_FEE_PCT;
@@ -221,7 +239,7 @@ export function runBacktest(
     trades.push({
       entrySignal: currentSignal,
       entryPrice: currentSignal.price,
-      entryTime: currentSignal.time,
+      entryTime: curEntryTime > 0 ? curEntryTime : currentSignal.time,
       exitPrice,
       exitTime,
       pnlPercent,
@@ -238,6 +256,7 @@ export function runBacktest(
     lockPrice = 0;
     curSl = 0;
     curRiskDist = 0;
+    curEntryTime = 0;
     curEntryMaker = false;
   }
 
@@ -257,6 +276,7 @@ export function runBacktest(
         currentSignal = { ...p, price: p.structurePrice! }; // limit fills at price (maker)
         positionOpen = true;
         curEntryMaker = true;
+        curEntryTime = bar.closeTime;
         ({ sl: curSl, dist: curRiskDist } = computeStop(currentSignal));
         pending = null;
       } else if (i > pending.expireIdx) {
@@ -272,6 +292,7 @@ export function runBacktest(
           : bar.open * (1 - (cfg.entrySlipPct ?? 0) / 100);
       currentSignal = { ...earlyHit, price: entryFill };
       positionOpen = true;
+      curEntryTime = bar.closeTime;
       ({ sl: curSl, dist: curRiskDist } = computeStop(currentSignal));
       suppressed.add(`${earlyHit.index}|${earlyHit.type}`); // this pivot's own LB5 signal is consumed
     } else if (!positionOpen && !(retestMode && pending) && sig) {
@@ -297,6 +318,7 @@ export function runBacktest(
           : bar.open * (1 - (cfg.entrySlipPct ?? 0) / 100);
       currentSignal = { ...sig, price: entryFill };
       positionOpen = true;
+      curEntryTime = bar.closeTime;
       ({ sl: curSl, dist: curRiskDist } = computeStop(currentSignal));
     }
 
@@ -426,7 +448,10 @@ export function runBacktest(
     maxDrawdown = Math.max(maxDrawdown, dd);
   }
 
-  // Sharpe ratio — annualized using actual bar count per year
+  // Sharpe ratio — per-TRADE returns annualized by TRADES PER YEAR.
+  // AUDIT FIX (2026-09-11): this used to be `* Math.sqrt(35040)` (15m bars per
+  // year) on a per-trade return series — a ~187x inflation that made any
+  // strategy look institutional. Annualize a per-trade series by trades/year.
   const returns = trades.map((t) => (t.pnlPercent ?? 0) / 100);
   const avgReturn = returns.length > 0 ? returns.reduce((a, b) => a + b, 0) / returns.length : 0;
   const stdDev =
@@ -436,7 +461,22 @@ export function runBacktest(
             (returns.length - 1),
         )
       : 0;
-  const sharpeRatio = stdDev > 0 ? (avgReturn / stdDev) * Math.sqrt(BARS_PER_YEAR) : 0;
+  const spanMs =
+    klines15m.length > 0
+      ? klines15m[klines15m.length - 1].closeTime - klines15m[0].openTime
+      : 0;
+  const spanYears = spanMs > 0 ? spanMs / (365 * 24 * 3600_000) : 0;
+  const tradesPerYear = spanYears > 0 && trades.length > 0 ? trades.length / spanYears : 0;
+  const sharpeRatio =
+    stdDev > 0 && tradesPerYear > 0
+      ? (avgReturn / stdDev) * Math.sqrt(tradesPerYear)
+      : 0;
+
+  // Compounded return of the fixed-fractional equity curve. This — not the
+  // non-compounded sum of leveraged percents in `totalPnl` — is the headline
+  // number; the runner prints both with explicit labels.
+  const totalReturnPct =
+    cfg.startingCapital > 0 ? ((equity - cfg.startingCapital) / cfg.startingCapital) * 100 : 0;
 
   return {
     trades,
@@ -445,6 +485,7 @@ export function runBacktest(
     avgPnl,
     maxDrawdown,
     totalPnl,
+    totalReturnPct,
     sharpeRatio,
     profitFactor,
     startDate: klines15m.length > 0 ? klines15m[0].openTime : 0,

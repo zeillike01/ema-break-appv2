@@ -200,4 +200,46 @@ describe("runBacktest", () => {
     expect(result.maxDrawdown).toBeGreaterThanOrEqual(0);
     expect(result.maxDrawdown).toBeLessThanOrEqual(100);
   });
+
+  it("default config delays entries to the pivot-confirmation bar (no look-ahead)", () => {
+    const prices = Array.from(
+      { length: 300 },
+      (_, i) => 90 + Math.sin(i * 0.06) * 10 + (i > 100 && i < 220 ? 15 : 0),
+    );
+    const k15m = klines(prices);
+    const k4h = klines(
+      Array.from({ length: 300 }, (_, i) => 100 + Math.sin(i * 0.03) * 5),
+    );
+
+    const causal = runBacktest(k15m, k4h, { stopLossPercent: 3, takeProfitPercent: 6 });
+    const lb = 5; // DEFAULT_CONFIG.pivotLookback / pivot right-lookback
+    for (const t of causal.trades) {
+      const entryIdx = t.entrySignal.index + 1 + lb;
+      if (entryIdx < k15m.length) {
+        expect(t.entryTime).toBe(k15m[entryIdx].closeTime);
+      }
+    }
+
+    // The causal run must never enter EARLIER than the explicitly non-causal one.
+    const fast = runBacktest(k15m, k4h, {
+      stopLossPercent: 3,
+      takeProfitPercent: 6,
+      confirmLag: false,
+    });
+    if (causal.trades.length > 0 && fast.trades.length > 0) {
+      expect(causal.trades[0].entryTime).toBeGreaterThan(fast.trades[0].entryTime);
+    }
+  });
+
+  it("reports a compounded return distinct from the raw percent sum", () => {
+    const prices = Array.from({ length: 250 }, (_, i) => 90 + Math.sin(i * 0.07) * 12);
+    const k15m = klines(prices);
+    const k4h = klines(Array.from({ length: 250 }, (_, i) => 100 + Math.sin(i * 0.04) * 5));
+
+    const result = runBacktest(k15m, k4h, { stopLossPercent: 3, takeProfitPercent: 5 });
+    expect(Number.isFinite(result.totalReturnPct)).toBe(true);
+    expect(Number.isFinite(result.totalPnl)).toBe(true);
+    // The equity curve starts at the starting capital.
+    expect(result.equityCurve[0]).toBe(result.startingCapital);
+  });
 });

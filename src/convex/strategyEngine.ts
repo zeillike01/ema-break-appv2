@@ -19,7 +19,7 @@ import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { fetchKlines, fetchHtfTrend1h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
-import { resolveSignalBarTime, tryAcquireLease } from "../lib/strategy-utils";
+import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
 import { computeBreakerState } from "../lib/circuit-breaker";
 import { advisorVetoForMode } from "../lib/htf-advisor";
 import {
@@ -411,6 +411,15 @@ async function processPair(
       return { pair, result: `${pair}: skip (only ${klines.length}/${EMA_MIN_BARS} candles)` };
     }
 
+    // CANDLE INTEGRITY (audit fix 2026-09-11): fail CLOSED on a partial
+    // (still-forming) candle, a missing candle in the feed, out-of-order
+    // timestamps, or an impossible OHLC bar. Previously any of these could
+    // fabricate a "close above the EMA" and enter a phantom setup.
+    const integrity = validateKlines(klines, { intervalMs: 15 * 60_000, minBars: EMA_MIN_BARS });
+    if (!integrity.ok) {
+      return { pair, result: `${pair}: skip — bad candle data (${integrity.reason})` };
+    }
+
     // Use only completed candles (already handled by shared fetcher, but double-check)
     const closes = klines.map((k) => k.close);
 
@@ -720,10 +729,21 @@ export const strategyTick = action({
     // run-guard lease so a paused tick never holds it. Re-arms automatically:
     // WR20 recovers as new closes enter the window; daily loss resets at UTC
     // midnight.
+    const nowMs = Date.now();
     const recentClosed: any[] = await ctx.runQuery(api.paperTrading.getLayer2RecentClosed, {
       n: BREAKER_WINDOW,
     });
-    const breaker = computeBreakerState({ recentClosed, balance, now: Date.now(), cfg });
+    // Daily-loss window = EVERY close since the start of the UTC day, not the
+    // last 20 (audit fix 2026-09-11: a >20-close day could never trip the cap).
+    let dailyClosed: any[] = [];
+    if (cfg.breakerEnabled) {
+      const dayStart = new Date(nowMs);
+      dayStart.setUTCHours(0, 0, 0, 0);
+      dailyClosed = await ctx.runQuery(api.paperTrading.getLayer2ClosedSince, {
+        since: dayStart.getTime(),
+      });
+    }
+    const breaker = computeBreakerState({ recentClosed, dailyClosed, balance, now: nowMs, cfg });
     if (breaker.paused) {
       return {
         status: "circuit-breaker",
@@ -767,6 +787,21 @@ export const strategyTick = action({
       (m: any) => now - m.fetchedAt < STALE_METRICS_MAX_AGE_MS,
     );
 
+    // VISIBLE DEGRADATION (audit fix 2026-09-11): with every metric stale the
+    // scan used to process zero pairs and report success — a silent no-op while
+    // the marketData cron was down. Say so loudly instead.
+    if (freshMetrics.length === 0) {
+      return {
+        status: "stale-metrics",
+        scanned: 0,
+        signals: 0,
+        entries: 0,
+        results: [
+          `LAYER 1 METRICS STALE — no pair metrics newer than ${STALE_METRICS_MAX_AGE_MS / 60_000} min; scan skipped (check the marketData cron)`,
+        ],
+      };
+    }
+
     // Get recent trade times per pair for cooldown check — scoped to the
     // LAYER 2 book. getTrades reads the MAIN book only, so using it here made
     // the 1h per-pair cooldown a permanent no-op for layer2 pairs.
@@ -794,6 +829,24 @@ export const strategyTick = action({
       advisorState && Date.now() - advisorState.timestamp < ADVISOR_MAX_AGE_MS
         ? advisorState.metrics
         : null;
+
+    // FAIL CLOSED (audit fix 2026-09-11): when the advisor is ENABLED but its
+    // data is missing or stale, the veto layer is silently absent — the exact
+    // conditions (stalled cron, degraded deployment) in which you most want
+    // it. Block entries and say so instead of trading unguarded. The
+    // deliberate way to trade without the advisor is to turn it OFF
+    // (advisorEnabled=false), which this check respects.
+    if (cfg.advisorEnabled && !advisorMap) {
+      return {
+        status: "advisor-stale",
+        scanned: 0,
+        signals: 0,
+        entries: 0,
+        results: [
+          "HTF ADVISOR DATA MISSING/STALE — entries blocked (advisorEnabled=true but no fresh advisor tick; fix the advisor cron or disable the advisor to trade without it)",
+        ],
+      };
+    }
 
     // Process pairs in parallel batches (max PARALLEL_BATCH_SIZE concurrent)
     for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
