@@ -379,6 +379,26 @@ export const getAllTrades = query({
       shortScore: r.shortScore,
       durationBucket: r.durationBucket,
       mfeCaptureRatio: r.mfeCaptureRatio,
+      // Entry-timing dissection (2026-09-11): bars to the peak adverse and
+      // peak favorable excursion. Their ORDER is the early-vs-late tell —
+      // MAE-before-MFE means we entered before price went our way (early);
+      // MFE-before-MAE with a shallow MFE means we entered after the move
+      // and it reversed (late). Stored since Tier 1b but previously not
+      // exported, so every prior timing analysis ran blind to it.
+      timeToMfe: r.timeToMfe,
+      timeToMae: r.timeToMae,
+      // Remaining stored context the export was dropping.
+      signalPrice: r.signalPrice,
+      atrPctAtEntry: r.atrPctAtEntry,
+      portfolioHeat: r.portfolioHeat,
+      consecutiveStreak: r.consecutiveStreak,
+      rollingWr20: r.rollingWr20,
+      drawdownPct: r.drawdownPct,
+      liquidationProx: r.liquidationProx,
+      oiAtEntry: r.oiAtEntry,
+      dayOfWeek: r.dayOfWeek,
+      btcChange1h: r.btcChange1h,
+      variant: r.variant,
       volAtEntry: r.volAtEntry,
       volAtExit: r.volAtExit,
       volDelta: r.volDelta,
