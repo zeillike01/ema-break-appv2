@@ -16,9 +16,16 @@
  *   DIVERGENCE (price makes a higher high / lower low on 4H while the
  *   indicator disagrees — classic reversal tell; measured on the cached 193d
  *   MEXC 4H history in run-divergence-lab.ts):
- *     - RSI(14)  : RSI 4H bearish div at top → 58-88% hit on the pairs it
- *                  fires on (PEPE 88% n=8, SOL 58% n=12, ADA 56% n=9);
- *                  bullish div at bottom → NEAR 83%, ADA 60%, PEPE 60%.
+ *     - MOMENTUM OSCILLATOR (2026-09-11: STOCHASTIC RSI replaced plain
+ *                  RSI(14) at the user's request — see
+ *                  run-stochrsi-advisor-lab.ts for the swap measurement).
+ *                  Reads StochRSI %D by default (advisorStochRsiUseD); the
+ *                  old RSI(14) behavior remains behind the kill switch
+ *                  (advisorStochRsiEnabled=false) for A/B.
+ *                  Legacy RSI(14) evidence, for reference: RSI 4H bearish div
+ *                  at top → 58-88% hit on the pairs it fires on (PEPE 88%
+ *                  n=8, SOL 58% n=12, ADA 56% n=9); bullish div at bottom →
+ *                  NEAR 83%, ADA 60%, PEPE 60%.
  *     - OBV      : OBV 4H bearish div → PEPE 77% n=13, SOL 60%; bullish →
  *                  ONDO 71% n=14, ADA 64%. Volume-confirmed moves last.
  *     - A/D line : bearish → PEPE 73%, ADA 67%; bullish → GRASS/NEAR/ONDO 63%.
@@ -26,8 +33,11 @@
  *                  best "flattening pressure" confirm with RSI.
  *   EXHAUSTION (no divergence needed — price ran away from value):
  *     - VWAP stretch: close > +advisorVwapExtremePct above 4H VWAP(24) with
- *       RSI > 70 and CMF < 0 (buying into thin air) → veto LONG; mirrored
- *       below VWAP with RSI < 30 and CMF > 0 → veto SHORT.
+ *       the oscillator above advisorRsiExtreme (70) and CMF < 0 (buying into
+ *       thin air) → veto LONG; mirrored below VWAP with it under 30 and
+ *       CMF > 0 → veto SHORT. The "hot/cold" read uses the same line as the
+ *       divergence detector (%D by default) — %K is too jumpy here: on the
+ *       exhaustion fixture %K collapses to ~63 while %D holds ~84.
  *     - Thin volume zone: current price sits in a low-volume price bucket
  *       (volume profile over the last 96 bars) near the range's highs/lows —
  *       long/short entries into empty air tend to be unwound fast.
@@ -113,6 +123,12 @@ export interface AdvisorConfig {
   advisorStochRsiStochPeriod: number; // lookback for the RSI stochastic (default 14)
   advisorStochRsiKSmooth: number;    // %K SMA smoothing (default 3)
   advisorStochRsiDSmooth: number;    // %D SMA smoothing of %K (default 3)
+  // Which line feeds the divergence detector + the VWAP-exhaustion "hot"
+  // test. TRUE = %D (the doubly-smoothed line — the faithful analog of the
+  // smoothed RSI it replaces: on the exhaustion fixture plain RSI(14) reads
+  // 90.5 while %D holds 83.6, but %K has already collapsed to 63). FALSE =
+  // %K (faster, jumpier). The sweep lab A/Bs both.
+  advisorStochRsiUseD: boolean;
 }
 
 /** Per-signal vote weights — the classification table for the weighted model. */
@@ -166,6 +182,7 @@ export interface AdvisorPairState {
   // enabled; `stochD` holds %D. Legacy RSI(14) when the kill switch is off.
   rsi: number;
   stochD: number;
+  stochK: number;
   cmf: number;
   vwapDistPct: number;      // (close - vwap) / vwap * 100
   // Divergence flags (confirmed, within age window):
@@ -201,8 +218,10 @@ export interface StoredAdvisorMetrics {
   shortVotes?: number;
   shortReasons?: string[];
   // 2026-09-11: `rsi` field carries StochRSI %K when the stoch path is on
-  // (field name kept for storage compatibility); stochD is the %D line.
+  // (field name kept for storage compatibility); stochD/stochK are the two
+  // StochRSI lines.
   stochD?: number;
+  stochK?: number;
   // Thin-volume-zone flags (2026-09-09): price in a thin-volume bucket near
   // recent 4H highs (thinZoneLong) or lows (thinZoneShort). Read by the
   // short-flow backtest and the panel readout; the veto gate ignores them.
@@ -290,7 +309,7 @@ export const ADVISOR_MACD_DEFAULTS = { fast: 6, slow: 14, signal: 10 } as const;
 
 /** Default StochRSI params (classic 14/14/3/3) — the sweep's sweet spot is
  *  applied to the book config; these are the module fallbacks. */
-export const ADVISOR_STOCHRSI_DEFAULTS = { rsiPeriod: 14, stochPeriod: 14, kSmooth: 3, dSmooth: 3 } as const;
+export const ADVISOR_STOCHRSI_DEFAULTS = { rsiPeriod: 14, stochPeriod: 14, kSmooth: 3, dSmooth: 3, useD: true } as const;
 
 // ── Indicator series ──
 
@@ -541,7 +560,7 @@ export function evaluateAdvisor(
   cfg: Pick<
     AdvisorConfig,
     "advisorVetoThreshold" | "advisorDivergenceAgeBars" | "advisorVwapExtremePct" | "advisorRsiExtreme"
-  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold" | "advisorMacdEnabled" | "advisorMacdWeight" | "advisorMacdFast" | "advisorMacdSlow" | "advisorMacdSignal" | "advisorStochRsiEnabled" | "advisorStochRsiRsiPeriod" | "advisorStochRsiStochPeriod" | "advisorStochRsiKSmooth" | "advisorStochRsiDSmooth">>,
+  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold" | "advisorMacdEnabled" | "advisorMacdWeight" | "advisorMacdFast" | "advisorMacdSlow" | "advisorMacdSignal" | "advisorStochRsiEnabled" | "advisorStochRsiRsiPeriod" | "advisorStochRsiStochPeriod" | "advisorStochRsiKSmooth" | "advisorStochRsiDSmooth" | "advisorStochRsiUseD">>,
 ): AdvisorPairState | undefined {
   if (!klines || klines.length < MIN_BARS) return undefined;
 
@@ -555,10 +574,12 @@ export function evaluateAdvisor(
   const srStoch = cfg.advisorStochRsiStochPeriod ?? ADVISOR_STOCHRSI_DEFAULTS.stochPeriod;
   const srK = cfg.advisorStochRsiKSmooth ?? ADVISOR_STOCHRSI_DEFAULTS.kSmooth;
   const srD = cfg.advisorStochRsiDSmooth ?? ADVISOR_STOCHRSI_DEFAULTS.dSmooth;
+  const srUseD = cfg.advisorStochRsiUseD !== false;
   const stoch = stochEnabled
     ? stochRsiSeries(closes, srRsi, srStoch, srK, srD)
     : null;
-  const rsi = stoch ? stoch.k : rsiSeries(closes, 14);
+  // The series the divergence detector + exhaustion gate actually read.
+  const rsi = stoch ? (srUseD ? stoch.d : stoch.k) : rsiSeries(closes, 14);
   const obv = obvSeries(klines);
   const ad = adSeries(klines);
   const cmf = cmfSeries(klines, 20);
@@ -615,7 +636,10 @@ export function evaluateAdvisor(
 
   const rsiVal = rsi[lastIdx];
   const stochDVal = stoch ? stoch.d[lastIdx] : NaN;
-  const oscName = stoch ? `StochRSI(${srRsi}/${srStoch}/${srK}/${srD})` : "RSI(14)";
+  const stochKVal = stoch ? stoch.k[lastIdx] : NaN;
+  const oscName = stoch
+    ? `StochRSI(${srRsi}/${srStoch}/${srK}/${srD}) %${srUseD ? "D" : "K"}`
+    : "RSI(14)";
   const cmfVal = cmf[lastIdx];
   const vwapVal = vwap[lastIdx];
   const price = closes[lastIdx];
@@ -683,6 +707,7 @@ export function evaluateAdvisor(
     barTime: klines[lastIdx].closeTime,
     rsi: Number.isFinite(rsiVal) ? rsiVal : 0,
     stochD: Number.isFinite(stochDVal) ? stochDVal : 0,
+    stochK: Number.isFinite(stochKVal) ? stochKVal : 0,
     cmf: Number.isFinite(cmfVal) ? cmfVal : 0,
     vwapDistPct,
     rsiBear, rsiBull,

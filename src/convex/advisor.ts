@@ -184,6 +184,10 @@ function advisorConfigFrom(config: any) {
       typeof config?.advisorStochRsiDSmooth === "number"
         ? config.advisorStochRsiDSmooth
         : ADVISOR_STOCHRSI_DEFAULTS.dSmooth,
+    advisorStochRsiUseD:
+      typeof config?.advisorStochRsiUseD === "boolean"
+        ? config.advisorStochRsiUseD
+        : ADVISOR_STOCHRSI_DEFAULTS.useD,
     advisorStrongWeight:
       typeof config?.advisorStrongWeight === "number"
         ? config.advisorStrongWeight
@@ -224,6 +228,7 @@ function toStored(s: AdvisorPairState) {
     barTime: s.barTime,
     rsi: s.rsi,
     stochD: s.stochD,
+    stochK: s.stochK,
     cmf: s.cmf,
     vwapDistPct: s.vwapDistPct,
     rsiBear: s.rsiBear, rsiBull: s.rsiBull,
@@ -341,6 +346,15 @@ export const advisorTick = action({
             advisorMacdFast: cfg.advisorMacdFast,
             advisorMacdSlow: cfg.advisorMacdSlow,
             advisorMacdSignal: cfg.advisorMacdSignal,
+            // StochRSI (2026-09-11): MUST be forwarded explicitly — this call
+            // passes a hand-built subset, so any knob omitted here silently
+            // falls back to the module default and panel edits do nothing.
+            advisorStochRsiEnabled: cfg.advisorStochRsiEnabled,
+            advisorStochRsiRsiPeriod: cfg.advisorStochRsiRsiPeriod,
+            advisorStochRsiStochPeriod: cfg.advisorStochRsiStochPeriod,
+            advisorStochRsiKSmooth: cfg.advisorStochRsiKSmooth,
+            advisorStochRsiDSmooth: cfg.advisorStochRsiDSmooth,
+            advisorStochRsiUseD: cfg.advisorStochRsiUseD,
           });
           if (!state) {
             results.push(`${pair}: skip (insufficient 4H history)`);
@@ -360,7 +374,7 @@ export const advisorTick = action({
                   ...state.long.reasons,
                   ...state.short.reasons,
                 ].join("; ")}`
-              : `${pair}: ok (StochRSI %K ${state.rsi.toFixed(0)} · %D ${state.stochD.toFixed(0)} · VWAP ${state.vwapDistPct >= 0 ? "+" : ""}${state.vwapDistPct.toFixed(1)}%)`,
+              : `${pair}: ok (StochRSI %K ${state.stochK.toFixed(0)} · %D ${state.stochD.toFixed(0)} · VWAP ${state.vwapDistPct >= 0 ? "+" : ""}${state.vwapDistPct.toFixed(1)}%)`,
           );
         } catch (e: any) {
           results.push(`${pair}: error (${e?.message ?? "fetch failed"})`);
@@ -593,7 +607,7 @@ export const getBtcChartData = action({
     // them back to the stored doc shape so the action's return type stays
     // the same shape the tick stores.
     const toRow = (r: any): ReturnType<typeof toStored> => ({
-      price: r.price, barTime: r.barTime, rsi: r.rsi, stochD: r.stochD, cmf: r.cmf, vwapDistPct: r.vwapDistPct,
+      price: r.price, barTime: r.barTime, rsi: r.rsi, stochD: r.stochD, stochK: r.stochK, cmf: r.cmf, vwapDistPct: r.vwapDistPct,
       rsiBear: r.rsiBear, rsiBull: r.rsiBull, obvBear: r.obvBear, obvBull: r.obvBull,
       adBear: r.adBear, adBull: r.adBull, cmfBear: r.cmfBear, cmfBull: r.cmfBull,
       vwapExhaustLong: r.vwapExhaustLong, vwapExhaustShort: r.vwapExhaustShort,

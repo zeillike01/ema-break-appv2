@@ -15,7 +15,13 @@
  *   6. advisorSignalWeights() pins the classification table.
  */
 import { describe, expect, it } from "vitest";
-import { advisorSignalWeights, advisorVetoFor, evaluateAdvisor } from "./htf-advisor";
+import {
+  advisorSignalWeights,
+  advisorVetoFor,
+  evaluateAdvisor,
+  rsiSeries,
+  stochRsiSeries,
+} from "./htf-advisor";
 import type { Kline } from "./types";
 
 const CFG = {
@@ -157,7 +163,7 @@ describe("evaluateAdvisor", () => {
     // Weighted cluster: RSI 0.5 + OBV 0.5 + A/D 1 + CMF 1 = 3.0 ≥ 2.
     expect(s.long.status).toBe("veto");
     expect(s.long.votes).toBeGreaterThanOrEqual(2);
-    expect(s.long.reasons.join(" ")).toContain("StochRSI(14/14/3/3) bearish divergence");
+    expect(s.long.reasons.join(" ")).toContain("StochRSI(14/14/3/3) %D bearish divergence");
     expect(s.long.reasons.join(" ")).toContain("OBV bearish");
   });
 
@@ -186,7 +192,7 @@ describe("evaluateAdvisor", () => {
     // STRONG side: bullish divergence casts 2 votes — vetoes even alone.
     expect(s.short.votes).toBeGreaterThanOrEqual(2);
     expect(s.short.status).toBe("veto");
-    expect(s.short.reasons.join(" ")).toContain("StochRSI(14/14/3/3) bullish divergence");
+    expect(s.short.reasons.join(" ")).toContain("StochRSI(14/14/3/3) %D bullish divergence");
   });
 
   it("applies per-side thresholds: LONG override gates the cluster, SHORT uses the shared value", () => {
@@ -219,11 +225,10 @@ describe("evaluateAdvisor", () => {
     for (let i = 0; i < 130; i++) {
       k.push(bar(100 + Math.sin(i / 9) * 0.2, 100.3, 99.7, 100 + Math.sin(i / 9) * 0.1, 10));
     }
-    // Low-volume parabolic rally: 12 green bars +3.75 each (RSI saturates
-    // near its ceiling so StochRSI %K stays pinned high, price 100 → 145)
-    // with wicks both sides so money-flow stays neutral-ish.
+    // Low-volume parabolic rally: 8 green bars +3.75 each (RSI skyrockets,
+    // price 100 → 130) with wicks both sides so money-flow stays neutral-ish.
     let p = 100;
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 8; i++) {
       const c = p + 3.75;
       k.push(bar(p, c + 1.9, p - 1.6, c, 50));
       p = c;
@@ -241,7 +246,11 @@ describe("evaluateAdvisor", () => {
     }
     const s = evaluateAdvisor(k, CFG)!;
     expect(s).toBeDefined();
-    expect(s.rsi).toBeGreaterThan(90); // StochRSI %K pinned near saturation
+    // StochRSI %D — the smoothed line that replaced smoothed RSI(14) and the
+    // one the exhaustion gate reads; the jumpier %K has already cooled to ~63
+    // on this same fixture.
+    expect(s.rsi).toBeGreaterThan(70);
+    expect(s.stochD).toBeGreaterThan(70);
     expect(s.cmf).toBeLessThan(0);
     expect(s.vwapDistPct).toBeGreaterThan(3);
     expect(s.vwapExhaustLong).toBe(true);
@@ -433,5 +442,83 @@ describe("MACD vote family (2026-09-10 — divergence + fresh hist flips, normal
     expect(s.macdBearDiv).toBe(false);
     expect(s.histXDown).toBe(false);
     expect(s.long.reasons.join(";")).not.toContain("MACD");
+  });
+});
+
+describe("stochRsiSeries (the oscillator that replaced RSI)", () => {
+  /** Choppy advance: pullbacks keep Wilder RSI off its 100 saturation so the
+   *  stochastic of RSI has a real range to measure (a purely linear ramp
+   *  pins RSI at 100, whose range collapses → the correct neutral 50). */
+  const choppyAdvance = (n: number) =>
+    Array.from({ length: n }, (_, i) => 100 + i + (i % 5 === 0 ? -2 : 0));
+  /** Dip, then a strong consecutive rally into the final bar. */
+  const dipThenRecovery = (): number[] => {
+    const out: number[] = [];
+    for (let i = 0; i < 45; i++) out.push(100 + Math.sin(i / 6) * 3 + i * 0.1);
+    for (let i = 0; i < 8; i++) out.push(out[out.length - 1] + 1.2);
+    return out;
+  };
+
+  it("is bounded 0-100 and saturates after a straight rally into the close", () => {
+    const { k, d } = stochRsiSeries(dipThenRecovery(), 14, 14, 3, 3);
+    const last = k[k.length - 1];
+    expect(Number.isFinite(last)).toBe(true);
+    expect(last).toBeGreaterThanOrEqual(0);
+    expect(last).toBeLessThanOrEqual(100);
+    expect(last).toBeGreaterThan(90); // RSI pinned at the top of its range
+    expect(Number.isFinite(d[d.length - 1])).toBe(true);
+    // %D is the smoothed line — it must lag, never leading %K at a peak.
+    expect(d[d.length - 1]).toBeLessThanOrEqual(last + 1e-9);
+  });
+
+  it("reads 50 when the RSI range collapses (flat series → neutral)", () => {
+    const flat = Array.from({ length: 60 }, () => 100);
+    const { k } = stochRsiSeries(flat, 14, 14, 3, 3);
+    expect(k[k.length - 1]).toBe(50);
+  });
+
+  it("warms up as NaN, never emitting a value before its inputs exist", () => {
+    const { k } = stochRsiSeries(choppyAdvance(60), 14, 14, 3, 3);
+    expect(k.slice(0, 14).every((v) => Number.isNaN(v))).toBe(true);
+    const last = k[k.length - 1];
+    expect(Number.isFinite(last)).toBe(true);
+    expect(last).toBeGreaterThan(0);
+    expect(last).toBeLessThan(100);
+  });
+});
+
+describe("advisor oscillator selection (StochRSI swap, 2026-09-11)", () => {
+  it("defaults to StochRSI on the %D line and names it in the reasons", () => {
+    const k = toppingWithBearishDivergence();
+    const s = evaluateAdvisor(k, CFG)!;
+    expect(s.long.reasons.join(" ")).toContain("StochRSI(14/14/3/3) %D");
+    expect(s.rsi).toBeCloseTo(s.stochD, 6); // rsi field carries the read line
+    expect(s.rsi).not.toBeCloseTo(s.stochK, 6);
+  });
+
+  it("%K changes the read line and the label (advisorStochRsiUseD=false)", () => {
+    const k = toppingWithBearishDivergence();
+    const s = evaluateAdvisor(k, { ...CFG, advisorStochRsiUseD: false })!;
+    expect(s.long.reasons.join(" ")).toContain("%K");
+    expect(s.rsi).toBeCloseTo(s.stochK, 6);
+  });
+
+  it("the configured periods actually reach the computation (no silent defaults)", () => {
+    // Guards the wiring bug found 2026-09-11: a hand-built config subset that
+    // dropped the stoch knobs made panel edits no-ops. Different lengths must
+    // produce different oscillator values.
+    const k = toppingWithBearishDivergence();
+    const a = evaluateAdvisor(k, { ...CFG, advisorStochRsiStochPeriod: 14, advisorStochRsiUseD: false })!;
+    const b = evaluateAdvisor(k, { ...CFG, advisorStochRsiStochPeriod: 7, advisorStochRsiUseD: false })!;
+    expect(a.rsi).not.toBeCloseTo(b.rsi, 6);
+  });
+
+  it("kill switch (advisorStochRsiEnabled=false) restores plain RSI(14)", () => {
+    const k = toppingWithBearishDivergence();
+    const legacy = evaluateAdvisor(k, { ...CFG, advisorStochRsiEnabled: false })!;
+    const closes = k.map((x) => x.close);
+    const rsi = rsiSeries(closes, 14);
+    expect(legacy.long.reasons.join(" ")).toContain("RSI(14)");
+    expect(legacy.rsi).toBeCloseTo(rsi[rsi.length - 1], 6);
   });
 });

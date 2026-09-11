@@ -156,6 +156,7 @@ export interface StrategyConfig {
   advisorStochRsiStochPeriod: number; // default 14
   advisorStochRsiKSmooth: number;    // default 3
   advisorStochRsiDSmooth: number;    // default 3
+  advisorStochRsiUseD: boolean;      // true = %D feeds divergence/exhaustion
   // SHORT FLOW GATE (2026-09-09, paper + live, default ON): SHORT entries
   // require aggressive-seller confirmation on the L1 flow snapshot
   // (flowBias < 0). Backtested on real Sep 2-8 signals (7/30 + combo
@@ -292,6 +293,7 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   advisorStochRsiStochPeriod: 14,
   advisorStochRsiKSmooth: 3,
   advisorStochRsiDSmooth: 3,
+  advisorStochRsiUseD: true,
   // Short flow gate: ON by default on both books (see interface comment).
   shortFlowGate: true,
   // Hard EMA trend gates: ON by default (see interface comment) — both ship
@@ -373,6 +375,7 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     advisorStochRsiStochPeriod: c.advisorStochRsiStochPeriod ?? DEFAULT_CONFIG.advisorStochRsiStochPeriod,
     advisorStochRsiKSmooth: c.advisorStochRsiKSmooth ?? DEFAULT_CONFIG.advisorStochRsiKSmooth,
     advisorStochRsiDSmooth: c.advisorStochRsiDSmooth ?? DEFAULT_CONFIG.advisorStochRsiDSmooth,
+    advisorStochRsiUseD: c.advisorStochRsiUseD ?? DEFAULT_CONFIG.advisorStochRsiUseD,
     shortFlowGate: c.shortFlowGate ?? DEFAULT_CONFIG.shortFlowGate,
     longTrendGate: c.longTrendGate ?? DEFAULT_CONFIG.longTrendGate,
     shortTrendGate: c.shortTrendGate ?? DEFAULT_CONFIG.shortTrendGate,

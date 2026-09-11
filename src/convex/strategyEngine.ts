@@ -274,6 +274,7 @@ export const updateConfig = mutation({
     advisorStochRsiStochPeriod: v.optional(v.number()),
     advisorStochRsiKSmooth: v.optional(v.number()),
     advisorStochRsiDSmooth: v.optional(v.number()),
+    advisorStochRsiUseD: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;

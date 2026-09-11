@@ -332,6 +332,7 @@ const schema = defineSchema(
       advisorStochRsiStochPeriod: v.optional(v.number()),
       advisorStochRsiKSmooth: v.optional(v.number()),
       advisorStochRsiDSmooth: v.optional(v.number()),
+      advisorStochRsiUseD: v.optional(v.boolean()),
       // Weighted-vote model (2026-09-08): strong tells (thin zones, bullish
       // divergence) weigh advisorStrongWeight; weak tells (RSI/OBV bearish
       // divergence) weigh advisorWeakWeight. Both = 1 = uniform.
@@ -553,6 +554,7 @@ const schema = defineSchema(
           barTime: v.number(),        // closeTime of that bar
           rsi: v.number(),
           stochD: v.optional(v.number()),   // StochRSI %D when the stoch path is on
+          stochK: v.optional(v.number()),   // StochRSI %K
           cmf: v.number(),
           vwapDistPct: v.number(),
           rsiBear: v.boolean(), rsiBull: v.boolean(),
