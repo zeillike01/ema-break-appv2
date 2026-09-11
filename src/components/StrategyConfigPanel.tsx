@@ -147,9 +147,10 @@ export function StrategyConfigPanel() {
   const [allowLong, setAllowLong] = useState(true);
   const [allowShort, setAllowShort] = useState(true);
   const [fundingMode, setFundingMode] = useState<"bonus" | "strict">("bonus");
-  // HTF 1H trend gates (paper + live shared): short gate vetoes SHORT in a
-  // rising 1H; long gate (the mirror, off by default) vetoes LONG in a
-  // falling 1H. Periods are the htfShortEma/htfLongEma number fields.
+  // HTF 1H trend gates (paper + live shared) — price-vs-EMA rule (2026-09-11):
+  // short gate vetoes SHORT when the last CLOSED 1h close is ABOVE the 1H gate
+  // EMA; long gate vetoes LONG when it is BELOW the 1H gate EMA. Periods are
+  // the htfShortEma/htfLongEma fields.
   const [htfGateShort, setHtfGateShort] = useState(true);
   const [htfGateLong, setHtfGateLong] = useState(false);
   // Editable copies of the gate periods (htfShortEma/htfLongEma in config).
@@ -791,14 +792,14 @@ export function StrategyConfigPanel() {
           <div className="space-y-2">
             <GateRow
               title="Short gate"
-              blurb={htfGateShort ? "blocks SHORT in a rising 1H" : "shorts allowed in a rising 1H"}
+              blurb={htfGateShort ? "blocks SHORT when the last 1h close is above the 1H gate EMA" : "shorts allowed regardless of the 1H gate EMA"}
               on={htfGateShort}
               disabled={htfSaving}
               onToggle={() => toggleHtfGate("SHORT")}
             />
             <GateRow
               title="Long gate (mirror)"
-              blurb={htfGateLong ? "blocks LONG in a falling 1H" : "longs allowed in a falling 1H"}
+              blurb={htfGateLong ? "blocks LONG when the last 1h close is below the 1H gate EMA" : "longs allowed regardless of the 1H gate EMA"}
               on={htfGateLong}
               disabled={htfSaving}
               onToggle={() => toggleHtfGate("LONG")}

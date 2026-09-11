@@ -690,21 +690,22 @@ async function processPairLive(
       };
     }
     // HTF 1h trend gates (2026-09-06) — identical to paper, from the shared
-    // config: SHORT vetoed when the 1H EMA(htfShortEma) is "up" (paper mining
-    // finding), LONG vetoed when 1H EMA(htfLongEma) is "down" (mirror, ships
-    // behind htfGateLong=false — the 09-06 sweep over the closed book showed
-    // 1H-down longs were profitable at every period, so the mirror is off by
-    // default). Fail-open on missing/flat data, same as paper. Runs before the
+    // config. PRICE-VS-EMA semantics (2026-09-11, user spec): SHORT vetoed
+    // when the last CLOSED 1h close is ABOVE 1H EMA(htfShortEma); LONG
+    // vetoed when it is BELOW 1H EMA(htfLongEma). (Was EMA-slope: EMA vs
+    // prior close — a dump with a still-rising slow EMA allowed longs 4%
+    // under the EMA, and a recovery bounce above the EMA still read "down".)
+    // Fail-open on missing/flat data, same as paper. Runs before the
     // ticker/contract-meta calls so a blocked candidate skips that I/O.
     const htfGateOn = signal.side === "SHORT" ? cfg.htfGateShort : cfg.htfGateLong;
     const htfEma = signal.side === "SHORT" ? cfg.htfShortEma : cfg.htfLongEma;
     if (htfGateOn) {
       const htf = await fetchHtfTrend1h(pair, htfEma);
       if (signal.side === "SHORT" && htf === "up") {
-        return { pair, result: `${pair}: SHORT blocked — 1H trend is UP (HTF gate, EMA ${htfEma})`, entered: false };
+        return { pair, result: `${pair}: SHORT blocked — last 1h close ABOVE 1H EMA ${htfEma} (HTF gate, price-vs-EMA)`, entered: false };
       }
       if (signal.side === "LONG" && htf === "down") {
-        return { pair, result: `${pair}: LONG blocked — 1H trend is DOWN (mirror HTF gate, EMA ${htfEma})`, entered: false };
+        return { pair, result: `${pair}: LONG blocked — last 1h close BELOW 1H EMA ${htfEma} (HTF gate, price-vs-EMA)`, entered: false };
       }
     }
     if ((cfg.blocklist ?? []).includes(pair)) {

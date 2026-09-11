@@ -386,10 +386,22 @@ export function resolveFundingRate(rate: unknown, valid: unknown): number | unde
 }
 
 /**
- * 1H trend classification for the HTF gates, computed the way the engines
- * read it at decision time: EMA(period) over the most recent <=60 CLOSED 1h
- * closes vs the prior bar's close. Returns undefined when there is not
- * enough history (callers treat undefined as "allow" — fail-open).
+ * 1H trend classification for the HTF gates — PRICE-VS-EMA rule (2026-09-11,
+ * user spec): the last CLOSED 1h close vs EMA(period) over the most recent
+ * <=60 closed 1h closes.
+ *   "up"   = close ABOVE the EMA  → LONG allowed, SHORT vetoed
+ *   "down" = close BELOW the EMA  → SHORT allowed, LONG vetoed
+ *   "flat" = exactly equal        → both allowed
+ * Returns undefined when there is not enough history (callers treat undefined
+ * as "allow" — fail-open). This replaces the earlier EMA-slope rule
+ * (EMA vs prior close): under slope semantics a sharp dip could leave the
+ * slow EMA still rising (long allowed with price far under the EMA) and a
+ * recovery bounce could still read "down" (long blocked above the EMA).
+ * The price-vs-EMA rule matches the strategy's 4H-filter wording: "only
+ * allow long entries if price is above the higher-TF EMA".
+ *
+ * EMA seeds on win[0], so periods approaching the 60-bar window carry seed
+ * lag (fades as (1-k)^n); the EMA-30 convergence test pins <0.05% error.
  */
 export function htfTrendFromCloses(closes: number[], period: number): "up" | "down" | "flat" | undefined {
   const win = closes.length > 60 ? closes.slice(-60) : closes;
@@ -397,9 +409,9 @@ export function htfTrendFromCloses(closes: number[], period: number): "up" | "do
   const k = 2 / (period + 1);
   let value = win[0];
   for (let i = 1; i < win.length; i++) value = win[i] * k + value * (1 - k);
-  const prevClose = win[win.length - 2];
-  if (prevClose == null) return undefined;
-  return value > prevClose ? "up" : value < prevClose ? "down" : "flat";
+  const lastClose = win[win.length - 1];
+  if (lastClose == null) return undefined;
+  return value > lastClose ? "down" : value < lastClose ? "up" : "flat";
 }
 
 // ── EMA (kept local so this module is fully self-contained) ──

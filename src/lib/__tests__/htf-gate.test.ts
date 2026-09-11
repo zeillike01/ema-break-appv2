@@ -37,6 +37,50 @@ describe("htfTrendFromCloses (1H HTF gate classifier)", () => {
     expect(htfTrendFromCloses(flat60, 20)).toBe("flat");
   });
 
+  // ── PRICE-VS-EMA rule (2026-09-11) — fixtures that DISCRIMINATE from the
+  // old EMA-slope rule (EMA vs prior close). Both were verified to flip
+  // verdicts between the two semantics before being pinned here.
+
+  it("blocks LONG semantics (down) when price closes below the EMA even while the EMA still rises", () => {
+    // 58 gently rising bars, then 95, 93: the dump leaves EMA15 (≈97.05)
+    // ABOVE the prior close (95) — the slope rule read "up" and allowed a
+    // long with price 4% under the EMA. Price-vs-EMA must read "down".
+    const closes = Array.from({ length: 58 }, (_, i) => 90 + i * 0.16);
+    closes.push(95, 93);
+    expect(htfTrendFromCloses(closes, 15)).toBe("down");
+  });
+
+  it("allows LONG semantics (up) when price closes above the EMA during a recovery the slope rule still calls down", () => {
+    // Accelerating decline, then a bounce bar closing above the EMA: the
+    // slope rule read "down" (EMA 85.4 < prior close 93) and blocked a long
+    // whose price had already reclaimed the EMA. Price-vs-EMA reads "up".
+    const closes: number[] = [];
+    let x = 100;
+    for (let i = 0; i < 57; i++) {
+      closes.push(x);
+      x -= 0.15 + i * 0.01;
+    }
+    closes.push(93, 94);
+    expect(htfTrendFromCloses(closes, 30)).toBe("up");
+  });
+
+  it("mirrors for SHORT: close below the EMA is 'down' (short allowed), above is 'up' (short vetoed)", () => {
+    // Same bounce fixture, short side: recovery close above EMA30 vetoes
+    // SHORTS ("up"), while a close under the EMA keeps them allowed ("down").
+    const bounce: number[] = [];
+    let x = 100;
+    for (let i = 0; i < 57; i++) {
+      bounce.push(x);
+      x -= 0.15 + i * 0.01;
+    }
+    bounce.push(93, 94);
+    expect(htfTrendFromCloses(bounce, 30)).toBe("up"); // shorts vetoed here
+
+    const dip = Array.from({ length: 58 }, (_, i) => 90 + i * 0.16);
+    dip.push(95, 93);
+    expect(htfTrendFromCloses(dip, 15)).toBe("down"); // shorts allowed here
+  });
+
   it("is stable across typical gate periods on a monotonic series", () => {
     const closes = flat60.map((v, i) => v + i);
     for (const period of [10, 15, 20, 30, 50]) {

@@ -525,18 +525,21 @@ async function processPair(
     // skips the ticker + enrichment MEXC calls.
     const htfGateOn = signal.side === "SHORT" ? cfg.htfGateShort : cfg.htfGateLong;
     const htfEma = signal.side === "SHORT" ? cfg.htfShortEma : cfg.htfLongEma;
+    // Price-vs-EMA semantics (2026-09-11): verdict = last CLOSED 1h close
+    // vs the 1H EMA(htfEma). up = close above (longs ok, shorts vetoed),
+    // down = close below (shorts ok, longs vetoed), flat/missing = allow.
     if (htfGateOn) {
       const htf = await fetchHtfTrend1h(pair, htfEma);
       if (signal.side === "SHORT" && htf === "up") {
         return {
           pair,
-          result: `${pair}: SHORT blocked — 1H trend is UP (HTF gate, EMA ${htfEma}; short vs up-trend: 19-27% WR historically)`,
+          result: `${pair}: SHORT blocked — last 1h close ABOVE 1H EMA ${htfEma} (HTF gate, price-vs-EMA)`,
         };
       }
       if (signal.side === "LONG" && htf === "down") {
         return {
           pair,
-          result: `${pair}: LONG blocked — 1H trend is DOWN (mirror HTF gate, EMA ${htfEma})`,
+          result: `${pair}: LONG blocked — last 1h close BELOW 1H EMA ${htfEma} (HTF gate, price-vs-EMA)`,
         };
       }
     }

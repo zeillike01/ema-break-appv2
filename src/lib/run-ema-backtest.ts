@@ -506,9 +506,10 @@ async function main(): Promise<void> {
         // Candidate fix: shorts off entirely (the replay's short side is a
         // -100R leak even with the 1H gate + advisor veto).
         if (opts.shortOff && side === "SHORT") continue;
-        // HTF gate: SHORT blocked when 1H trend is UP (EMA 15). Off when
-        // htfShortOff — live currently runs this gate disabled, so this
-        // isolates its contribution under the flow gate.
+        // HTF gate (price-vs-EMA, mirrors the engines since 2026-09-11):
+        // SHORT blocked when the last closed 1h close is above 1H EMA 15.
+        // Off when htfShortOff — live currently runs this gate disabled, so
+        // this isolates its contribution under the flow gate.
         if (side === "SHORT" && !opts.htfShortOff) {
           const h1 = k1h[coin];
           if (h1) {
