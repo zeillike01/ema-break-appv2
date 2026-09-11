@@ -305,6 +305,29 @@ async function main() {
   console.log(`  random 5%–95%   : ${pct(nullMeans[Math.floor(nullMeans.length * 0.05)])} … ${pct(nullMeans[Math.floor(nullMeans.length * 0.95)])}`);
   console.log(`  P(random >= real): ${(asGood * 100).toFixed(1)}%  → ${asGood <= 0.05 ? "real beats random" : "INDISTINGUISHABLE OR WORSE than random"}\n`);
 
+  // ── REGIME-MATCHED NULL ──────────────────────────────────────────────────
+  // The full-universe null above mixes in candles where no short filter would
+  // ever look. If the signal's only edge is "be short while fast EMA < slow EMA",
+  // then a random draw from the SAME eligible pool should match it. Sampling
+  // from the eligible pool is the stricter, fairer test of entry TIMING.
+  const eligRows = rows.filter((r) => r.scoreShort >= 8);
+  const eligible = eligRows.map((r) => edge(r));
+  const eligNull: number[] = [];
+  for (let it = 0; it < 2000; it++) {
+    let s = 0;
+    for (let n = 0; n < k; n++) s += eligible[Math.floor(rand() * eligible.length)];
+    eligNull.push(s / Math.max(k, 1));
+  }
+  eligNull.sort((a, b) => a - b);
+  const eligAsGood = eligNull.filter((v) => v >= realEdge).length / eligNull.length;
+  console.log("── REGIME-MATCHED NULL: random SHORT from the same score≥8 pool ──");
+  console.log(`  real signals          : ${pct(realEdge)} per short (n=${k})`);
+  console.log(`  regime-matched random : ${pct(mean(eligNull))}`);
+  console.log(`  random 5%–95%         : ${pct(eligNull[Math.floor(eligNull.length * 0.05)])} … ${pct(eligNull[Math.floor(eligNull.length * 0.95)])}`);
+  console.log(`  P(random >= real): ${(eligAsGood * 100).toFixed(1)}%  → ${eligAsGood <= 0.05 ? "signal timing adds value" : "signal is NOT distinguishable from an untimed short in the same regime"}`);
+  console.log(`  gross timing edge  : ${pct(-mean(sigs.map((r) => r.fwd4h)) - -mean(eligRows.map((r) => r.fwd4h)))} (signal gross − pool gross)`);
+  console.log(`  signal gross ${pct(-mean(sigs.map((r) => r.fwd4h)))} vs pool gross ${pct(-mean(eligRows.map((r) => r.fwd4h)))}\n`);
+
   // ── COMPONENT TABLE ───────────────────────────────────────────────────────
   const edgeAll = rows.map((r) => edge(r));
   function decile(xs: number[]) {
