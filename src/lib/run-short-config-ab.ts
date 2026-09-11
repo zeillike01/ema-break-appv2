@@ -10,9 +10,41 @@
  * side without giving up the veto's measured value?
  *
  *   CURRENT  mode="both"  LONG=2  SHORT=1   ← what both books run today
- *   B        mode="both"  LONG=2  SHORT=2   ← lone MACD-hist flip no longer vetoes
- *   A        mode="pair"  LONG=2  SHORT=1   ← BTC can't unilaterally block shorts
+ *   both/S2  mode="both"  LONG=2  SHORT=2   ← lone MACD-hist flip no longer vetoes
+ *   pair/S1  mode="pair"  LONG=2  SHORT=1   ← BTC can't unilaterally block shorts
+ *   pair/S2  mode="pair"  LONG=2  SHORT=2
+ *   btc/S1   mode="btc"   LONG=2  SHORT=1   ← BTC's verdict alone
+ *   btc/S2   mode="btc"   LONG=2  SHORT=2
  *
+ * ── VERDICT (2026-09-11) — DO NOT CHANGE advisorMode ──
+ * The full 2×3 grid was run and the answer is the CURRENT setting. Restricted
+ * to production stops (the `PROD-STOP` lines, which are the authoritative
+ * ones): CURRENT +43.46R > both/S2 +40.32R > btc +31.98R > pair/S1 +29.04R >
+ * pair/S2 +21.81R. Every alternative unblocks shorts that LOSE: pair/S1's 14
+ * newly-allowed in-universe shorts are -9.56R at 14.3% WR, pair/S2's 27 are
+ * -16.78R at 14.8%. btc mode is the only config that blocks net WINNERS.
+ *
+ * ⚠ WHY THE MIXED TOTALS LIE — read the PROD-STOP lines, not the ALLOWED ones.
+ * The book spans TWO stop regimes: a 0.30%-stop cohort (21 shorts + 8 longs,
+ * all inside a 75-MINUTE window on 09-02) and the ~1.5% stop both books run.
+ * The 0.30% cohort holds the book's entire short edge (+28.90R of the short
+ * book's +17.43R) — noise alone moves 4R at a 30bps stop. Mixed-regime R made
+ * pair/S1 look like +16.34R of short edge; at production stops it is -9.56R.
+ * Nearly every RRR/regime bucket is also a DATE window (LONG at 1.33R is 70% WR
+ * over one stretch, at 1.50R is 4% over another), so bucket comparisons are
+ * period effects, not parameter effects. Any R-multiple reported here without
+ * the production-stop restriction is contaminated.
+ *
+ * Also settled by MFE (mfeR is populated on all 404 rows): production-stop
+ * shorts peak at a mean MFE of 1.08R — 32% ever reach 1.5R, 15% reach 2R, 1%
+ * reach 3R. Widening the short TP cannot help; lowering it to ~1R would need
+ * 50% WR against a 50% MFE-reach rate, i.e. breakeven before fees. No short
+ * RRR value fixes the short side; the problem is entry drift, not the target.
+ *
+ * Caveat: in-sample replay on the book that tuned these weights, and the
+ * post-advisor trades in the book only exist because the advisor allowed
+ * them (survivorship). Treat the short-side delta as a hypothesis to forward
+ * test, not as realized PnL.
  * Methodology (no lookahead) — mirrors run-advisor-backtest.ts:
  *   1. `bun convex run mining:getAllTrades > /tmp/trades-export.json`
  *   2. Fetch 300×4H klines per traded coin + BTC (one request each).
@@ -75,6 +107,17 @@ interface Trade {
   realizedR?: number;
   pnlUsd?: number;
   session?: string;
+  entryPrice?: number;
+  slPrice?: number;
+}
+
+/** True when the trade used the production stop. The book spans two stop
+ *  regimes: a 0.30%-stop cohort from a 75-minute config window on 09-02 and
+ *  the ~1.5% stop the books actually run. R units are NOT comparable across
+ *  them, so every verdict is also reported restricted to production stops. */
+function atProdStop(t: Trade): boolean {
+  if (!t.entryPrice || !t.slPrice) return false;
+  return (Math.abs(t.slPrice - t.entryPrice) / t.entryPrice) * 10_000 >= 100;
 }
 
 /**
@@ -324,6 +367,10 @@ async function main(): Promise<void> {
     console.log("");
     console.log(`── ${c.label} ──`);
     console.log(`  ${fmt(stats(b.allowed), "ALLOWED")}  maxDD ${maxDrawdownR(b.allowed).toFixed(1)}R`);
+    const allowedProd = b.allowed.filter(atProdStop);
+    console.log(
+      `  ${fmt(stats(allowedProd), "PROD-STOP")}  maxDD ${maxDrawdownR(allowedProd).toFixed(1)}R`,
+    );
     console.log(`  ${fmt(stats(b.vetoed), "VETOED")}`);
     console.log(
       `  net effect of the veto: ${netEffect(b.vetoed) >= 0 ? "+" : ""}$${netEffect(b.vetoed).toFixed(2)}  (saved losses − forgone wins)`,
@@ -387,6 +434,17 @@ async function main(): Promise<void> {
         .toFixed(2)}R  [${bigIn.map((x) => `${x.coin} ${(x.realizedR ?? 0).toFixed(1)}R`).join(", ")}]`,
     );
     console.log(`    newly blocked:   ${removed.length}t  sumR ${removed.reduce((s, x) => s + (x.realizedR ?? 0), 0).toFixed(2)}`);
+    // The delta-restricted view: the mixed total above is dominated by the
+    // 09-02 0.30%-stop cohort, so this is the number that decides the change.
+    const addedProd = addedIn.filter(atProdStop);
+    const vetoProd = b.shortVetoed.filter(atProdStop);
+    console.log(
+      `    IN-UNIVERSE @ production stop: unblocked ${addedProd.length}t  sumR ${addedProd
+        .reduce((s, x) => s + (x.realizedR ?? 0), 0)
+        .toFixed(2)}  WR ${
+        addedProd.length ? (((addedProd.filter((x) => (x.realizedR ?? 0) > 0).length / addedProd.length) * 100).toFixed(1)) : "n/a"
+      }%  |  vetoed ${vetoProd.length}t  sumR ${vetoProd.reduce((s, x) => s + (x.realizedR ?? 0), 0).toFixed(2)}`,
+    );
     if (added.length) {
       console.log(
         `      unblocked trades: ${added
