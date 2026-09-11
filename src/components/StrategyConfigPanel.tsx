@@ -117,7 +117,15 @@ const FIELDS: FieldDef[] = [
   { key: "advisorShortThreshold", label: "Veto threshold · short", type: "number", min: 1, max: 6, step: 1, group: "Advisor" },
   { key: "advisorDivergenceAgeBars", label: "Divergence age (4H bars)", type: "number", min: 1, max: 24, step: 1, group: "Advisor" },
   { key: "advisorVwapExtremePct", label: "VWAP stretch %", type: "number", min: 0.5, max: 10, step: 0.5, group: "Advisor" },
-  { key: "advisorRsiExtreme", label: "RSI extreme", type: "number", min: 50, max: 90, step: 1, group: "Advisor" },
+  { key: "advisorRsiExtreme", label: "Oscillator extreme (StochRSI)", type: "number", min: 50, max: 95, step: 1, group: "Advisor" },
+  // StochRSI (2026-09-11): replaces plain RSI(14) as the advisor's momentum
+  // oscillator. (Legacy RSI path remains available via the
+  // advisorStochRsiEnabled=false config flag — not shown here since the
+  // panel only edits numeric fields.)
+  { key: "advisorStochRsiRsiPeriod", label: "StochRSI · RSI period", type: "number", min: 5, max: 30, step: 1, group: "Advisor" },
+  { key: "advisorStochRsiStochPeriod", label: "StochRSI · stoch period", type: "number", min: 5, max: 40, step: 1, group: "Advisor" },
+  { key: "advisorStochRsiKSmooth", label: "StochRSI · %K smooth", type: "number", min: 1, max: 10, step: 1, group: "Advisor" },
+  { key: "advisorStochRsiDSmooth", label: "StochRSI · %D smooth", type: "number", min: 1, max: 10, step: 1, group: "Advisor" },
   // Weighted-vote model (2026-09-08): strong tells (bullish divergence at
   // 4H bottoms + thin zones near 4H lows — the short veto was a pure winner
   // in the replay) cast this many votes; weak tells (RSI/OBV bearish div)

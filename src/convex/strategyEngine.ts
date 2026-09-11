@@ -268,6 +268,12 @@ export const updateConfig = mutation({
     advisorMacdFast: v.optional(v.number()),
     advisorMacdSlow: v.optional(v.number()),
     advisorMacdSignal: v.optional(v.number()),
+    // StochRSI (2026-09-11): the advisor's momentum oscillator + kill switch.
+    advisorStochRsiEnabled: v.optional(v.boolean()),
+    advisorStochRsiRsiPeriod: v.optional(v.number()),
+    advisorStochRsiStochPeriod: v.optional(v.number()),
+    advisorStochRsiKSmooth: v.optional(v.number()),
+    advisorStochRsiDSmooth: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;

@@ -149,6 +149,13 @@ export interface StrategyConfig {
   advisorMacdFast: number;           // default 6
   advisorMacdSlow: number;           // default 14 (must stay > fast or family disables)
   advisorMacdSignal: number;         // default 10
+  // Stochastic RSI (2026-09-11): the advisor's momentum oscillator —
+  // divergence + VWAP-exhaustion read StochRSI %K instead of RSI(14).
+  advisorStochRsiEnabled: boolean;
+  advisorStochRsiRsiPeriod: number;  // default 14
+  advisorStochRsiStochPeriod: number; // default 14
+  advisorStochRsiKSmooth: number;    // default 3
+  advisorStochRsiDSmooth: number;    // default 3
   // SHORT FLOW GATE (2026-09-09, paper + live, default ON): SHORT entries
   // require aggressive-seller confirmation on the L1 flow snapshot
   // (flowBias < 0). Backtested on real Sep 2-8 signals (7/30 + combo
@@ -280,6 +287,11 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   advisorMacdFast: 6,
   advisorMacdSlow: 14,
   advisorMacdSignal: 10,
+  advisorStochRsiEnabled: true,
+  advisorStochRsiRsiPeriod: 14,
+  advisorStochRsiStochPeriod: 14,
+  advisorStochRsiKSmooth: 3,
+  advisorStochRsiDSmooth: 3,
   // Short flow gate: ON by default on both books (see interface comment).
   shortFlowGate: true,
   // Hard EMA trend gates: ON by default (see interface comment) — both ship
@@ -356,6 +368,11 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     advisorMacdFast: c.advisorMacdFast ?? DEFAULT_CONFIG.advisorMacdFast,
     advisorMacdSlow: c.advisorMacdSlow ?? DEFAULT_CONFIG.advisorMacdSlow,
     advisorMacdSignal: c.advisorMacdSignal ?? DEFAULT_CONFIG.advisorMacdSignal,
+    advisorStochRsiEnabled: c.advisorStochRsiEnabled ?? DEFAULT_CONFIG.advisorStochRsiEnabled,
+    advisorStochRsiRsiPeriod: c.advisorStochRsiRsiPeriod ?? DEFAULT_CONFIG.advisorStochRsiRsiPeriod,
+    advisorStochRsiStochPeriod: c.advisorStochRsiStochPeriod ?? DEFAULT_CONFIG.advisorStochRsiStochPeriod,
+    advisorStochRsiKSmooth: c.advisorStochRsiKSmooth ?? DEFAULT_CONFIG.advisorStochRsiKSmooth,
+    advisorStochRsiDSmooth: c.advisorStochRsiDSmooth ?? DEFAULT_CONFIG.advisorStochRsiDSmooth,
     shortFlowGate: c.shortFlowGate ?? DEFAULT_CONFIG.shortFlowGate,
     longTrendGate: c.longTrendGate ?? DEFAULT_CONFIG.longTrendGate,
     shortTrendGate: c.shortTrendGate ?? DEFAULT_CONFIG.shortTrendGate,

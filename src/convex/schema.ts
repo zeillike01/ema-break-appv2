@@ -325,6 +325,13 @@ const schema = defineSchema(
       advisorDivergenceAgeBars: v.optional(v.number()),
       advisorVwapExtremePct: v.optional(v.number()),
       advisorRsiExtreme: v.optional(v.number()),
+      // Stochastic RSI (2026-09-11): replaces plain RSI(14) as the advisor's
+      // momentum oscillator. Kill switch + classic 14/14/3/3 params.
+      advisorStochRsiEnabled: v.optional(v.boolean()),
+      advisorStochRsiRsiPeriod: v.optional(v.number()),
+      advisorStochRsiStochPeriod: v.optional(v.number()),
+      advisorStochRsiKSmooth: v.optional(v.number()),
+      advisorStochRsiDSmooth: v.optional(v.number()),
       // Weighted-vote model (2026-09-08): strong tells (thin zones, bullish
       // divergence) weigh advisorStrongWeight; weak tells (RSI/OBV bearish
       // divergence) weigh advisorWeakWeight. Both = 1 = uniform.
@@ -545,6 +552,7 @@ const schema = defineSchema(
           price: v.number(),          // last CLOSED 4H close
           barTime: v.number(),        // closeTime of that bar
           rsi: v.number(),
+          stochD: v.optional(v.number()),   // StochRSI %D when the stoch path is on
           cmf: v.number(),
           vwapDistPct: v.number(),
           rsiBear: v.boolean(), rsiBull: v.boolean(),

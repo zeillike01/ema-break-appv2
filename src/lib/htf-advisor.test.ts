@@ -157,7 +157,7 @@ describe("evaluateAdvisor", () => {
     // Weighted cluster: RSI 0.5 + OBV 0.5 + A/D 1 + CMF 1 = 3.0 ≥ 2.
     expect(s.long.status).toBe("veto");
     expect(s.long.votes).toBeGreaterThanOrEqual(2);
-    expect(s.long.reasons.join(" ")).toContain("RSI bearish");
+    expect(s.long.reasons.join(" ")).toContain("StochRSI(14/14/3/3) bearish divergence");
     expect(s.long.reasons.join(" ")).toContain("OBV bearish");
   });
 
@@ -186,7 +186,7 @@ describe("evaluateAdvisor", () => {
     // STRONG side: bullish divergence casts 2 votes — vetoes even alone.
     expect(s.short.votes).toBeGreaterThanOrEqual(2);
     expect(s.short.status).toBe("veto");
-    expect(s.short.reasons.join(" ")).toContain("RSI bullish");
+    expect(s.short.reasons.join(" ")).toContain("StochRSI(14/14/3/3) bullish divergence");
   });
 
   it("applies per-side thresholds: LONG override gates the cluster, SHORT uses the shared value", () => {
@@ -219,10 +219,11 @@ describe("evaluateAdvisor", () => {
     for (let i = 0; i < 130; i++) {
       k.push(bar(100 + Math.sin(i / 9) * 0.2, 100.3, 99.7, 100 + Math.sin(i / 9) * 0.1, 10));
     }
-    // Low-volume parabolic rally: 8 green bars +3.75 each (RSI skyrockets,
-    // price 100 → 130) with wicks both sides so money-flow stays neutral-ish.
+    // Low-volume parabolic rally: 12 green bars +3.75 each (RSI saturates
+    // near its ceiling so StochRSI %K stays pinned high, price 100 → 145)
+    // with wicks both sides so money-flow stays neutral-ish.
     let p = 100;
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 12; i++) {
       const c = p + 3.75;
       k.push(bar(p, c + 1.9, p - 1.6, c, 50));
       p = c;
@@ -240,7 +241,7 @@ describe("evaluateAdvisor", () => {
     }
     const s = evaluateAdvisor(k, CFG)!;
     expect(s).toBeDefined();
-    expect(s.rsi).toBeGreaterThan(70);
+    expect(s.rsi).toBeGreaterThan(90); // StochRSI %K pinned near saturation
     expect(s.cmf).toBeLessThan(0);
     expect(s.vwapDistPct).toBeGreaterThan(3);
     expect(s.vwapExhaustLong).toBe(true);

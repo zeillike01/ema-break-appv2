@@ -103,6 +103,16 @@ export interface AdvisorConfig {
   advisorMacdFast: number;           // default 6
   advisorMacdSlow: number;           // default 14
   advisorMacdSignal: number;         // default 10
+  // Stochastic RSI (2026-09-11): replaces the plain RSI(14) as the advisor's
+  // momentum oscillator — divergence flags + the VWAP-exhaustion condition
+  // now read StochRSI %K. false = legacy RSI(14) path (kill switch / A/B).
+  // The divergence WEIGHT classes (rsiBear weak 0.5 / rsiBull strong 2) are
+  // unchanged pending the integration replay in run-stochrsi-advisor-lab.ts.
+  advisorStochRsiEnabled: boolean;
+  advisorStochRsiRsiPeriod: number;  // RSI length feeding the stochastic (default 14)
+  advisorStochRsiStochPeriod: number; // lookback for the RSI stochastic (default 14)
+  advisorStochRsiKSmooth: number;    // %K SMA smoothing (default 3)
+  advisorStochRsiDSmooth: number;    // %D SMA smoothing of %K (default 3)
 }
 
 /** Per-signal vote weights — the classification table for the weighted model. */
@@ -132,6 +142,9 @@ export function advisorSignalWeights(cfg: Pick<AdvisorConfig, "advisorStrongWeig
   const weak = cfg.advisorWeakWeight;
   const macdW = cfg.advisorMacdWeight;
   return {
+    // 2026-09-11: rsiBear/rsiBull are now STOCHRSI divergence flags (same
+    // weight classes as the old RSI flags — both are momentum-oscillator
+    // divergences; re-measured in run-stochrsi-advisor-lab.ts).
     rsiBear: weak, obvBear: weak, adBear: 1, cmfBear: 1,
     rsiBull: strong, obvBull: strong, adBull: strong, cmfBull: strong,
     vwapExhaustLong: 1, vwapExhaustShort: 1,
@@ -149,7 +162,10 @@ export interface AdvisorSideVerdict {
 export interface AdvisorPairState {
   price: number;            // last CLOSED 4H close
   barTime: number;          // closeTime of the last closed 4H bar
+  // 2026-09-11: `rsi` now holds StochRSI %K (0-100) when the stoch path is
+  // enabled; `stochD` holds %D. Legacy RSI(14) when the kill switch is off.
   rsi: number;
+  stochD: number;
   cmf: number;
   vwapDistPct: number;      // (close - vwap) / vwap * 100
   // Divergence flags (confirmed, within age window):
@@ -184,6 +200,9 @@ export interface StoredAdvisorMetrics {
   shortStatus?: string;
   shortVotes?: number;
   shortReasons?: string[];
+  // 2026-09-11: `rsi` field carries StochRSI %K when the stoch path is on
+  // (field name kept for storage compatibility); stochD is the %D line.
+  stochD?: number;
   // Thin-volume-zone flags (2026-09-09): price in a thin-volume bucket near
   // recent 4H highs (thinZoneLong) or lows (thinZoneShort). Read by the
   // short-flow backtest and the panel readout; the veto gate ignores them.
@@ -269,6 +288,10 @@ const MACD_HIST_FLIP_BARS = 3; // histogram flip is "fresh" within N closed bars
 /** Default MACD params (the user's proposal; the lab's 5/13/8 is within noise). */
 export const ADVISOR_MACD_DEFAULTS = { fast: 6, slow: 14, signal: 10 } as const;
 
+/** Default StochRSI params (classic 14/14/3/3) — the sweep's sweet spot is
+ *  applied to the book config; these are the module fallbacks. */
+export const ADVISOR_STOCHRSI_DEFAULTS = { rsiPeriod: 14, stochPeriod: 14, kSmooth: 3, dSmooth: 3 } as const;
+
 // ── Indicator series ──
 
 export function rsiSeries(closes: number[], period = 14): number[] {
@@ -288,6 +311,50 @@ export function rsiSeries(closes: number[], period = 14): number[] {
     out[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
   }
   return out;
+}
+
+function smaSeries(values: number[], period: number): number[] {
+  const out: number[] = new Array(values.length).fill(NaN);
+  if (period <= 0) return out;
+  for (let i = period - 1; i < values.length; i++) {
+    let s = 0, ok = true;
+    for (let j = i - period + 1; j <= i; j++) {
+      if (!Number.isFinite(values[j])) { ok = false; break; }
+      s += values[j];
+    }
+    if (ok) out[i] = s / period;
+  }
+  return out;
+}
+
+/**
+ * Stochastic RSI — momentum of the momentum. RSI first, then a raw
+ * stochastic of the RSI over `stochPeriod`, smoothed into %K (SMA kSmooth)
+ * and %D (SMA dSmooth of %K). Output 0-100. NaN until fully warmed up.
+ */
+export function stochRsiSeries(
+  closes: number[],
+  rsiPeriod: number,
+  stochPeriod: number,
+  kSmooth: number,
+  dSmooth: number,
+): { k: number[]; d: number[] } {
+  const rsi = rsiSeries(closes, rsiPeriod);
+  const raw = new Array(closes.length).fill(NaN);
+  for (let i = 0; i < closes.length; i++) {
+    if (!Number.isFinite(rsi[i]) || i < stochPeriod - 1) continue;
+    let lo = Infinity, hi = -Infinity;
+    for (let j = i - stochPeriod + 1; j <= i; j++) {
+      if (!Number.isFinite(rsi[j])) { lo = NaN; break; }
+      if (rsi[j] < lo) lo = rsi[j];
+      if (rsi[j] > hi) hi = rsi[j];
+    }
+    if (!Number.isFinite(lo)) continue;
+    raw[i] = hi > lo ? ((rsi[i] - lo) / (hi - lo)) * 100 : 50;
+  }
+  const k = smaSeries(raw, kSmooth);
+  const d = smaSeries(k, dSmooth);
+  return { k, d };
 }
 
 function obvSeries(k: Kline[]): number[] {
@@ -474,13 +541,24 @@ export function evaluateAdvisor(
   cfg: Pick<
     AdvisorConfig,
     "advisorVetoThreshold" | "advisorDivergenceAgeBars" | "advisorVwapExtremePct" | "advisorRsiExtreme"
-  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold" | "advisorMacdEnabled" | "advisorMacdWeight" | "advisorMacdFast" | "advisorMacdSlow" | "advisorMacdSignal">>,
+  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold" | "advisorMacdEnabled" | "advisorMacdWeight" | "advisorMacdFast" | "advisorMacdSlow" | "advisorMacdSignal" | "advisorStochRsiEnabled" | "advisorStochRsiRsiPeriod" | "advisorStochRsiStochPeriod" | "advisorStochRsiKSmooth" | "advisorStochRsiDSmooth">>,
 ): AdvisorPairState | undefined {
   if (!klines || klines.length < MIN_BARS) return undefined;
 
   const lastIdx = klines.length - 1;
   const closes = klines.map((k) => k.close);
-  const rsi = rsiSeries(closes, 14);
+  // Momentum oscillator (2026-09-11): StochRSI %K by default; legacy RSI(14)
+  // when the kill switch is off. Both feed the SAME pivot-divergence
+  // machinery and the VWAP-exhaustion condition.
+  const stochEnabled = cfg.advisorStochRsiEnabled !== false;
+  const srRsi = cfg.advisorStochRsiRsiPeriod ?? ADVISOR_STOCHRSI_DEFAULTS.rsiPeriod;
+  const srStoch = cfg.advisorStochRsiStochPeriod ?? ADVISOR_STOCHRSI_DEFAULTS.stochPeriod;
+  const srK = cfg.advisorStochRsiKSmooth ?? ADVISOR_STOCHRSI_DEFAULTS.kSmooth;
+  const srD = cfg.advisorStochRsiDSmooth ?? ADVISOR_STOCHRSI_DEFAULTS.dSmooth;
+  const stoch = stochEnabled
+    ? stochRsiSeries(closes, srRsi, srStoch, srK, srD)
+    : null;
+  const rsi = stoch ? stoch.k : rsiSeries(closes, 14);
   const obv = obvSeries(klines);
   const ad = adSeries(klines);
   const cmf = cmfSeries(klines, 20);
@@ -536,6 +614,8 @@ export function evaluateAdvisor(
   }
 
   const rsiVal = rsi[lastIdx];
+  const stochDVal = stoch ? stoch.d[lastIdx] : NaN;
+  const oscName = stoch ? `StochRSI(${srRsi}/${srStoch}/${srK}/${srD})` : "RSI(14)";
   const cmfVal = cmf[lastIdx];
   const vwapVal = vwap[lastIdx];
   const price = closes[lastIdx];
@@ -579,21 +659,21 @@ export function evaluateAdvisor(
     (macdBullDiv ? w.macdBullDiv : 0) + (histXUp ? w.histXUp : 0);
 
   const longReasons: string[] = [];
-  if (rsiBear) longReasons.push("4H RSI bearish divergence (price HH, RSI LH)");
+  if (rsiBear) longReasons.push(`4H ${oscName} bearish divergence (price HH, oscillator LH)`);
   if (obvBear) longReasons.push("4H OBV bearish divergence (price HH, OBV LH)");
   if (adBear) longReasons.push("4H A/D bearish divergence (price HH, A/D LH)");
   if (cmfBear) longReasons.push("4H CMF bearish divergence (price HH, CMF LH)");
-  if (vwapExhaustLong) longReasons.push(`Stretched ${vwapDistPct.toFixed(1)}% above 4H VWAP with RSI ${rsiVal.toFixed(0)} & draining CMF`);
+  if (vwapExhaustLong) longReasons.push(`Stretched ${vwapDistPct.toFixed(1)}% above 4H VWAP with ${oscName} ${rsiVal.toFixed(0)} & draining CMF`);
   if (thin.long) longReasons.push("Price in thin-volume zone near 4H highs");
   if (macdBearDiv) longReasons.push(`4H MACD(${mFast}/${mSlow}/${mSig}) bearish divergence (price HH, MACD line LH)`);
   if (histXDown) longReasons.push(`4H MACD histogram flipped down within ${MACD_HIST_FLIP_BARS} bars`);
 
   const shortReasons: string[] = [];
-  if (rsiBull) shortReasons.push("4H RSI bullish divergence (price LL, RSI HL)");
+  if (rsiBull) shortReasons.push(`4H ${oscName} bullish divergence (price LL, oscillator HL)`);
   if (obvBull) shortReasons.push("4H OBV bullish divergence (price LL, OBV HL)");
   if (adBull) shortReasons.push("4H A/D bullish divergence (price LL, A/D HL)");
   if (cmfBull) shortReasons.push("4H CMF bullish divergence (price LL, CMF HL)");
-  if (vwapExhaustShort) shortReasons.push(`Stretched ${Math.abs(vwapDistPct).toFixed(1)}% below 4H VWAP with RSI ${rsiVal.toFixed(0)} & loading CMF`);
+  if (vwapExhaustShort) shortReasons.push(`Stretched ${Math.abs(vwapDistPct).toFixed(1)}% below 4H VWAP with ${oscName} ${rsiVal.toFixed(0)} & loading CMF`);
   if (thin.short) shortReasons.push("Price in thin-volume zone near 4H lows");
   if (macdBullDiv) shortReasons.push(`4H MACD(${mFast}/${mSlow}/${mSig}) bullish divergence (price LL, MACD line HL)`);
   if (histXUp) shortReasons.push(`4H MACD histogram flipped up within ${MACD_HIST_FLIP_BARS} bars`);
@@ -602,6 +682,7 @@ export function evaluateAdvisor(
     price,
     barTime: klines[lastIdx].closeTime,
     rsi: Number.isFinite(rsiVal) ? rsiVal : 0,
+    stochD: Number.isFinite(stochDVal) ? stochDVal : 0,
     cmf: Number.isFinite(cmfVal) ? cmfVal : 0,
     vwapDistPct,
     rsiBear, rsiBull,
