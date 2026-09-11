@@ -21,6 +21,10 @@
  *
  * On 2026-09-11 ARB (+TAO, SUI) were re-added (23 total) — user request.
  *   ARB re-add includes removing it from the config blocklist.
+ *
+ * On 2026-09-11 PONS + PUMP added (25 total) — user request. MEXC symbols are
+ * PONS_USDT and PUMPFUN_USDT ("PUMP_USDT" does not exist on MEXC futures).
+ * Both verified serving continuous 15m klines (400+ bar requirement ok).
  */
 export const LAYER1_PAIRS: string[] = [
   "SOL", "ADA", "INJ", "JASMY", "PYTH", "WIF", "PENDLE",
@@ -28,4 +32,26 @@ export const LAYER1_PAIRS: string[] = [
   "RENDER", "TIA", "APT", "SEI", "WLD",
   "ONDO", "ZEC",
   "ARB", "TAO", "SUI",
+  "PONS", "PUMP",
 ];
+
+/** Coin -> MEXC futures symbol when it differs from `${coin}_USDT`. */
+export const MEXC_SYMBOL_ALIASES: Record<string, string> = {
+  PUMP: "PUMPFUN_USDT",
+};
+
+/** Coin -> MEXC futures symbol (alias-aware). */
+export function toMexcSymbol(coin: string): string {
+  return MEXC_SYMBOL_ALIASES[coin] ?? `${coin}_USDT`;
+}
+
+/** MEXC futures symbol -> internal coin id (reverse alias). Unknown symbols
+ *  get the naive base ("FOO_USDT" -> "FOO"); aliased ones map back
+ *  ("PUMPFUN_USDT" -> "PUMP"). Used by the batch ticker, which returns
+ *  exchange symbols, to key results by the coin ids the rest of the app uses. */
+export function fromMexcSymbol(symbol: string): string {
+  for (const [coin, mexc] of Object.entries(MEXC_SYMBOL_ALIASES)) {
+    if (mexc === symbol) return coin;
+  }
+  return symbol.replace(/_USDT$/, "");
+}

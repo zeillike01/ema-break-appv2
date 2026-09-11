@@ -15,6 +15,7 @@ import type { MutationCtx } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
+import { toMexcSymbol } from "../lib/tracked-pairs";
 import { latestTradeTimeByCoin, bookSeedBalance } from "../lib/trade-utils";
 import { duplicateRejection } from "../lib/strategy-utils";
 import { fetchFundingRateHistory, fundingRateAtEntry } from "../lib/mexc/mexcFetchers";
@@ -75,7 +76,7 @@ async function fetchMexcKlines(
 ): Promise<Kline[]> {
   const iv = MEXC_INTERVALS[interval];
   if (!iv) throw new Error(`Unsupported MEXC interval: ${interval}`);
-  const symbol = `${coin}_USDT`;
+  const symbol = toMexcSymbol(coin);
 
   // MEXC caps kline requests; page backwards from now
   const collected: Kline[] = [];
@@ -244,7 +245,7 @@ export async function buildTradeEnrichment(
       .catch(() => {}),
     // Tier 3 microstructure + spread: ONE ticker call → bid/ask spread,
     // funding rate and open interest (previously two identical calls).
-    fetch(MEXC_FUTURES_BASE + "/api/v1/contract/ticker?symbol=" + coin + "_USDT")
+    fetch(MEXC_FUTURES_BASE + "/api/v1/contract/ticker?symbol=" + toMexcSymbol(coin))
       .then(async (tickerRes) => {
         const tickerJson = (await tickerRes.json()) as any;
         const td = tickerJson?.data;
@@ -301,7 +302,7 @@ export async function buildTradeEnrichment(
       })
       .catch(() => {}),
     // 20-level order book → bid/ask imbalance
-    fetch(MEXC_FUTURES_BASE + "/api/v1/contract/depth/" + coin + "_USDT?limit=20")
+    fetch(MEXC_FUTURES_BASE + "/api/v1/contract/depth/" + toMexcSymbol(coin) + "?limit=20")
       .then(async (depthRes) => {
         const depthJson = (await depthRes.json()) as any;
         const bids: [number, number][] = depthJson?.data?.bids ?? [];
@@ -771,7 +772,7 @@ export const getLayer2OpenPnl = action({
       }> => {
         try {
           const res = await fetch(
-            `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${t.coin}_USDT`,
+            `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(t.coin)}`,
           );
           const json = (await res.json()) as any;
           const price = Number(json?.data?.lastPrice ?? 0);
@@ -1230,7 +1231,7 @@ export const openLayer2Manual = action({
     let price = 0;
     try {
       const res = await fetch(
-        `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${coin}_USDT`,
+        `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(coin)}`,
       );
       const json = (await res.json()) as any;
       price = Number(json?.data?.lastPrice ?? 0);
@@ -1311,7 +1312,7 @@ export const closeTradeManual = action({
 
     // Fetch current price from MEXC
     const res = await fetch(
-      `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${found.coin}_USDT`,
+      `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(found.coin)}`,
     );
     const json = (await res.json()) as any;
     const price = Number(json?.data?.lastPrice ?? 0);
@@ -1639,7 +1640,7 @@ async function fetchKlinesForBackfill(coin: string, interval: string, bars: numb
   while (out.length < bars) {
     const start = end - 999 * step;
     try {
-      const res = await fetch(`https://contract.mexc.com/api/v1/contract/kline/${coin}_USDT?interval=${iv}&start=${start}&end=${end}`);
+      const res = await fetch(`https://contract.mexc.com/api/v1/contract/kline/${toMexcSymbol(coin)}?interval=${iv}&start=${start}&end=${end}`);
       const json = await res.json() as any;
       if (!json.success || !json.data?.time?.length) break;
       const d = json.data;

@@ -5,6 +5,7 @@
 
 import type { Kline } from "../types";
 import { htfTrendFromCloses } from "../layer2-signal";
+import { toMexcSymbol, fromMexcSymbol } from "../tracked-pairs";
 
 const MEXC_BASE = "https://contract.mexc.com";
 const MEXC_V3_BASE = "https://api.mexc.com";
@@ -87,7 +88,7 @@ export async function fetchKlines(
   while (collected.length < bars) {
     const start = end - 999 * step;
     const json = await fetchJsonRetry(
-      `${MEXC_BASE}/api/v1/contract/kline/${coin}_USDT?interval=${iv}&start=${start}&end=${end}`,
+      `${MEXC_BASE}/api/v1/contract/kline/${toMexcSymbol(coin)}?interval=${iv}&start=${start}&end=${end}`,
     );
     if (!json.success) throw new Error(`MEXC kline: ${json.message}`);
     const d = json.data as any;
@@ -131,7 +132,7 @@ export async function fetchHtfTrend1h(
 
 /** Fetch current price from MEXC futures ticker. */
 export async function fetchTickerPrice(coin: string): Promise<number> {
-  const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${coin}_USDT`);
+  const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(coin)}`);
   if (!res.ok) return 0;
   const json = (await res.json()) as any;
   return Number(json?.data?.lastPrice ?? 0);
@@ -139,7 +140,7 @@ export async function fetchTickerPrice(coin: string): Promise<number> {
 
 /** Fetch ticker with both price and 24h volume. */
 export async function fetchTicker(coin: string): Promise<{ last: number; volume24: number }> {
-  const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${coin}_USDT`);
+  const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(coin)}`);
   if (!res.ok) return { last: 0, volume24: 0 };
   const json = (await res.json()) as any;
   return {
@@ -171,7 +172,7 @@ export async function fetchAllTickers(): Promise<
     const last = Number(r?.lastPrice ?? 0);
     const volume24 = Number(r?.amount24 ?? 0);
     const holdVol = r?.holdVol != null ? Number(r.holdVol) : undefined;
-    if (last > 0) out.set(sym.slice(0, -5), { last, volume24, holdVol });
+    if (last > 0) out.set(fromMexcSymbol(sym), { last, volume24, holdVol });
   }
   return out;
 }
@@ -181,7 +182,7 @@ export async function fetchDepth(coin: string): Promise<{
   bids: { price: number; size: number }[];
   asks: { price: number; size: number }[];
 }> {
-  const json = await fetchJsonRetry(`${MEXC_BASE}/api/v1/contract/depth/${coin}_USDT?limit=20`);
+  const json = await fetchJsonRetry(`${MEXC_BASE}/api/v1/contract/depth/${toMexcSymbol(coin)}?limit=20`);
   if (!json.success) throw new Error(`Depth error: ${json.message}`);
   const bids = (json.data?.bids ?? []).map((l: any) => ({ price: l[0], size: l[1] }));
   const asks = (json.data?.asks ?? []).map((l: any) => ({ price: l[0], size: l[1] }));
@@ -201,7 +202,7 @@ export async function fetchRecentTrades(coin: string): Promise<{
 }[]> {
   // v1 contract deals: { p, v, T (1=buy taker, 2=sell taker), t (ms) }.
   try {
-    const json = await fetchJsonRetry(`${MEXC_BASE}/api/v1/contract/deals/${coin}_USDT`);
+    const json = await fetchJsonRetry(`${MEXC_BASE}/api/v1/contract/deals/${toMexcSymbol(coin)}`);
     if (json.success && Array.isArray(json.data) && json.data.length > 0) {
       return json.data.map((t: any) => ({
         price: parseFloat(t.p),
@@ -213,7 +214,7 @@ export async function fetchRecentTrades(coin: string): Promise<{
   } catch {
     // fall through to v3
   }
-  const res = await fetch(`${MEXC_V3_BASE}/api/v3/trades?symbol=${coin}USDT&limit=500`);
+  const res = await fetch(`${MEXC_V3_BASE}/api/v3/trades?symbol=${toMexcSymbol(coin).replace("_USDT", "")}&limit=500`);
   if (!res.ok) return [];
   const raw = (await res.json()) as any[];
   return raw.map((t: any) => ({
@@ -229,7 +230,7 @@ export async function fetchFundingRateWithStatus(
   coin: string,
 ): Promise<{ rate: number; ok: boolean }> {
   try {
-    const res = await fetch(`${MEXC_BASE}/api/v1/contract/funding_rate/${coin}_USDT`);
+    const res = await fetch(`${MEXC_BASE}/api/v1/contract/funding_rate/${toMexcSymbol(coin)}`);
     if (!res.ok) return { rate: 0, ok: false };
     const raw = (await res.json()) as any;
     const value = Number(raw?.data?.fundingRate);
@@ -263,7 +264,7 @@ export async function fetchFundingRateHistoryPage(
   pageSize = 1000,
 ): Promise<Array<{ rate: number; settleTime: number }>> {
   const json = await fetchJsonRetry(
-    `${MEXC_BASE}/api/v1/contract/funding_rate/history?symbol=${coin}_USDT&page_num=${pageNum}&page_size=${Math.min(Math.max(pageSize, 1), 1000)}`,
+    `${MEXC_BASE}/api/v1/contract/funding_rate/history?symbol=${toMexcSymbol(coin)}&page_num=${pageNum}&page_size=${Math.min(Math.max(pageSize, 1), 1000)}`,
   );
   if (json?.success === false) throw new Error(`MEXC funding history: ${json.message ?? "request failed"}`);
   const rows = Array.isArray(json?.data?.resultList)
@@ -318,7 +319,7 @@ export function fundingRateAtEntry(
 /** Fetch contract size from MEXC futures. */
 export async function fetchContractSize(coin: string): Promise<number> {
   try {
-    const res = await fetch(`${MEXC_BASE}/api/v1/contract/detail?symbol=${coin}_USDT`);
+    const res = await fetch(`${MEXC_BASE}/api/v1/contract/detail?symbol=${toMexcSymbol(coin)}`);
     if (!res.ok) return 1;
     const json = (await res.json()) as any;
     return Number(json?.data?.contSize ?? 1);

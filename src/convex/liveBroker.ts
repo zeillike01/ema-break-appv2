@@ -61,6 +61,7 @@ import {
 import { computeOrderSize, expectedExitPrice, estimateExit } from "../lib/live-math";
 import { advisorVetoForMode } from "../lib/htf-advisor";
 import { computeLiveBreakerState } from "../lib/live-breaker";
+import { toMexcSymbol, fromMexcSymbol } from "../lib/tracked-pairs";
 
 const MEXC_HOST = "https://contract.mexc.com";
 const COOLDOWN_MS = 60 * 60_000; // 1h cooldown between entries per pair (same as paper)
@@ -169,7 +170,7 @@ async function privateRequest(
     // the signature covers the request param string, so embedding them in the
     // path fails with 602 Confirming-signature-failed.
     {
-      symbol: `${coin}_USDT`,
+      symbol: toMexcSymbol(coin),
       start_time: sinceMs,
       end_time: Date.now(),
       page_num: 1,
@@ -351,7 +352,7 @@ export const backfillLivePnlFromDeals = action({
 async function contractMeta(coin: string): Promise<ContractMeta> {
   const cached = metaCache.get(coin);
   if (cached && Date.now() - cached.at < META_TTL_MS) return cached.meta;
-  const res = await fetch(`${MEXC_HOST}/api/v1/contract/detail?symbol=${coin}_USDT`);
+  const res = await fetch(`${MEXC_HOST}/api/v1/contract/detail?symbol=${toMexcSymbol(coin)}`);
   if (!res.ok) throw new Error(`contract detail HTTP ${res.status}`);
   const json: any = await res.json();
   const row = Array.isArray(json?.data) ? json.data[0] : json?.data;
@@ -484,7 +485,7 @@ async function attachBracket(args: {
 async function findNewPosition(
   pair: string,
 ): Promise<{ vol: number; avgPrice: number; positionId: string | number | null } | null> {
-  const sym = `${pair}_USDT`;
+  const sym = toMexcSymbol(pair);
   for (let i = 0; i < 8; i++) {
     const map = await fetchOpenPositions();
     for (const [key, val] of map) {
@@ -799,7 +800,7 @@ async function processPairLive(
       // TP/SL-by-position endpoint (attachBracket below). Exchange-enforced
       // stops still land within ~1s of the fill.
       order = await privateRequest("POST", "/api/v1/private/order/create", {
-        symbol: `${pair}_USDT`,
+        symbol: toMexcSymbol(pair),
         price: 0, // 0 = market price
         vol,
         leverage,
@@ -1115,7 +1116,8 @@ export const liveEntryTick = action({
           if (seenSyms.has(sym)) continue;
           seenSyms.add(sym);
           exchangeCount++;
-          openCoinSet.add(sym.replace(/_USDT$/, ""));
+          // Exchange symbol -> internal coin id (alias-aware: PUMPFUN maps to PUMP)
+          openCoinSet.add(fromMexcSymbol(sym));
         }
       } catch { /* ledger-only fallback below */ }
 
@@ -1333,7 +1335,7 @@ export const liveExitTick = action({
 
     for (const trade of openTrades) {
       const isLong = trade.type === "LONG";
-      const sym = `${trade.coin}_USDT`;
+      const sym = toMexcSymbol(trade.coin); // alias-aware (PUMP -> PUMPFUN_USDT)
       const posKey1 = `${sym}_${isLong ? 1 : 2}`;
       const posKey0 = `${sym}_0`;
       const pos = positionMap.get(posKey1) ?? positionMap.get(posKey0);
@@ -1579,7 +1581,7 @@ export const manualCloseLiveTrade = action({
     if (!trade) return { ok: false, reason: "trade not open" };
     if (!creds()) return { ok: false, reason: "MEXC credentials missing on deployment" };
     const isLong = trade.type === "LONG";
-    const sym = `${trade.coin}_USDT`;
+    const sym = toMexcSymbol(trade.coin); // alias-aware (PUMP -> PUMPFUN_USDT)
     try {
       // Actual exchange position FIRST — never submit more volume than the
       // exchange holds (mirrors the exit tick's min() guard): a partial fill
