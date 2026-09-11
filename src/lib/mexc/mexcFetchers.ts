@@ -111,10 +111,12 @@ export async function fetchKlines(
 }
 
 /**
- * HTF 1h trend read for the direction gates (SHORT blocked on "up", LONG
- * blocked on "down"). Mirrors exactly what the engines evaluate at decision
- * time: last <=60 CLOSED 1h bars, EMA(period) vs the prior close, fail-open
- * (undefined = allow) when history is short or the fetch fails.
+ * HTF 1h trend read for the direction gates (price-vs-EMA rule,
+ * 2026-09-11): SHORT blocked on "up" (last closed 1h close ABOVE the EMA),
+ * LONG blocked on "down" (close BELOW the EMA). Mirrors exactly what the
+ * engines evaluate at decision time: last <=60 CLOSED 1h bars, close vs
+ * EMA(period), fail-open (undefined = allow) when history is short or the
+ * fetch fails.
  */
 export async function fetchHtfTrend1h(
   coin: string,

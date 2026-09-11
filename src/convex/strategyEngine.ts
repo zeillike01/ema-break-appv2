@@ -514,15 +514,15 @@ async function processPair(
       };
     }
 
-    // HTF 1h trend gates (2026-09-06, paper + live share these exact rules):
-    // veto entries that trade against the coin's 1H trend. SHORT while the
-    // 1H EMA(htfShortEma) is "up" (mining finding: 19-27% WR historically);
-    // LONG while the 1H EMA(htfLongEma) is "down" (the mirror, shipped
-    // behind htfGateLong=false — the 09-06 EMA sweep over the closed book
-    // showed 1H-down longs were the most profitable bucket at every period
-    // 5-100, so the mirror is off by default). Fail-open: missing/flat data
-    // stays allowed. Runs BEFORE the price fetch so a blocked candidate also
-    // skips the ticker + enrichment MEXC calls.
+    // HTF 1h trend gates (2026-09-06, paper + live share these exact rules;
+    // price-vs-EMA semantics since 2026-09-11): the verdict compares the
+    // last CLOSED 1h close against 1H EMA(htfEma). SHORT is vetoed while
+    // that close is ABOVE the EMA ("up"), LONG while it is BELOW ("down").
+    // Per-side switches + periods are panel-adjustable (htfGateLong was
+    // disabled at ship — the 09-06 sweep showed 1H-down longs profitable —
+    // but the trader enabled it on both books on 2026-09-11). Fail-open:
+    // missing/flat data stays allowed. Runs BEFORE the price fetch so a
+    // blocked candidate also skips the ticker + enrichment MEXC calls.
     const htfGateOn = signal.side === "SHORT" ? cfg.htfGateShort : cfg.htfGateLong;
     const htfEma = signal.side === "SHORT" ? cfg.htfShortEma : cfg.htfLongEma;
     // Price-vs-EMA semantics (2026-09-11): verdict = last CLOSED 1h close
