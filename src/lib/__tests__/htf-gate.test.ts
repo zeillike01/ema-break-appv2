@@ -44,6 +44,35 @@ describe("htfTrendFromCloses (1H HTF gate classifier)", () => {
       expect(["up", "down", "flat"]).toContain(trend);
     }
   });
+
+  it("EMA30 (2026-09-11 live long-gate period) converges within the 60-bar fetch window", () => {
+    // The fetcher hardcodes 60 1h bars; htfTrendFromCloses seeds its EMA on
+    // win[0], so the first ~41 bars of a 60-bar window still carry seed
+    // memory for period 30. This test pins the practical tolerance: on a
+    // realistic drift+noise series the 60-bar-window EMA30 must land within
+    // 0.05% of a fully-converged 400-bar EMA30 (seed effect fades roughly
+    // as (1-k)^n with k = 2/31 ≈ 6.5% per bar). Above ~0.05% the
+    // ema-vs-prevClose comparison could flip on edge-of-trend bars.
+    const k = 2 / (30 + 1);
+    const emaLast = (win: number[]) => {
+      let v = win[0];
+      for (let i = 1; i < win.length; i++) v = win[i] * k + v * (1 - k);
+      return v;
+    };
+    let x = 100;
+    let seed = 42;
+    const full: number[] = [];
+    for (let i = 0; i < 400; i++) {
+      seed = (seed * 9301 + 49297) % 233280;
+      const noise = (seed / 233280 - 0.5) * 0.6;
+      x = x * 1.0008 + noise;
+      full.push(x);
+    }
+    const a = emaLast(full.slice(-60));
+    const b = emaLast(full);
+    const driftPct = Math.abs((a - b) / b) * 100;
+    expect(driftPct).toBeLessThan(0.05);
+  });
 });
 
 describe("funding policy scoring", () => {
