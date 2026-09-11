@@ -123,6 +123,14 @@ export const patchLiveTradePnl = mutation({
       realizedR: args.realizedR,
       feesUsd: args.feesUsd,
     });
+    // AUDIT FIX: this reconcile path writes pnlUsd on rows the engine closed
+    // WITHOUT PnL (manual / liquidation closes), but it used to leave the
+    // aggregated liveStats doc untouched — so the /live header silently
+    // drifted from the ledger. Measured on the live book: the doc reported
+    // 4 wins / -$2.18 while the raw rows held 8 wins / -$2.39. Rebuild the
+    // aggregate from the closed book so the numbers you audit by always match
+    // the rows you actually have.
+    await recomputeLiveStats(ctx);
     return { ok: true };
   },
 });
