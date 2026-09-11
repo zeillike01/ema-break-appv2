@@ -188,10 +188,31 @@ export async function fetchDepth(coin: string): Promise<{
   return { bids, asks };
 }
 
-/** Fetch recent trades from MEXC v3 spot API (for flow bias). */
+/**
+ * Fetch recent trades (for flow bias). Primary: v1 contract/deals (futures
+ * native, taker-side flag). Fallback: v3 trades (spot-style symbol query).
+ * 2026-09-11: v3 trades started returning HTTP 403 from some runtimes while
+ * depth/klines kept working — every pair's flowBias silently became 0 (empty
+ * array), which the short-flow gate reads as a veto. Contract deals (v1) was
+ * unaffected, so it is now tried FIRST and v3 kept as fallback.
+ */
 export async function fetchRecentTrades(coin: string): Promise<{
   price: number; size: number; time: number; isBuyerMaker: boolean;
 }[]> {
+  // v1 contract deals: { p, v, T (1=buy taker, 2=sell taker), t (ms) }.
+  try {
+    const json = await fetchJsonRetry(`${MEXC_BASE}/api/v1/contract/deals/${coin}_USDT`);
+    if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+      return json.data.map((t: any) => ({
+        price: parseFloat(t.p),
+        size: parseFloat(t.v),
+        time: Number(t.t),
+        isBuyerMaker: t.T === 2, // sell-taker row == buyer was maker (v3 semantics)
+      }));
+    }
+  } catch {
+    // fall through to v3
+  }
   const res = await fetch(`${MEXC_V3_BASE}/api/v3/trades?symbol=${coin}USDT&limit=500`);
   if (!res.ok) return [];
   const raw = (await res.json()) as any[];

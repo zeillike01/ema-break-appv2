@@ -9,6 +9,12 @@ import { fetchKlines } from "./mexc/mexcFetchers";
 import { computeLayer2Signal, resolveConfig } from "./layer2-signal";
 import { LAYER1_PAIRS } from "./tracked-pairs";
 
+interface KlineLike {
+  close: number;
+  openTime: number;
+  closeTime: number;
+}
+
 interface L1State {
   pair: string;
   imbalance?: number;
@@ -46,32 +52,32 @@ async function main() {
   for (const pair of LAYER1_PAIRS) {
     const m = byPair.get(pair);
     const stale = !m?.fetchedAt || now - m.fetchedAt > 10 * 60_000;
-    const klines = await fetchKlines(pair, "15m", 400);
+    const klines = (await fetchKlines(pair, "15m", 400)) as KlineLike[];
     if (!klines || klines.length < 60) {
       rows.push(`${pair.padEnd(9)} — no klines`);
       continue;
     }
-    const closesAll = klines.map((k) => k.close);
+    const closesAll = klines.map((k: KlineLike) => k.close);
     // Engine evaluates CLOSED bars only — drop the forming bar.
     const nowMs = Date.now();
     const last = klines[klines.length - 1];
-    const closedCount = last.closeTime > nowMs ? klines.length - 1 : klines.length;
+    const closedCount = (last.closeTime ?? 0) > nowMs ? klines.length - 1 : klines.length;
     const closes = closesAll.slice(0, closedCount);
     if (pair === LAYER1_PAIRS[0]) {
       const lb = klines[closedCount - 1];
       console.log(
-        `engine-view bar: open=${new Date(lb.openTime).toISOString()} close=${new Date(lb.closeTime).toISOString()} (fetched ${new Date(nowMs).toISOString()})`,
+        `engine-view bar: open=${new Date(lb.openTime).toISOString()} close=${new Date(lb.closeTime ?? 0).toISOString()} (fetched ${new Date(nowMs).toISOString()})`,
       );
     }
     const sig = computeLayer2Signal(
       closes,
-      stale ? undefined : m!.imbalance,
-      stale ? undefined : m!.flowBias,
-      m!.fundingValid ? m!.fundingRate : undefined,
-      m!.atrPct,
-      m!.candleRangePct,
-      m!.spreadPct,
-      m!.vol24h,
+      stale ? 0 : (m!.imbalance ?? 0),
+      stale ? 0 : (m!.flowBias ?? 0),
+      m!.fundingValid ? (m!.fundingRate ?? 0) : undefined,
+      m!.atrPct ?? 0,
+      m!.candleRangePct ?? 0,
+      m!.spreadPct ?? 0,
+      m!.vol24h ?? 0,
       cfg,
     );
     const crossed = sig.shortScore >= cfg.minScore + cfg.minGap;
@@ -79,7 +85,6 @@ async function main() {
     const vetoes: string[] = [];
     if (sig.trendBlocked) vetoes.push("trend-gate");
     if (sig.stretchBlocked) vetoes.push("stretch");
-    if (sig.shortFlowBlocked) vetoes.push("flow-gate");
     const gap = sig.longScore - sig.shortScore;
     rows.push(
       `${pair.padEnd(9)} L=${sig.longScore.toFixed(1).padStart(6)} S=${sig.shortScore.toFixed(1).padStart(6)} ` +
