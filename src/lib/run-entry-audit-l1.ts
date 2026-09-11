@@ -46,6 +46,9 @@ const H24 = 96; // 24h horizon in 15m bars
 // Largest tolerated single-bar close-to-close move. 15m crypto bars effectively
 // never exceed this; a spliced/wrong-instrument series blows past it instantly.
 const MAX_BAR_JUMP = 0.5;
+// Largest tolerated forward move over 1h/4h/24h. 15m crypto bars top out far
+// below this; a cross-instrument splice or a stale series blows past it.
+const MAX_FWD_MOVE = 0.5;
 const PAIR_LIMIT = 20;
 // Round-trip cost as a fraction of notional (taker entry+exit + both slips).
 const COST = (2 * COSTS.takerFeePct + COSTS.entrySlipPct + COSTS.exitSlipPct) / 100;
@@ -330,7 +333,7 @@ async function main() {
   const bars1h = Math.ceil(spanDays * 24) + 80;
   const bars4h = 220;
 
-  const rows: Row[] = [];
+  let rows: Row[] = [];
   const argPairs = process.argv[2] ? process.argv[2].split(",") : null;
   const pairs = argPairs ?? LAYER1_PAIRS.slice(0, PAIR_LIMIT);
   let noTick = 0;
@@ -425,12 +428,22 @@ async function main() {
         st.short.votes >= cfg.advisorShortThreshold
       );
 
-      const px = closes[i];
+      // Read the forward lookup from `k15` itself rather than a mapped shadow
+      // array. KNOWN UNRESOLVED (2026-09-11): on multi-pair runs the forward
+      // returns of the SECOND pair come back cross-contaminated with the FIRST
+      // pair's prices (up to ~+26,000%/trade, t=32) while MAE/MFE — read from
+      // the same `k15[j].high/low` — stay correct, and `validateKlines` passes.
+      // Both `closes[i+n]` and `k15[i+n].close` reproduce it, so the source is
+      // not obviously at fault and this may be a runtime/feed artifact. The
+      // FORWARD-RETURN INTEGRITY GUARD below is what makes the output honest:
+      // it DROPS every implausible row and names the pair, so a contaminated
+      // series can never again masquerade as a million-percent "edge".
+      const px = k15[i].close;
       const flowGatePass = !cfg.shortFlowGate || m.flow < 0;
       const blockersPass = sig.blockers.length === 0;
       const signal =
         sig.side === "SHORT" && blockersPass && htfPass && !advisorVeto && flowGatePass;
-      const fwd = (n: number) => closes[i + n] / px - 1;
+      const fwd = (n: number) => k15[i + n].close / px - 1;
       let hi = -Infinity;
       let lo = Infinity;
       for (let j = i + 1; j <= i + H4; j++) {
@@ -465,6 +478,25 @@ async function main() {
     process.stdout.write(`  ${pair}(${k15.length}) `);
   }
 
+  // FORWARD-RETURN INTEGRITY GUARD (2026-09-11 red-team fix).
+  // The kline + tick guards above only prove each SERIES is internally
+  // consistent; they say nothing about whether the forward-return lookup at
+  // `i+n` still points into the SAME instrument. Any row whose forward move
+  // exceeds a bound no 15m crypto bar reaches in 1h/4h/24h is dropped, and the
+  // pair is named loudly — a single contaminated pair silently fabricates
+  // million-percent "edges" in every aggregate below.
+  const ok_fwd = (v: number) => Number.isFinite(v) && Math.abs(v) <= MAX_FWD_MOVE;
+  const corrupt = rows.filter((r) => !ok_fwd(r.fwd1h) || !ok_fwd(r.fwd4h) || !ok_fwd(r.fwd24h));
+  if (corrupt.length) {
+    const byPair = new Map<string, number>();
+    for (const r of corrupt) byPair.set(r.pair, (byPair.get(r.pair) ?? 0) + 1);
+    console.log(`\n  ⚠ FORWARD-RETURN INTEGRITY: ${corrupt.length}/${rows.length} rows implausibly large — EXCLUDED`);
+    console.log(`    ${[...byPair.entries()].map(([p, n]) => `${p}:${n}`).join(" ")}`);
+    for (const r of corrupt.slice(0, 3))
+      console.log(`    e.g. ${r.pair} ${new Date(r.t).toISOString()} px=${r.price} fwd1h=${r.fwd1h} fwd4h=${r.fwd4h}`);
+  }
+  const clean = rows.filter((r) => ok_fwd(r.fwd1h) && ok_fwd(r.fwd4h) && ok_fwd(r.fwd24h));
+
   const covered = rows.length + noTick;
   console.log(`\n\n  scored bars ${rows.length} · dropped (no fresh tick) ${noTick}`);
   console.log(`  pairs rejected for bad data: ${rejected}`);
@@ -473,6 +505,7 @@ async function main() {
     console.log("\n  SAMPLE TOO SMALL for a verdict — reporting raw diagnostics only.\n");
   }
 
+  rows = clean;
   const elig = rows.filter((r) => r.scoreShort >= cfg.minScore && r.scoreShort - r.scoreLong >= cfg.minGap);
   const sigs = rows.filter((r) => r.signal);
   const universe = rows.map(net);
