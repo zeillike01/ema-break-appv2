@@ -22,7 +22,14 @@
  * oscillator, so changing StochRSI params also moves that gate — the sweep
  * measures the COMBINED effect, exactly what would ship.
  *
- * Usage: bun run src/lib/run-1h-stochrsi-sweep.ts   (env: SWEEP_END_MS to pin)
+ * Usage: bun run src/lib/run-1h-stochrsi-sweep.ts
+ *   Env: SWEEP_START_MS / SWEEP_END_MS pin the window, SWEEP_AGE_4H /
+ *   SWEEP_AGE_1H override the divergence ages (both default to 6, what this
+ *   sweep was written against). RANKING IS AGE-SENSITIVE: at the shipped ages
+ *   (4/12) the top in-sample row changes to 28/28 and the shipped 14/14
+ *   anchor's own margin drops from +26.0R to +16.1R, so always re-run with
+ *   SWEEP_AGE_4H=4 SWEEP_AGE_1H=12 and an out-of-sample window before wiring
+ *   anything from a single run (8/8 is the setting that survives all three).
  */
 
 import type { Kline } from "./types";
@@ -35,7 +42,7 @@ import {
 } from "./htf-advisor";
 import { LAYER1_PAIRS } from "./tracked-pairs";
 
-const START_MS = Date.parse("2026-09-01T00:00:00.000Z");
+const START_MS = Number(process.env.SWEEP_START_MS) || Date.parse("2026-09-01T00:00:00.000Z");
 const END_MS = Number(process.env.SWEEP_END_MS) || Date.now(); // pin for audits
 
 const SL_PCT = Number(process.env.SWEEP_SL_PCT ?? 0.015);
@@ -44,6 +51,14 @@ const FEE_R = 0.08;
 const MAX_HOLD = 150;
 const WARMUP = 60;
 const ADV_WINDOW = 400;
+
+// Divergence ages for each layer. Default 6 = the value this sweep was written
+// against (so its recorded anchor rows stay reproducible), but OVERRIDABLE:
+// the 4H and 1H ages were both later re-tuned to 4 and 12, and the StochRSI
+// ranking was never re-checked at the shipped ages. Run with
+// SWEEP_AGE_4H=4 SWEEP_AGE_1H=12 to re-derive at the wired operating point.
+const DIV_AGE_4H = Number(process.env.SWEEP_AGE_4H) || 6;
+const DIV_AGE_1H = Number(process.env.SWEEP_AGE_1H) || 6;
 
 // Fixed advisor knobs (everything EXCEPT StochRSI; MACD at the 1H operating pt).
 const BASE_CFG = {
@@ -224,7 +239,7 @@ async function main(): Promise<void> {
 
   // ── 4H baseline (fixed, shipped params incl. shipped StochRSI) ──
   const WARM_4H_MS = ADV_WINDOW * 4 * 3600_000;
-  const base4hCfg = { ...BASE_CFG, advisorStochRsiEnabled: true, advisorStochRsiRsiPeriod: 14, advisorStochRsiStochPeriod: 14, advisorStochRsiKSmooth: 3, advisorStochRsiDSmooth: 3, advisorStochRsiUseD: true };
+  const base4hCfg = { ...BASE_CFG, advisorDivergenceAgeBars: DIV_AGE_4H, advisorStochRsiEnabled: true, advisorStochRsiRsiPeriod: 14, advisorStochRsiStochPeriod: 14, advisorStochRsiKSmooth: 3, advisorStochRsiDSmooth: 3, advisorStochRsiUseD: true };
   const btc4hWarm = await getCachedKlines("BTC", "4h", { startMs: START_MS - WARM_4H_MS, endMs: END_MS })
     .then((b) => b.map((x) => ({ ...x, quoteVolume: x.volume, trades: 0, isClosed: true } as Kline)))
     .catch(() => []);
@@ -283,6 +298,7 @@ async function main(): Promise<void> {
   for (const v of VARIANTS) {
     const cfg = {
       ...BASE_CFG,
+      advisorDivergenceAgeBars: DIV_AGE_1H,
       advisorStochRsiEnabled: v.enabled,
       advisorStochRsiRsiPeriod: v.rsi,
       advisorStochRsiStochPeriod: v.stoch,

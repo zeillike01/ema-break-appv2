@@ -293,6 +293,12 @@ export const updateConfig = mutation({
     // 1H advisor per-side thresholds (2026-09-12): unset = fall back to the
     // shared advisor thresholds. Backtest sweet spot: L3.5/S2.5 (vote
     // quantization — L3.25-3.5 / S2.25-2.75 all land on the same book).
+    // WIRED 2026-09-12 into BOTH rows. Re-derived the same day at the SHIPPED
+    // divergence ages (the sweep defaults pin age 6 for both layers; pass
+    // SWEEP_AGE_4H=4 SWEEP_AGE_1H=12 to re-run at the wired config):
+    // run-1h-macd-sweep then reproduces the wired 4H-only baseline EXACTLY
+    // (724t · +125.3R) and still puts the sweet spot at L3.5/S2.5, with every
+    // per-param-set best sitting on L3.5 or L3.75 (same quantization plateau).
     //
     // NULL-ACCEPTING (2026-09-12 fix): the panel renders these as "blank =
     // shared" and its save handler maps EVERY blank emptyIsNull field to null
@@ -308,10 +314,31 @@ export const updateConfig = mutation({
     // 1H-only MACD flag weight (2026-09-12): consumed by the hourly
     // advisorTick when baking stored vote counts; unset = share
     // advisorMacdWeight. Sweep sweet spot: 0.5 (hourly flags fire ~3x more).
+    // WIRED 2026-09-12 into BOTH rows. Weight 0.5 is the most robust knob in
+    // the whole 1H layer: run-1h-macd-sweep picks it at age 6 (Sep), at the
+    // shipped ages 4/12 (Sep) AND out of sample (Aug 20-Sep 1, +59.0R
+    // marginal). The MACD PARAMS do not survive that test — the winning set
+    // moves 6/14/10 → 9/25/11 → 8/21/9 across those three windows — so they
+    // deliberately stay shared at the 6/14/10 default.
     advisor1hMacdWeight: v.optional(v.union(v.null(), v.number())),
     // 1H-only StochRSI periods (2026-09-12): same tick-time baking; unset =
     // share the advisorStochRsi* fields. Sweep sweet spot: 8/8 (+37.5R
     // marginal vs +26.0R at the shared 14/14).
+    // WIRED 2026-09-12 into BOTH rows. 8/8 is the ONLY setting that beats the
+    // shipped 14/14 anchor in all three regimes probed — Sep at age 6 (+11.5R),
+    // Sep at the shipped ages 4/12 (+6.4R), Aug 20-Sep 1 at 4/12 (+8.9R). 7/7
+    // ties that record but its worst window is a tie (+0.4R), so 8/8 is the
+    // max-min pick. Every in-sample-only winner failed out of sample (28/28
+    // +14.8R → −7.0R; 21/14/5/5 +4.9R → −6.6R), which is why the age-6 sweep's
+    // top row is not what shipped. NOTE the sweep's VERDICT line names
+    // 14/14/5/5 — it reports the FIRST variant clearing the anchor, not the
+    // best; the ranked table governs.
+    //
+    // Knobs deliberately NOT given 1H-specific values (both re-swept same day):
+    //   · VWAP stretch / RSI extreme — all 35 cells of run-1h-vwap-sweep tie at
+    //     +44.0R, i.e. inert on hourly bars; the shared 3 / 70 stay.
+    //   · strong / weak vote weights — 1.5/0.5 ties the shipped 2/0.5 exactly
+    //     (+0.0R in run-1h-weights-sweep), so the shared weights stay.
     advisor1hStochRsiRsiPeriod: v.optional(v.union(v.null(), v.number())),
     advisor1hStochRsiStochPeriod: v.optional(v.union(v.null(), v.number())),
     // 1H-only divergence age (2026-09-12): same tick-time baking; unset =

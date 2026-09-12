@@ -33,6 +33,11 @@
  * Usage:
  *   bun run src/lib/run-1h-macd-sweep.ts [--quick]
  *   --quick = 4 threshold combos x 13 param sets at weight 1 only (52 rows).
+ *   Env: SWEEP_START_MS / SWEEP_END_MS pin the window, SWEEP_AGE_4H /
+ *   SWEEP_AGE_1H override the divergence ages (both default to 6, what this
+ *   sweep was written against). The ranking is age-sensitive — the shipped
+ *   config is ages 4/12, so pin SWEEP_AGE_4H=4 SWEEP_AGE_1H=12 before
+ *   concluding anything from a fresh run.
  */
 
 import type { Kline } from "./types";
@@ -45,7 +50,7 @@ import {
 } from "./htf-advisor";
 import { LAYER1_PAIRS } from "./tracked-pairs";
 
-const START_MS = Date.parse("2026-09-01T00:00:00.000Z");
+const START_MS = Number(process.env.SWEEP_START_MS) || Date.parse("2026-09-01T00:00:00.000Z");
 const END_MS = Number(process.env.SWEEP_END_MS) || Date.now(); // pin both runs for audits
 
 const SL_PCT = Number(process.env.SWEEP_SL_PCT ?? 0.015);
@@ -54,6 +59,13 @@ const FEE_R = 0.08;
 const MAX_HOLD = 150;
 const WARMUP = 60;
 const ADV_WINDOW = 400;
+
+// Divergence ages per layer. Default 6 = the value this sweep was written
+// against. OVERRIDABLE because the 4H and 1H ages were both later re-tuned to
+// 4 and 12, and a sweep run at the pinned age can rank differently at the
+// shipped one. Run with SWEEP_AGE_4H=4 SWEEP_AGE_1H=12 for the wired config.
+const DIV_AGE_4H = Number(process.env.SWEEP_AGE_4H) || 6;
+const DIV_AGE_1H = Number(process.env.SWEEP_AGE_1H) || 6;
 
 // Fixed advisor knobs (everything EXCEPT MACD).
 const BASE_CFG = {
@@ -243,7 +255,7 @@ async function main(): Promise<void> {
 
   // ── 4H baseline (fixed, shipped params) ──
   const WARM_4H_MS = ADV_WINDOW * 4 * 3600_000;
-  const base4hCfg = { ...BASE_CFG, advisorMacdWeight: 1, advisorMacdFast: 6, advisorMacdSlow: 14, advisorMacdSignal: 10 };
+  const base4hCfg = { ...BASE_CFG, advisorDivergenceAgeBars: DIV_AGE_4H, advisorMacdWeight: 1, advisorMacdFast: 6, advisorMacdSlow: 14, advisorMacdSignal: 10 };
   const btc4hWarm = await getCachedKlines("BTC", "4h", { startMs: START_MS - WARM_4H_MS, endMs: END_MS })
     .then((b) => b.map((x) => ({ ...x, quoteVolume: x.volume, trades: 0, isClosed: true } as Kline)))
     .catch(() => []);
@@ -310,7 +322,7 @@ async function main(): Promise<void> {
   }[] = [];
 
   for (const v of VARIANTS) {
-    const cfg = { ...BASE_CFG, advisorMacdWeight: v.weight, advisorMacdFast: v.f, advisorMacdSlow: v.s, advisorMacdSignal: v.g };
+    const cfg = { ...BASE_CFG, advisorDivergenceAgeBars: DIV_AGE_1H, advisorMacdWeight: v.weight, advisorMacdFast: v.f, advisorMacdSlow: v.s, advisorMacdSignal: v.g };
     let btcAdv: Map<number, StoredAdvisorMetrics> | undefined;
     const btcKey = `${v.f}/${v.s}/${v.g}/${v.weight}`;
     if (btc1hAdvCache.has(btcKey)) btcAdv = btc1hAdvCache.get(btcKey);
