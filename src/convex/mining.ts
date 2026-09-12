@@ -349,6 +349,9 @@ export const getAllTrades = query({
       slPrice: r.slPrice ?? r.sl,
       tpPrice: r.tpPrice ?? r.tp,
       leverage: r.leverage,
+      // sizeCoin lets a replay reconcile its own cost model against what the
+      // engine ACTUALLY charged: impliedCostR = realizedR - pnlUsd/riskUsd.
+      sizeCoin: r.sizeCoin,
       pnlUsd: r.pnlUsd,
       pnlPercent: r.pnlPercent,
       maeR: r.maeR,

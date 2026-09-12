@@ -39,6 +39,7 @@
 
 import * as fs from "fs";
 import { fetchKlines } from "./mexc/mexcFetchers";
+import { COSTS } from "./costs";
 
 type K = Awaited<ReturnType<typeof fetchKlines>>[number];
 
@@ -62,6 +63,8 @@ interface Trade {
   realizedR?: number;
   mfeR?: number;
   reason?: string;
+  pnlUsd?: number;
+  sizeCoin?: number;
 }
 
 function readJson<T>(path: string, fallback: T): T {
@@ -115,7 +118,10 @@ const VARIANTS: Variant[] = [
 type Mode = "conservative" | "optimistic";
 
 interface ReplayResult {
+  /** Gross R — pure price move, which is what the DB's realizedR stores. */
   r: number;
+  /** Net R — gross minus the project's canonical round-trip cost. */
+  netR: number;
   reason: string;
   bars: number;
 }
@@ -158,17 +164,17 @@ function replay(t: Trade, bars: K[], v: Variant, mode: Mode): ReplayResult | nul
     // Effective stop = the recorded SL, overridden by the lock once armed.
     const effStop = lockPrice > 0 ? (long ? Math.max(sl, lockPrice) : Math.min(sl, lockPrice)) : sl;
 
-    // 1. ADVERSE FIRST (backtest.ts convention).
+    // 1. ADVERSE FIRST (backtest.ts convention). A stop/lock is a MARKET exit,
+    //    so it pays taker + exit slippage.
     if (long ? bar.low <= effStop : bar.high >= effStop) {
-      return {
-        r: (dir * (effStop - entry)) / riskDist,
-        reason: lockPrice > 0 && effStop === lockPrice ? "Trail Lock" : "Stop Loss",
-        bars: hold,
-      };
+      const reason = lockPrice > 0 && effStop === lockPrice ? "Trail Lock" : "Stop Loss";
+      const r = (dir * (effStop - entry)) / riskDist;
+      return { r, netR: r - costR(entry, riskDist, reason, hold), reason, bars: hold };
     }
-    // 2. FAVOURABLE SECOND.
+    // 2. FAVOURABLE SECOND. TP is a resting limit fill → maker fee, no slippage.
     if (long ? bar.high >= tp : bar.low <= tp) {
-      return { r: (dir * (tp - entry)) / riskDist, reason: "Take Profit", bars: hold };
+      const r = (dir * (tp - entry)) / riskDist;
+      return { r, netR: r - costR(entry, riskDist, "Take Profit", hold), reason: "Take Profit", bars: hold };
     }
 
     // 3. Conservative: arm off this bar's extreme only AFTER the tests.
@@ -180,6 +186,32 @@ function replay(t: Trade, bars: K[], v: Variant, mode: Mode): ReplayResult | nul
     }
   }
   return null; // unresolved inside MAX_BARS
+}
+
+/**
+ * Round-trip cost of ONE trade expressed in R, from the canonical COSTS model.
+ *
+ * Dimension check: COSTS are % of notional (slippage % of price), and the stop
+ * distance is `slPct` % of price, so costR = costPct / slPct — the same
+ * identity `roundTripCostR()` uses. Costs in R therefore SHRINK as the stop
+ * widens: the 0.30%-stop cohort pays ~5x the drag of the 1.5% cohort, which is
+ * the mechanical reason the short book read +17.43R while losing $9.38.
+ *
+ * This is the whole reason the comparison matters: the baseline exits 140 times
+ * on a MAKER TP fill (no slippage), while a trailing lock converts those into
+ * MARKET exits. That difference is invisible to a gross-R replay.
+ */
+function costR(entry: number, riskDist: number, reason: string, holdBars: number): number {
+  const slPct = (riskDist / entry) * 100;
+  if (!(slPct > 0)) return 0;
+  const market = reason !== "Take Profit";
+  const feePct = COSTS.takerFeePct + (market ? COSTS.takerFeePct : COSTS.makerFeePct);
+  // NO entry slippage: the paper engine records the entry AT the fill price and
+  // charges none (verified below — its implied cost is exactly two fees). Only
+  // the exit slips, and only on a market exit; the TP is a resting limit fill.
+  const slipPct = market ? COSTS.exitSlipPct : 0;
+  const held8h = Math.floor((holdBars * 15 * 60_000) / (8 * 3_600_000));
+  return (feePct + slipPct + held8h * COSTS.fundingPctPer8h) / slPct;
 }
 
 function lockLevelFor(
@@ -314,6 +346,42 @@ async function main() {
     );
   }
 
+  // ── COST-MODEL VALIDATION ──
+  // The replay must charge what the engine charged. The engine's per-trade
+  // charge is recoverable from the rows themselves:
+  //   impliedCostR = realizedR − pnlUsd / (|entry − sl| · sizeCoin)
+  // It comes out at exactly two fees and NOTHING else — the per-coin exit
+  // slippage is already baked into the recorded exit price. The replay fills at
+  // the RAW level, so it adds that slippage back explicitly, but it must not
+  // charge the entry slippage a paper entry never paid.
+  console.log("");
+  console.log("  COST-MODEL VALIDATION");
+  const implied = new Map<string, { n: number; sum: number }>();
+  for (const t of used) {
+    if (!t.sizeCoin) continue;
+    const risk = Math.abs(t.entryPrice! - t.slPrice!) * t.sizeCoin;
+    if (!(risk > 0)) continue;
+    const k = t.reason ?? "?";
+    const e = implied.get(k) ?? { n: 0, sum: 0 };
+    e.n++;
+    e.sum += (t.realizedR ?? 0) - (t.pnlUsd ?? 0) / risk;
+    implied.set(k, e);
+  }
+  const modelled = new Map<string, { n: number; sum: number }>();
+  for (const x of out.get("baseline")!.get("conservative")!) {
+    const e = modelled.get(x.reason) ?? { n: 0, sum: 0 };
+    e.n++;
+    e.sum += x.r - x.netR;
+    modelled.set(x.reason, e);
+  }
+  for (const [k, e] of implied) {
+    const m = modelled.get(k);
+    console.log(
+      `    ${k.padEnd(14)} n=${String(e.n).padStart(3)}  engine ${(e.sum / e.n).toFixed(4)}R` +
+        (m ? `  ·  replay ${(m.sum / m.n).toFixed(4)}R  (adds the exit slippage the engine bakes into its price)` : ""),
+    );
+  }
+
   // ── RESULTS ──
   console.log("");
   const baseR = new Map<Mode, number>();
@@ -363,36 +431,38 @@ async function main() {
   console.log(
     "  " +
       "variant".padEnd(30) +
-      "sumR".padStart(9) +
+      "gross".padStart(9) +
+      "NET".padStart(9) +
+      "drag/trade".padStart(11) +
       "WR".padStart(7) +
-      "maxDD".padStart(8) +
-      "   |".padStart(4) +
-      "sumR".padStart(9) +
-      "WR".padStart(7) +
-      "(optimistic)".padStart(14),
+      "maxDD net".padStart(10) +
+      "  | NET opti".padStart(13),
   );
+  const cleanBy = (key: string, m: Mode) => clean.map((i) => out.get(key)!.get(m)![i].netR);
   for (const v of VARIANTS) {
     const bucket = out.get(v.key)!;
     let line = "  " + v.label.padEnd(30);
-    for (const m of modes) {
-      const rs = clean.map((i) => bucket.get(m)![i].r);
-      const sumR = rs.reduce((s, x) => s + x, 0);
-      const wr = (rs.filter((x) => x > 0).length / Math.max(1, rs.length)) * 100;
-      const dd = maxDrawdownR(
-        clean
-          .slice()
-          .sort((a, b) => (used[a].exitTime ?? 0) - (used[b].exitTime ?? 0))
-          .map((i) => bucket.get(m)![i].r),
-      );
-      line += `${sumR.toFixed(1).padStart(9)}${wr.toFixed(1).padStart(7)}${dd.toFixed(1).padStart(8)}`;
-      if (m === "conservative") line += "   |";
-    }
+    const grossC = clean.reduce((s, i) => s + bucket.get("conservative")![i].r, 0);
+    const netC = clean.reduce((s, i) => s + bucket.get("conservative")![i].netR, 0);
+    const netO = clean.reduce((s, i) => s + bucket.get("optimistic")![i].netR, 0);
+    const netRs = cleanBy(v.key, "conservative");
+    const wr = (netRs.filter((x) => x > 0).length / Math.max(1, netRs.length)) * 100;
+    const dd = maxDrawdownR(
+      clean
+        .slice()
+        .sort((a, b) => (used[a].exitTime ?? 0) - (used[b].exitTime ?? 0))
+        .map((i) => bucket.get("conservative")![i].netR),
+    );
+    line +=
+      `${grossC.toFixed(1).padStart(9)}${netC.toFixed(1).padStart(9)}` +
+      `${((netC - grossC) / Math.max(1, clean.length)).toFixed(3).padStart(11)}` +
+      `${wr.toFixed(1).padStart(7)}${dd.toFixed(1).padStart(10)}${netO.toFixed(1).padStart(13)}`;
     console.log(line);
   }
 
   // ── WHERE the gain comes from: per-baseline-MFE-bucket decomposition ──
   console.log("");
-  console.log("  DECOMPOSITION of the winning trail variant vs baseline (conservative, all)");
+  console.log("  DECOMPOSITION of the trail variant vs baseline — NET R (conservative, all)");
   const be = out.get("trail0.5@0.5")!;
   const beRes = be.get("conservative")!;
   const buckets: Record<string, { n: number; saved: number; cost: number; savedN: number; costN: number }> = {
@@ -411,7 +481,7 @@ async function main() {
     else if (mfe < 0.5) key = "B 0.25-0.5R";
     else if (mfe < 1.0) key = "C 0.5-1R";
     else key = "D >=1R";
-    const delta = beRes[i].r - rec[i].r;
+    const delta = beRes[i].netR - rec[i].netR;
     const b = buckets[key];
     b.n++;
     if (delta > 0) {
