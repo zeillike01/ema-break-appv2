@@ -1,7 +1,7 @@
 /**
  * BOOK COMPARISON — the labs' PROXY entry mechanic vs the REAL engine signal.
  * (2026-09-12, user question: "the entries are the proxy mechanic (15m EMA 7/30
- * + MACD 12/26/9 histogram) — make another book for this then and let's compare
+ * + MACD 12/26/10 histogram) — make another book for this then and let's compare
  * which is better.")
  *
  * WHY THIS EXISTS: every advisor result (4H/1H sweeps, the trio lab) was
@@ -12,7 +12,7 @@
  * answers it by running BOTH mechanics over the same bars.
  *
  * THE TWO MECHANICS
- *   PROXY  — 15m EMA(7/30) trend gate + MACD(12,26,9) histogram flip on the
+ *   PROXY  — 15m EMA(7/30) trend gate + MACD(12,26,10) histogram flip on the
  *            just-closed bar. An EVENT: fires only on the bar the histogram
  *            crosses zero. Exactly what run-trio-advisor-lab.ts uses, so its
  *            `independent` row reproduces the audited anchor book.
@@ -73,6 +73,12 @@ import { LAYER1_PAIRS } from "./tracked-pairs";
 // the same code the proxy paper book runs. This lab uses it directly so the
 // research and the live book can never drift apart; the audited anchors below
 // double as a parity test for that module.
+//
+// ⚠ 2026-09-12: the shared signal period moved 9 → 10 (run-proxy-macd-sweep.ts),
+// so this lab's PROXY rows no longer reproduce the OLD anchors (724t · +125.3R
+// independent / 380t · +35.5R sequential, both at signal 9). The parity numbers
+// it prints now are the post-change book — compare against the 12/26/10 rows of
+// run-proxy-macd-sweep.ts, not against the pre-change notes in older labs.
 import {
   PROXY_WARMUP_BARS,
   macdHistogram,

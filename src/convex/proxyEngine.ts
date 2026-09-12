@@ -5,7 +5,7 @@
  *
  * WHY A SEPARATE BOOK. The book-comparison lab (src/lib/run-book-comparison.ts)
  * measured two entry mechanics on identical bars, exits and advisor gate: the
- * lab's PROXY rule (15m EMA7/30 + MACD 12/26/9 histogram flip) and the shipped
+ * lab's PROXY rule (15m EMA7/30 + MACD 12/26/10 histogram flip) and the shipped
  * layer2 signal. The proxy won per trade and per unit of drawdown at every gate
  * and both geometries, but it only ever existed inside lab scripts. This book
  * gives that mechanic a real forward record instead of a backtest.
@@ -14,7 +14,7 @@
  *   · ENTRY: proxy-signal.ts — an EVENT on the just-closed 15m bar. Layer2's
  *     computeLayer2Signal is a STATE (it re-asserts a direction on ~93% of
  *     bars) and leans on flow/book scoring this price-only mechanic has none of.
- *     The mechanic is therefore NOT configurable — EMA 7/30 + MACD 12/26/9 IS
+ *     The mechanic is therefore NOT configurable — EMA 7/30 + MACD 12/26/10 IS
  *     the proxy rule.
  *   · GATES: only the ones that are book-independent — side switches, session
  *     allowlist, blocklist, one-open-position-per-pair, the 1h cooldown, and

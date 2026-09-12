@@ -3,7 +3,7 @@
  *
  * This is the entry rule the book-comparison lab measured as the better of the
  * two mechanics (run-book-comparison.ts): a 15m EMA(7/30) trend gate plus a
- * MACD(12,26,9) histogram zero-cross on the JUST-CLOSED bar. It is an EVENT —
+ * MACD(12,26,10) histogram zero-cross on the JUST-CLOSED bar. It is an EVENT —
  * it fires only on the bar the histogram flips sign — as opposed to the
  * shipped engine's layer2 signal, which is a STATE that re-asserts a direction
  * on ~93% of bars and therefore needs the position/cooldown rules to be
@@ -19,7 +19,7 @@
  * Reusing the other seeding would silently shift the signal bars and make this
  * book's forward record incomparable to the research it came from.
  *
- * The mechanic is intentionally NOT configurable: EMA 7/30 + MACD 12/26/9 IS
+ * The mechanic is intentionally NOT configurable: EMA 7/30 + MACD 12/26/10 IS
  * the proxy mechanic. The book's configurable parts (SL/TP, risk, sides,
  * sessions, blocklist, advisor stack) live on its strategyConfig row.
  */
@@ -29,7 +29,31 @@ export const PROXY_EMA_FAST = 7;
 export const PROXY_EMA_SLOW = 30;
 export const PROXY_MACD_FAST = 12;
 export const PROXY_MACD_SLOW = 26;
-export const PROXY_MACD_SIGNAL = 9;
+/**
+ * MACD signal period — 9 → 10 on 2026-09-12 (run-proxy-macd-sweep.ts).
+ *
+ * The 9 was INHERITED from the classic 12/26/9 and had never been measured on
+ * the layer that actually pulls the trigger. Swept over 16 param sets × the
+ * EMA gate × 3 windows × both advisor gates:
+ *
+ *   · the signal period is the ONLY axis with a coherent pick — every cell 10–13
+ *     beat the shipped 9 in every window under BOTH gates, while the shipped
+ *     value sits at the bottom of its own neighbourhood (8 and 13 each fail
+ *     the per-period test at 4/6; 10 = 6/6 buckets p≈0.016, 11 and 12 = 5/6);
+ *   · 12/26/10 at the book's geometry (SL 1.5%/TP 3%): union 2026-08-01→09-12
+ *     +119.4R vs +83.9R shipped, winning 6/6 independent 7-day buckets,
+ *     maxDD 58R→46R, WR 39%→41%, same trade count (941 vs 948); it improves
+ *     ALL THREE windows under both gates (4h+1h: +77.3/+28.0/+40.1 vs
+ *     +68.5/+16.9/+10.1; 4h-only: +43.4/−8.0/−28.6 vs +35.5/−14.9/−53.1).
+ *
+ * ⚠ Bounds on that claim, unchanged from every other sweep here: the effect is
+ * SMALL per trade (≈+0.04R, below the 0.08R round-trip fee) and ~36 variants
+ * were tested, so one 6/6 result is near what chance alone yields; at the 1:3
+ * geometry the same change is 4/6 buckets (p≈0.34 — directionally positive,
+ * not significant). It was shipped because it holds under both gates at the
+ * book's own geometry, not because the margin is large.
+ */
+export const PROXY_MACD_SIGNAL = 10;
 /** Bars of 15m history the signal needs before it is trustworthy. */
 export const PROXY_WARMUP_BARS = 200;
 /**

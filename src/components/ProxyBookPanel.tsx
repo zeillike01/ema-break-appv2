@@ -4,10 +4,10 @@
  * The second, INDEPENDENT paper book. Where the Layer 2 book trades the shipped
  * `computeLayer2Signal` state (EMA + order-flow scoring, configurable), this one
  * trades the proxy mechanic the book-comparison lab measured as the better
- * entry trigger: a 15m EMA(7/30) trend gate wrapping a MACD(12,26,9) histogram
+ * entry trigger: a 15m EMA(7/30) trend gate wrapping a MACD(12,26,10) histogram
  * zero-cross — an EVENT on the just-closed bar, not a state.
  *
- * The mechanic is deliberately NOT configurable (EMA 7/30 + MACD 12/26/9 IS the
+ * The mechanic is deliberately NOT configurable (EMA 7/30 + MACD 12/26/10 IS the
  * proxy rule), so this panel has no detector knobs. What it does expose:
  *   - the book's OWN stats/account (its own balance, cooldowns and ledger — an
  *     independent book is only meaningful if its record can't blend into the

@@ -14,7 +14,7 @@ import { Waves, Brain } from "lucide-react";
  *   - "layer2" — the EMA-momentum + order-flow book (layer2-v1): the shipped
  *     signal, tuned by the shared strategyConfig that the live broker also
  *     reads (right rail);
- *   - "proxy"  — the proxy-mechanic book: 15m EMA 7/30 + MACD 12/26/9 histogram
+ *   - "proxy"  — the proxy-mechanic book: 15m EMA 7/30 + MACD 12/26/10 histogram
  *     flip on the just-closed bar, measured in the book-comparison lab as the
  *     better entry trigger and given its own account, cooldowns, ledger and
  *     strategyConfig row ("proxy") so its record can't blend into layer2's.

@@ -114,7 +114,7 @@ if (CRONS_ENABLED) {
 
   // ── PROXY BOOK (2026-09-12) ──
   // An INDEPENDENT paper book (book="proxy", its own paperAccount + config
-  // row) trading the proxy entry mechanic — 15m EMA7/30 + MACD 12/26/9
+  // row) trading the proxy entry mechanic — 15m EMA7/30 + MACD 12/26/10
   // histogram flip. See convex/proxyEngine.ts for why it exists and exactly
   // which gates it does/doesn't share with layer2.
   // Entries reuse the layer2 slot (:01/:16/:31/:46) so both books evaluate the
