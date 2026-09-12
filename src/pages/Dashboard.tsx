@@ -1,7 +1,6 @@
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
-import { BookBPanel } from "@/components/BookBPanel";
 
 /**
  * Dashboard — the paper workspace ("/dashboard", protected).
@@ -13,12 +12,7 @@ import { BookBPanel } from "@/components/BookBPanel";
  *   - one shared strategyConfig doc that the SAME live engine also reads, so
  *     tuning here tunes both bots.
  * Layout: trades/analytics on the left, the strategy console (config + kill
- * switches + session filter + run-now) on the right, then the Book B research
- * panel full-width underneath.
- *
- * Book B (structure: EMA 50 break + confirmed Higher Low / Lower High, 4H EMA 75
- * gate) is deliberately read-only here — it measured net negative in its own
- * lab, so its panel reports state and the verdict rather than placing orders.
+ * switches + session filter + run-now) on the right.
  */
 export default function Dashboard() {
   return (
@@ -47,11 +41,6 @@ export default function Dashboard() {
           <aside className="min-w-0 xl:sticky xl:top-4 xl:self-start">
             <StrategyConfigPanel />
           </aside>
-        </div>
-
-        {/* Book B — structure-book research surface (read-only, no orders) */}
-        <div className="mt-4">
-          <BookBPanel />
         </div>
       </div>
     </main>

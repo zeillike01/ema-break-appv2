@@ -35,18 +35,6 @@ export const LAYER1_PAIRS: string[] = [
   "PONS", "PUMP",
 ];
 
-/**
- * Book B's default scan set (src/convex/bookB.ts + the Book B panel).
- *
- * Book B is RESEARCH, not a traded book, and each coin costs two paginated MEXC
- * reads per scan, so the default is deliberately small: INJ/TIA/ZEC/ONDO are the
- * wide-range movers the 90d checks liked, PENDLE is where the fixed
- * break-before-pivot search first fired in the lab, and SOL is the pass-through
- * liquid name. All six are in LAYER1_PAIRS — the picker offers the whole
- * tracked universe.
- */
-export const BOOK_B_DEFAULT_COINS: string[] = ["INJ", "TIA", "ZEC", "PENDLE", "SOL", "ONDO"];
-
 /** Coin -> MEXC futures symbol when it differs from `${coin}_USDT`. */
 export const MEXC_SYMBOL_ALIASES: Record<string, string> = {
   PUMP: "PUMPFUN_USDT",

@@ -625,6 +625,27 @@ const schema = defineSchema(
       trades: v.array(v.any()),   // raw liveTrades rows as they were
       stats: v.optional(v.any()), // liveStats doc at purge time
     }).index("by_purgedAt", ["purgedAt"]),
+
+    // ── PAPER LEDGER ARCHIVE (2026-09-12) — the paper twin of the doc above,
+    // added when the paper book was reset to open a clean data-collection
+    // window under new gates. Same audit rule as live: archive BEFORE delete,
+    // so the reset is recoverable and the previous configuration's record is
+    // not destroyed.
+    // CHUNKED, unlike the live archive: a paper book runs to hundreds of rows
+    // (405 at the 2026-09-12 reset), and one document holding the whole ledger
+    // can approach Convex's per-document size limit. Parts share a batchId so
+    // the original ledger reassembles by (batchId, part).
+    paperLedgerArchive: defineTable({
+      purgedAt: v.number(),
+      batchId: v.string(),        // groups the parts of one reset
+      part: v.number(),           // 0-based part index
+      partCount: v.number(),      // total parts in this reset
+      reason: v.optional(v.string()),
+      book: v.string(),           // "layer2" | "all"
+      tradeCount: v.number(),     // rows in the WHOLE reset, not this part
+      trades: v.array(v.any()),   // the raw paperTrades rows of this part
+      stats: v.optional(v.any()), // bookStats docs at reset time (part 0 only)
+    }).index("by_purgedAt", ["purgedAt"]),
   },
   {
     schemaValidation: false,

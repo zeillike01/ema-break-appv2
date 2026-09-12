@@ -1,0 +1,204 @@
+/**
+ * BOOK RESET — clear the trade ledgers so a clean data window can start.
+ *
+ * WHY THIS EXISTS: the book has been mined twice (issue 1 = entry timing,
+ * issue 2 = the never-moved cohort) off ONE 10-day sample, and a ledger that
+ * mixes trades taken under the old config with trades taken under a new gate
+ * set cannot answer either question cleanly — every later analysis first has to
+ * guess which rows predate the change. This is the "reset and re-arm"
+ * primitive: the rows go, the config and the accounts' own settings
+ * (leverage / risk / pairs / enablement) stay, so the next entry is the first
+ * row of the new window.
+ *
+ * Run it with:
+ *   bun convex run reset:resetBookData '{"reason":"new gates"}'
+ *   bun convex run reset:resetBookData '{"paper":true,"live":false}'
+ *   bun convex run reset:resetBookData '{"includeSignalLog":true}'   // also drops the signal log
+ *
+ * WHAT IT TOUCHES, in order:
+ *
+ *   PAPER
+ *     1. ARCHIVE FIRST (mirrors purgeLiveLedger's 2026-09-11 audit fix — a
+ *        destructive reset must never leave the only copy of the book in the
+ *        bin). The whole ledger is written to paperLedgerArchive in parts of
+ *        100 rows sharing one batchId, so no single document approaches
+ *        Convex's per-document size limit.
+ *     2. DELETE every paperTrades row.
+ *     3. DELETE the bookStats aggregate doc(s). They are lifetime counters
+ *        folded per close, so leaving them would summarise trades that no
+ *        longer exist; the existing self-heal (foldLayer2Stats -> full
+ *        recompute) rebuilds them from the empty book on the next close.
+ *     4. RESET the account(s): balance back to startBalance, and the per-pair /
+ *        scan state cleared — a stale lastSignalTimes (the 1h entry cooldown)
+ *        or a pending signal would otherwise suppress the FIRST entry of the
+ *        new window, which is exactly the row the new gates are judged from.
+ *
+ *   LIVE
+ *     5. Same shape, but REFUSES to run while liveAccount.enabled is true.
+ *        Deleting a real-money ledger while the bot is armed would bury open
+ *        exchange positions (the engine would forget them and could re-enter),
+ *        so the guard is deliberate: stop live in the UI, then reset. When it
+ *        does run, liveTrades + liveStats are archived to liveLedgerArchive
+ *        and the account's trade counters and per-pair signal state are
+ *        zeroed. `enabled`, leverage, risk% and the balance snapshots survive.
+ *
+ * NOT TOUCHED: strategyConfig (your gates), every other table, and — unless
+ * `includeSignalLog` is passed — the strategySignals decision log. The log is
+ * deliberately kept by default: it is not a trade ledger, it is the only record
+ * of the score's flow/book/spread snapshots and the A/B replays read it. Pass
+ * the flag when you want the log's window to match the ledger's.
+ *
+ * Note the paper scan has no on/off switch wired — paperAccount.enabled is
+ * written but never read by strategyTick — so a paper reset cannot pause
+ * collection. Apply the new gates in the strategy console; the first 15m close
+ * after that is the new window's first row. Safe to run repeatedly.
+ */
+import { v } from "convex/values";
+import { mutation } from "./_generated/server";
+
+/** Rows per archive document (see schema.paperLedgerArchive). */
+const ARCHIVE_PART = 100;
+
+export const resetBookData = mutation({
+  args: {
+    reason: v.optional(v.string()),
+    /** Clear the paper ledger (default true). */
+    paper: v.optional(v.boolean()),
+    /** Clear the live ledger (default true; skipped while live is armed). */
+    live: v.optional(v.boolean()),
+    /** Also delete strategySignals (default false — see the header note). */
+    includeSignalLog: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const reason = args.reason;
+    const result: {
+      paper?: {
+        batchId: string;
+        archivedTrades: number;
+        archiveParts: number;
+        deletedStatsDocs: number;
+        accountsReset: string[];
+      };
+      live?: {
+        archivedTrades: number;
+        statsReset: boolean;
+        accountReset: boolean;
+        skipped?: string;
+      };
+      signalsDeleted: number;
+      signalsRemaining: number;
+      asOf: number;
+    } = { signalsDeleted: 0, signalsRemaining: 0, asOf: Date.now() };
+
+    // ── PAPER ────────────────────────────────────────────────────────────────
+    if (args.paper ?? true) {
+      const rows = await ctx.db.query("paperTrades").collect();
+      const stats = await ctx.db.query("bookStats").collect();
+
+      const batchId = `paper-reset-${Date.now().toString(36)}`;
+      const partCount = Math.max(1, Math.ceil(rows.length / ARCHIVE_PART));
+      for (let part = 0; part < partCount; part++) {
+        await ctx.db.insert("paperLedgerArchive", {
+          purgedAt: Date.now(),
+          batchId,
+          part,
+          partCount,
+          reason,
+          book: "all",
+          tradeCount: rows.length,
+          trades: rows.slice(part * ARCHIVE_PART, (part + 1) * ARCHIVE_PART),
+          stats: part === 0 ? stats : undefined,
+        });
+      }
+
+      for (const t of rows) await ctx.db.delete(t._id);
+      for (const s of stats) await ctx.db.delete(s._id);
+
+      const accounts = await ctx.db.query("paperAccount").collect();
+      for (const acc of accounts) {
+        await ctx.db.patch(acc._id, {
+          balance: acc.startBalance ?? acc.balance,
+          lastSignalTimes: undefined,
+          pendingSignals: undefined,
+          pendingDirections: undefined,
+          lastScanBarClose: undefined,
+          fastScanUntil: undefined,
+          scanLockUntil: undefined,
+          scansToday: undefined,
+          scansDate: undefined,
+          lastScanResult: `Book reset — ${rows.length} trade(s) archived as ${batchId} — awaiting new gates`,
+        });
+      }
+
+      result.paper = {
+        batchId,
+        archivedTrades: rows.length,
+        archiveParts: partCount,
+        deletedStatsDocs: stats.length,
+        accountsReset: accounts.map((a) => a.name),
+      };
+    }
+
+    // ── LIVE ─────────────────────────────────────────────────────────────────
+    if (args.live ?? true) {
+      const acc = await ctx.db
+        .query("liveAccount")
+        .withIndex("by_name", (q) => q.eq("name", "live"))
+        .first();
+
+      if (acc?.enabled) {
+        // Refuse rather than bury open positions (see the header note).
+        result.live = {
+          archivedTrades: 0,
+          statsReset: false,
+          accountReset: false,
+          skipped: "live is ARMED (liveAccount.enabled) — stop live first, then re-run",
+        };
+      } else {
+        const trades = await ctx.db.query("liveTrades").collect();
+        const stats = await ctx.db.query("liveStats").first();
+
+        if (trades.length > 0 || stats) {
+          await ctx.db.insert("liveLedgerArchive", {
+            purgedAt: Date.now(),
+            reason,
+            tradeCount: trades.length,
+            trades: trades as unknown as any[],
+            stats: stats ?? undefined,
+          });
+        }
+        for (const t of trades) await ctx.db.delete(t._id);
+        if (stats) await ctx.db.delete(stats._id);
+
+        if (acc) {
+          await ctx.db.patch(acc._id, {
+            totalEntries: 0,
+            totalCloses: 0,
+            totalEntryErrors: 0,
+            lastSignalTimes: undefined,
+            pendingSignals: undefined,
+            entryErrors: undefined,
+            lastScanResult: "Ledger reset — awaiting re-arm with new gates",
+          });
+        }
+
+        result.live = {
+          archivedTrades: trades.length,
+          statsReset: !!stats,
+          accountReset: !!acc,
+        };
+      }
+    }
+
+    // ── OPTIONAL: the decision-time signal log ───────────────────────────────
+    const signals = await ctx.db.query("strategySignals").collect();
+    if (args.includeSignalLog) {
+      for (const s of signals) await ctx.db.delete(s._id);
+      result.signalsDeleted = signals.length;
+    } else {
+      result.signalsRemaining = signals.length;
+    }
+
+    return result;
+  },
+});
