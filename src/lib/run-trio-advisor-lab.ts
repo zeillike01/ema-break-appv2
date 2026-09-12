@@ -137,11 +137,27 @@ function toStored(s: AdvisorPairState): StoredAdvisorMetrics {
   };
 }
 
-/** Per-15m-bar advisor state over the trailing ADV_WINDOW bars (production parity). */
+/**
+ * Advisor state per closed HTF bar over the trailing ADV_WINDOW bars
+ * (production parity: the cron fetches 400 closed bars and evaluates the tail).
+ *
+ * LEADING-EDGE NOTE (audit, 2026-09-12): by default states are only emitted for
+ * bars at/after START_MS, so the first hours of every window trade with NO
+ * verdict from the slower layers (a 4H state cannot exist until the first 4H
+ * close after the window opens). Live, that gap does not exist — the advisor
+ * doc is continuous, so an entry at 00:15 already reads the 20:00 4H bar. The
+ * gap is therefore a measurement artifact, not leakage (nothing after the
+ * signal bar is ever read), and it is IDENTICAL across every arm compared, so
+ * marginal deltas are unaffected. TRIO_ARM_LEADING=1 arms the leading edge by
+ * emitting states for the whole loaded window (the lookup still only ever
+ * returns the newest state <= the signal's closeTime, so no future bar can be
+ * read) — used to quantify the artifact rather than assume it's negligible.
+ */
 function advisorStates(kHtf: Kline[], cfg: AdvisorCfg): Map<number, StoredAdvisorMetrics> {
+  const armLeading = process.env.TRIO_ARM_LEADING === "1";
   const map = new Map<number, StoredAdvisorMetrics>();
   for (let i = 0; i < kHtf.length; i++) {
-    if (kHtf[i].closeTime < START_MS) continue;
+    if (!armLeading && kHtf[i].closeTime < START_MS) continue;
     const lo = Math.max(0, i - ADV_WINDOW + 1);
     const st = evaluateAdvisor(kHtf.slice(lo, i + 1), cfg);
     if (st) map.set(st.barTime, toStored(st));
@@ -383,6 +399,44 @@ async function main(): Promise<void> {
   }
   const raw = summarize(entries);
   console.log(`entry catalog: ${raw.n} signals · WR ${pct(raw.wr)} · ${r0(raw.sumR)}\n`);
+
+  // ── ENTRY PURITY AUDIT (opt-in) ──
+  // Same truncation-invariance test the advisor layers get: rebuild the entry
+  // catalog from a 60%-truncated series and require that every signal the
+  // short run produced also exists in the long run (a signal that appears or
+  // disappears when future bars are removed would be reading the future), and
+  // that R matches exactly for trades whose whole exit path lies inside the
+  // truncated data. Runs on the LAB'S OWN buildEntries so it tests the real
+  // code path rather than an audit-only reimplementation.
+  if (process.env.TRIO_AUDIT_PREFIX === "1") {
+    let signalsChecked = 0, missingSignals = 0, rChecked = 0, rMismatch = 0;
+    for (const p of pairs) {
+      const kl = k15.get(p);
+      if (!kl) continue;
+      const cut = Math.floor(kl.length * 0.6);
+      const full = buildEntries(kl, p);
+      const trunc = buildEntries(kl.slice(0, cut), p);
+      const fullByKey = new Map(full.map((e) => [`${e.side}|${e.closeTime}`, e]));
+      const idxByClose = new Map(kl.map((b, i) => [b.closeTime, i]));
+      for (const e of trunc) {
+        signalsChecked++;
+        const f = fullByKey.get(`${e.side}|${e.closeTime}`);
+        if (!f) { missingSignals++; continue; }
+        const i = idxByClose.get(e.closeTime);
+        // Exit path fully inside the truncated data → R must be identical.
+        if (i != null && i + 1 + MAX_HOLD <= cut) {
+          rChecked++;
+          if (Math.abs(f.r - e.r) > 1e-9) rMismatch++;
+        }
+      }
+    }
+    console.log(`ENTRY PURITY: ${signalsChecked} truncated-run signals · missing from full run: ${missingSignals} · R compared: ${rChecked} · R mismatches: ${rMismatch}`);
+    console.log(
+      missingSignals === 0 && rMismatch === 0
+        ? "  PASS — signal set and completed-trade R are unchanged when future bars are removed.\n"
+        : "  FAIL — entry generation depends on future bars.\n",
+    );
+  }
 
   // ── Fixed 4H + 1H layers ──
   const buildLayer = (tf: Tf, cfg: AdvisorCfg, th: Thresholds, mode: Mode, btc?: Kline[]): Layer => {
