@@ -249,9 +249,13 @@ function toStored(s: AdvisorPairState) {
 }
 
 export const recordAdvisorTick = mutation({
-  args: { timestamp: v.number(), metrics: v.any() },
+  args: { timestamp: v.number(), metrics: v.any(), interval: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    await ctx.db.insert("advisorTicks", { timestamp: args.timestamp, metrics: args.metrics });
+    await ctx.db.insert("advisorTicks", {
+      timestamp: args.timestamp,
+      metrics: args.metrics,
+      interval: args.interval ?? "4h",
+    });
     // Prune rows older than 48h — one delete per insert is plenty (the table
     // grows at 6 rows/day on the 4H bar-aligned cadence).
     const oldest = await ctx.db
@@ -267,8 +271,13 @@ export const recordAdvisorTick = mutation({
 });
 
 export const advisorTick = action({
-  args: {},
-  handler: async (ctx): Promise<{
+  // 2026-09-12: the SAME detector now runs on two timeframes from this one
+  // action — pass { interval: "1h" } for the hourly layer (cron hours outside
+  // the 4H grid) or call with no args for the original 4H tick. Everything
+  // downstream (detector, weights, thresholds, stored doc shape) is shared;
+  // only the kline interval and the cron hour differ.
+  args: { interval: v.optional(v.union(v.literal("4h"), v.literal("1h"))) },
+  handler: async (ctx, args): Promise<{
     status: string;
     pairs: number;
     withData: number;
@@ -281,13 +290,17 @@ export const advisorTick = action({
     let vetoLong = 0;
     let vetoShort = 0;
 
+    const interval = args.interval ?? "4h";
+    const is1h = interval === "1h";
+    const tfLabel = is1h ? "1H" : "4H";
+
     // ── Dedupe guard ──
     // 4H inputs only change when a 4H bar closes. If a tick already ran in
     // the last 30 min, recomputing produces the identical doc — skip with
     // zero MEXC calls. This also makes the panel's manual "Run now" a cheap
     // no-op right after the cron fires (both serve the same closed bars).
     const newestTick: any = await ctx
-      .runQuery(api.advisor.getAdvisorState)
+      .runQuery(api.advisor.getAdvisorState, { interval })
       .catch(() => null);
     if (newestTick && Date.now() - newestTick.timestamp < 30 * 60 * 1000) {
       return {
@@ -331,7 +344,7 @@ export const advisorTick = action({
     await Promise.all(
       ADVISOR_PAIRS.map(async (pair) => {
         try {
-          const klines = await fetchKlines(pair, "4h", ADVISOR_4H_BARS);
+          const klines = await fetchKlines(pair, interval, ADVISOR_4H_BARS);
           const state = evaluateAdvisor(klines, {
             advisorVetoThreshold: vetoThreshold,
             advisorLongThreshold: longThreshold,
@@ -357,7 +370,7 @@ export const advisorTick = action({
             advisorStochRsiUseD: cfg.advisorStochRsiUseD,
           });
           if (!state) {
-            results.push(`${pair}: skip (insufficient 4H history)`);
+            results.push(`${pair}: skip (insufficient ${tfLabel} history)`);
             return;
           }
           metrics[pair] = toStored(state);
@@ -387,7 +400,10 @@ export const advisorTick = action({
     // records per trade, so the frontend's BTC behavior card shows the LIVE
     // regime without any per-render I/O. Only fills when BTC's 4H metrics
     // made it into the doc (skip silently otherwise — the doc stays valid).
-    if (metrics.BTC) {
+    // BTC 1H regime + the 4H history accumulator are 4H-layer concerns only
+    // — the hourly tick writes verdicts only, so the chart overlay keeps its
+    // one-row-per-4H-bar contract and the doc's BTC row stays regime-free.
+    if (metrics.BTC && !is1h) {
       try {
         const k1h = await fetchKlines("BTC", "1h", 720);
         if (k1h.length >= 20) {
@@ -423,12 +439,12 @@ export const advisorTick = action({
         withData,
         vetoLong,
         vetoShort,
-        results: ["no 4H data fetched — keeping previous advisor doc (fail-open)", ...results],
+        results: [`no ${tfLabel} data fetched — keeping previous advisor doc (fail-open)`, ...results],
       };
     }
 
     const now = Date.now();
-    await ctx.runMutation(api.advisor.recordAdvisorTick, { timestamp: now, metrics });
+    await ctx.runMutation(api.advisor.recordAdvisorTick, { timestamp: now, metrics, interval });
 
     return {
       status: "ok",
@@ -441,15 +457,33 @@ export const advisorTick = action({
   },
 });
 
-/** Newest advisor tick + a compact veto summary for the panel. */
+/**
+ * Newest advisor tick of ONE interval + a compact veto summary for the panel.
+ * 2026-09-12: pass { interval: "1h" } for the hourly layer. The stored
+ * `interval` field is optional (legacy 4H rows predate it), so the filter is
+ * a doc-scan over the pruned ≤48h table that treats unset as "4h" — the
+ * table holds at most ~24 rows (6×4h + 18×1h per day), so this stays cheap.
+ * The two intervals write in disjoint cron hours, so "newest of my interval"
+ * can never pick up the other layer's doc.
+ */
 export const getAdvisorState = query({
-  args: {},
-  handler: async (ctx) => {
-    const tick = await ctx.db
+  args: { interval: v.optional(v.union(v.literal("4h"), v.literal("1h"))) },
+  handler: async (ctx, args) => {
+    const want = args.interval ?? "4h";
+    const ivOf = (doc: { interval?: string } | undefined) => doc?.interval ?? "4h";
+    let tick:
+      | { timestamp: number; interval?: string; metrics: Record<string, any> }
+      | null = null;
+    for (const doc of await ctx.db
       .query("advisorTicks")
       .withIndex("by_timestamp")
       .order("desc")
-      .first();
+      .take(48)) {
+      if (ivOf(doc as any) === want) {
+        tick = doc as any;
+        break;
+      }
+    }
     if (!tick) return null;
 
     const entries = Object.entries(tick.metrics);

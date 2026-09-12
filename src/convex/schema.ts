@@ -333,6 +333,11 @@ const schema = defineSchema(
       // Stochastic RSI (2026-09-11): replaces plain RSI(14) as the advisor's
       // momentum oscillator. Kill switch + classic 14/14/3/3 params.
       advisorStochRsiEnabled: v.optional(v.boolean()),
+      // 1H advisor (2026-09-12): a SECOND run of the same detector on 1H
+      // bars, vetoing alongside the 4H layer when true. Same weights,
+      // same thresholds (the detector is timeframe-agnostic). Default
+      // UNSET (= off) until the Sep-1→now cache backtest validates it.
+      advisor1hEnabled: v.optional(v.boolean()),
       advisorStochRsiRsiPeriod: v.optional(v.number()),
       advisorStochRsiStochPeriod: v.optional(v.number()),
       advisorStochRsiKSmooth: v.optional(v.number()),
@@ -552,6 +557,7 @@ const schema = defineSchema(
     // panel readout. Rows are pruned on insert (keep <48h), like layer1Ticks.
     advisorTicks: defineTable({
       timestamp: v.number(),          // wall-clock ms of the advisor run
+      interval: v.optional(v.string()), // "4h" | "1h" (unset = legacy 4h row)
       metrics: v.record(
         v.string(),
         v.object({

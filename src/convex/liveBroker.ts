@@ -592,6 +592,7 @@ async function processPairLive(
     log: { time: number; pair: string; message: string }[];
   },
   advisorMap: Record<string, any> | null, // HTF advisor verdicts (shared per tick, fails open)
+  advisor1hMap?: Record<string, any> | null, // 1H advisor verdicts (2026-09-12, optional layer)
 ): Promise<{ pair: string; result: string; entered: boolean }> {
   try {
     // Cooldown (1h per pair since last live entry on this coin).
@@ -676,6 +677,27 @@ async function processPairLive(
         return {
           pair,
           result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.source === "btc" ? "BTC " : sideState.source === "pair+btc" ? "pair+BTC " : ""}${sideState.votes}/${sideThreshold} signals: ${sideState.reasons.join("; ")})`,
+          entered: false,
+        };
+      }
+    }
+    // 1H ADVISOR (2026-09-12): mirror of paper — same detector on 1H bars,
+    // same mode/thresholds, fails open on a stale/missing doc. Sits right
+    // after the 4H veto so a 1H-vetoed candidate also skips the ticker fetch.
+    if ((cfg as any).advisor1hEnabled) {
+      const sideThreshold =
+        signal.side === "LONG" ? cfg.advisorLongThreshold : cfg.advisorShortThreshold;
+      const sideState1h = advisorVetoForMode(
+        advisor1hMap?.[pair],
+        advisor1hMap?.BTC,
+        signal.side,
+        sideThreshold,
+        (cfg as any).advisorMode ?? "both",
+      );
+      if (sideState1h.status === "veto") {
+        return {
+          pair,
+          result: `${pair}: ${signal.side} blocked — 1H advisor veto (${sideState1h.source === "btc" ? "BTC " : sideState1h.source === "pair+btc" ? "pair+BTC " : ""}${sideState1h.votes}/${sideThreshold} signals: ${sideState1h.reasons.join("; ")})`,
           entered: false,
         };
       }
@@ -1115,11 +1137,20 @@ export const liveEntryTick = action({
       // cron, stalled deployment) fails open so stale divergence flags can
       // never veto live entries.
       const advisorState: any = await ctx
-        .runQuery(api.advisor.getAdvisorState)
+        .runQuery(api.advisor.getAdvisorState, { interval: "4h" })
         .catch(() => null);
       const advisorMap: Record<string, any> | null =
         advisorState && now - advisorState.timestamp < ADVISOR_MAX_AGE_MS
           ? advisorState.metrics
+          : null;
+      // 1H advisor layer (2026-09-12): mirror of paper — same query, same
+      // freshness gate, read only when the live config turns it on.
+      const advisor1hState: any = (cfg as any).advisor1hEnabled
+        ? await ctx.runQuery(api.advisor.getAdvisorState, { interval: "1h" }).catch(() => null)
+        : null;
+      const advisor1hMap: Record<string, any> | null =
+        advisor1hState && now - advisor1hState.timestamp < ADVISOR_MAX_AGE_MS
+          ? advisor1hState.metrics
           : null;
 
       // FAIL OPEN (reverted 2026-09-11): mirror of the paper engine — a

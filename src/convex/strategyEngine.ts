@@ -382,6 +382,7 @@ async function processPair(
   advisor: Record<string, any> | null,
   openCoinSet: Set<string>,
   ctx: any,
+  advisor1h?: Record<string, any> | null, // 1H advisor verdicts (2026-09-12, optional layer)
 ): Promise<{ pair: string; result: string }> {
   try {
     // Check cooldown — was there a recent trade on this pair?
@@ -517,6 +518,28 @@ async function processPair(
         return {
           pair,
           result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.source === "btc" ? "BTC " : sideState.source === "pair+btc" ? "pair+BTC " : ""}${sideState.votes}/${sideThreshold} signals: ${sideState.reasons.join("; ")})`,
+        };
+      }
+    }
+
+    // 1H ADVISOR (2026-09-12): the SAME detector on 1H bars, vetoing
+    // alongside the 4H layer when the book enables it. Same mode/thresholds —
+    // the hourly verdict is just a second opinion on a faster structure.
+    // Fails open (missing/stale map = no veto) exactly like the 4H layer.
+    if ((cfg as any).advisor1hEnabled) {
+      const sideThreshold =
+        signal.side === "LONG" ? cfg.advisorLongThreshold : cfg.advisorShortThreshold;
+      const sideState1h = advisorVetoForMode(
+        advisor1h?.[pair],
+        advisor1h?.BTC,
+        signal.side,
+        sideThreshold,
+        cfg.advisorMode ?? "both",
+      );
+      if (sideState1h.status === "veto") {
+        return {
+          pair,
+          result: `${pair}: ${signal.side} blocked — 1H advisor veto (${sideState1h.source === "btc" ? "BTC " : sideState1h.source === "pair+btc" ? "pair+BTC " : ""}${sideState1h.votes}/${sideThreshold} signals: ${sideState1h.reasons.join("; ")})`,
         };
       }
     }
@@ -831,11 +854,22 @@ export const strategyTick = action({
     // ADVISOR_MAX_AGE_MS; an old doc (missed cron, stalled deployment) fails
     // open so stale divergence flags can never veto trades.
     const advisorState: any = await ctx
-      .runQuery(api.advisor.getAdvisorState)
+      .runQuery(api.advisor.getAdvisorState, { interval: "4h" })
       .catch(() => null);
     const advisorMap: Record<string, any> | null =
       advisorState && Date.now() - advisorState.timestamp < ADVISOR_MAX_AGE_MS
         ? advisorState.metrics
+        : null;
+    // 1H advisor layer (2026-09-12): the same detector on 1H bars, ticking
+    // hourly. Optional (default OFF until the cache backtest validates it);
+    // read only when the paper/live config turns it on — zero extra reads
+    // while disabled. Same freshness gate as the 4H layer.
+    const advisor1hState: any = (cfg as any).advisor1hEnabled
+      ? await ctx.runQuery(api.advisor.getAdvisorState, { interval: "1h" }).catch(() => null)
+      : null;
+    const advisor1hMap: Record<string, any> | null =
+      advisor1hState && Date.now() - advisor1hState.timestamp < ADVISOR_MAX_AGE_MS
+        ? advisor1hState.metrics
         : null;
 
     // FAIL OPEN (reverted 2026-09-11): a missing/stale advisor doc must NOT
@@ -852,13 +886,18 @@ export const strategyTick = action({
         "WARNING: HTF ADVISOR DATA MISSING/STALE — scanning WITHOUT the 4H veto layer (fix the advisor cron; entries are NOT blocked)",
       );
     }
+    if ((cfg as any).advisor1hEnabled && !advisor1hMap) {
+      results.push(
+        "WARNING: 1H ADVISOR DATA MISSING/STALE — scanning WITHOUT the 1H veto layer (fix the hourly advisor cron; entries are NOT blocked)",
+      );
+    }
 
     // Process pairs in parallel batches (max PARALLEL_BATCH_SIZE concurrent)
     for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
       const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
       const batchResults = await Promise.all(
         batch.map((metrics: any) =>
-          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx)
+          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap)
         ),
       );
       for (const r of batchResults) {
