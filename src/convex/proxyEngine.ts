@@ -1,0 +1,643 @@
+/**
+ * PROXY BOOK — an INDEPENDENT paper book that trades the proxy entry mechanic.
+ *
+ * (2026-09-12, user request: "New book: Independent book, proxy mechanic".)
+ *
+ * WHY A SEPARATE BOOK. The book-comparison lab (src/lib/run-book-comparison.ts)
+ * measured two entry mechanics on identical bars, exits and advisor gate: the
+ * lab's PROXY rule (15m EMA7/30 + MACD 12/26/9 histogram flip) and the shipped
+ * layer2 signal. The proxy won per trade and per unit of drawdown at every gate
+ * and both geometries, but it only ever existed inside lab scripts. This book
+ * gives that mechanic a real forward record instead of a backtest.
+ *
+ * HOW IT DIFFERS FROM THE LAYER2 BOOK (book="layer2"):
+ *   · ENTRY: proxy-signal.ts — an EVENT on the just-closed 15m bar. Layer2's
+ *     computeLayer2Signal is a STATE (it re-asserts a direction on ~93% of
+ *     bars) and leans on flow/book scoring this price-only mechanic has none of.
+ *     The mechanic is therefore NOT configurable — EMA 7/30 + MACD 12/26/9 IS
+ *     the proxy rule.
+ *   · GATES: only the ones that are book-independent — side switches, session
+ *     allowlist, blocklist, one-open-position-per-pair, the 1h cooldown, and
+ *     the SAME 4H + 1H advisor veto stack the other books run. Layer2-only
+ *     vetoes (EMA-stretch, RSI wick, flow gate, 1H EMA trend gates) are
+ *     deliberately NOT applied: they are part of layer2's scoring contract, and
+ *     adding them here would test a different mechanic than the audited one.
+ *   · BOOK-LEVEL RULES match the lab's `sequential` convention, which is what
+ *     the head-to-head numbers came from: at most ONE open position per pair
+ *     (enforced by insertTrade's per-book openDupe key) and no new entry within
+ *     COOLDOWN_MS of the previous entry/exit.
+ *   · EXITS: SL/TP from this book's config + a 150-bar (37.5h) time stop, the
+ *     same geometry and cap the lab used. Close routes through
+ *     paperTrading.closeBookTrade so fees, slippage, funding and enrichment are
+ *     identical to every other book — a forward record is only useful if it is
+ *     comparable.
+ *
+ * ⚠ NOT APPLIED HERE (and why the live record will differ from the backtest):
+ *   · the layer2 SHORT flow gate needs live L1 flowBias, which the labs had to
+ *     disable because it cannot be replayed — the proxy book omits it for the
+ *     same reason (its absence is a documented property of the mechanic, not an
+ *     oversight);
+ *   · position sizing uses this book's OWN balance (like layer2), so the R
+ *     multiples the lab computed on a flat-0.08R fee assumption become real
+ *     compounding USD P&L here.
+ */
+
+import { v } from "convex/values";
+import { action, mutation, query } from "./_generated/server";
+import { api } from "./_generated/api";
+import type { Kline } from "../lib/types";
+import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
+import { advisorVetoForMode } from "../lib/htf-advisor";
+import {
+  DEFAULT_CONFIG,
+  resolveConfig,
+  type StrategyConfig,
+} from "../lib/layer2-signal";
+import { buildTradeEnrichment } from "./paperTrading";
+import { LAYER1_PAIRS } from "../lib/tracked-pairs";
+import {
+  PROXY_EMA_FAST,
+  PROXY_EMA_SLOW,
+  PROXY_WARMUP_BARS,
+  emaSeeded,
+  macdHistogram,
+  proxySignalAt,
+  resolveProxyExit,
+} from "../lib/proxy-signal";
+
+// ── Identity ──
+/** Book tag. MUST match paperTrading's PROXY_BOOK (bookStats + close guards). */
+const PROXY_BOOK = "proxy";
+const PROXY_CONFIG_NAME = "proxy";
+const PROXY_VARIANT = "proxy-v1";
+
+// ── Sizing / risk (mirrors the layer2 engine so books are comparable) ──
+const LEVERAGE = 60; // same as strategyEngine.LEVERAGE
+const RISK_PCT = 1; // % of THIS book's balance per trade; cfg.riskPct overrides
+const PROXY_START_BALANCE = 150; // mirrors paperTrading.START_BALANCE
+
+// ── Scan parameters ──
+const COOLDOWN_MS = 60 * 60_000; // 1h between trades per pair (layer2 parity)
+const KLINE_BARS = 240; // ≥ warm-up, plus room for a missed tick
+const MIN_BARS = PROXY_WARMUP_BARS;
+const PARALLEL_BATCH_SIZE = 6;
+/** Catch-up cap: at most this many bars per pair are evaluated in one tick. */
+const MAX_BARS_PER_SCAN = 8;
+const ADVISOR_MAX_AGE_MS = 5 * 60 * 60 * 1000;
+const TF_MS = 15 * 60_000;
+
+/**
+ * Seed for this book's OWN strategyConfig row.
+ *
+ * The advisor stack is the validated cell — 4H pair-only + 1H BTC-only at the
+ * swept operating points (see strategyEngine's 1H field docs for the evidence
+ * behind each number). SL 1.5% / TP 3% is the 2R geometry the mechanic was
+ * measured at. Everything is on this row, so the book can diverge from the
+ * other books without touching them.
+ */
+const PROXY_CONFIG_SEED: Record<string, unknown> = {
+  stopLossPct: 1.5,
+  takeProfitPct: 3.0,
+  riskPct: 1,
+  feePct: 0.06,
+  allowLong: true,
+  allowShort: true,
+  longSessions: [],
+  shortSessions: [],
+  blocklist: ["ENA"],
+  // 4H advisor layer
+  advisorEnabled: true,
+  advisorMode: "pair",
+  advisorVetoThreshold: 2,
+  advisorLongThreshold: 2,
+  advisorShortThreshold: 1,
+  advisorDivergenceAgeBars: 4,
+  advisorVwapExtremePct: 3,
+  advisorRsiExtreme: 70,
+  advisorStrongWeight: 2,
+  advisorWeakWeight: 0.5,
+  advisorMacdEnabled: true,
+  advisorMacdWeight: 1,
+  advisorMacdFast: 6,
+  advisorMacdSlow: 14,
+  advisorMacdSignal: 10,
+  advisorStochRsiEnabled: true,
+  advisorStochRsiRsiPeriod: 14,
+  advisorStochRsiStochPeriod: 14,
+  advisorStochRsiKSmooth: 3,
+  advisorStochRsiDSmooth: 3,
+  advisorStochRsiUseD: true,
+  // 1H advisor layer
+  advisor1hEnabled: true,
+  advisor1hMode: "btc",
+  advisor1hDivergenceAgeBars: 12,
+  advisor1hLongThreshold: 3.5,
+  advisor1hShortThreshold: 2.5,
+  advisor1hMacdWeight: 0.5,
+  advisor1hStochRsiRsiPeriod: 8,
+  advisor1hStochRsiStochPeriod: 8,
+};
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+/** Same session labels the other books tag trades with. */
+function sessionOf(ms: number): string {
+  const h = new Date(ms).getUTCHours();
+  if (h < 7) return "asia";
+  if (h < 13) return "london";
+  if (h < 17) return "ldn-ny";
+  if (h < 22) return "ny";
+  return "late";
+}
+
+/** 15m ATR(14) as % of price — the same context tag layer2 records at entry. */
+function atrPct15m(klines: Kline[]): number | undefined {
+  if (klines.length < 15) return undefined;
+  let sum = 0;
+  for (let i = klines.length - 14; i < klines.length; i++) {
+    sum += Math.max(
+      klines[i].high - klines[i].low,
+      Math.abs(klines[i].high - klines[i - 1].close),
+      Math.abs(klines[i].low - klines[i - 1].close),
+    );
+  }
+  const close = klines[klines.length - 1]?.close ?? 0;
+  return close > 0 ? +((sum / 14 / close) * 100).toFixed(4) : undefined;
+}
+
+/**
+ * The advisor veto stack — 4H then 1H, identical semantics to the other books
+ * (per-side thresholds, per-layer input mode, fail-open on a missing/stale doc).
+ * Returns a reason string when the side is blocked, else null.
+ */
+function advisorBlock(
+  pair: string,
+  side: "LONG" | "SHORT",
+  cfg: StrategyConfig,
+  map4h: Record<string, any> | null,
+  map1h: Record<string, any> | null,
+): string | null {
+  if (cfg.advisorEnabled) {
+    const th = side === "LONG" ? cfg.advisorLongThreshold : cfg.advisorShortThreshold;
+    const v = advisorVetoForMode(
+      map4h?.[pair],
+      map4h?.BTC,
+      side,
+      th,
+      cfg.advisorMode ?? "both",
+    );
+    if (v.status === "veto") return `4H advisor ${v.votes}/${th}`;
+  }
+  const cfgAny = cfg as any;
+  if (cfgAny.advisor1hEnabled) {
+    const th1 =
+      side === "LONG"
+        ? (cfgAny.advisor1hLongThreshold ?? cfg.advisorLongThreshold)
+        : (cfgAny.advisor1hShortThreshold ?? cfg.advisorShortThreshold);
+    const v = advisorVetoForMode(
+      map1h?.[pair],
+      map1h?.BTC,
+      side,
+      th1,
+      cfgAny.advisor1hMode ?? cfg.advisorMode ?? "both",
+    );
+    if (v.status === "veto") return `1H advisor ${v.votes}/${th1}`;
+  }
+  return null;
+}
+
+function chunk<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+// ── Seeding / account ───────────────────────────────────────────────────────
+
+/**
+ * Ensure the proxy book exists: its own paperAccount (balance + the per-pair
+ * cooldown map it owns) and its own strategyConfig row.
+ *
+ * Idempotent — safe to call at the top of both ticks. The account is a normal
+ * `paperAccount` row named "proxy", which is what paperTrading.closeTrade
+ * already looks up when crediting a close, so P&L lands on this book's balance
+ * instead of leaking into another book's.
+ */
+export const ensureProxyBook = mutation({
+  args: {},
+  handler: async (ctx) => {
+    let account = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", PROXY_BOOK))
+      .first();
+    if (!account) {
+      const id = await ctx.db.insert("paperAccount", {
+        name: PROXY_BOOK,
+        balance: PROXY_START_BALANCE,
+        startBalance: PROXY_START_BALANCE,
+        enabled: true,
+        pairs: LAYER1_PAIRS,
+        strategyVersion: PROXY_VARIANT,
+        lastSignalTimes: {},
+        totalScans: 0,
+      });
+      account = await ctx.db.get(id);
+    }
+    const config = await ctx.db
+      .query("strategyConfig")
+      .withIndex("by_name", (q) => q.eq("name", PROXY_CONFIG_NAME))
+      .first();
+    if (!config) {
+      await ctx.db.insert("strategyConfig", {
+        name: PROXY_CONFIG_NAME,
+        ...DEFAULT_CONFIG,
+        ...PROXY_CONFIG_SEED,
+        updatedAt: Date.now(),
+      } as any);
+    }
+    return account;
+  },
+});
+
+/** This book's own account (balance + enabled + scan bookkeeping). */
+export const getProxyAccount = query({
+  args: {},
+  handler: async (ctx) =>
+    ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", PROXY_BOOK))
+      .first(),
+});
+
+/** This book's own strategy config row (mechanic gates + the advisor stack). */
+export const getProxyConfig = query({
+  args: {},
+  handler: async (ctx) =>
+    ctx.db
+      .query("strategyConfig")
+      .withIndex("by_name", (q) => q.eq("name", PROXY_CONFIG_NAME))
+      .first(),
+});
+
+/** Start/stop the proxy book's scan loop (it is independent of the others). */
+export const setProxyEnabled = mutation({
+  args: { enabled: v.boolean() },
+  handler: async (ctx, args) => {
+    const account = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", PROXY_BOOK))
+      .first();
+    if (!account) return false;
+    await ctx.db.patch(account._id, { enabled: args.enabled });
+    return true;
+  },
+});
+
+/** Stamp a pair's entry/exit time so the 1h cooldown survives across ticks.
+ *  Kept on THIS book's account row — the shared `cooldowns` doc belongs to
+ *  layer2, and sharing it would let one book's entry block the other's. */
+export const noteProxyCooldown = mutation({
+  args: { coin: v.string(), time: v.number() },
+  handler: async (ctx, args) => {
+    const account = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", PROXY_BOOK))
+      .first();
+    if (!account) return false;
+    const prev = account.lastSignalTimes ?? {};
+    const existing = prev[args.coin] ?? 0;
+    await ctx.db.patch(account._id, {
+      lastSignalTimes: { ...prev, [args.coin]: Math.max(existing, args.time) },
+    });
+    return true;
+  },
+});
+
+/** Scan bookkeeping for this tick (watermark + human-readable summary). */
+export const noteProxyScan = mutation({
+  args: {
+    barClose: v.number(),
+    entries: v.number(),
+    result: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const account = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", PROXY_BOOK))
+      .first();
+    if (!account) return false;
+    await ctx.db.patch(account._id, {
+      lastScanBarClose: args.barClose,
+      lastScanTime: Date.now(),
+      lastScanResult: args.result,
+      totalScans: (account.totalScans ?? 0) + 1,
+    });
+    return true;
+  },
+});
+
+// ── Queries for the UI ──────────────────────────────────────────────────────
+
+/** Closed-trade summary doc for this book (balance header reads the account). */
+export const getProxyStats = query({
+  args: {},
+  handler: async (ctx) =>
+    ctx.db
+      .query("bookStats")
+      .withIndex("by_book", (q) => q.eq("book", PROXY_BOOK))
+      .first(),
+});
+
+/** Open positions in this book. */
+export const getProxyOpenTrades = query({
+  args: {},
+  handler: async (ctx) =>
+    ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status", (q) => q.eq("book", PROXY_BOOK).eq("status", "open"))
+      .collect(),
+});
+
+/** Most recent closed trades in this book (newest first). */
+export const getProxyClosedTrades = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) =>
+    ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status", (q) => q.eq("book", PROXY_BOOK).eq("status", "closed"))
+      .order("desc")
+      .take(Math.min(Math.max(args.limit ?? 40, 1), 200)),
+});
+
+// ── Entry tick ──────────────────────────────────────────────────────────────
+
+/**
+ * 15m bar-aligned entry scan. Runs on the same schedule as the layer2 strategy
+ * tick (:01/:16/:31/:46) so both books see the same closed bars.
+ *
+ * Per pair: fetch 15m bars → build the indicator series once → evaluate every
+ * bar after the account's watermark (capped at MAX_BARS_PER_SCAN so a long
+ * outage cannot burst) → apply the gates cheapest-first so a blocked pair never
+ * costs a price fetch → size from THIS book's balance → insertTrade.
+ *
+ * Idempotency: the signal's identity is the flip bar's closeTime, and
+ * insertTrade dedupes on (book, coin, signalTime) across all statuses, so an
+ * overlapping or repeated tick can never open a duplicate.
+ */
+export const proxyTick = action({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const account: any = await ctx.runMutation(api.proxyEngine.ensureProxyBook, {});
+    if (!account) return { status: "no-account", scanned: 0, entries: 0 };
+    if (account.enabled === false) {
+      return { status: "disabled", scanned: 0, entries: 0 };
+    }
+
+    const cfgRow: any = await ctx.runQuery(api.proxyEngine.getProxyConfig, {});
+    const cfg = resolveConfig(cfgRow);
+
+    // Advisor docs, read ONCE per tick and shared by every pair (zero extra
+    // per-entry MEXC calls), each behind the same 5h freshness gate as layer2 —
+    // a stale/missing doc fails OPEN so a stalled advisor cron can't blackout
+    // the book.
+    const advisor4h: any = await ctx
+      .runQuery(api.advisor.getAdvisorState, { interval: "4h" })
+      .catch(() => null);
+    const map4h: Record<string, any> | null =
+      advisor4h && Date.now() - advisor4h.timestamp < ADVISOR_MAX_AGE_MS
+        ? advisor4h.metrics
+        : null;
+    const want1h = (cfg as any).advisor1hEnabled === true;
+    const advisor1h: any = want1h
+      ? await ctx.runQuery(api.advisor.getAdvisorState, { interval: "1h" }).catch(() => null)
+      : null;
+    const map1h: Record<string, any> | null =
+      advisor1h && Date.now() - advisor1h.timestamp < ADVISOR_MAX_AGE_MS
+        ? advisor1h.metrics
+        : null;
+
+    const openTrades: any[] = await ctx.runQuery(api.proxyEngine.getProxyOpenTrades, {});
+    const openCoins = new Set<string>(openTrades.map((t) => t.coin));
+    const cooldowns: Record<string, number> = account.lastSignalTimes ?? {};
+    const balance = account.balance ?? PROXY_START_BALANCE;
+    const watermark: number = account.lastScanBarClose ?? 0;
+
+    // Newest CLOSED 15m bar's closeTime. Using the clock (not per-pair data)
+    // keeps the watermark immune to one pair's lagging feed, and it is only an
+    // I/O optimisation — correctness comes from insertTrade's signalTime key.
+    const newestBarClose = Math.floor(now / TF_MS) * TF_MS;
+
+    const results: string[] = [];
+    let entries = 0;
+
+    const scanPair = async (pair: string): Promise<void> => {
+      try {
+        // ── Cheapest gates first: they cost zero MEXC calls. A signal that
+        // lands while blocked is SUPPOSED to be dropped (one position at a
+        // time, and no re-entry inside the cooldown) — so skipping the fetch
+        // is not a missed trade, it is the rule. ──
+        if (openCoins.has(pair)) return;
+        if ((cfg.blocklist ?? []).includes(pair)) return;
+        const last = cooldowns[pair];
+        if (last && now - last < COOLDOWN_MS) return;
+
+        const klines = await fetchKlines(pair, "15m", KLINE_BARS);
+        if (klines.length < MIN_BARS) {
+          results.push(`${pair}: skip (${klines.length}/${MIN_BARS} bars)`);
+          return;
+        }
+        const integrity = validateKlines(klines, { intervalMs: TF_MS, minBars: MIN_BARS });
+        if (!integrity.ok) {
+          results.push(`${pair}: skip — bad candle data (${integrity.reason})`);
+          return;
+        }
+
+        const closes = klines.map((k) => k.close);
+        const hist = macdHistogram(closes);
+        const emaFastArr = emaSeeded(closes, PROXY_EMA_FAST);
+        const emaSlowArr = emaSeeded(closes, PROXY_EMA_SLOW);
+
+        // Evaluate every bar after the watermark, capped so a long outage
+        // cannot evaluate the whole series in one tick.
+        let from = klines.length - 1;
+        for (let i = PROXY_WARMUP_BARS; i < klines.length; i++) {
+          if (klines[i].closeTime > watermark) { from = i; break; }
+        }
+        from = Math.max(from, klines.length - MAX_BARS_PER_SCAN, PROXY_WARMUP_BARS);
+
+        for (let i = from; i < klines.length; i++) {
+          const sig = proxySignalAt(closes, i, { hist, emaFastArr, emaSlowArr });
+          if (!sig) continue;
+          if (sig.side === "LONG" && !cfg.allowLong) continue;
+          if (sig.side === "SHORT" && !cfg.allowShort) continue;
+          const session = sessionOf(klines[i].closeTime);
+          const allowSessions = sig.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
+          if (allowSessions.length > 0 && !allowSessions.includes(session)) continue;
+          const blocked = advisorBlock(pair, sig.side, cfg, map4h, map1h);
+          if (blocked) {
+            results.push(`${pair}: ${sig.side} blocked — ${blocked}`);
+            continue;
+          }
+          const entryPrice = await fetchTickerPrice(pair);
+          if (!entryPrice || entryPrice <= 0) {
+            results.push(`${pair}: skip (no price)`);
+            continue;
+          }
+          const slPct = cfg.stopLossPct / 100;
+          const tpPct = cfg.takeProfitPct / 100;
+          const slPrice = sig.side === "LONG"
+            ? entryPrice * (1 - slPct)
+            : entryPrice * (1 + slPct);
+          const tpPrice = sig.side === "LONG"
+            ? entryPrice * (1 + tpPct)
+            : entryPrice * (1 - tpPct);
+          const riskPct = Math.min(10, Math.max(0.1, cfg.riskPct ?? RISK_PCT));
+          const riskAmount = (balance * riskPct) / 100;
+          const sizeCoin = riskAmount / (entryPrice * slPct);
+
+          let enrich: Record<string, any> = {};
+          try {
+            enrich = await buildTradeEnrichment(pair, klines, klines[i].closeTime);
+          } catch { /* enrichment is optional context, never a blocker */ }
+
+          const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
+            coin: pair,
+            type: sig.side,
+            entryPrice,
+            slPrice,
+            tpPrice,
+            sizeCoin,
+            leverage: LEVERAGE,
+            entryTime: now,
+            signalTime: klines[i].closeTime,
+            signalPrice: entryPrice,
+            variant: PROXY_VARIANT,
+            book: PROXY_BOOK,
+            session,
+            volPct: atrPct15m(klines),
+            ...enrich,
+          });
+          if (inserted) {
+            entries++;
+            await ctx.runMutation(api.proxyEngine.noteProxyCooldown, {
+              coin: pair,
+              time: now,
+            });
+            results.push(`${pair}: ENTERED ${sig.side} @ ${entryPrice.toFixed(4)} (MACD flip ${sig.histPrev.toFixed(5)}→${sig.histCur.toFixed(5)})`);
+          } else {
+            results.push(`${pair}: ${sig.side} rejected by dedupe/open-lock`);
+          }
+        }
+      } catch (e: any) {
+        results.push(`${pair}: error ${e?.message ?? e}`);
+      }
+    };
+
+    for (const batch of chunk(LAYER1_PAIRS, PARALLEL_BATCH_SIZE)) {
+      await Promise.all(batch.map((p) => scanPair(p)));
+    }
+
+    const summary = `PROXY scanned ${LAYER1_PAIRS.length} pairs · ${entries} entr${entries === 1 ? "y" : "ies"}`;
+    await ctx.runMutation(api.proxyEngine.noteProxyScan, {
+      barClose: newestBarClose,
+      entries,
+      result: summary,
+    });
+
+    return { status: "ok", scanned: LAYER1_PAIRS.length, entries, results };
+  },
+});
+
+// ── Exit tick ───────────────────────────────────────────────────────────────
+
+/**
+ * SL/TP + time-stop resolution for this book's open positions.
+ *
+ * Runs every 5 minutes like the layer2 exit tick, but the rule set is the
+ * proxy mechanic's own: first-touch SL or TP (SL wins the tie inside a bar,
+ * matching the lab's pessimistic tie-break) and a 150-bar time stop. No
+ * trailing/ratchet — the lab measured this mechanic with a fixed bracket, and
+ * adding a trailing exit here would make the forward record incomparable to it.
+ */
+export const proxyExitTick = action({
+  args: {},
+  handler: async (ctx) => {
+    await ctx.runMutation(api.proxyEngine.ensureProxyBook, {});
+    const open: any[] = await ctx.runQuery(api.proxyEngine.getProxyOpenTrades, {});
+    const results: string[] = [];
+    let closed = 0;
+
+    for (const trade of open) {
+      try {
+        const ageBars = Math.ceil((Date.now() - trade.entryTime) / TF_MS) + 3;
+        const bars = Math.min(240, Math.max(20, ageBars + 5));
+        const klines = await fetchKlines(trade.coin, "15m", bars).catch(() => [] as Kline[]);
+        if (!klines.length) continue;
+
+        // Exit rules live in the pure, unit-tested resolveProxyExit — this
+        // action only fetches bars and hands the decision off.
+        const exit = resolveProxyExit(trade, klines, { now: Date.now() });
+        if (!exit) continue;
+
+        const didClose = await ctx.runAction(api.paperTrading.closeBookTrade, {
+          id: trade._id,
+          exitPrice: exit.exitPrice,
+          exitTime: exit.exitTime,
+          reason: exit.reason,
+          mfeR: exit.mfeR,
+          maeR: exit.maeR,
+        });
+        if (didClose) {
+          closed++;
+          await ctx.runMutation(api.proxyEngine.noteProxyCooldown, {
+            coin: trade.coin,
+            time: exit.exitTime,
+          });
+          results.push(`${trade.coin}: ${exit.reason} ${trade.type}`);
+        }
+      } catch (e: any) {
+        results.push(`${trade.coin}: exit error ${e?.message ?? e}`);
+      }
+    }
+
+    return { status: "ok", checked: open.length, closed, results };
+  },
+});
+
+// NOTE: the panel's "Run scan now" button calls `proxyTick` directly from the
+// client — an action's reference is serialisable, so no wrapper is needed. A
+// wrapper that re-entered `api.proxyEngine.*` from inside this same module made
+// the generated api type self-referential and collapsed its handler to `any`
+// (TS7022/7023), which then poisoned inference in other modules.
+
+/** Diagnostic: the newest closed bar the signal would evaluate, per pair.
+ *  Used by the proxy page to prove the mechanic is producing flips at all
+ *  without waiting for a trade. */
+export const getProxySignalProbe = action({
+  args: { pair: v.string() },
+  handler: async (_ctx, args) => {
+    const klines = await fetchKlines(args.pair, "15m", KLINE_BARS);
+    if (klines.length < MIN_BARS) return { pair: args.pair, ready: false, bars: klines.length };
+    const closes = klines.map((k) => k.close);
+    const hist = macdHistogram(closes);
+    const emaFastArr = emaSeeded(closes, PROXY_EMA_FAST);
+    const emaSlowArr = emaSeeded(closes, PROXY_EMA_SLOW);
+    const last = closes.length - 1;
+    const sig = proxySignalAt(closes, last, { hist, emaFastArr, emaSlowArr });
+    return {
+      pair: args.pair,
+      ready: true,
+      bars: klines.length,
+      barCloseTime: klines[last].closeTime,
+      emaFast: +emaFastArr[last].toFixed(6),
+      emaSlow: +emaSlowArr[last].toFixed(6),
+      histPrev: +hist[last - 1].toFixed(6),
+      histCur: +hist[last].toFixed(6),
+      trend: emaFastArr[last] > emaSlowArr[last] ? "up" : "down",
+      flip: sig ? sig.side : null,
+      resolvedSignalBar: resolveSignalBarTime(klines),
+    };
+  },
+});

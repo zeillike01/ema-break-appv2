@@ -1,0 +1,252 @@
+/**
+ * PROXY ENTRY MECHANIC — the "proxy book" signal (PURE module, no I/O).
+ *
+ * This is the entry rule the book-comparison lab measured as the better of the
+ * two mechanics (run-book-comparison.ts): a 15m EMA(7/30) trend gate plus a
+ * MACD(12,26,9) histogram zero-cross on the JUST-CLOSED bar. It is an EVENT —
+ * it fires only on the bar the histogram flips sign — as opposed to the
+ * shipped engine's layer2 signal, which is a STATE that re-asserts a direction
+ * on ~93% of bars and therefore needs the position/cooldown rules to be
+ * selective at all.
+ *
+ * ⚠ PARITY IS THE POINT. The maths below deliberately mirrors the lab's
+ * `emaSeries` / `macdHist` / `buildProxy` implementations rather than reusing
+ * layer2-signal's `ema()`, because they seed differently:
+ *   · layer2-signal.ema() seeds on data[0] (first value as the EMA),
+ *   · this module seeds with an SMA over the first `period` values and only
+ *     then recurses — which is what every audited proxy number was produced
+ *     with (664t/+115.1R anchors, the 1:3 geometry runs, the tri-layer A/B).
+ * Reusing the other seeding would silently shift the signal bars and make this
+ * book's forward record incomparable to the research it came from.
+ *
+ * The mechanic is intentionally NOT configurable: EMA 7/30 + MACD 12/26/9 IS
+ * the proxy mechanic. The book's configurable parts (SL/TP, risk, sides,
+ * sessions, blocklist, advisor stack) live on its strategyConfig row.
+ */
+
+/** Engine constants — fixed by the mechanic's definition. */
+export const PROXY_EMA_FAST = 7;
+export const PROXY_EMA_SLOW = 30;
+export const PROXY_MACD_FAST = 12;
+export const PROXY_MACD_SLOW = 26;
+export const PROXY_MACD_SIGNAL = 9;
+/** Bars of 15m history the signal needs before it is trustworthy. */
+export const PROXY_WARMUP_BARS = 200;
+/**
+ * Time stop, in 15m bars. The lab held every trade for at most 150 bars
+ * (~37.5h) so a far target could not sit open forever; the live book uses the
+ * same cap so its exits match the research.
+ */
+export const PROXY_MAX_HOLD_BARS = 150;
+
+export type ProxySide = "LONG" | "SHORT";
+
+/** Bars of the proxy book's own timeframe (15m). */
+export const PROXY_BAR_MS = 15 * 60_000;
+
+export type ProxyExitReason = "Stop Loss" | "Take Profit" | "Time Stop";
+
+export interface ProxyExit {
+  exitPrice: number;
+  exitTime: number;
+  reason: ProxyExitReason;
+  /** Best / worst excursion reached BEFORE the exit, in R. */
+  mfeR: number;
+  maeR: number;
+}
+
+/** The subset of a stored trade the exit rule needs. */
+export interface ProxyExitTrade {
+  type: string;
+  entryPrice: number;
+  slPrice: number;
+  tpPrice: number;
+  entryTime: number;
+}
+
+/** The subset of a kline the exit rule needs. */
+export interface ProxyExitBar {
+  openTime: number;
+  closeTime: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+/**
+ * Resolve the proxy book's exit for one open trade — the fixed bracket the
+ * mechanic was measured with (SL first-touch, then TP, then a time stop), plus
+ * the excursion profile that runs from the SAME walk.
+ *
+ * Pure and unit-tested because the exit rule is the one place where a subtle
+ * bug silently changes every trade's P&L in a book whose whole purpose is to
+ * produce a trustworthy forward record. Extracted from proxyEngine's exit tick
+ * (2026-09-12) so the engine is glue and this is verifiable.
+ *
+ * Rules, in the order they are evaluated per bar:
+ *   1. only bars that OPENED at/after the fill can exit the trade;
+ *   2. if a bar's range spans BOTH levels the STOP wins — the lab's pessimistic
+ *      tie-break, kept so the forward record can't look better than research;
+ *   3. a trade held `maxHoldBars` bars exits at the last close ("Time Stop"),
+ *      which is what stops a far target from sitting open forever;
+ *   4. no exit yet → null (the trade stays open).
+ */
+export function resolveProxyExit(
+  trade: ProxyExitTrade,
+  bars: ProxyExitBar[],
+  opts: { now: number; maxHoldBars?: number; barMs?: number },
+): ProxyExit | null {
+  const maxHoldBars = opts.maxHoldBars ?? PROXY_MAX_HOLD_BARS;
+  const barMs = opts.barMs ?? PROXY_BAR_MS;
+  const isLong = trade.type === "LONG";
+  const risk = Math.abs(trade.entryPrice - trade.slPrice);
+
+  const start = bars.findIndex((b) => b.openTime >= trade.entryTime);
+  const walk = start === -1 ? [] : bars.slice(start);
+  if (!walk.length) return null;
+
+  let mfeR = 0;
+  let maeR = 0;
+  for (const bar of walk) {
+    const favR = risk > 0
+      ? (isLong ? bar.high - trade.entryPrice : trade.entryPrice - bar.low) / risk
+      : 0;
+    const advR = risk > 0
+      ? (isLong ? trade.entryPrice - bar.low : bar.high - trade.entryPrice) / risk
+      : 0;
+    if (favR > mfeR) mfeR = favR;
+    if (advR > maeR) maeR = advR;
+    if (isLong ? bar.low <= trade.slPrice : bar.high >= trade.slPrice) {
+      return {
+        exitPrice: trade.slPrice,
+        exitTime: bar.closeTime,
+        reason: "Stop Loss",
+        mfeR: +mfeR.toFixed(4),
+        maeR: +maeR.toFixed(4),
+      };
+    }
+    if (isLong ? bar.high >= trade.tpPrice : bar.low <= trade.tpPrice) {
+      return {
+        exitPrice: trade.tpPrice,
+        exitTime: bar.closeTime,
+        reason: "Take Profit",
+        mfeR: +mfeR.toFixed(4),
+        maeR: +maeR.toFixed(4),
+      };
+    }
+  }
+
+  const barsSinceEntry = Math.ceil((opts.now - trade.entryTime) / barMs);
+  if (barsSinceEntry >= maxHoldBars) {
+    const last = walk[walk.length - 1];
+    return {
+      exitPrice: last.close,
+      exitTime: last.closeTime,
+      reason: "Time Stop",
+      mfeR: +mfeR.toFixed(4),
+      maeR: +maeR.toFixed(4),
+    };
+  }
+  return null;
+}
+
+export interface ProxySignal {
+  /** Index into the closes array of the bar the flip was detected ON. */
+  barIndex: number;
+  side: ProxySide;
+  histPrev: number;
+  histCur: number;
+  emaFast: number;
+  emaSlow: number;
+}
+
+/**
+ * EMA with an SMA seed over the first `period` values (lab parity).
+ * Indices below period-1 are NaN and must be treated as "not ready".
+ */
+export function emaSeeded(values: number[], period: number): number[] {
+  const out = new Array<number>(values.length).fill(NaN);
+  if (period <= 0 || values.length < period) return out;
+  const k = 2 / (period + 1);
+  let acc = 0;
+  for (let i = 0; i < period; i++) acc += values[i];
+  out[period - 1] = acc / period;
+  for (let i = period; i < values.length; i++) {
+    out[i] = values[i] * k + out[i - 1] * (1 - k);
+  }
+  return out;
+}
+
+/**
+ * MACD histogram. NaN line values (before the slow EMA is ready) are treated
+ * as 0 when seeding the signal line — the lab does the same, and the
+ * (1-k)^n seed decay makes it irrelevant by bar ~60 while keeping the two
+ * implementations byte-identical on the bars that matter.
+ */
+export function macdHistogram(
+  closes: number[],
+  fast = PROXY_MACD_FAST,
+  slow = PROXY_MACD_SLOW,
+  signal = PROXY_MACD_SIGNAL,
+): number[] {
+  const fastArr = emaSeeded(closes, fast);
+  const slowArr = emaSeeded(closes, slow);
+  const line = fastArr.map((v, i) => v - slowArr[i]);
+  const sig = emaSeeded(
+    line.map((v) => (Number.isFinite(v) ? v : 0)),
+    signal,
+  );
+  return line.map((v, i) => v - sig[i]);
+}
+
+/**
+ * Evaluate the mechanic on ONE closed bar.
+ *
+ * LONG  = histogram crosses up (prev < 0, cur >= 0) while EMA7 > EMA30.
+ * SHORT = histogram crosses down (prev > 0, cur <= 0) while EMA7 < EMA30.
+ * Returns null when the bar is not a qualifying flip (including warm-up bars).
+ */
+export function proxySignalAt(
+  closes: number[],
+  barIndex: number,
+  precomputed?: { hist: number[]; emaFastArr: number[]; emaSlowArr: number[] },
+): ProxySignal | null {
+  if (barIndex < 1 || barIndex >= closes.length) return null;
+  const { hist, emaFastArr, emaSlowArr } =
+    precomputed ?? {
+      hist: macdHistogram(closes),
+      emaFastArr: emaSeeded(closes, PROXY_EMA_FAST),
+      emaSlowArr: emaSeeded(closes, PROXY_EMA_SLOW),
+    };
+  const histPrev = hist[barIndex - 1];
+  const histCur = hist[barIndex];
+  if (!Number.isFinite(histPrev) || !Number.isFinite(histCur)) return null;
+  const emaFast = emaFastArr[barIndex];
+  const emaSlow = emaSlowArr[barIndex];
+  if (!Number.isFinite(emaFast) || !Number.isFinite(emaSlow)) return null;
+
+  let side: ProxySide | null = null;
+  if (histPrev < 0 && histCur >= 0 && emaFast > emaSlow) side = "LONG";
+  else if (histPrev > 0 && histCur <= 0 && emaFast < emaSlow) side = "SHORT";
+  if (!side) return null;
+
+  return { barIndex, side, histPrev, histCur, emaFast, emaSlow };
+}
+
+/**
+ * Every qualifying flip in a closes series, at or after `fromIndex`.
+ * Callers that scan repeatedly should compute the indicator series once and
+ * call `proxySignalAt` with `precomputed` instead — this helper is the
+ * convenience path (and the one the unit tests use).
+ */
+export function findProxySignals(closes: number[], fromIndex = PROXY_WARMUP_BARS): ProxySignal[] {
+  const hist = macdHistogram(closes);
+  const emaFastArr = emaSeeded(closes, PROXY_EMA_FAST);
+  const emaSlowArr = emaSeeded(closes, PROXY_EMA_SLOW);
+  const out: ProxySignal[] = [];
+  for (let i = Math.max(1, fromIndex); i < closes.length; i++) {
+    const sig = proxySignalAt(closes, i, { hist, emaFastArr, emaSlowArr });
+    if (sig) out.push(sig);
+  }
+  return out;
+}

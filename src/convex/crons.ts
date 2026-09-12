@@ -112,6 +112,30 @@ if (CRONS_ENABLED) {
     { interval: "1h" },
   );
 
+  // ── PROXY BOOK (2026-09-12) ──
+  // An INDEPENDENT paper book (book="proxy", its own paperAccount + config
+  // row) trading the proxy entry mechanic — 15m EMA7/30 + MACD 12/26/9
+  // histogram flip. See convex/proxyEngine.ts for why it exists and exactly
+  // which gates it does/doesn't share with layer2.
+  // Entries reuse the layer2 slot (:01/:16/:31/:46) so both books evaluate the
+  // SAME closed bar; exits run every 5 min like the layer2 exit tick.
+  // I/O: +1 kline request per pair per 15m tick (≈2.5K calls/month) while the
+  // book is enabled; it does its own fetches by design — folding it into
+  // strategyTick would have coupled this book to layer2's early-return gates.
+  crons.cron(
+    "proxy-entry-tick",
+    "1,16,31,46 * * * *",
+    api.proxyEngine.proxyTick,
+    {},
+  );
+
+  crons.interval(
+    "proxy-exit-tick",
+    { minutes: 5 },
+    api.proxyEngine.proxyExitTick,
+    {},
+  );
+
   // ── LIVE MEXC ENGINE (separate page/route, same Layer 2 auto-bot) ──
   // Entries mirror paper layer2-strategy (15m cadence, identical scoring
   // inputs); exits mirror layer2-exit-tick (5m). Both early-return cheaply

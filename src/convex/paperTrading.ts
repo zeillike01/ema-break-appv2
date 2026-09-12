@@ -28,6 +28,10 @@ const MEXC_MAKER_FEE_PCT = 0.02;
 const MEXC_TAKER_FEE_PCT = 0.06;
 const MAX_MARGIN_FRACTION = 0.85; // never commit more than 85% of balance as margin
 const START_BALANCE = 150;
+// Book tag for the independent proxy-mechanic book (convex/proxyEngine.ts).
+// NOTE: the same literal is declared in proxyEngine.ts — it is the book's
+// identity and both sides must agree, so change them together.
+const PROXY_BOOK = "proxy";
 
 // ── Simulated frictions (PAPER BOT ONLY — live fills carry the real costs) ──
 const DEFAULT_SLIPPAGE_BPS = 3;            // 0.03% — typical MEXC perp fill at these sizes
@@ -428,11 +432,20 @@ export const getLayer2ClosedSince = query({
 
 /** Full recompute of the layer2 bookStats doc from the closed book (O(n) —
  *  used ONLY to (re)seed a missing doc, never on the per-close path). */
-async function recomputeLayer2Stats(ctx: MutationCtx) {
+/**
+ * Full re-scan of ONE book's closed rows into its `bookStats` doc.
+ *
+ * Generalized from `recomputeLayer2Stats` (2026-09-12) so every book keeps its
+ * own summary doc: the proxy book (book="proxy") has the same per-book stats
+ * contract as layer2, and closeTrade's incremental fold needs a per-book
+ * fallback. Behaviour for layer2 is unchanged — same query, same payload with
+ * `book` now coming from the argument instead of the literal.
+ */
+async function recomputeBookStats(ctx: MutationCtx, book: string) {
   const closed = await ctx.db
     .query("paperTrades")
     .withIndex("by_book_status", (q) =>
-      q.eq("book", "layer2").eq("status", "closed"),
+      q.eq("book", book).eq("status", "closed"),
     )
     .collect();
   let wins = 0;
@@ -445,7 +458,7 @@ async function recomputeLayer2Stats(ctx: MutationCtx) {
     totalFeesUsd += t.totalFeesUsd ?? 0;
   }
   const payload = {
-    book: "layer2" as const,
+    book,
     closedCount: closed.length,
     wins,
     realizedPnl,
@@ -454,7 +467,7 @@ async function recomputeLayer2Stats(ctx: MutationCtx) {
   };
   const doc = await ctx.db
     .query("bookStats")
-    .withIndex("by_book", (q) => q.eq("book", "layer2"))
+    .withIndex("by_book", (q) => q.eq("book", book))
     .first();
   if (doc) await ctx.db.patch(doc._id, payload);
   else await ctx.db.insert("bookStats", payload);
@@ -468,17 +481,18 @@ async function recomputeLayer2Stats(ctx: MutationCtx) {
  * happen on the very first close or after manual deletion) it falls back to
  * the full recompute so the counters can never silently drift.
  */
-async function foldLayer2Stats(
+async function foldBookStats(
   ctx: MutationCtx,
+  book: string,
   row: { pnlUsd?: number; totalFeesUsd?: number },
   direction: 1 | -1,
 ) {
   const doc = await ctx.db
     .query("bookStats")
-    .withIndex("by_book", (q) => q.eq("book", "layer2"))
+    .withIndex("by_book", (q) => q.eq("book", book))
     .first();
   if (!doc) {
-    await recomputeLayer2Stats(ctx);
+    await recomputeBookStats(ctx, book);
     return;
   }
   const pnl = row.pnlUsd ?? 0;
@@ -506,7 +520,17 @@ export const getLayer2Stats = query({
 export const ensureLayer2Stats = mutation({
   args: {},
   handler: async (ctx) => {
-    await recomputeLayer2Stats(ctx);
+    await recomputeBookStats(ctx, "layer2");
+    return true;
+  },
+});
+
+/** Seed/refresh ANY book's stats doc (idempotent). The proxy book's page
+ *  fires this once per open, mirroring ensureLayer2Stats. */
+export const ensureBookStats = mutation({
+  args: { book: v.string() },
+  handler: async (ctx, args) => {
+    await recomputeBookStats(ctx, args.book);
     return true;
   },
 });
@@ -1088,10 +1112,13 @@ export const deleteTrade = mutation({
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
     await ctx.db.delete(args.id);
-    // Deleted closed layer2 rows would silently skew the summary doc.
-    if (trade?.book === "layer2" && trade.status === "closed") {
+    // Deleted closed rows would silently skew the book's summary doc. Guarded
+    // to the books that maintain a stats doc (layer2 = the EMA book, proxy =
+    // the proxy-mechanic book); every other book has no summary to skew.
+    const deletedBook = trade?.book ?? "main";
+    if ((deletedBook === "layer2" || deletedBook === PROXY_BOOK) && trade?.status === "closed") {
       try {
-        await foldLayer2Stats(ctx, trade, -1);
+        await foldBookStats(ctx, deletedBook, trade, -1);
       } catch (e) {
         console.error("[paperTrading] stats fold failed after delete:", e);
       }
@@ -1196,10 +1223,11 @@ export const closeTrade = mutation({
     // add this close's P&L/fees to the running counters instead of re-scanning
     // the whole closed book. Guarded: a stats failure must never block the
     // close itself — this mutation is on the bot's exit path.
-    if (bookName === "layer2") {
+    if (bookName === "layer2" || bookName === PROXY_BOOK) {
       try {
-        await foldLayer2Stats(
+        await foldBookStats(
           ctx,
+          bookName,
           { pnlUsd: args.pnlUsd, totalFeesUsd: args.totalFeesUsd },
           1,
         );
@@ -1207,6 +1235,47 @@ export const closeTrade = mutation({
         console.error("[paperTrading] stats fold failed after close:", e);
       }
     }
+  },
+});
+
+/**
+ * Close ANY book's open trade by rule, reusing the shared close path.
+ *
+ * The proxy book's exit tick needs the same fee model, slippage and
+ * enrichment that layer2 gets from `closePaperTrade` — re-implementing that in
+ * the proxy engine would have let the two books' P&L maths drift, and the
+ * whole point of an independent book is that its record is comparable. The
+ * internal helper is module-private, so this action is the seam: it re-reads
+ * the trade (idempotent — a trade already closed by anyone else is a no-op),
+ * then hands off to `closePaperTrade`, which credits the trade's OWN book's
+ * balance and folds that book's stats.
+ */
+export const closeBookTrade = action({
+  args: {
+    id: v.id("paperTrades"),
+    exitPrice: v.number(),
+    exitTime: v.number(),
+    reason: v.string(),
+    mfeR: v.optional(v.number()),
+    maeR: v.optional(v.number()),
+    timeToMfe: v.optional(v.number()),
+    timeToMae: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.runQuery(api.paperTrading.getTradeById, { id: args.id });
+    if (!trade || trade.status !== "open") return false;
+    await closePaperTrade(
+      ctx,
+      trade,
+      args.exitPrice,
+      args.exitTime,
+      args.reason,
+      args.mfeR,
+      args.maeR,
+      args.timeToMfe,
+      args.timeToMae,
+    );
+    return true;
   },
 });
 

@@ -69,6 +69,18 @@ import {
   type StoredAdvisorMetrics,
 } from "./htf-advisor";
 import { LAYER1_PAIRS } from "./tracked-pairs";
+// The proxy mechanic is now a SHARED pure module (src/lib/proxy-signal.ts) —
+// the same code the proxy paper book runs. This lab uses it directly so the
+// research and the live book can never drift apart; the audited anchors below
+// double as a parity test for that module.
+import {
+  PROXY_WARMUP_BARS,
+  macdHistogram,
+  proxySignalAt,
+  emaSeeded,
+  PROXY_EMA_FAST,
+  PROXY_EMA_SLOW,
+} from "./proxy-signal";
 
 const START_MS = Number(process.env.BOOK_START_MS) || Date.parse("2026-09-01T00:00:00.000Z");
 const END_MS = Number(process.env.BOOK_END_MS) || Date.now();
@@ -104,25 +116,6 @@ const CFG_1H = {
 // ── helpers ─────────────────────────────────────────────────────────────────
 function toK(b: { openTime: number; open: number; high: number; low: number; close: number; volume: number; closeTime: number }[]): Kline[] {
   return b.map((x) => ({ ...x, quoteVolume: x.volume, trades: 0, isClosed: true } as Kline));
-}
-
-function emaSeries(src: number[], period: number): number[] {
-  const out = new Array(src.length).fill(NaN);
-  if (src.length < period) return out;
-  const k = 2 / (period + 1);
-  let acc = 0;
-  for (let i = 0; i < period; i++) acc += src[i];
-  out[period - 1] = acc / period;
-  for (let i = period; i < src.length; i++) out[i] = src[i] * k + out[i - 1] * (1 - k);
-  return out;
-}
-
-function macdHist(closes: number[], f = 12, s = 26, g = 9): number[] {
-  const fast = emaSeries(closes, f);
-  const slow = emaSeries(closes, s);
-  const line = fast.map((v, i) => v - slow[i]);
-  const sig = emaSeries(line.map((v) => (Number.isFinite(v) ? v : 0)), g);
-  return line.map((v, i) => v - sig[i]);
 }
 
 /** ATR(14) as a percentage of close, at bar i (Wilder smoothing). */
@@ -169,21 +162,23 @@ function simExit(kl: Kline[], start: number, side: Side): { r: number; exitIdx: 
   return { r: ((side === "LONG" ? last - e : e - last) / e) / SL_PCT - FEE_R, exitIdx: j };
 }
 
-/** PROXY mechanic — MACD histogram zero-cross gated by EMA7 vs EMA30. */
+/**
+ * PROXY mechanic — MACD histogram zero-cross gated by EMA7 vs EMA30, via the
+ * shared module. `fromIndex` is the module's documented warm-up so the two
+ * agree exactly; the closeTime filter is the lab's window start.
+ */
 function proxySignals(kl: Kline[], pair: string): Signal[] {
+  void pair;
   const closes = kl.map((k) => k.close);
-  const ema7 = emaSeries(closes, 7);
-  const ema30 = emaSeries(closes, 30);
-  const hist = macdHist(closes);
+  const hist = macdHistogram(closes);
+  const emaFastArr = emaSeeded(closes, PROXY_EMA_FAST);
+  const emaSlowArr = emaSeeded(closes, PROXY_EMA_SLOW);
   const out: Signal[] = [];
-  for (let i = WARMUP; i < kl.length - 1; i++) {
+  for (let i = PROXY_WARMUP_BARS; i < kl.length - 1; i++) {
     if (kl[i].closeTime < START_MS) continue;
-    const h0 = hist[i - 1], h1 = hist[i];
-    if (!Number.isFinite(h0) || !Number.isFinite(h1)) continue;
-    const side: Side | null = h0 < 0 && h1 >= 0 && ema7[i] > ema30[i] ? "LONG"
-      : h0 > 0 && h1 <= 0 && ema7[i] < ema30[i] ? "SHORT" : null;
-    if (!side) continue;
-    out.push({ barIdx: i, side, signalTime: kl[i].closeTime });
+    const s = proxySignalAt(closes, i, { hist, emaFastArr, emaSlowArr });
+    if (!s) continue;
+    out.push({ barIdx: i, side: s.side, signalTime: kl[i].closeTime });
   }
   return out;
 }
