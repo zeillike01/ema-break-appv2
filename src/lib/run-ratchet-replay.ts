@@ -35,6 +35,50 @@
  * replay is wrong and no variant result below may be believed.
  *
  * Usage: bun run src/lib/run-ratchet-replay.ts /tmp/trades-export.json
+ *
+ * ── VERDICT (2026-09-12): settled. Two answers, one of them negative. ──
+ *
+ * 1. BREAKEVEN LOCKS: dead. Every BE variant ties or loses to the fixed SL/TP
+ *    net of costs, at every stop distance, in both intrabar columns. A lock at
+ *    0R stops you out at your entry price on the bar that armed it: win rate
+ *    collapses to 11-20% while the R saved is zero. Do not revisit.
+ *
+ * 2. POSITIVE-LOCK TRAIL: real, and the only change worth making. At the
+ *    unchanged 1.5% stop it moves the production-stop book from ~-49R to ~-5R
+ *    net (365 trades, both intrabar assumptions), cutting max drawdown from
+ *    ~-49R to ~-12/-19R. But it does NOT make the book profitable: the gross
+ *    edge is ~0 and costs are ~-38R, so the trail is a DRAWDOWN fix, not a
+ *    profit source. Any claim that it creates an edge is wrong.
+ *
+ * 3. STOP DISTANCE: do NOT widen it. This is the negative result the grid
+ *    exists to produce. Widening the stop (same RRR) does cut drag in R —
+ *    measured 0.095R/trade at 1.5% -> 0.052R at 3%, worth ~-16R over 365
+ *    trades — and it improves the BASELINE from -49R to -23R. But it is a
+ *    SUBSTITUTE for the trail, not a complement: with the trail on, the net is
+ *    flat-to-worse as the stop widens (+1R at 2%, -5R at 3%), while mean hold
+ *    time TRIPLES (7.4 bars at 1.5% -> 24.9 bars at 3%). Equal R for 3.4x the
+ *    capital tied up is a worse strategy, and R cannot see it.
+ *
+ *    The one genuinely useful thing the grid shows about distance: a 1.0% stop
+ *    makes the result a COIN FLIP on the intrabar guess (28R spread between the
+ *    conservative and optimistic columns for the trail). At 1.5-2% the spread
+ *    collapses to 0-7R. That is an argument for NOT going tighter, not for
+ *    going wider.
+ *
+ * 4. SETTLED CONFIG: keep stopLossPct 1.5% (and each trade's recorded RRR),
+ *    arm the trail at +0.5R, lock +0.5R, step 0.25R. Chosen over the equally
+ *    scoring `arm 0.3 / lock 0.3 / step 0.5` (78.4% WR, maxDD -12.1R) because
+ *    its worst-case is better (-4.8R vs -5.5R) and its typical win (+0.5R+
+ *    locked) is large relative to exit slippage, whereas the 0.3R variant locks
+ *    a win so small that the taker exit slip is ~11% of it — a real fill risk
+ *    the replay prices only crudely.
+ *
+ * IMPLEMENTATION NOTE: the schema already has `trailPeakR` / `trailLockPrice`
+ * on `paperTrades` ("tpMode rlock"), and `backtest.ts` already implements the
+ * exact rung maths (`lockStartR + floor((peakR-start)/step)*step`). But BOTH
+ * live engines ignore the fields — `paperTrading.ts` and `liveBroker.ts` exit on
+ * a bare `price <= sl || price >= tp`, so this is an engine change, not a knob.
+ * Live places exchange bracket orders, so it needs its own pass.
  */
 
 import * as fs from "fs";
@@ -49,7 +93,10 @@ const TRADES_FILE = process.argv[2] ?? "/tmp/trades-export.json";
 const K15M_CACHE = "/tmp/k15m-cache.json";
 const K15M_BARS = 1500; // ~15.6 days of 15m — covers 09-02 → 09-11 with slack
 const MAX_BARS = 600; // 150h cap per trade (150 bars was the observed max)
-const PROD_STOP_BPS = 100; // exclude the 0.30%-stop cohort entirely
+const PROD_STOP_BPS = 100; // exclude the 0.30%-stop cohort entirely. Every
+// surviving trade runs a 1.5% stop; only the TP varies (RRR 1.33/1.5/1.67/2/2.67
+// across five date windows), which is why the stop grid keeps each trade's own
+// recorded RRR instead of imposing one.
 
 interface Trade {
   coin: string;
@@ -126,17 +173,54 @@ interface ReplayResult {
   bars: number;
 }
 
+/** Exit geometry for one replay. Entry is always the recorded fill. */
+interface Geo {
+  sl: number;
+  tp: number;
+  riskDist: number;
+}
+
+type RrrMode = "sameRRR" | "sameTP";
+
+/**
+ * Synthesise exit geometry for a stop-distance variant.
+ *
+ *   sameRRR — the TP scales with the stop, so the trade keeps its own recorded
+ *             reward:risk. Both engine knobs move together.
+ *   sameTP  — the TP stays at the recorded price, so RRR shrinks as the stop
+ *             widens. This is what you get if you turn `stopLossPct` up alone.
+ *
+ * Under the engine's fixed-fractional-risk sizing (1% risk per trade) the dollar
+ * PnL of a trade is `risk$ x R` at ANY stop distance, so R stays the comparable
+ * unit across cells in both modes — no normalisation needed.
+ */
+function geoFor(t: Trade, stopPct: number, rrrMode: RrrMode): Geo | null {
+  const entry = t.entryPrice!;
+  const recRisk = Math.abs(entry - t.slPrice!);
+  if (!(recRisk > 0)) return null;
+  const recRrr = Math.abs(t.tpPrice! - entry) / recRisk;
+  if (!(recRrr > 0)) return null;
+  const dir = t.type === "LONG" ? 1 : -1;
+  const riskDist = (stopPct / 100) * entry;
+  if (!(riskDist > 0)) return null;
+  return {
+    sl: entry - dir * riskDist,
+    tp: rrrMode === "sameRRR" ? entry + dir * riskDist * recRrr : t.tpPrice!,
+    riskDist,
+  };
+}
+
 /**
  * Replay one trade over its own bars. Returns null when the bars do not
  * resolve the trade inside MAX_BARS (a data problem, counted and reported).
  */
-function replay(t: Trade, bars: K[], v: Variant, mode: Mode): ReplayResult | null {
+function replay(t: Trade, bars: K[], v: Variant, mode: Mode, geo: Geo): ReplayResult | null {
   const entry = t.entryPrice!;
-  const sl = t.slPrice!;
-  const tp = t.tpPrice!;
+  const sl = geo.sl;
+  const tp = geo.tp;
   const long = t.type === "LONG";
   const dir = long ? 1 : -1;
-  const riskDist = Math.abs(entry - sl);
+  const riskDist = geo.riskDist;
   if (!(riskDist > 0) || !(tp > 0)) return null;
 
   let peakR = 0;
@@ -295,10 +379,16 @@ async function main() {
     // comparing variants over different trade sets would be meaningless.
     const runs = new Map<string, Map<Mode, ReplayResult>>();
     let ok = true;
+    // Baseline geometry = the recorded fill untouched.
+    const recGeo: Geo = {
+      sl: t.slPrice!,
+      tp: t.tpPrice!,
+      riskDist: Math.abs(t.entryPrice! - t.slPrice!),
+    };
     for (const v of VARIANTS) {
       const per = new Map<Mode, ReplayResult>();
       for (const m of modes) {
-        const res = replay(t, k, v, m);
+        const res = replay(t, k, v, m, recGeo);
         if (!res) {
           ok = false;
           break;
@@ -508,6 +598,209 @@ async function main() {
   console.log("  optimistic column is the ceiling a lock could achieve, the");
   console.log("  conservative one the floor. A variant that wins in only one");
   console.log("  column is an artefact of the intrabar guess.");
+
+  // ── STOP-DISTANCE x TRAIL GRID ──
+  // Issue #1's corrected exit is a positive-lock trail. Issue #3 says the 1.5%
+  // stop sits INSIDE the adverse noise of our own winners. They are not
+  // separable: cost in R is costPct / slPct, so widening the stop cuts the drag
+  // that the trail's taker lock exits have to overcome. One grid, both axes.
+  //
+  // Every cell is NET of the validated cost model. Cells only count trades that
+  // resolve in EVERY cell — otherwise a cell could be flattered by an easier
+  // trade set rather than by better exit geometry.
+  const GRID_STOPS = [1.0, 1.5, 2.0, 2.5, 3.0];
+  const SHORT: Record<string, string> = {
+    baseline: "baseline",
+    "be0.5": "BE .5",
+    "trail0.25@0.5": "T.25@.5",
+    "trail0.5@0.5": "T.50@.5",
+    "trail0.5@0.3": "T.50@.3",
+    "trail1.0@0.5": "T1.0@.5",
+  };
+  const GRID_VARIANTS = Object.keys(SHORT).map((k) => VARIANTS.find((v) => v.key === k)!);
+  const rrrModes: RrrMode[] = ["sameRRR", "sameTP"];
+
+  interface Combo {
+    rrrMode: RrrMode;
+    stopPct: number;
+    vk: string;
+    m: Mode;
+    res: (ReplayResult | null)[];
+  }
+  const combos: Combo[] = [];
+  for (const rrrMode of rrrModes)
+    for (const stopPct of GRID_STOPS)
+      for (const v of GRID_VARIANTS)
+        for (const m of modes)
+          combos.push({
+            rrrMode,
+            stopPct,
+            vk: v.key,
+            m,
+            res: used.map((t) => {
+              const g = geoFor(t, stopPct, rrrMode);
+              return g ? replay(t, cache[t.coin], v, m, g) : null;
+            }),
+          });
+  const common = used
+    .map((_, i) => i)
+    .filter((i) => combos.every((c) => c.res[i] !== null));
+  const chrono = common
+    .slice()
+    .sort((a, b) => (used[a].exitTime ?? 0) - (used[b].exitTime ?? 0));
+  const cell = (rrrMode: RrrMode, stopPct: number, vk: string, m: Mode) =>
+    combos.find((x) => x.rrrMode === rrrMode && x.stopPct === stopPct && x.vk === vk && x.m === m)!;
+
+  console.log("");
+  console.log("═══════════════════════════════════════════════════════════════════");
+  console.log("  STOP DISTANCE x TRAIL — the two must be decided together");
+  console.log("═══════════════════════════════════════════════════════════════════");
+  console.log("  entry = recorded fill in every cell; only the stop (and target) moves");
+  console.log("  each cell: NET sumR + win rate · common trade set");
+  console.log(`  common trade set: ${common.length}/${used.length} resolve in every cell`);
+
+  for (const rrrMode of rrrModes) {
+    for (const m of modes) {
+      console.log("");
+      console.log(
+        `  ${rrrMode === "sameRRR" ? "TP SCALES with stop (recorded RRR kept)" : "TP FIXED at recorded price (RRR shrinks)"}  ·  ${m}  ·  NET R`,
+      );
+      console.log("  stop".padEnd(9) + GRID_VARIANTS.map((v) => SHORT[v.key].padStart(15)).join(""));
+      for (const stopPct of GRID_STOPS) {
+        let line = `  ${`${stopPct}%`.padEnd(7)}`;
+        for (const v of GRID_VARIANTS) {
+          const c = cell(rrrMode, stopPct, v.key, m);
+          const net = common.map((i) => c.res[i]!.netR);
+          const sum = net.reduce((s, x) => s + x, 0);
+          const wr = (net.filter((x) => x > 0).length / net.length) * 100;
+          line += `${`${sum >= 0 ? "+" : ""}${sum.toFixed(0)} ${wr.toFixed(0)}%`.padStart(15)}`;
+        }
+        console.log(line);
+      }
+      let dragLine = "  drag/R".padEnd(9);
+      for (const stopPct of GRID_STOPS) {
+        const c = cell(rrrMode, stopPct, "baseline", m);
+        const drag = common.reduce((s, i) => s + (c.res[i]!.r - c.res[i]!.netR), 0) / common.length;
+        dragLine += drag.toFixed(3).padStart(15);
+      }
+      console.log(dragLine);
+    }
+  }
+
+  // Where the R comes from: exit mix at each stop for the leading trail.
+  console.log("");
+  console.log("  exit mix — TRAIL 0.5R from 0.5R (conservative, sameRRR)");
+  console.log("  " + "stop".padEnd(7) + "TP".padStart(8) + "lock".padStart(8) + "SL".padStart(8) + "NET".padStart(9));
+  for (const stopPct of GRID_STOPS) {
+    const c = cell("sameRRR", stopPct, "trail0.5@0.5", "conservative");
+    let tp = 0;
+    let lk = 0;
+    let sl = 0;
+    let net = 0;
+    for (const i of common) {
+      const r = c.res[i]!;
+      if (r.reason === "Take Profit") tp++;
+      else if (r.reason === "Trail Lock") lk++;
+      else sl++;
+      net += r.netR;
+    }
+    const held = common.reduce((s, i) => s + c.res[i]!.bars, 0) / common.length;
+    console.log(
+      "  " + `${stopPct}%`.padEnd(7) + String(tp).padStart(8) + String(lk).padStart(8) +
+        String(sl).padStart(8) + net.toFixed(1).padStart(9) + `   ${held.toFixed(1)} bars held`,
+    );
+  }
+
+  // Best cell under each intrabar assumption — a winner must top BOTH lists.
+  console.log("");
+  console.log("  best cell per intrabar assumption (NET R on the common set)");
+  for (const m of modes) {
+    let best = { net: -Infinity, label: "", dd: 0, wr: 0 };
+    for (const rrrMode of rrrModes)
+      for (const stopPct of GRID_STOPS)
+        for (const v of GRID_VARIANTS) {
+          const c = cell(rrrMode, stopPct, v.key, m);
+          const rs = chrono.map((i) => c.res[i]!.netR);
+          const net = rs.reduce((s, x) => s + x, 0);
+          if (net > best.net)
+            best = {
+              net,
+              label: `${rrrMode} ${stopPct}% ${v.key}`,
+              dd: maxDrawdownR(rs),
+              wr: (rs.filter((x) => x > 0).length / rs.length) * 100,
+            };
+        }
+    console.log(
+      `    ${m.padEnd(11)} ${best.label.padEnd(30)} net ${best.net.toFixed(1)}R  WR ${best.wr.toFixed(1)}%  maxDD ${best.dd.toFixed(1)}R`,
+    );
+  }
+
+  // ── ROBUSTNESS LEADERBOARD ──
+  // The two intrabar columns disagree about the winner, so the ranking that
+  // matters is on the WORST case, not the best. `min` = the fill you get if
+  // every ambiguous bar resolves against you; `spread` = optimistic minus
+  // conservative, i.e. how much of the result rests on a guess about the
+  // inside of a 15m bar. A cell with a big positive `min` and a small `spread`
+  // is a cell that survives not knowing the answer. A cell with a large spread
+  // is a coin flip dressed as a point estimate.
+  interface Ranked {
+    rrrMode: RrrMode;
+    stopPct: number;
+    vk: string;
+    cons: number;
+    opti: number;
+    min: number;
+    spread: number;
+    wr: number;
+    dd: number;
+  }
+  const ranked: Ranked[] = [];
+  for (const rrrMode of rrrModes)
+    for (const stopPct of GRID_STOPS)
+      for (const v of GRID_VARIANTS) {
+        const sum = (m: Mode) => chrono.reduce((s, i) => s + cell(rrrMode, stopPct, v.key, m).res[i]!.netR, 0);
+        const cons = sum("conservative");
+        const opti = sum("optimistic");
+        const rs = chrono.map((i) => cell(rrrMode, stopPct, v.key, "conservative").res[i]!.netR);
+        ranked.push({
+          rrrMode,
+          stopPct,
+          vk: v.key,
+          cons,
+          opti,
+          min: Math.min(cons, opti),
+          spread: opti - cons,
+          wr: (rs.filter((x) => x > 0).length / rs.length) * 100,
+          dd: maxDrawdownR(rs),
+        });
+      }
+  ranked.sort((a, b) => b.min - a.min);
+
+  console.log("");
+  console.log("  ROBUSTNESS LEADERBOARD — ranked on the WORST intrabar assumption");
+  console.log(
+    "  " + "stop".padEnd(6) + "variant".padEnd(14) + "rrr".padEnd(9) + "cons".padStart(8) +
+      "opti".padStart(8) + "MIN".padStart(8) + "spread".padStart(8) + "WR".padStart(7) + "maxDD".padStart(8),
+  );
+  for (const r of ranked.slice(0, 12)) {
+    console.log(
+      "  " + `${r.stopPct}%`.padEnd(6) + SHORT[r.vk].padEnd(14) +
+        (r.rrrMode === "sameRRR" ? "same RRR" : "fixed TP").padEnd(9) +
+        r.cons.toFixed(1).padStart(8) + r.opti.toFixed(1).padStart(8) +
+        r.min.toFixed(1).padStart(8) + r.spread.toFixed(1).padStart(8) +
+        r.wr.toFixed(1).padStart(7) + r.dd.toFixed(1).padStart(8),
+    );
+  }
+  console.log("");
+  console.log("  the same cells by `spread` — how much of the answer is a 15m-bar guess");
+  const bySpread = ranked.slice().sort((a, b) => Math.abs(a.spread) - Math.abs(b.spread));
+  for (const r of bySpread.slice(0, 6)) {
+    console.log(
+      "  " + `${r.stopPct}%`.padEnd(6) + SHORT[r.vk].padEnd(14) +
+        (r.rrrMode === "sameRRR" ? "same RRR" : "fixed TP").padEnd(9) +
+        `spread ${r.spread.toFixed(1)}R   MIN ${r.min.toFixed(1)}R   cons ${r.cons.toFixed(1)}R`,
+    );
+  }
 }
 
 function byExitOrder(trades: Trade[], res: ReplayResult[]): number[] {
