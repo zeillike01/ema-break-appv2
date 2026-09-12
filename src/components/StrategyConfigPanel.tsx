@@ -194,6 +194,10 @@ export function StrategyConfigPanel() {
   const [advisorSaving, setAdvisorSaving] = useState(false);
   const [advisorFlash, setAdvisorFlash] = useState<string | null>(null);
   const advisorState = useQuery(api.advisor.getAdvisorState as any);
+  // 1H advisor (2026-09-12): same detector on hourly bars, optional second
+  // layer. Reads the interval="1h" advisor doc the hourly cron writes.
+  const [advisor1hEnabled, setAdvisor1hEnabled] = useState(false);
+  const advisor1hState = useQuery(api.advisor.getAdvisorState as any, { interval: "1h" });
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastSaved, setLastSaved] = useState<string>("");
@@ -243,6 +247,7 @@ export function StrategyConfigPanel() {
     setLiveBreakerEnabled((config as any).liveBreakerEnabled !== false);
     setAdvisorEnabled((config as any).advisorEnabled === true);
     setAdvisorMode((config as any).advisorMode ?? "both");
+    setAdvisor1hEnabled((config as any).advisor1hEnabled === true);
     // EMPTY array = unrestricted (default). Stored docs written before this
     // feature exist lack the fields, so fall back to [].
     setLongSessions((config as any).longSessions ?? []);
@@ -375,14 +380,33 @@ export function StrategyConfigPanel() {
     }
   };
 
-  const handleRunAdvisor = async () => {
+  // 1H advisor toggle (2026-09-12): the SAME detector/weights as the 4H
+  // layer, evaluated on hourly bars. Off by default until the cache backtest
+  // validates it; when on it vetoes with the book's own thresholds.
+  const toggleAdvisor1h = async () => {
+    if (!(await askLiveConfirm("Changing the 1H advisor — when on, its hourly divergence/exhaustion veto also gates entries on this book (stacks with the 4H layer)."))) return;
+    const next = !advisor1hEnabled;
+    setAdvisor1hEnabled(next);
+    setAdvisorSaving(true);
+    try {
+      await updateConfig({ book, advisor1hEnabled: next } as any);
+      setAdvisorFlash(`1H ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setAdvisor1hEnabled(!next);
+      setAdvisorFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setAdvisorSaving(false);
+    }
+  };
+
+  const handleRunAdvisor4h = async () => {
     setRunning("advisor");
     setRunOutput(["Running HTF advisor (4H divergence + volume-exhaustion scan for all tracked pairs)..."]);
     setShowOutput(true);
     try {
       const result = await runAdvisor({});
       setRunOutput([
-        `HTF advisor complete:`,
+        "HTF advisor complete:",
         `  Pairs: ${result.pairs} · with 4H data: ${result.withData}`,
         `  Vetoing LONG: ${result.vetoLong} · vetoing SHORT: ${result.vetoShort}`,
         "",
@@ -390,6 +414,29 @@ export function StrategyConfigPanel() {
       ]);
     } catch (e: any) {
       setRunOutput([`HTF advisor error: ${e?.message ?? "request failed"}`]);
+    } finally {
+      setRunning(null);
+    }
+  };
+
+  // 1H advisor manual scan (2026-09-12): the same action with interval=1h —
+  // computes hourly verdicts for every tracked pair (skip guard: no-op if a
+  // 1H scan ran within the last 30 min).
+  const handleRunAdvisor1h = async () => {
+    setRunning("advisor");
+    setRunOutput(["Running 1H advisor (hourly divergence + volume-exhaustion scan for all tracked pairs)..."]);
+    setShowOutput(true);
+    try {
+      const result = await runAdvisor({ interval: "1h" });
+      setRunOutput([
+        "1H advisor complete:",
+        `  Pairs: ${result.pairs} · with 1H data: ${result.withData}`,
+        `  Vetoing LONG: ${result.vetoLong} · vetoing SHORT: ${result.vetoShort}`,
+        "",
+        ...result.results,
+      ]);
+    } catch (e: any) {
+      setRunOutput([`1H advisor error: ${e?.message ?? "request failed"}`]);
     } finally {
       setRunning(null);
     }
@@ -924,6 +971,68 @@ export function StrategyConfigPanel() {
               ))}
             </div>
           )}
+
+          {/* ── 1H advisor layer (2026-09-12) ── */}
+          <div className="mt-3 border-t border-white/60 pt-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <Radar className="size-3.5 text-teal-600" />
+                  <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">1H Advisor · hourly</h4>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                  The SAME detector/weights on 1H bars — a faster second opinion that stacks with the 4H layer (either veto blocks).
+                  Shares the pair/BTC mode and thresholds above. Data refreshes hourly (own cron at :03).
+                </p>
+                {advisor1hState && (
+                  <p className={cn("mt-1 text-[11px]", advisor1hState.ageMs > 5 * 60 * 60 * 1000 ? "text-amber-600" : "text-slate-500")}>
+                    {advisor1hState.ageMs > 5 * 60 * 60 * 1000
+                      ? `Stale — last scan ${Math.round(advisor1hState.ageMs / 3600000)}h ago`
+                      : `Last scan ${Math.max(1, Math.round(advisor1hState.ageMs / 60000))}m ago · ${advisor1hState.pairs} pairs`}
+                    {advisor1hEnabled
+                      ? ` · ${advisor1hState.vetoLong} vetoing LONG · ${advisor1hState.vetoShort} vetoing SHORT`
+                      : " · computing (not enforced)"}
+                  </p>
+                )}
+                {!advisor1hState && (
+                  <p className="mt-1 text-[11px] text-amber-600">No 1H advisor data yet — run the 1H scan below.</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={toggleAdvisor1h}
+                disabled={advisorSaving}
+                className={cn(
+                  "shrink-0 rounded-xl border px-3 py-2 text-[10px] font-bold transition-all disabled:opacity-50",
+                  advisor1hEnabled
+                    ? "border-teal-300/50 bg-teal-500/10 text-teal-700"
+                    : "border-slate-300/50 bg-slate-500/10 text-slate-600",
+                )}
+              >
+                {advisor1hEnabled ? "Enforced" : "Off"}
+              </button>
+            </div>
+            {advisor1hEnabled && advisor1hState && advisor1hState.vetoed.length > 0 && (
+              <div className="mt-2.5 max-h-28 space-y-1.5 overflow-y-auto rounded-xl border border-white/50 bg-white/35 p-2">
+                {advisor1hState.vetoed.slice(0, 8).map((v: any) => (
+                  <div key={v.pair} className="flex items-start gap-2 text-[10px] leading-snug">
+                    <span className="mt-0.5 shrink-0 rounded-md border border-white/60 bg-white/60 px-1.5 py-0.5 font-mono font-bold text-slate-700">
+                      {v.pair}
+                    </span>
+                    <span className="text-slate-600">
+                      {v.longStatus === "veto" && (
+                        <span className="font-bold text-rose-600">LONG ✕ ({Number(v.longVotes).toFixed(1)}v) </span>
+                      )}
+                      {v.shortStatus === "veto" && (
+                        <span className="font-bold text-rose-600">SHORT ✕ ({Number(v.shortVotes).toFixed(1)}v) </span>
+                      )}
+                      {[...(v.longReasons ?? []), ...(v.shortReasons ?? [])].slice(0, 1).join(" · ")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </section>
 
         {/* ── Hard EMA trend gates (2026-09-10) ── */}

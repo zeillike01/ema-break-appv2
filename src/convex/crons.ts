@@ -97,6 +97,21 @@ if (CRONS_ENABLED) {
     {},
   );
 
+  // ── 1H ADVISOR (2026-09-12) ──
+  // The SAME detector on 1H bars (pass { interval: "1h" }): fires hourly at
+  // :03 — 1 min after each 1H close + 2 min clear of the 4H tick in the
+  // shared hours (00/04/08/12/16/20 UTC) so the two layers never race.
+  // Writes to the same advisorTicks table with interval="1h"; getAdvisorState
+  // filters per interval, and strategyTick/liveBroker only read the 1H doc
+  // when the book's advisor1hEnabled is on. 30-min dedupe guard in
+  // advisorTick makes a manual "Run now" right after the cron a no-op.
+  crons.cron(
+    "advisor-1h-tick",
+    "3 * * * *",
+    api.advisor.advisorTick,
+    { interval: "1h" },
+  );
+
   // ── LIVE MEXC ENGINE (separate page/route, same Layer 2 auto-bot) ──
   // Entries mirror paper layer2-strategy (15m cadence, identical scoring
   // inputs); exits mirror layer2-exit-tick (5m). Both early-return cheaply
