@@ -682,22 +682,26 @@ async function processPairLive(
       }
     }
     // 1H ADVISOR (2026-09-12): mirror of paper — same detector on 1H bars,
-    // same mode/thresholds, fails open on a stale/missing doc. Sits right
-    // after the 4H veto so a 1H-vetoed candidate also skips the ticker fetch.
+    // own per-side thresholds (advisor1hLongThreshold / advisor1hShort-
+    // Threshold, falling back to the shared advisor thresholds), fails open
+    // on a stale/missing doc. Sits right after the 4H veto so a 1H-vetoed
+    // candidate also skips the ticker fetch.
     if ((cfg as any).advisor1hEnabled) {
-      const sideThreshold =
-        signal.side === "LONG" ? cfg.advisorLongThreshold : cfg.advisorShortThreshold;
+      const sideThreshold1h =
+        signal.side === "LONG"
+          ? ((cfg as any).advisor1hLongThreshold ?? cfg.advisorLongThreshold)
+          : ((cfg as any).advisor1hShortThreshold ?? cfg.advisorShortThreshold);
       const sideState1h = advisorVetoForMode(
         advisor1hMap?.[pair],
         advisor1hMap?.BTC,
         signal.side,
-        sideThreshold,
+        sideThreshold1h,
         (cfg as any).advisorMode ?? "both",
       );
       if (sideState1h.status === "veto") {
         return {
           pair,
-          result: `${pair}: ${signal.side} blocked — 1H advisor veto (${sideState1h.source === "btc" ? "BTC " : sideState1h.source === "pair+btc" ? "pair+BTC " : ""}${sideState1h.votes}/${sideThreshold} signals: ${sideState1h.reasons.join("; ")})`,
+          result: `${pair}: ${signal.side} blocked — 1H advisor veto (${sideState1h.source === "btc" ? "BTC " : sideState1h.source === "pair+btc" ? "pair+BTC " : ""}${sideState1h.votes}/${sideThreshold1h} signals: ${sideState1h.reasons.join("; ")})`,
           entered: false,
         };
       }

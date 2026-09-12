@@ -115,6 +115,10 @@ const FIELDS: FieldDef[] = [
   { key: "advisorVetoThreshold", label: "Veto threshold (shared)", type: "number", min: 1, max: 6, step: 1, group: "Advisor" },
   { key: "advisorLongThreshold", label: "Veto threshold · long", type: "number", min: 1, max: 6, step: 1, group: "Advisor" },
   { key: "advisorShortThreshold", label: "Veto threshold · short", type: "number", min: 1, max: 6, step: 1, group: "Advisor" },
+  // 1H advisor per-side thresholds (2026-09-12): blank = shared value.
+  // Backtest sweet spot L4/S2.5 — hourly flags fire ~3x more often than 4H.
+  { key: "advisor1hLongThreshold", label: "1H veto threshold · long (blank = shared)", type: "number", min: 1, max: 8, step: 0.5, group: "Advisor", emptyIsNull: true },
+  { key: "advisor1hShortThreshold", label: "1H veto threshold · short (blank = shared)", type: "number", min: 1, max: 8, step: 0.5, group: "Advisor", emptyIsNull: true },
   { key: "advisorDivergenceAgeBars", label: "Divergence age (4H bars)", type: "number", min: 1, max: 24, step: 1, group: "Advisor" },
   { key: "advisorVwapExtremePct", label: "VWAP stretch %", type: "number", min: 0.5, max: 10, step: 0.5, group: "Advisor" },
   { key: "advisorRsiExtreme", label: "Oscillator extreme (StochRSI)", type: "number", min: 50, max: 95, step: 1, group: "Advisor" },
@@ -399,7 +403,7 @@ export function StrategyConfigPanel() {
     }
   };
 
-  const handleRunAdvisor4h = async () => {
+  const handleRunAdvisor = async () => {
     setRunning("advisor");
     setRunOutput(["Running HTF advisor (4H divergence + volume-exhaustion scan for all tracked pairs)..."]);
     setShowOutput(true);
@@ -982,7 +986,8 @@ export function StrategyConfigPanel() {
                 </div>
                 <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
                   The SAME detector/weights on 1H bars — a faster second opinion that stacks with the 4H layer (either veto blocks).
-                  Shares the pair/BTC mode and thresholds above. Data refreshes hourly (own cron at :03).
+                  Has its own per-side thresholds (Advisor group; blank = shared). Backtest (Sep 1–12 disk cache): shipped L2/S1
+                  over-vetoes hourly (−11.6R marginal) — the sweep's sweet spot is L4/S2.5 (+5.3R, WR 45.5% stacked). Off by default.
                 </p>
                 {advisor1hState && (
                   <p className={cn("mt-1 text-[11px]", advisor1hState.ageMs > 5 * 60 * 60 * 1000 ? "text-amber-600" : "text-slate-500")}>
@@ -1012,6 +1017,14 @@ export function StrategyConfigPanel() {
                 {advisor1hEnabled ? "Enforced" : "Off"}
               </button>
             </div>
+            <button
+              type="button"
+              onClick={handleRunAdvisor1h}
+              disabled={running !== null}
+              className="mt-2 w-full rounded-lg border border-teal-200/60 bg-teal-50/40 py-1.5 text-[10px] font-bold text-teal-700 transition-all hover:bg-teal-100/60 disabled:opacity-50"
+            >
+              {running === "advisor" ? "Scanning 1H…" : "Run 1H scan now"}
+            </button>
             {advisor1hEnabled && advisor1hState && advisor1hState.vetoed.length > 0 && (
               <div className="mt-2.5 max-h-28 space-y-1.5 overflow-y-auto rounded-xl border border-white/50 bg-white/35 p-2">
                 {advisor1hState.vetoed.slice(0, 8).map((v: any) => (

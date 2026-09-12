@@ -283,6 +283,11 @@ export const updateConfig = mutation({
     advisorStochRsiKSmooth: v.optional(v.number()),
     advisorStochRsiDSmooth: v.optional(v.number()),
     advisorStochRsiUseD: v.optional(v.boolean()),
+    // 1H advisor per-side thresholds (2026-09-12): unset = fall back to the
+    // shared advisor thresholds. Backtest sweet spot: L4/S2.5 (hourly flags
+    // fire ~3x more often than 4H — shipped L2/S1 over-vetoes there).
+    advisor1hLongThreshold: v.optional(v.number()),
+    advisor1hShortThreshold: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;
@@ -523,23 +528,28 @@ async function processPair(
     }
 
     // 1H ADVISOR (2026-09-12): the SAME detector on 1H bars, vetoing
-    // alongside the 4H layer when the book enables it. Same mode/thresholds —
-    // the hourly verdict is just a second opinion on a faster structure.
-    // Fails open (missing/stale map = no veto) exactly like the 4H layer.
+    // alongside the 4H layer when the book enables it. Own per-side
+    // thresholds (advisor1hLongThreshold / advisor1hShortThreshold) falling
+    // back to the shared advisor thresholds — the backtest (Sep 1-12 disk
+    // cache) showed hourly flags fire ~3x more often, so shipped L2/S1
+    // over-vetoes on 1H (-11.6R marginal) while L4/S2.5 is +5.3R. Fails
+    // open (missing/stale map = no veto) exactly like the 4H layer.
     if ((cfg as any).advisor1hEnabled) {
-      const sideThreshold =
-        signal.side === "LONG" ? cfg.advisorLongThreshold : cfg.advisorShortThreshold;
+      const sideThreshold1h =
+        signal.side === "LONG"
+          ? ((cfg as any).advisor1hLongThreshold ?? cfg.advisorLongThreshold)
+          : ((cfg as any).advisor1hShortThreshold ?? cfg.advisorShortThreshold);
       const sideState1h = advisorVetoForMode(
         advisor1h?.[pair],
         advisor1h?.BTC,
         signal.side,
-        sideThreshold,
+        sideThreshold1h,
         cfg.advisorMode ?? "both",
       );
       if (sideState1h.status === "veto") {
         return {
           pair,
-          result: `${pair}: ${signal.side} blocked — 1H advisor veto (${sideState1h.source === "btc" ? "BTC " : sideState1h.source === "pair+btc" ? "pair+BTC " : ""}${sideState1h.votes}/${sideThreshold} signals: ${sideState1h.reasons.join("; ")})`,
+          result: `${pair}: ${signal.side} blocked — 1H advisor veto (${sideState1h.source === "btc" ? "BTC " : sideState1h.source === "pair+btc" ? "pair+BTC " : ""}${sideState1h.votes}/${sideThreshold1h} signals: ${sideState1h.reasons.join("; ")})`,
         };
       }
     }

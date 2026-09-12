@@ -338,6 +338,11 @@ const schema = defineSchema(
       // same thresholds (the detector is timeframe-agnostic). Default
       // UNSET (= off) until the Sep-1→now cache backtest validates it.
       advisor1hEnabled: v.optional(v.boolean()),
+      // 1H advisor per-side thresholds (2026-09-12): unset = fall back to
+      // the shared advisor thresholds. Backtest sweet spot L4/S2.5 — hourly
+      // flags fire ~3x more often than 4H, so shipped L2/S1 over-vetoes.
+      advisor1hLongThreshold: v.optional(v.number()),
+      advisor1hShortThreshold: v.optional(v.number()),
       advisorStochRsiRsiPeriod: v.optional(v.number()),
       advisorStochRsiStochPeriod: v.optional(v.number()),
       advisorStochRsiKSmooth: v.optional(v.number()),
