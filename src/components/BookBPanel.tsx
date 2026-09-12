@@ -119,7 +119,10 @@ export function BookBPanel() {
         <span className="font-mono font-semibold text-rose-500">−14.2R</span> after costs (gross{" "}
         <span className="font-mono">+31.7R</span>, max drawdown <span className="font-mono">−39.5R</span>).
         The pullback entry fixes the late-entry defect the layer2 book bled from; it does not create an
-        edge. Shorts are off: only 1 of 96 production shorts ever reached +3R, so the side has no tail.
+        edge. A stop-distance × exit grid (1–4% stops against four fixed targets and three trails) turns{" "}
+        <span className="font-mono font-semibold text-rose-500">0 of 35 cells</span> net positive, so this
+        is not a sizing knob set wrong — the structure entry has no positive expectancy on this window.
+        Shorts are off: only 1 of 96 production shorts ever reached +3R, so the side has no tail.
       </div>
 
       {/* Coin picker — the tracked universe, capped at MAX_COINS per scan. */}

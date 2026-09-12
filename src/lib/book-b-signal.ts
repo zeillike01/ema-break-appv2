@@ -48,6 +48,18 @@
  *      [minRiskPct, maxRiskPct] — and that floor is the single most important
  *      number in this file: see the note on minRiskPct below.
  *
+ * SETTLED (Sept 12) — the risk floor is NOT the defect, and no stop distance
+ * rescues this book. run-book-b.ts now walks stop distance (1/1.5/2/3/4%)
+ * against exit shape (four fixed targets and three trails) on the same cache.
+ * 0 of 35 cells is net positive in sample; the best (3% stop + the settled
+ * .5/.5/.25 trail) is still -8.4R over 418 trades — -0.020R per trade against
+ * 0.044R/trade of drag. Widening the stop does buy back drag (0.084R -> 0.044R)
+ * but gives up more gross edge than it saves (0.057R -> 0.024R per trade),
+ * because R is normalised by the stop: a 3% stop needs a 3% move for +1R and
+ * those moves are rarer. So the floor stays where the GEOMETRY put it — see the
+ * minRiskPct note below — and the book stays research-only. It is not a knob
+ * that was set wrong.
+ *
  * Long-only by default (allowShort false): the short book measured a positive
  * GROSS R but negative dollars, and — decisively — no right tail (only 1 of 96
  * production-stop shorts ever reached +3R, vs 5% of longs). Without a tail, a

@@ -22,6 +22,18 @@
  * So `limit - market` isolates the entry mechanism and `trail - fixed` the exit
  * one, on an identical signal set.
  *
+ * The variant table answers "which mechanism", so a second section then walks
+ * the two levers TOGETHER — stop distance (1-4%) down the rows against exit
+ * shape (4 fixed targets, 3 trails) across the columns — because the risk floor
+ * binds on ~88% of this book's trades and drag is the whole gap between gross
+ * and net. Result: 0 of 35 cells is net positive in sample, and the best cell
+ * (3% stop + the settled .5/.5/.25 trail) still loses 0.020R per trade after
+ * costs. That is the negative result the grid exists to settle: widening the
+ * stop buys back drag (0.084R -> 0.044R) but gives up more gross edge than it
+ * saves (0.057R -> 0.024R/trade), because R is normalised by the stop. The
+ * entry has no positive expectancy in price terms on this window, and every
+ * R-normalisation of it inherits that.
+ *
  * CONVENTIONS (shared with run-ratchet-replay.ts — do not diverge):
  *   · within a bar, ADVERSE exits are tested before FAVOURABLE ones
  *   · the entry bar is EXCLUDED from the exit loop (we entered at its close, or
@@ -579,6 +591,109 @@ async function main() {
       }
     }
   }
+
+  // ── STOP-DISTANCE × EXIT GRID (limit entry, conservative intrabar) ──
+  //
+  // The table above leaves the central decision open, and two facts from it
+  // bound the question. (1) The risk floor binds on ~88% of trades, so on 15m
+  // Book B is in practice running a FIXED stop and the pivot only sets its
+  // direction. (2) Drag is the entire difference between the +31.7R the limit
+  // entry earns gross and the -14.2R it keeps: cost/t is 0.084R against a gross
+  // edge of ~0.058R/trade. Drag is costPct/stopPct, so a wider stop cuts it in
+  // proportion — but the same wider stop changes which trades stop out and how
+  // far winners run, so the two levers cannot be read off one at a time. This
+  // grid walks BOTH together, because the earlier ratchet replay showed they
+  // interact (a lock rung only pays if the stop is wide enough to survive the
+  // retrace that arms it). Fixed-target cells move the target with `rewardRisk`;
+  // trail cells hold it at 3R so the TRAIL, not the target, resolves the trade.
+  // maxRiskPct is lifted to 8% here so the STRUCTURAL pivot, not the ceiling, is
+  // what widens the stop above the floor — otherwise every cell would be reading
+  // the same 3% clamp.
+  //
+  // Still in-sample, and still not a threshold picker: a cell that turns green
+  // names a MECHANISM ("1.5% was inside 15m noise"), it does not license the
+  // number. R is the unit because the engine sizes by risk, so a wider stop is
+  // fewer dollars at the same R — cells compare like for like only in R.
+  const GRID_STOPS = [1.0, 1.5, 2.0, 3.0, 4.0];
+  const GRID_EXITS: { spec: ExitSpec; targetR: number }[] = [
+    { spec: { key: "fixed1", label: "f 1R", armR: Infinity, lockR: 0, stepR: 0 }, targetR: 1 },
+    { spec: { key: "fixed1.5", label: "f 1.5R", armR: Infinity, lockR: 0, stepR: 0 }, targetR: 1.5 },
+    { spec: { key: "fixed2", label: "f 2R", armR: Infinity, lockR: 0, stepR: 0 }, targetR: 2 },
+    { spec: { key: "fixed3", label: "f 3R", armR: Infinity, lockR: 0, stepR: 0 }, targetR: 3 },
+    { spec: { key: "trail.5", label: "t .5/.5/.25", armR: 0.5, lockR: 0.5, stepR: 0.25 }, targetR: 3 },
+    { spec: { key: "trail1", label: "t 1/1/.5", armR: 1, lockR: 1, stepR: 0.5 }, targetR: 3 },
+    { spec: { key: "trail1.5", label: "t 1.5/1/.5", armR: 1.5, lockR: 1, stepR: 0.5 }, targetR: 3 },
+  ];
+
+  console.log("");
+  console.log("  STOP-DISTANCE × EXIT GRID — limit entry · NET R (conservative intrabar)");
+  console.log("  " + "stop".padEnd(12) + GRID_EXITS.map((g) => g.spec.label.padStart(12)).join(""));
+  const gridNet = new Map<string, Stats>();
+  const gridOpt = new Map<string, Stats>();
+  let positiveCells = 0;
+  for (const stopPct of GRID_STOPS) {
+    const gcfg: BookBConfig = { ...cfg, minRiskPct: stopPct, maxRiskPct: 8.0 };
+    const cells: string[] = [];
+    for (const g of GRID_EXITS) {
+      const ecfg: BookBConfig = { ...gcfg, rewardRisk: g.targetR };
+      const cons: SimTrade[] = [];
+      const opti: SimTrade[] = [];
+      for (const coin of coins) {
+        cons.push(...replayCoin(coin, k15[coin], k4h[coin] ?? [], ecfg, true, g.spec, "conservative").trades);
+        // The optimistic leg is the intrabar bound on any lock, so it is carried
+        // for every cell and reported next to the winner rather than silently
+        // dropped (fixed-target cells are identical in both modes — no lock).
+        opti.push(...replayCoin(coin, k15[coin], k4h[coin] ?? [], ecfg, true, g.spec, "optimistic").trades);
+      }
+      const sc = summarize(cons);
+      gridNet.set(`${stopPct}|${g.spec.key}`, sc);
+      gridOpt.set(`${stopPct}|${g.spec.key}`, summarize(opti));
+      cells.push(sc.net.toFixed(1).padStart(12));
+      if (sc.net > 0) positiveCells++;
+    }
+    console.log("  " + `${stopPct.toFixed(1)}%`.padEnd(12) + cells.join(""));
+  }
+
+  const ranked = [...gridNet.entries()].sort((a, b) => b[1].net - a[1].net).slice(0, 5);
+  console.log("");
+  console.log("  BEST CELLS by NET R (in sample — a mechanism name, not a setting)");
+  console.log(
+    "  " +
+      "stop · exit".padEnd(24) +
+      "n".padStart(5) +
+      "WR".padStart(8) +
+      "grossR".padStart(9) +
+      "NET".padStart(9) +
+      "NET(opti)".padStart(10) +
+      "cost/t".padStart(9) +
+      "maxDD".padStart(9) +
+      "late%".padStart(7) +
+      "risk%".padStart(8),
+  );
+  for (const [key, s] of ranked) {
+    const [stop, exitKey] = key.split("|");
+    const g = GRID_EXITS.find((x) => x.spec.key === exitKey)!;
+    const o = gridOpt.get(key)!;
+    console.log(
+      "  " +
+        `${stop}% · ${g.spec.label}`.padEnd(24) +
+        String(s.n).padStart(5) +
+        `${s.wr.toFixed(1)}%`.padStart(8) +
+        s.gross.toFixed(1).padStart(9) +
+        s.net.toFixed(1).padStart(9) +
+        o.net.toFixed(1).padStart(10) +
+        s.costPer.toFixed(3).padStart(9) +
+        s.dd.toFixed(1).padStart(9) +
+        `${s.latePct.toFixed(0)}%`.padStart(7) +
+        `${s.riskPct.toFixed(2)}%`.padStart(8),
+    );
+  }
+  console.log(
+    `  ${positiveCells}/${GRID_STOPS.length * GRID_EXITS.length} cells are net positive in sample.` +
+      (positiveCells === 0
+        ? " Drag is not the whole story: widening the stop buys back cost but gives up the same edge, so the book stays cost-bound at every geometry tested."
+        : " A positive cell means the stop distance was a real defect — confirm it on a fresh window before believing it."),
+  );
 
   // ── context: the recorded layer2 book, same metrics ──
   try {
