@@ -89,6 +89,8 @@ interface SimTrade {
   bars: number;
   mfeR: number;
   barsToMfe: number;
+  /** True when the risk FLOOR bound instead of the structural pivot. */
+  floored: boolean;
 }
 
 /**
@@ -108,6 +110,14 @@ function costR(entry: number, riskDist: number, makerEntry: boolean, reason: str
   const slip = marketExit ? COSTS.exitSlipPct : 0;
   const held8h = Math.floor((bars * 15 * 60_000) / (8 * 3_600_000));
   return (entryFee + exitFee + slip + held8h * COSTS.fundingPctPer8h) / stopPct;
+}
+
+/**
+ * Did the risk FLOOR set the stop, rather than the structural pivot? A stop
+ * pinned to the floor is exactly `minRiskPct`, so it is detectable exactly.
+ */
+function atFloor(entry: number, riskDist: number, minRiskPct: number): boolean {
+  return Math.abs((riskDist / entry) * 100 - minRiskPct) < 1e-9;
 }
 
 /** Lock rung for a trail spec, exactly as backtest.ts's rlock computes it. */
@@ -274,6 +284,7 @@ function replayCoin(
             bars: 0,
             mfeR: 0,
             barsToMfe: 0,
+            floored: atFloor(pending.limit, pending.riskDist, cfg.minRiskPct),
           });
           busyUntil = i;
         } else {
@@ -298,6 +309,7 @@ function replayCoin(
             riskDist: pending.riskDist,
             ...res,
             netR: res.r - costR(pending.limit, pending.riskDist, true, res.reason, res.bars),
+            floored: atFloor(pending.limit, pending.riskDist, cfg.minRiskPct),
           });
           busyUntil = i + res.bars;
         }
@@ -355,6 +367,7 @@ function replayCoin(
         riskDist,
         ...res,
         netR: res.r - costR(entry, riskDist, false, res.reason, res.bars),
+        floored: atFloor(entry, riskDist, cfg.minRiskPct),
       });
       busyUntil = i + res.bars;
     }
@@ -540,6 +553,18 @@ async function main() {
 
   console.log("  ENTRY MECHANICS");
   console.log(`    setups found: ${sigTotal}   limit filled: ${fillTotal} (${((fillTotal / Math.max(1, sigTotal)) * 100).toFixed(0)}%)   expired unfilled: ${expTotal}`);
+  // Is the "structural stop" actually structural, or is the risk floor doing
+  // all the work? If the floor binds on most trades then the pivot only sets
+  // the stop's DIRECTION, and the book is really running a fixed stop.
+  for (const spec of EXITS) {
+    const t = results.get(`limit|${spec.key}|conservative`);
+    if (!t || t.length === 0) continue;
+    const floored = t.filter((x) => x.floored).length;
+    console.log(
+      `    risk floor (${DEFAULT_BOOK_B.minRiskPct}%) bound on ${floored}/${t.length} trades (${((floored / t.length) * 100).toFixed(0)}%) — on the rest the structural pivot set the stop`,
+    );
+    break;
+  }
   console.log("");
 
   console.log("  VARIANT COMPARISON (NET of the validated cost model)");
@@ -581,6 +606,7 @@ async function main() {
         bars: 0,
         mfeR: t.mfeR ?? 0,
         barsToMfe: t.timeToMfe ?? 0,
+        floored: false,
       };
     });
     console.log("  ── context ──");
