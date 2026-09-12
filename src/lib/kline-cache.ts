@@ -28,6 +28,10 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+// Alias-aware symbol mapper — the SINGLE source of truth (tracked-pairs.ts):
+// PUMP → PUMPFUN_USDT etc. Using the naive `${pair}_USDT` here silently
+// returned 0 bars for aliased pairs (found on the 2026-09-01 seed).
+import { toMexcSymbol } from "./tracked-pairs";
 
 // ── The dataset horizon ──────────────────────────────────────────────────────
 // One constant. 2026-05-15 = 120 days before 2026-09-12.
@@ -83,10 +87,6 @@ type CacheFile = {
 
 function cachePath(pair: string, interval: string): string {
   return path.join(CACHE_DIR, `${pair}-${interval}.json`);
-}
-
-function toMexcSymbol(pair: string): string {
-  return `${pair.toUpperCase()}_USDT`;
 }
 
 /** Fetch every bar whose openTime is inside [startSec, endSec] (paged backwards). */

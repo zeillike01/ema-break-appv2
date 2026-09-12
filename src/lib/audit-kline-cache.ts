@@ -55,6 +55,13 @@ async function fetchLiveBars(pair: string, interval: string, startSec: number, e
 
 async function main() {
   const withLive = process.argv.includes("--live");
+  // Expected dataset horizon can be narrowed: `--since 2026-09-01` validates
+  // coverage from that date (e.g. after a windowed seed) instead of flagging
+  // every file that legitimately starts later than CACHE_START_MS.
+  const sinceIdx = process.argv.indexOf("--since");
+  const sinceArg = sinceIdx >= 0 ? process.argv[sinceIdx + 1] : undefined;
+  const expectedStart = sinceArg ? Date.parse(`${sinceArg}T00:00:00.000Z`) : CACHE_START_MS;
+  if (Number.isNaN(expectedStart)) throw new Error(`Bad --since value: ${sinceArg}`);
   const issues: Issue[] = [];
   let filesChecked = 0;
   let barsChecked = 0;
@@ -125,9 +132,14 @@ async function main() {
       bad("stale-forming-tail", `last bar ${new Date(f.time[n - 1]).toISOString()} closed ${new Date(lastClose).toISOString()} > updatedAt ${new Date(f.updatedAt).toISOString()} — partial OHLC on disk`);
     }
 
-    // 6. coverage vs dataset horizon
-    if (f.time[0] > CACHE_START_MS) {
-      bad("coverage", `starts ${new Date(f.time[0]).toISOString()} — requested horizon is ${new Date(CACHE_START_MS).toISOString()} (listing date or empty head-fetch)`);
+    // 6. coverage — each file is validated against the LATER of the audit
+    // horizon (--since) and the file's OWN recorded request start (f.startMs =
+    // what its seed was asked for). A file requested from 2026-09-01 isn't
+    // flagged for starting 2026-09-01; one that promised 2026-05-15 but
+    // delivers less still is.
+    const fileExpected = Math.max(expectedStart, f.startMs ?? expectedStart);
+    if (f.time[0] > fileExpected) {
+      bad("coverage", `starts ${new Date(f.time[0]).toISOString()} — expected from ${new Date(fileExpected).toISOString()} (listing date or empty head-fetch)`);
     }
 
     // 7. live fidelity spot-check (5 bars spread across the file)
@@ -159,7 +171,7 @@ async function main() {
   }
 
   console.log("════════════════════════ kline cache audit ════════════════════════");
-  console.log(`files: ${filesChecked} · bars: ${barsChecked.toLocaleString()}${withLive ? ` · live-compared: ${liveChecked}` : ""}\n`);
+  console.log(`files: ${filesChecked} · bars: ${barsChecked.toLocaleString()} · horizon: ${new Date(expectedStart).toISOString().slice(0, 10)} →${withLive ? ` · live-compared: ${liveChecked}` : ""}\n`);
 
   if (issues.length === 0) {
     console.log("✅ CLEAN — no structural, integrity, or (if --live) fidelity issues found.");

@@ -626,6 +626,39 @@ const schema = defineSchema(
       stats: v.optional(v.any()), // liveStats doc at purge time
     }).index("by_purgedAt", ["purgedAt"]),
 
+    // ── KLINE ARCHIVE (2026-09-12) ──
+    // Server-side kline dataset for backtests: one row per bar, kept current
+    // by the kline-sync cron (15m bar-aligned) and backfillable to
+    // KLINE_SYNC_START_MS via klines.startKlineBackfill. Labs never re-fetch
+    // MEXC history — the pull CLI (cache:pull) dumps this table into
+    // data/klines/ in the local-cache columnar format. Permanent by design:
+    // NOT pruned by cleanup.ts (unlike layer1Ticks/signals).
+    klineBars: defineTable({
+      pair: v.string(),          // "SOL", "BTC", … (tracked-pairs keys)
+      interval: v.string(),      // "15m" | "1h" | "4h"
+      openTime: v.number(),      // bar open, ms epoch — the bar's identity
+      open: v.number(),
+      high: v.number(),
+      low: v.number(),
+      close: v.number(),
+      volume: v.number(),
+      closeTime: v.number(),     // openTime + interval (closed bars only, always)
+    }).index("by_pair_interval_time", ["pair", "interval", "openTime"]),
+
+    // Sync bookkeeping — EXACTLY ONE doc (name="main"). Drives the Mining
+    // Window readout (phase, newest bar age) without any aggregate scan of
+    // klineBars (380k+ rows — aggregating per render was never an option).
+    klineSyncState: defineTable({
+      name: v.string(),          // "main"
+      phase: v.optional(v.string()),        // "idle" | "backfill"
+      backfillDone: v.optional(v.number()), // pairs fully synced so far
+      backfillTotal: v.optional(v.number()),
+      lastTailRunAt: v.optional(v.number()),
+      lastTailInserted: v.optional(v.number()),
+      lastTailError: v.optional(v.string()),
+      perIntervalNewest: v.optional(v.record(v.string(), v.number())), // interval → newest openTime
+    }).index("by_name", ["name"]),
+
     // ── PAPER LEDGER ARCHIVE (2026-09-12) — the paper twin of the doc above,
     // added when the paper book was reset to open a clean data-collection
     // window under new gates. Same audit rule as live: archive BEFORE delete,

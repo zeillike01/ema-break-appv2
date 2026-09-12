@@ -11,7 +11,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "cache:seed": "bun run src/lib/fetch-kline-cache.ts",
-    "cache:seed:fast": "bun run src/lib/fetch-kline-cache.ts --only 15m,4h"
+    "cache:seed:fast": "bun run src/lib/fetch-kline-cache.ts --only 15m,4h",
+    "cache:update": "bun run src/lib/fetch-kline-cache.ts --since disk",
+    "cache:audit": "bun run src/lib/audit-kline-cache.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",
