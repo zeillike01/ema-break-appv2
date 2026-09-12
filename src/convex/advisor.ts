@@ -336,7 +336,9 @@ export const advisorTick = action({
         withData: newestTick.pairs,
         vetoLong: newestTick.vetoLong,
         vetoShort: newestTick.vetoShort,
-        results: ["skip: advisor ran within the last 30 min — 4H bars unchanged"],
+        results: [
+          `skip: ${tfLabel} advisor ran within the last 30 min — bars unchanged`,
+        ],
       };
     }
 

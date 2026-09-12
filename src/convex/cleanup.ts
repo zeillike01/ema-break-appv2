@@ -67,8 +67,14 @@ export const pruneMarketMetrics = internalMutation({
 });
 
 /**
- * Cap the strategySignals audit log (logSignal writes on every signal
- * attempt, blocked or not - the last table that grew without bound).
+ * Cap the strategySignals audit log.
+ *
+ * NOTE (corrected 2026-09-12): logSignal is called ONLY on the ENTRY path
+ * (strategyEngine.processPair after insertTrade, liveBroker after the order
+ * fills) — NOT for signals that a gate blocked. So an empty/quiet log means
+ * "no entries were taken", NOT "Layer 1 stopped scanning". A blocked signal
+ * only shows up in the tick's returned `results` array. The old comment here
+ * claimed "blocked or not", which made a healthy-but-vetoed stack look dead.
  * Indexed by timestamp, so same shape as pruneLayer1Ticks.
  */
 export const pruneStrategySignals = internalMutation({

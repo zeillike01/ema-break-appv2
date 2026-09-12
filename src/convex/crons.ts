@@ -155,8 +155,9 @@ if (CRONS_ENABLED) {
     internal.cleanup.pruneMarketMetrics,
     {},
   );
-  // Cap the strategySignals audit log (grew unbounded - logSignal writes on
-  // every signal attempt, blocked or not).
+  // Cap the strategySignals audit log. NOTE: logSignal only runs on ENTRY
+  // (never for gate-blocked signals), so a quiet log means no entries — not
+  // a stalled scanner. See the note on pruneStrategySignals for the details.
   crons.interval(
     "cleanup-strategy-signals",
     { hours: 24 },
