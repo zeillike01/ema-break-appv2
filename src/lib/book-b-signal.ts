@@ -29,6 +29,14 @@
  *      fill price and the structural stop distance in the same proportion, and
  *      drag is costPct/stopPct, so the two cancel (0.200R vs 0.172R). Reported
  *      as a negative result, not quietly dropped.
+ *      RE-MEASURED (Sept 12, after the break-search fix below; same command and
+ *      same cache): 715 setups, 546 filled (76%), and the limit now DOES show
+ *      the lower drag — 0.084R vs 0.106R per trade on the trailing exit and
+ *      0.070R vs 0.092R on fixed TP. Every variant is still NET NEGATIVE in
+ *      sample (best: limit + trail, +31.7R gross, -14.2R net, maxDD -39.5R), so
+ *      the mechanism does what it was designed to do and the book is still not
+ *      tradeable. The 0.200/0.172 pair above came from an earlier build of this
+ *      lab; both are kept so the two are not confused for each other.
  *
  *   3. MAKER ENTRY. The limit is a resting order, so the entry leg pays the
  *      maker fee (0.02%) instead of the taker fee (0.06%). Cost is not a
@@ -52,6 +60,19 @@
  * and at what prices?" — so it can be replayed, unit-tested, and reused by the
  * engine later. Exit/trail logic lives with the caller (see run-book-b.ts).
  *
+ * FIXED (Sept 12) — the break search was re-reading the pullback as a break.
+ * The break a setup rests on is now the side's most recent same-direction cross
+ * AT OR BEFORE the pivot, instead of the most recent cross anywhere in the
+ * window. Before the fix, the ordinary sequence break → pullback THROUGH the
+ * EMA → re-cross back over it → Higher Low confirmed was refused with "structure
+ * formed before the EMA break", even though that pullback is the exact case the
+ * spec's "price does not need to retest or touch the EMA 50 again" rule exists
+ * to allow — the pullback was being punished twice. Found by writing the unit
+ * tests this file claimed to have. Measured on the same 34 coins: 155 of 893 raw
+ * long setups (17.4%) were refused by the old rule and fire now. The lab's trade
+ * count moves less than that, because its replay allows one position per coin at
+ * a time. See book-b-signal.test.ts, "needs no retest".
+ *
  * NO-LOOK-AHEAD, three separate guarantees:
  *   · pivots need `pivotRight` bars to their right, so a swing point is only
  *     VISIBLE `pivotRight` bars later (same convention as htf-advisor.ts's
@@ -59,8 +80,8 @@
  *     completes that confirmation;
  *   · the 4H filter reads only 4H bars that closed strictly BEFORE the signal
  *     bar opened;
- *   · each side is judged against ITS OWN most recent EMA cross — see the note
- *     on the per-side cross search below.
+ *   · each side is judged against ITS OWN EMA cross, and the break must PRECEDE
+ *     the pivot the setup rests on — see the note on the break search below.
  */
 
 import { ema } from "./layer2-signal";
@@ -273,14 +294,18 @@ interface Structure {
 }
 
 /**
- * Is the structure shift for `side` valid, resting on the pivot confirmed
- * exactly on the signal bar, formed at or after the side's own cross?
+ * Is the structure shift for `side` valid: two separated confirmed pivots, the
+ * latest confirmed EXACTLY on the signal bar, and higher (long) / lower (short)
+ * than the one before it?
+ *
+ * The EMA break is deliberately NOT tested here. Whether a break precedes this
+ * pivot is decided by the caller, which searches only up to the pivot's index —
+ * see the note on the break search in computeBookBSignal.
  */
 function findStructure(
   side: Side,
   pivots: { highs: Pivot[]; lows: Pivot[] },
   cfg: BookBConfig,
-  crossIdx: number,
   signalIdx: number,
 ): Structure {
   const all = side === "LONG" ? pivots.lows : pivots.highs;
@@ -293,9 +318,6 @@ function findStructure(
   }
   if (cur.idx - prior.idx < cfg.minPivotSep) {
     return { ok: false, blocker: "last two pivots too close to form a swing comparison" };
-  }
-  if (cur.idx < crossIdx) {
-    return { ok: false, blocker: "structure formed before the EMA break" };
   }
   const shifted = side === "LONG" ? cur.price > prior.price : cur.price < prior.price;
   if (!shifted) {
@@ -334,14 +356,15 @@ export function computeBookBSignal(
   const emaSeries = ema(closes, cfg.emaPeriod);
   out.ema = emaSeries[signalIdx];
 
-  // ── 1. Both sides' EMA crosses, each searched independently.
+  // ── 1. Both sides' EMA crosses, each searched independently, for the
+  // "is there a break at all" gate.
   // Taking only the MOST RECENT cross would be wrong: the spec says price does
   // not need to retest or hold the EMA after the break, and in practice a long
   // setup's pullback very often closes back through the EMA50. If that
   // down-close were allowed to become "the break", a valid Higher Low would be
   // judged as a short setup and the long would never fire. So each side is
-  // measured against its own last cross, and a side whose structure is invalid
-  // simply drops out.
+  // measured against its own cross, and a side whose structure is invalid simply
+  // drops out.
   const earliest = Math.max(1, signalIdx - cfg.setupMaxAgeBars);
   const upCross = latestCross(closes, emaSeries, earliest, signalIdx - 1, "up");
   const downCross = latestCross(closes, emaSeries, earliest, signalIdx - 1, "down");
@@ -352,30 +375,59 @@ export function computeBookBSignal(
     return out;
   }
 
+  // ── 2. Structure first, then the break — and the break must come FIRST.
+  //
+  // The break is the side's most recent same-direction cross AT OR BEFORE the
+  // pivot the setup rests on. Searching the whole window instead is subtle but
+  // wrong, and cost real setups: after a break, price pulls back THROUGH the
+  // EMA and then re-crosses back over it before the Higher Low is confirmed
+  // (a very ordinary sequence). The latest up-cross is then that re-cross,
+  // which sits AFTER the pivot, and the long was refused for "structure formed
+  // before the EMA break" — i.e. the pullback had to be punished twice, and the
+  // spec's "price does not need to retest or touch the EMA again" was violated
+  // in the one case it was written for. Bounding the search by the pivot's index
+  // keeps the real protection (a pump that crossed long ago cannot be used to
+  // justify a swing that formed before it) without re-reading the pullback as a
+  // fresh break.
   const pivots = findPivots(klines15, cfg.pivotLeft, cfg.pivotRight);
-  const candidates: { side: Side; crossIdx: number; structure: Structure }[] = [];
-  if (upCross != null) {
-    candidates.push({ side: "LONG", crossIdx: upCross, structure: findStructure("LONG", pivots, cfg, upCross, signalIdx) });
-  }
-  if (downCross != null) {
-    candidates.push({ side: "SHORT", crossIdx: downCross, structure: findStructure("SHORT", pivots, cfg, downCross, signalIdx) });
-  }
-  // Most recent cross is the side in force; the other is a fallback when the
+  const candidates = (["LONG", "SHORT"] as Side[]).map((side) => {
+    const structure = findStructure(side, pivots, cfg, signalIdx);
+    const breakIdx = structure.ok
+      ? latestCross(
+          closes,
+          emaSeries,
+          earliest,
+          Math.min(structure.cur!.idx, signalIdx - 1),
+          side === "LONG" ? "up" : "down",
+        )
+      : null;
+    return { side, structure, breakIdx };
+  });
+  // Most recent BREAK is the side in force; the other is a fallback when the
   // primary side's structure is not there.
-  candidates.sort((a, b) => b.crossIdx - a.crossIdx);
-  const chosen = candidates.find((c) => c.structure.ok);
-  if (!chosen) {
+  const valid = candidates
+    .filter((c) => c.structure.ok && c.breakIdx != null)
+    .sort((a, b) => b.breakIdx! - a.breakIdx!);
+  if (valid.length === 0) {
     for (const c of candidates) {
-      out.blockers.push(`${c.side.toLowerCase()}: ${c.structure.blocker}`);
+      out.blockers.push(
+        c.structure.ok
+          ? `${c.side.toLowerCase()}: no EMA${cfg.emaPeriod} break before the pivot the structure rests on`
+          : `${c.side.toLowerCase()}: ${c.structure.blocker}`,
+      );
     }
-    out.breakIdx = candidates[0].crossIdx;
-    out.breakTime = klines15[candidates[0].crossIdx].closeTime;
-    out.breakClose = closes[candidates[0].crossIdx];
+    const recent = Math.max(upCross ?? -1, downCross ?? -1);
+    if (recent >= 0) {
+      out.breakIdx = recent;
+      out.breakTime = klines15[recent].closeTime;
+      out.breakClose = closes[recent];
+    }
     return out;
   }
 
+  const chosen = valid[0];
   const side = chosen.side;
-  const crossIdx = chosen.crossIdx;
+  const crossIdx = chosen.breakIdx!;
   const cur = chosen.structure.cur!;
   const prior = chosen.structure.prior!;
   out.breakIdx = crossIdx;
@@ -393,7 +445,7 @@ export function computeBookBSignal(
       : `Lower High confirmed (${cur.price.toPrecision(6)} < ${prior.price.toPrecision(6)})`,
   );
 
-  // ── 2. Filter TF. Only 4H bars that closed BEFORE the signal bar opened, so
+  // ── 3. Filter TF. Only 4H bars that closed BEFORE the signal bar opened, so
   // the filter cannot see the future it is filtering.
   const signalBar = klines15[signalIdx];
   let htfIdx = -1;
@@ -435,7 +487,7 @@ export function computeBookBSignal(
     return out;
   }
 
-  // ── 3. Geometry. Limit retraces into the confirmation bar's range; the stop
+  // ── 4. Geometry. Limit retraces into the confirmation bar's range; the stop
   // sits beyond the structural pivot; the target is rewardRisk x that risk.
   const range = Math.max(signalBar.high - signalBar.low, signalBar.close * 0.0005);
   const retrace = (cfg.limitRetracePct / 100) * range;
