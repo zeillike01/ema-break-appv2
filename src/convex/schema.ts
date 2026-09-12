@@ -349,6 +349,14 @@ const schema = defineSchema(
       // but the hourly layer's sweet spot is weight 0.5 (+26.0R marginal vs
       // +22.8R at the shared w1) — hourly MACD flags fire ~3x more often.
       advisor1hMacdWeight: v.optional(v.number()),
+      // 1H-only StochRSI periods (2026-09-12): unset = share the advisor-
+      // StochRsi* fields. Sweep (15 settings, disk cache, audited method):
+      // sweet spot 8/8/3/3 %D — +37.5R 1H marginal vs +26.0R at the shipped
+      // 14/14/3/3 %D, and the ranking held at a second exit geometry.
+      // K/D smoothing + %K/%D read intentionally stay shared (the winner
+      // uses the shared 3/3 %D).
+      advisor1hStochRsiRsiPeriod: v.optional(v.number()),
+      advisor1hStochRsiStochPeriod: v.optional(v.number()),
       advisorStochRsiRsiPeriod: v.optional(v.number()),
       advisorStochRsiStochPeriod: v.optional(v.number()),
       advisorStochRsiKSmooth: v.optional(v.number()),

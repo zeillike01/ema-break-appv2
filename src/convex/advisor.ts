@@ -213,6 +213,17 @@ function advisorConfigFrom(config: any) {
       typeof config?.advisor1hMacdWeight === "number"
         ? config.advisor1hMacdWeight
         : config?.advisorMacdWeight,
+    // 1H-only StochRSI periods (2026-09-12): unset = share the advisor-
+    // StochRsi* fields. Same tick-time baking as the MACD weight — the
+    // hourly tick reads these, the 4H tick and BTC backfill never do.
+    advisor1hStochRsiRsiPeriod:
+      typeof config?.advisor1hStochRsiRsiPeriod === "number"
+        ? config.advisor1hStochRsiRsiPeriod
+        : config?.advisorStochRsiRsiPeriod,
+    advisor1hStochRsiStochPeriod:
+      typeof config?.advisor1hStochRsiStochPeriod === "number"
+        ? config.advisor1hStochRsiStochPeriod
+        : config?.advisorStochRsiStochPeriod,
     advisorMacdFast:
       typeof config?.advisorMacdFast === "number"
         ? config.advisorMacdFast
@@ -373,8 +384,10 @@ export const advisorTick = action({
             // passes a hand-built subset, so any knob omitted here silently
             // falls back to the module default and panel edits do nothing.
             advisorStochRsiEnabled: cfg.advisorStochRsiEnabled,
-            advisorStochRsiRsiPeriod: cfg.advisorStochRsiRsiPeriod,
-            advisorStochRsiStochPeriod: cfg.advisorStochRsiStochPeriod,
+            // 1H layer (2026-09-12): hourly tick reads the 1H-only periods
+            // (advisorConfigFrom falls back to the shared values when unset).
+            advisorStochRsiRsiPeriod: is1h ? cfg.advisor1hStochRsiRsiPeriod : cfg.advisorStochRsiRsiPeriod,
+            advisorStochRsiStochPeriod: is1h ? cfg.advisor1hStochRsiStochPeriod : cfg.advisorStochRsiStochPeriod,
             advisorStochRsiKSmooth: cfg.advisorStochRsiKSmooth,
             advisorStochRsiDSmooth: cfg.advisorStochRsiDSmooth,
             advisorStochRsiUseD: cfg.advisorStochRsiUseD,

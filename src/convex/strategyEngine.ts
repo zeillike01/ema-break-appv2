@@ -292,6 +292,11 @@ export const updateConfig = mutation({
     // advisorTick when baking stored vote counts; unset = share
     // advisorMacdWeight. Sweep sweet spot: 0.5 (hourly flags fire ~3x more).
     advisor1hMacdWeight: v.optional(v.number()),
+    // 1H-only StochRSI periods (2026-09-12): same tick-time baking; unset =
+    // share the advisorStochRsi* fields. Sweep sweet spot: 8/8 (+37.5R
+    // marginal vs +26.0R at the shared 14/14).
+    advisor1hStochRsiRsiPeriod: v.optional(v.number()),
+    advisor1hStochRsiStochPeriod: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;
