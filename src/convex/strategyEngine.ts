@@ -256,6 +256,13 @@ export const updateConfig = mutation({
     liveBreakerCooldownMin: v.optional(v.number()),
     // HTF advisor (2026-09-08): 4H divergence/exhaustion veto layer.
     advisorEnabled: v.optional(v.boolean()),
+    // 1H advisor layer (2026-09-12): the optional hourly second layer. This
+    // arg was MISSING from the mutation, so the panel's Enforce toggle threw
+    // "Unexpected field `advisor1hEnabled`" on save and the layer could never
+    // be turned on from the UI (the hourly cron also stays in its
+    // skip-1h-disabled guard forever). The numeric 1H knobs below were wired;
+    // only the enable flag was dropped.
+    advisor1hEnabled: v.optional(v.boolean()),
     // Advisor input mode (2026-09-09): "pair" | "btc" | "both" — which 4H
     // verdicts gate entries. Default "both" (BTC macro veto + per-pair).
     advisorMode: v.optional(v.union(v.literal("pair"), v.literal("btc"), v.literal("both"))),

@@ -157,6 +157,21 @@ export interface StrategyConfig {
   advisorStochRsiKSmooth: number;    // default 3
   advisorStochRsiDSmooth: number;    // default 3
   advisorStochRsiUseD: boolean;      // true = %D feeds divergence/exhaustion
+  // ── 1H ADVISOR LAYER (2026-09-12) ──
+  // The SAME detector on 1H bars — an optional second veto layer that stacks
+  // with the 4H one (default OFF). Every override below is OPTIONAL and
+  // `undefined` is MEANINGFUL: unset = "share the 4H value", resolved at gate
+  // time with `??`. These fields were missing from this interface AND from
+  // resolveConfig, so both engines read `cfg.advisor1hEnabled` off a resolved
+  // object that never carried it — the layer could not activate even with a
+  // stored row. Keep them pass-through (no numeric coercion) in resolveConfig.
+  advisor1hEnabled?: boolean;
+  advisor1hLongThreshold?: number;       // unset = shared advisorLongThreshold
+  advisor1hShortThreshold?: number;      // unset = shared advisorShortThreshold
+  advisor1hMacdWeight?: number;          // unset = shared advisorMacdWeight
+  advisor1hStochRsiRsiPeriod?: number;   // unset = shared advisorStochRsiRsiPeriod
+  advisor1hStochRsiStochPeriod?: number; // unset = shared advisorStochRsiStochPeriod
+  advisor1hDivergenceAgeBars?: number;   // unset = shared advisorDivergenceAgeBars
   // SHORT FLOW GATE (2026-09-09, paper + live, default ON): SHORT entries
   // require aggressive-seller confirmation on the L1 flow snapshot
   // (flowBias < 0). Backtested on real Sep 2-8 signals (7/30 + combo
@@ -376,6 +391,23 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     advisorStochRsiKSmooth: c.advisorStochRsiKSmooth ?? DEFAULT_CONFIG.advisorStochRsiKSmooth,
     advisorStochRsiDSmooth: c.advisorStochRsiDSmooth ?? DEFAULT_CONFIG.advisorStochRsiDSmooth,
     advisorStochRsiUseD: c.advisorStochRsiUseD ?? DEFAULT_CONFIG.advisorStochRsiUseD,
+    // 1H advisor layer (2026-09-12): pass-through, `undefined` PRESERVED for
+    // every override — unset means "blank = shared 4H value" at gate time.
+    // Coercing these to numbers here would silently hard-code the shared
+    // values and erase the "blank = shared" semantics the panel documents.
+    advisor1hEnabled: c.advisor1hEnabled === true,
+    advisor1hLongThreshold:
+      typeof c.advisor1hLongThreshold === "number" ? c.advisor1hLongThreshold : undefined,
+    advisor1hShortThreshold:
+      typeof c.advisor1hShortThreshold === "number" ? c.advisor1hShortThreshold : undefined,
+    advisor1hMacdWeight:
+      typeof c.advisor1hMacdWeight === "number" ? c.advisor1hMacdWeight : undefined,
+    advisor1hStochRsiRsiPeriod:
+      typeof c.advisor1hStochRsiRsiPeriod === "number" ? c.advisor1hStochRsiRsiPeriod : undefined,
+    advisor1hStochRsiStochPeriod:
+      typeof c.advisor1hStochRsiStochPeriod === "number" ? c.advisor1hStochRsiStochPeriod : undefined,
+    advisor1hDivergenceAgeBars:
+      typeof c.advisor1hDivergenceAgeBars === "number" ? c.advisor1hDivergenceAgeBars : undefined,
     shortFlowGate: c.shortFlowGate ?? DEFAULT_CONFIG.shortFlowGate,
     longTrendGate: c.longTrendGate ?? DEFAULT_CONFIG.longTrendGate,
     shortTrendGate: c.shortTrendGate ?? DEFAULT_CONFIG.shortTrendGate,

@@ -990,8 +990,8 @@ export function StrategyConfigPanel() {
                 </div>
                 <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
                   The SAME detector/weights on 1H bars — a faster second opinion that stacks with the 4H layer (either veto blocks).
-                  Has its own per-side thresholds (Advisor group; blank = shared). Backtest (Sep 1–12 disk cache): shipped L2/S1
-                  over-vetoes hourly (−11.6R marginal) — the sweep's sweet spot is L4/S2.5 (+5.3R, WR 45.5% stacked). Off by default.
+                  Has its own per-side thresholds (Advisor group; blank = shared). Backtest (Sep 1–12 disk cache, wired L3.5/S2.5):
+                  457t · WR 47.5% · +44.0R marginal on top of the 4H book. Off by default.
                 </p>
                 {advisor1hState && (
                   <p className={cn("mt-1 text-[11px]", advisor1hState.ageMs > 5 * 60 * 60 * 1000 ? "text-amber-600" : "text-slate-500")}>
