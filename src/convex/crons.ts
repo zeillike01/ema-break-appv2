@@ -119,9 +119,14 @@ if (CRONS_ENABLED) {
   // which gates it does/doesn't share with layer2.
   // Entries reuse the layer2 slot (:01/:16/:31/:46) so both books evaluate the
   // SAME closed bar; exits run every 5 min like the layer2 exit tick.
-  // I/O: +1 kline request per pair per 15m tick (≈2.5K calls/month) while the
-  // book is enabled; it does its own fetches by design — folding it into
-  // strategyTick would have coupled this book to layer2's early-return gates.
+  // I/O (corrected 2026-09-12 — the first number here was off by ~30×): one
+  // MEXC kline request per pair per 15m tick = 25 × 96 × 30 ≈ 72K kline calls/
+  // month while the book is enabled, and it lands on the SAME minute as
+  // layer2's strategyTick, so the 15m-minute fetch volume doubles with it (not
+  // cached — lib/mexc/mexcFetchers.fetchKlines hits the exchange each call).
+  // It does its own fetches by design: folding it into strategyTick would have
+  // coupled this book to layer2's early-return gates, and a book that stops
+  // trading when another book's gates trip is not an independent record.
   crons.cron(
     "proxy-entry-tick",
     "1,16,31,46 * * * *",

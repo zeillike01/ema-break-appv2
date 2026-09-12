@@ -48,6 +48,10 @@ export function MiningWindowCard() {
         paper: true,
         live: true,
         includeSignalLog: false,
+        // Scope the paper clear to THIS card's book. Without it the reset also
+        // wiped every other paper book — the proxy book included — which is an
+        // independent forward record this button has no business deleting.
+        paperBook: "layer2",
         reason: `gate re-arm from UI ${new Date().toISOString().slice(0, 10)}`,
       });
       toast.success("Book reset — ledger archived first", {

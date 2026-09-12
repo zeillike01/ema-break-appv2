@@ -14,6 +14,14 @@
  *   bun convex run reset:resetBookData '{"reason":"new gates"}'
  *   bun convex run reset:resetBookData '{"paper":true,"live":false}'
  *   bun convex run reset:resetBookData '{"includeSignalLog":true}'   // also drops the signal log
+ *   bun convex run reset:resetBookData '{"paperBook":"layer2"}'     // ONLY the layer2 book
+ *
+ * SCOPING (audit fix 2026-09-12): omit `paperBook` and the paper clear hits
+ * EVERY paper book — which is what the CLI form above was written for. But
+ * this mutation now coexists with a second, independent paper book ("proxy"),
+ * and the mining-window card's reset button is a layer2 control, so the UI
+ * passes `paperBook: "layer2"`. Without that, one click would erase the proxy
+ * book's forward record and reset its balance — see the arg doc below.
  *
  * WHAT IT TOUCHES, in order:
  *
@@ -89,6 +97,20 @@ export const resetBookData = mutation({
     reason: v.optional(v.string()),
     /** Clear the paper ledger (default true). */
     paper: v.optional(v.boolean()),
+    /**
+     * Scope the PAPER clear to ONE book (e.g. "layer2", "proxy").
+     *
+     * Audit fix 2026-09-12: this mutation predates the second paper book and
+     * cleared EVERY book's ledger, stats and account. The reset button in the
+     * mining-window card is a layer2 control, so pressing it would silently
+     * destroy the proxy book's independent forward record and reset its
+     * balance to $150 — the one thing that book exists to accumulate. When this
+     * is set, only that book's rows are archived + deleted, only its stats doc
+     * is dropped, and only its account and its stats counter are reset; every
+     * other book is left byte-for-byte intact. Omit it for the old
+     * every-book behaviour (the CLI form still resets everything).
+     */
+    paperBook: v.optional(v.string()),
     /** Clear the live ledger (default true; skipped while live is armed). */
     live: v.optional(v.boolean()),
     /** Also delete strategySignals (default false — see the header note). */
@@ -118,8 +140,15 @@ export const resetBookData = mutation({
 
     // ── PAPER ────────────────────────────────────────────────────────────────
     if (args.paper ?? true) {
-      const rows = await ctx.db.query("paperTrades").collect();
-      const stats = await ctx.db.query("bookStats").collect();
+      const scope = args.paperBook;
+      const rows = scope
+        ? await ctx.db
+            .query("paperTrades")
+            .withIndex("by_book", (q) => q.eq("book", scope))
+            .collect()
+        : await ctx.db.query("paperTrades").collect();
+      const allStats = await ctx.db.query("bookStats").collect();
+      const stats = scope ? allStats.filter((s) => s.book === scope) : allStats;
 
       const batchId = `paper-reset-${Date.now().toString(36)}`;
       const partCount = Math.max(1, Math.ceil(rows.length / ARCHIVE_PART));
@@ -130,7 +159,7 @@ export const resetBookData = mutation({
           part,
           partCount,
           reason,
-          book: "all",
+          book: scope ?? "all",
           tradeCount: rows.length,
           trades: rows.slice(part * ARCHIVE_PART, (part + 1) * ARCHIVE_PART),
           stats: part === 0 ? stats : undefined,
@@ -140,7 +169,8 @@ export const resetBookData = mutation({
       for (const t of rows) await ctx.db.delete(t._id);
       for (const s of stats) await ctx.db.delete(s._id);
 
-      const accounts = await ctx.db.query("paperAccount").collect();
+      const allAccounts = await ctx.db.query("paperAccount").collect();
+      const accounts = scope ? allAccounts.filter((a) => a.name === scope) : allAccounts;
       for (const acc of accounts) {
         await ctx.db.patch(acc._id, {
           balance: acc.startBalance ?? acc.balance,
@@ -168,10 +198,15 @@ export const resetBookData = mutation({
       // pair (up to 1h), which is exactly the row the new gates are judged
       // from. Delete the doc; ensureCooldownData re-seeds it (empty — the
       // book is empty) on the next strategy tick.
+      // The `cooldowns` doc belongs to layer2 only (the proxy book keeps its
+      // own per-pair map on its account row), so a reset scoped to any OTHER
+      // book must leave it alone rather than clear the layer2 book's cooldowns.
       let cooldownsCleared = 0;
-      for (const c of await ctx.db.query("cooldowns").collect()) {
-        await ctx.db.delete(c._id);
-        cooldownsCleared++;
+      if (!scope || scope === "layer2") {
+        for (const c of await ctx.db.query("cooldowns").collect()) {
+          await ctx.db.delete(c._id);
+          cooldownsCleared++;
+        }
       }
 
       result.paper = {

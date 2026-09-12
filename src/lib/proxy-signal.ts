@@ -150,6 +150,27 @@ export function resolveProxyExit(
   return null;
 }
 
+/**
+ * Is this flip bar recent enough to still be tradeable?
+ *
+ * The mechanic enters on the bar AFTER the flip, so the only live-faithful
+ * equivalent is the bar that just closed — the tick runs ~1 min after it, so
+ * its close is 0–15m old and the previous bar is always ≥15m old. Extracted
+ * and tested (rather than inlined in the tick) because getting it wrong is
+ * silent: the original code walked up to 8 bars of catch-up and priced every
+ * accepted flip at the CURRENT ticker, so a flip found 80 minutes back was
+ * entered at a price the signal never saw, with its SL/TP anchored to that
+ * price for the trade's whole life. Two of this book's six seed trades were
+ * booked that way before the guard existed.
+ */
+export function isTradeableSignalBar(
+  barCloseTime: number,
+  now: number,
+  maxAgeMs: number = PROXY_BAR_MS,
+): boolean {
+  return now - barCloseTime <= maxAgeMs;
+}
+
 export interface ProxySignal {
   /** Index into the closes array of the bar the flip was detected ON. */
   barIndex: number;

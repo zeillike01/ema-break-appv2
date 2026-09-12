@@ -55,21 +55,23 @@ import {
   type StrategyConfig,
 } from "../lib/layer2-signal";
 import { buildTradeEnrichment } from "./paperTrading";
+import { PROXY_BOOK } from "../lib/books";
 import { LAYER1_PAIRS } from "../lib/tracked-pairs";
 import {
+  PROXY_BAR_MS,
   PROXY_EMA_FAST,
   PROXY_EMA_SLOW,
   PROXY_WARMUP_BARS,
   emaSeeded,
+  isTradeableSignalBar,
   macdHistogram,
   proxySignalAt,
   resolveProxyExit,
 } from "../lib/proxy-signal";
 
 // ── Identity ──
-/** Book tag. MUST match paperTrading's PROXY_BOOK (bookStats + close guards). */
-const PROXY_BOOK = "proxy";
-const PROXY_CONFIG_NAME = "proxy";
+/** Book tag — shared with paperTrading via src/lib/books.ts, never a literal. */
+const PROXY_CONFIG_NAME = PROXY_BOOK;
 const PROXY_VARIANT = "proxy-v1";
 
 // ── Sizing / risk (mirrors the layer2 engine so books are comparable) ──
@@ -86,6 +88,13 @@ const PARALLEL_BATCH_SIZE = 6;
 const MAX_BARS_PER_SCAN = 8;
 const ADVISOR_MAX_AGE_MS = 5 * 60 * 60 * 1000;
 const TF_MS = 15 * 60_000;
+/**
+ * A flip is only tradeable on the bar that just closed — see
+ * `isTradeableSignalBar` in proxy-signal.ts for why, and for the seed trades
+ * that were booked without this guard (audit fix 2026-09-12). Older flips are
+ * counted and dropped, never repriced.
+ */
+const MAX_SIGNAL_AGE_MS = PROXY_BAR_MS;
 
 /**
  * Seed for this book's OWN strategyConfig row.
@@ -431,6 +440,8 @@ export const proxyTick = action({
 
     const results: string[] = [];
     let entries = 0;
+    /** Flips found on a bar older than MAX_SIGNAL_AGE_MS (reported, not traded). */
+    let stale = 0;
 
     const scanPair = async (pair: string): Promise<void> => {
       try {
@@ -478,6 +489,11 @@ export const proxyTick = action({
           const blocked = advisorBlock(pair, sig.side, cfg, map4h, map1h);
           if (blocked) {
             results.push(`${pair}: ${sig.side} blocked — ${blocked}`);
+            continue;
+          }
+          // Only the just-closed bar is tradeable — see MAX_SIGNAL_AGE_MS.
+          if (!isTradeableSignalBar(klines[i].closeTime, now, MAX_SIGNAL_AGE_MS)) {
+            stale++;
             continue;
           }
           const entryPrice = await fetchTickerPrice(pair);
@@ -539,14 +555,16 @@ export const proxyTick = action({
       await Promise.all(batch.map((p) => scanPair(p)));
     }
 
-    const summary = `PROXY scanned ${LAYER1_PAIRS.length} pairs · ${entries} entr${entries === 1 ? "y" : "ies"}`;
+    const summary =
+      `PROXY scanned ${LAYER1_PAIRS.length} pairs · ${entries} entr${entries === 1 ? "y" : "ies"}` +
+      (stale > 0 ? ` · ${stale} stale flip(s) skipped` : "");
     await ctx.runMutation(api.proxyEngine.noteProxyScan, {
       barClose: newestBarClose,
       entries,
       result: summary,
     });
 
-    return { status: "ok", scanned: LAYER1_PAIRS.length, entries, results };
+    return { status: "ok", scanned: LAYER1_PAIRS.length, entries, stale, results };
   },
 });
 

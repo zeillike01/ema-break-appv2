@@ -19,6 +19,9 @@ import { toMexcSymbol } from "../lib/tracked-pairs";
 import { latestTradeTimeByCoin, bookSeedBalance } from "../lib/trade-utils";
 import { duplicateRejection } from "../lib/strategy-utils";
 import { fetchFundingRateHistory, fundingRateAtEntry } from "../lib/mexc/mexcFetchers";
+// Book identity lives in ONE place — see src/lib/books.ts for why a duplicated
+// literal is a silent-failure hazard rather than a style preference.
+import { PROXY_BOOK } from "../lib/books";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
 // Real MEXC futures fees (standard tier):
@@ -28,10 +31,6 @@ const MEXC_MAKER_FEE_PCT = 0.02;
 const MEXC_TAKER_FEE_PCT = 0.06;
 const MAX_MARGIN_FRACTION = 0.85; // never commit more than 85% of balance as margin
 const START_BALANCE = 150;
-// Book tag for the independent proxy-mechanic book (convex/proxyEngine.ts).
-// NOTE: the same literal is declared in proxyEngine.ts — it is the book's
-// identity and both sides must agree, so change them together.
-const PROXY_BOOK = "proxy";
 
 // ── Simulated frictions (PAPER BOT ONLY — live fills carry the real costs) ──
 const DEFAULT_SLIPPAGE_BPS = 3;            // 0.03% — typical MEXC perp fill at these sizes

@@ -16,6 +16,7 @@ import {
   PROXY_MAX_HOLD_BARS,
   emaSeeded,
   findProxySignals,
+  isTradeableSignalBar,
   macdHistogram,
   proxySignalAt,
   resolveProxyExit,
@@ -112,6 +113,36 @@ describe("proxySignalAt / findProxySignals", () => {
     const closes = downThenUp();
     expect(proxySignalAt(closes, 0)).toBeNull();
     expect(proxySignalAt(closes, closes.length)).toBeNull();
+  });
+});
+
+describe("isTradeableSignalBar", () => {
+  const T = 1_700_000_000_000;
+
+  it("accepts the bar that just closed, however the tick is delayed in its slot", () => {
+    // The tick runs ~1 min after the close; a late tick can be up to a slot
+    // late and still be trading the same live bar.
+    expect(isTradeableSignalBar(T, T)).toBe(true);
+    expect(isTradeableSignalBar(T, T + 60_000)).toBe(true);
+    expect(isTradeableSignalBar(T, T + PROXY_BAR_MS)).toBe(true);
+  });
+
+  it("rejects the previous bar — and the 52/82-minute catch-up cases that shipped", () => {
+    expect(isTradeableSignalBar(T, T + PROXY_BAR_MS + 1)).toBe(false);
+    // Observed on this book's seed run: flips entered at the then-current
+    // ticker with their signal bar 51.79m and 81.79m old.
+    expect(isTradeableSignalBar(T, T + 51.79 * 60_000)).toBe(false);
+    expect(isTradeableSignalBar(T, T + 81.79 * 60_000)).toBe(false);
+  });
+
+  it("is monotone in age, so a larger age is never narrowly accepted", () => {
+    let seenFalse = false;
+    for (let age = 0; age <= 3 * PROXY_BAR_MS; age += 60_000) {
+      const ok = isTradeableSignalBar(T, T + age);
+      if (!ok) seenFalse = true;
+      else expect(seenFalse).toBe(false);
+    }
+    expect(seenFalse).toBe(true);
   });
 });
 
