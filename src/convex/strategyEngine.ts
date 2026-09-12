@@ -297,6 +297,10 @@ export const updateConfig = mutation({
     // marginal vs +26.0R at the shared 14/14).
     advisor1hStochRsiRsiPeriod: v.optional(v.number()),
     advisor1hStochRsiStochPeriod: v.optional(v.number()),
+    // 1H-only divergence age (2026-09-12): same tick-time baking; unset =
+    // share advisorDivergenceAgeBars. Sweep sweet spot: 8 bars (+44.0R
+    // marginal vs +37.5R at the shared 6).
+    advisor1hDivergenceAgeBars: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;

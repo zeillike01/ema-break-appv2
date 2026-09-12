@@ -224,6 +224,15 @@ function advisorConfigFrom(config: any) {
       typeof config?.advisor1hStochRsiStochPeriod === "number"
         ? config.advisor1hStochRsiStochPeriod
         : config?.advisorStochRsiStochPeriod,
+    // 1H-only divergence age (2026-09-12): unset = share the resolved shared
+    // value (6 when the row never set it — an undefined age would silently
+    // kill ALL divergence votes, so this fallback hardcodes the default).
+    advisor1hDivergenceAgeBars:
+      typeof config?.advisor1hDivergenceAgeBars === "number"
+        ? config.advisor1hDivergenceAgeBars
+        : typeof config?.advisorDivergenceAgeBars === "number"
+          ? config.advisorDivergenceAgeBars
+          : 6,
     advisorMacdFast:
       typeof config?.advisorMacdFast === "number"
         ? config.advisorMacdFast
@@ -346,6 +355,7 @@ export const advisorTick = action({
     const longThreshold = cfg.advisorLongThreshold;
     const shortThreshold = cfg.advisorShortThreshold;
     const divergenceAgeBars = cfg.advisorDivergenceAgeBars;
+    const divergenceAgeBars1h = cfg.advisor1hDivergenceAgeBars;
     const vwapExtremePct = cfg.advisorVwapExtremePct;
     const rsiExtreme = cfg.advisorRsiExtreme;
     const strongWeight = cfg.advisorStrongWeight;
@@ -367,7 +377,9 @@ export const advisorTick = action({
             advisorVetoThreshold: vetoThreshold,
             advisorLongThreshold: longThreshold,
             advisorShortThreshold: shortThreshold,
-            advisorDivergenceAgeBars: divergenceAgeBars,
+            // 1H layer (2026-09-12): hourly tick reads the 1H-only age
+            // (advisorConfigFrom falls back to the shared value when unset).
+            advisorDivergenceAgeBars: is1h ? divergenceAgeBars1h : divergenceAgeBars,
             advisorVwapExtremePct: vwapExtremePct,
             advisorRsiExtreme: rsiExtreme,
             advisorStrongWeight: strongWeight,

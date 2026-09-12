@@ -357,6 +357,13 @@ const schema = defineSchema(
       // uses the shared 3/3 %D).
       advisor1hStochRsiRsiPeriod: v.optional(v.number()),
       advisor1hStochRsiStochPeriod: v.optional(v.number()),
+      // 1H-only divergence age (2026-09-12): unset = share
+      // advisorDivergenceAgeBars. Gates ALL divergence flags (how recent a
+      // divergence must be to vote). Sweep (12 ages x 6 thresholds, disk
+      // cache, independently audited): sweet spot 8 bars — +44.0R 1H marginal
+      // vs +37.5R at the shipped 6, best-at-fixed-thresholds on all three
+      // exit geometries probed.
+      advisor1hDivergenceAgeBars: v.optional(v.number()),
       advisorStochRsiRsiPeriod: v.optional(v.number()),
       advisorStochRsiStochPeriod: v.optional(v.number()),
       advisorStochRsiKSmooth: v.optional(v.number()),

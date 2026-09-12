@@ -122,6 +122,7 @@ const FIELDS: FieldDef[] = [
   { key: "advisor1hMacdWeight", label: "1H MACD flag weight (blank = shared)", type: "number", min: 0.1, max: 3, step: 0.1, group: "Advisor", emptyIsNull: true },
   { key: "advisor1hStochRsiRsiPeriod", label: "1H StochRSI · RSI period (blank = shared)", type: "number", min: 2, max: 50, step: 1, group: "Advisor", emptyIsNull: true },
   { key: "advisor1hStochRsiStochPeriod", label: "1H StochRSI · stoch period (blank = shared)", type: "number", min: 2, max: 50, step: 1, group: "Advisor", emptyIsNull: true },
+  { key: "advisor1hDivergenceAgeBars", label: "1H divergence age · bars (blank = shared)", type: "number", min: 1, max: 50, step: 1, group: "Advisor", emptyIsNull: true },
   { key: "advisorDivergenceAgeBars", label: "Divergence age (4H bars)", type: "number", min: 1, max: 24, step: 1, group: "Advisor" },
   { key: "advisorVwapExtremePct", label: "VWAP stretch %", type: "number", min: 0.5, max: 10, step: 0.5, group: "Advisor" },
   { key: "advisorRsiExtreme", label: "Oscillator extreme (StochRSI)", type: "number", min: 50, max: 95, step: 1, group: "Advisor" },
