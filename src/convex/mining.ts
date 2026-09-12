@@ -126,6 +126,68 @@ function groupByMonthWeek(trades: Trade[]) {
 }
 
 /**
+ * MINING WINDOW — the collection-state readout for the ACTIVE book.
+ *
+ * After the 2026-09-12 reset the whole ledger is one homogeneous window: every
+ * row in the book was taken under the CURRENT gate set. This query measures
+ * that window so "let the data accumulate" becomes a number instead of a
+ * feeling:
+ *
+ *   - windowStart = earliest entryTime in the book (≈ the reset moment),
+ *   - days elapsed + trades so far (open/closed),
+ *   - trades/day pace (the extrapolation input — "at this rate week 4 has N rows"),
+ *   - enrichment coverage (how many rows actually carry the mining tags the
+ *     analyses need: delay timeline, MFE/MAE + the early-vs-late order,
+ *     entry context tags).
+ *
+ * Cheap: paperTrades is queried by book over the by_book index (small book —
+ * hundreds of rows), never joins the archive.
+ */
+export const miningWindow = query({
+  args: {},
+  handler: async (ctx) => {
+    const rows = (await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book", (q) => q.eq("book", "layer2"))
+      .collect()) as any[];
+    const now = Date.now();
+    const entryTimes = rows.map((r) => r.entryTime).filter((t) => typeof t === "number" && t > 0);
+    const exitTimes = rows.map((r) => r.exitTime).filter((t) => typeof t === "number" && t > 0);
+    const windowStart = entryTimes.length ? Math.min(...entryTimes) : null;
+    const daysElapsed = windowStart ? Math.max(0.01, (now - windowStart) / 86_400_000) : 0;
+    const closed = rows.filter((r) => r.status === "closed");
+
+    // Delay timeline coverage: signalTime → confirmedAt → entryTime. The
+    // "was the entry late" answer lives in this chain plus the MAE/MFE order.
+    const withSignal = rows.filter((r) => typeof r.signalTime === "number").length;
+    const withConfirmed = rows.filter((r) => typeof r.confirmedAt === "number").length;
+    const withExcursionOrder = closed.filter(
+      (r) => typeof r.timeToMfe === "number" && typeof r.timeToMae === "number",
+    ).length;
+    const withEntryContext = rows.filter(
+      (r) => r.regime != null && r.volPct != null && r.session != null,
+    ).length;
+
+    return {
+      asOf: now,
+      windowStart,
+      daysElapsed: +daysElapsed.toFixed(2),
+      trades: rows.length,
+      closed: closed.length,
+      open: rows.length - closed.length,
+      tradesPerDay: daysElapsed > 0 ? +(rows.length / daysElapsed).toFixed(2) : null,
+      coverage: {
+        signalTime: withSignal,
+        confirmedAt: withConfirmed,
+        excursionOrder: withExcursionOrder,
+        entryContext: withEntryContext,
+        total: rows.length,
+      },
+    };
+  },
+});
+
+/**
  * One-time reconciliation: the old closeTrade bug leaked every book's P&L
  * into the MAIN balance. This resets each book's balance to
  * startBalance + (its OWN closed PnL) and zeroes trail state on open trades
@@ -260,6 +322,23 @@ export const exportTrades = action({
       };
     }
 
+    // ── Entry-delay buckets (issue-1 follow-up) ──
+    // "Was the entry late?" quantified: signal→confirmed→fill delay bucketed,
+    // each bucket cross-tabbed with outcome. delayMs ≤ 0 (or missing chain) is
+    // impossible on the engine path (signalBarTime < confirmedAt = now) and
+    // reported as its own bucket rather than silently dropped.
+    const delayBucketOf = (t: Trade): string => {
+      if (t.signalTime == null || t.confirmedAt == null) return "no-timeline";
+      const min = (t.confirmedAt - t.signalTime) / 60_000;
+      if (min <= 0) return "≤0m";
+      if (min < 5) return "0-5m";       // same-bar fill — the on-time case
+      if (min < 15) return "5-15m";     // filled on the next scan tick
+      if (min < 30) return "15-30m";
+      if (min < 60) return "30-60m";
+      return ">60m";                   // cap-blocked / chased-then-skipped zone
+    };
+    const byEntryDelay = groupBy(all, delayBucketOf);
+
     // Winner retrace profile: for closed WINNERS, how deep did they pull
     // back (maeR) relative to how far they ran (mfeR)? This tunes the ratchet.
     const winnerProfiles = all
@@ -289,6 +368,7 @@ export const exportTrades = action({
       exportedAt: Date.now(),
       totalTrades: all.length,
       perBook,
+      byEntryDelay,
       winnerProfiles,
       byVolatility: byVol,
       trades: all, // full dump — every tag, every trade

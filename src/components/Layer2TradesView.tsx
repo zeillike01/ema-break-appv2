@@ -17,6 +17,7 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
 import { ArchiveControls } from "@/components/ArchiveControls";
+import { MiningWindowCard } from "@/components/MiningWindowCard";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { LAYER1_PAIRS } from "@/lib/tracked-pairs";
@@ -299,6 +300,9 @@ export function Layer2TradesView() {
           />
         </div>
       </GlassCard>
+
+      {/* ── Mining window (data-collection state + guarded re-arm) ── */}
+      <MiningWindowCard />
 
       {/* ── Operational freshness ── */}
       <GlassCard className="border-sky-200/50 bg-sky-50/20">

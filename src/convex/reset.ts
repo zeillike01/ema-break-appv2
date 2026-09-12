@@ -54,10 +54,35 @@
  * after that is the new window's first row. Safe to run repeatedly.
  */
 import { v } from "convex/values";
-import { mutation } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 
 /** Rows per archive document (see schema.paperLedgerArchive). */
 const ARCHIVE_PART = 100;
+
+/**
+ * The most recent paper book reset (for the UI's mining-window card).
+ * Reads ONE doc off the by_purgedAt index — not the archives themselves.
+ * Proves the reset archived the ledger instead of destroying it, and marks
+ * when the current homogeneous data window started.
+ */
+export const getLatestPaperArchive = query({
+  args: {},
+  handler: async (ctx) => {
+    const doc = await ctx.db
+      .query("paperLedgerArchive")
+      .withIndex("by_purgedAt")
+      .order("desc")
+      .first();
+    if (!doc) return null;
+    return {
+      purgedAt: doc.purgedAt,
+      batchId: doc.batchId,
+      partCount: doc.partCount,
+      tradeCount: doc.tradeCount,
+      reason: doc.reason ?? null,
+    };
+  },
+});
 
 export const resetBookData = mutation({
   args: {
@@ -77,6 +102,7 @@ export const resetBookData = mutation({
         archivedTrades: number;
         archiveParts: number;
         deletedStatsDocs: number;
+        cooldownsCleared: number;
         accountsReset: string[];
       };
       live?: {
@@ -126,8 +152,26 @@ export const resetBookData = mutation({
           scanLockUntil: undefined,
           scansToday: undefined,
           scansDate: undefined,
+          // Refill counters belong to the previous window too — carrying a
+          // deposits balance across a reset would inflate the new window's
+          // Return% (the UI subtracts deposits from PnL).
+          deposits: undefined,
+          lastRefillAt: undefined,
           lastScanResult: `Book reset — ${rows.length} trade(s) archived as ${batchId} — awaiting new gates`,
         });
+      }
+
+      // The engine's ACTUAL per-pair cooldown source is the single
+      // `cooldowns` document (read via getLayer2Cooldowns), not
+      // paperAccount.lastSignalTimes — the account reset above never touched
+      // it. A stale map here suppresses the new window's first entries per
+      // pair (up to 1h), which is exactly the row the new gates are judged
+      // from. Delete the doc; ensureCooldownData re-seeds it (empty — the
+      // book is empty) on the next strategy tick.
+      let cooldownsCleared = 0;
+      for (const c of await ctx.db.query("cooldowns").collect()) {
+        await ctx.db.delete(c._id);
+        cooldownsCleared++;
       }
 
       result.paper = {
@@ -135,6 +179,7 @@ export const resetBookData = mutation({
         archivedTrades: rows.length,
         archiveParts: partCount,
         deletedStatsDocs: stats.length,
+        cooldownsCleared,
         accountsReset: accounts.map((a) => a.name),
       };
     }
