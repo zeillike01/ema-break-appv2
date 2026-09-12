@@ -340,6 +340,33 @@ export const advisorTick = action({
       };
     }
 
+    // I/O gate (2026-09-12): the 1H layer is optional (default OFF). When
+    // NEITHER book enables it, the hourly tick would burn ~26 kline fetches
+    // (~18.7k MEXC calls/month) producing a doc nobody reads — skip early.
+    // Cheap: two config-row reads, zero market I/O. Re-enabling from the
+    // panel takes effect at the next hourly fire (≤60 min); until that doc
+    // exists the engine's freshness gate fails OPEN (no 1H veto, never blocks).
+    if (is1h) {
+      const paperCfg: any = await ctx
+        .runQuery(api.strategyEngine.getConfig, { book: "paper" })
+        .catch(() => null);
+      const liveCfg: any = await ctx
+        .runQuery(api.strategyEngine.getConfig, { book: "live" })
+        .catch(() => null);
+      if (!paperCfg?.advisor1hEnabled && !liveCfg?.advisor1hEnabled) {
+        return {
+          status: "skip-1h-disabled",
+          pairs: 0,
+          withData: 0,
+          vetoLong: 0,
+          vetoShort: 0,
+          results: [
+            "skip: 1H advisor disabled on both books — hourly scan not needed (enable it in the Advisor panel; next fire picks it up)",
+          ],
+        };
+      }
+    }
+
     // Config read: the paper book forces advisorEnabled ON via getConfig's
     // paper default; live reads its own row. Read the PAPER book's numbers so
     // the advisor tick computes votes the same way strategyTick will read
