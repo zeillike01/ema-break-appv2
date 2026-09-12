@@ -129,6 +129,12 @@ export interface AdvisorConfig {
   // 90.5 while %D holds 83.6, but %K has already collapsed to 63). FALSE =
   // %K (faster, jumpier). The sweep lab A/Bs both.
   advisorStochRsiUseD: boolean;
+  // Timeframe label used in the veto REASON strings (2026-09-12). This detector
+  // is shared by the 4H and the 1H advisor ticks, but every reason string had
+  // "4H" hardcoded — so a 1H veto was reported as "4H OBV bearish divergence",
+  // making the two layers indistinguishable in the panel and the block message.
+  // Unset = "4H" (the original behaviour, so the 4H layer is unchanged).
+  advisorTfLabel?: string;
 }
 
 /** Per-signal vote weights — the classification table for the weighted model. */
@@ -563,7 +569,7 @@ export function evaluateAdvisor(
   cfg: Pick<
     AdvisorConfig,
     "advisorVetoThreshold" | "advisorDivergenceAgeBars" | "advisorVwapExtremePct" | "advisorRsiExtreme"
-  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold" | "advisorMacdEnabled" | "advisorMacdWeight" | "advisorMacdFast" | "advisorMacdSlow" | "advisorMacdSignal" | "advisorStochRsiEnabled" | "advisorStochRsiRsiPeriod" | "advisorStochRsiStochPeriod" | "advisorStochRsiKSmooth" | "advisorStochRsiDSmooth" | "advisorStochRsiUseD">>,
+  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold" | "advisorMacdEnabled" | "advisorMacdWeight" | "advisorMacdFast" | "advisorMacdSlow" | "advisorMacdSignal" | "advisorStochRsiEnabled" | "advisorStochRsiRsiPeriod" | "advisorStochRsiStochPeriod" | "advisorStochRsiKSmooth" | "advisorStochRsiDSmooth" | "advisorStochRsiUseD" | "advisorTfLabel">>,
 ): AdvisorPairState | undefined {
   if (!klines || klines.length < MIN_BARS) return undefined;
 
@@ -590,6 +596,9 @@ export function evaluateAdvisor(
 
   const { highs, lows } = findPivots(klines);
   const age = cfg.advisorDivergenceAgeBars;
+  // Timeframe label for the reason strings (2026-09-12): the 1H tick passes
+  // "1H" so its vetoes are not reported as 4H. Default keeps "4H".
+  const tf = cfg.advisorTfLabel ?? "4H";
 
   const rsiBearFire = lastDivergence(highs, rsi, "bearish");
   const rsiBullFire = lastDivergence(lows, rsi, "bullish");
@@ -686,24 +695,24 @@ export function evaluateAdvisor(
     (macdBullDiv ? w.macdBullDiv : 0) + (histXUp ? w.histXUp : 0);
 
   const longReasons: string[] = [];
-  if (rsiBear) longReasons.push(`4H ${oscName} bearish divergence (price HH, oscillator LH)`);
-  if (obvBear) longReasons.push("4H OBV bearish divergence (price HH, OBV LH)");
-  if (adBear) longReasons.push("4H A/D bearish divergence (price HH, A/D LH)");
-  if (cmfBear) longReasons.push("4H CMF bearish divergence (price HH, CMF LH)");
-  if (vwapExhaustLong) longReasons.push(`Stretched ${vwapDistPct.toFixed(1)}% above 4H VWAP with ${oscName} ${rsiVal.toFixed(0)} & draining CMF`);
-  if (thin.long) longReasons.push("Price in thin-volume zone near 4H highs");
-  if (macdBearDiv) longReasons.push(`4H MACD(${mFast}/${mSlow}/${mSig}) bearish divergence (price HH, MACD line LH)`);
-  if (histXDown) longReasons.push(`4H MACD histogram flipped down within ${MACD_HIST_FLIP_BARS} bars`);
+  if (rsiBear) longReasons.push(`${tf} ${oscName} bearish divergence (price HH, oscillator LH)`);
+  if (obvBear) longReasons.push(`${tf} OBV bearish divergence (price HH, OBV LH)`);
+  if (adBear) longReasons.push(`${tf} A/D bearish divergence (price HH, A/D LH)`);
+  if (cmfBear) longReasons.push(`${tf} CMF bearish divergence (price HH, CMF LH)`);
+  if (vwapExhaustLong) longReasons.push(`Stretched ${vwapDistPct.toFixed(1)}% above ${tf} VWAP with ${oscName} ${rsiVal.toFixed(0)} & draining CMF`);
+  if (thin.long) longReasons.push(`Price in thin-volume zone near ${tf} highs`);
+  if (macdBearDiv) longReasons.push(`${tf} MACD(${mFast}/${mSlow}/${mSig}) bearish divergence (price HH, MACD line LH)`);
+  if (histXDown) longReasons.push(`${tf} MACD histogram flipped down within ${MACD_HIST_FLIP_BARS} bars`);
 
   const shortReasons: string[] = [];
-  if (rsiBull) shortReasons.push(`4H ${oscName} bullish divergence (price LL, oscillator HL)`);
-  if (obvBull) shortReasons.push("4H OBV bullish divergence (price LL, OBV HL)");
-  if (adBull) shortReasons.push("4H A/D bullish divergence (price LL, A/D HL)");
-  if (cmfBull) shortReasons.push("4H CMF bullish divergence (price LL, CMF HL)");
-  if (vwapExhaustShort) shortReasons.push(`Stretched ${Math.abs(vwapDistPct).toFixed(1)}% below 4H VWAP with ${oscName} ${rsiVal.toFixed(0)} & loading CMF`);
-  if (thin.short) shortReasons.push("Price in thin-volume zone near 4H lows");
-  if (macdBullDiv) shortReasons.push(`4H MACD(${mFast}/${mSlow}/${mSig}) bullish divergence (price LL, MACD line HL)`);
-  if (histXUp) shortReasons.push(`4H MACD histogram flipped up within ${MACD_HIST_FLIP_BARS} bars`);
+  if (rsiBull) shortReasons.push(`${tf} ${oscName} bullish divergence (price LL, oscillator HL)`);
+  if (obvBull) shortReasons.push(`${tf} OBV bullish divergence (price LL, OBV HL)`);
+  if (adBull) shortReasons.push(`${tf} A/D bullish divergence (price LL, A/D HL)`);
+  if (cmfBull) shortReasons.push(`${tf} CMF bullish divergence (price LL, CMF HL)`);
+  if (vwapExhaustShort) shortReasons.push(`Stretched ${Math.abs(vwapDistPct).toFixed(1)}% below ${tf} VWAP with ${oscName} ${rsiVal.toFixed(0)} & loading CMF`);
+  if (thin.short) shortReasons.push(`Price in thin-volume zone near ${tf} lows`);
+  if (macdBullDiv) shortReasons.push(`${tf} MACD(${mFast}/${mSlow}/${mSig}) bullish divergence (price LL, MACD line HL)`);
+  if (histXUp) shortReasons.push(`${tf} MACD histogram flipped up within ${MACD_HIST_FLIP_BARS} bars`);
 
   return {
     price,

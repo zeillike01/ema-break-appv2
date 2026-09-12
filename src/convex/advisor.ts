@@ -403,6 +403,11 @@ export const advisorTick = action({
         try {
           const klines = await fetchKlines(pair, interval, ADVISOR_4H_BARS);
           const state = evaluateAdvisor(klines, {
+            // 1H layer (2026-09-12): label the reason strings with the ACTUAL
+            // timeframe — the detector is shared, so without this every 1H veto
+            // was reported as "4H ..." and the two layers were impossible to
+            // tell apart in the panel / block message.
+            advisorTfLabel: tfLabel,
             advisorVetoThreshold: vetoThreshold,
             advisorLongThreshold: longThreshold,
             advisorShortThreshold: shortThreshold,
