@@ -46,7 +46,7 @@ import {
 import { LAYER1_PAIRS } from "./tracked-pairs";
 
 const START_MS = Date.parse("2026-09-01T00:00:00.000Z");
-const END_MS = Date.now();
+const END_MS = Number(process.env.SWEEP_END_MS) || Date.now(); // pin both runs for audits
 
 const SL_PCT = Number(process.env.SWEEP_SL_PCT ?? 0.015);
 const TP_PCT = Number(process.env.SWEEP_TP_PCT ?? 0.03);
