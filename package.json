@@ -9,7 +9,9 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "cache:seed": "bun run src/lib/fetch-kline-cache.ts",
+    "cache:seed:fast": "bun run src/lib/fetch-kline-cache.ts --only 15m,4h"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",
