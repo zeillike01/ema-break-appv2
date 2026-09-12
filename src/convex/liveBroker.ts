@@ -683,9 +683,10 @@ async function processPairLive(
     }
     // 1H ADVISOR (2026-09-12): mirror of paper — same detector on 1H bars,
     // own per-side thresholds (advisor1hLongThreshold / advisor1hShort-
-    // Threshold, falling back to the shared advisor thresholds), fails open
-    // on a stale/missing doc. Sits right after the 4H veto so a 1H-vetoed
-    // candidate also skips the ticker fetch.
+    // Threshold, falling back to the shared advisor thresholds), own INPUT
+    // MODE override (advisor1hMode, unset = the shared advisorMode), fails
+    // open on a stale/missing doc. Sits right after the 4H veto so a
+    // 1H-vetoed candidate also skips the ticker fetch.
     if ((cfg as any).advisor1hEnabled) {
       const sideThreshold1h =
         signal.side === "LONG"
@@ -696,7 +697,7 @@ async function processPairLive(
         advisor1hMap?.BTC,
         signal.side,
         sideThreshold1h,
-        (cfg as any).advisorMode ?? "both",
+        (cfg as any).advisor1hMode ?? (cfg as any).advisorMode ?? "both",
       );
       if (sideState1h.status === "veto") {
         return {

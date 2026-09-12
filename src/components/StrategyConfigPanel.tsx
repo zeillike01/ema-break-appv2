@@ -205,6 +205,9 @@ export function StrategyConfigPanel() {
   // 1H advisor (2026-09-12): same detector on hourly bars, optional second
   // layer. Reads the interval="1h" advisor doc the hourly cron writes.
   const [advisor1hEnabled, setAdvisor1hEnabled] = useState(false);
+  // Which verdicts gate the HOURLY layer. "" = unset = share the 4H mode
+  // (advisor1hMode is an optional override, so blank is meaningful).
+  const [advisor1hMode, setAdvisor1hMode] = useState<"pair" | "btc" | "both" | "">("");
   const advisor1hState = useQuery(api.advisor.getAdvisorState as any, { interval: "1h" });
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -256,6 +259,7 @@ export function StrategyConfigPanel() {
     setAdvisorEnabled((config as any).advisorEnabled === true);
     setAdvisorMode((config as any).advisorMode ?? "both");
     setAdvisor1hEnabled((config as any).advisor1hEnabled === true);
+    setAdvisor1hMode((config as any).advisor1hMode ?? "");
     // EMPTY array = unrestricted (default). Stored docs written before this
     // feature exist lack the fields, so fall back to [].
     setLongSessions((config as any).longSessions ?? []);
@@ -366,6 +370,34 @@ export function StrategyConfigPanel() {
       setAdvisorFlash(`mode: ${mode} · ${new Date().toLocaleTimeString()}`);
     } catch (e: any) {
       setAdvisorMode(prev);
+      setAdvisorFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setAdvisorSaving(false);
+    }
+  };
+
+  // 1H-only input mode (2026-09-12): the hourly layer's own pair/btc/both
+  // override, independent of the 4H mode. Blank = share the 4H mode; saving
+  // blank sends null, which the mutation turns into a cleared override.
+  const saveAdvisor1hMode = async (mode: "pair" | "btc" | "both" | "") => {
+    if (mode === advisor1hMode) return;
+    const desc =
+      mode === ""
+        ? "follow the shared 4H advisor mode"
+        : mode === "pair"
+          ? "gate the hourly layer on each pair's own 1H verdict"
+          : mode === "btc"
+            ? "gate the hourly layer on BTC's 1H verdict alone"
+            : "gate the hourly layer on BOTH the pair's and BTC's 1H verdicts (either blocks)";
+    if (!(await askLiveConfirm(`1H advisor mode → ${mode === "" ? "SHARED" : mode.toUpperCase()} — ${desc}.`))) return;
+    const prev = advisor1hMode;
+    setAdvisor1hMode(mode);
+    setAdvisorSaving(true);
+    try {
+      await updateConfig({ book, advisor1hMode: mode === "" ? null : mode } as any);
+      setAdvisorFlash(`1H mode: ${mode === "" ? "shared" : mode} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setAdvisor1hMode(prev);
       setAdvisorFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setAdvisorSaving(false);
@@ -592,6 +624,7 @@ export function StrategyConfigPanel() {
       setLiveBreakerEnabled(result.config.liveBreakerEnabled !== false);
       setAdvisorEnabled(result.config.advisorEnabled === true);
       setAdvisorMode(result.config.advisorMode ?? "both");
+      setAdvisor1hMode(result.config.advisor1hMode ?? "");
       setLongSessions(result.config.longSessions ?? []);
       setShortSessions(result.config.shortSessions ?? []);
       setDirty(false);
@@ -947,6 +980,43 @@ export function StrategyConfigPanel() {
                     ? "BTC's 4H verdict gates every entry — pure macro/regime layer."
                     : "Either veto blocks — recommended (replay: 58.5% WR · +579.7R vs +484.1R at the same 36.3R drawdown)."}
               </p>
+              {advisor1hEnabled && (
+                <div className="mt-2.5 rounded-xl border border-teal-200/50 bg-teal-50/25 p-2">
+                  <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-teal-700">1H layer input mode</p>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {([["", "Shared"], ["pair", "Pair"], ["btc", "BTC"], ["both", "Both"]] as const).map(([m, label]) => (
+                      <button
+                        key={m || "shared"}
+                        type="button"
+                        onClick={() => saveAdvisor1hMode(m)}
+                        disabled={advisorSaving}
+                        className={cn(
+                          "rounded-lg border px-2 py-1.5 text-[10px] font-bold transition-all disabled:opacity-50",
+                          advisor1hMode === m
+                            ? "border-teal-300/60 bg-teal-500/15 text-teal-700"
+                            : "border-slate-300/50 bg-white/40 text-slate-600 hover:border-slate-400",
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+                    {advisor1hMode === "pair"
+                      ? "Each pair's own 1H verdict — the weakest arm in the mode A/B (+2.8R marginal once the 4H layer already runs pair-only)."
+                      : advisor1hMode === "btc"
+                        ? "BTC's 1H verdict gates every entry. Best cell of the mode A/B when the 4H layer runs Pair: 641t · WR 46.8% · +203.5R · +74.3R marginal — BTC's 1H read alone blocked 61 shorts at 21.3% WR."
+                        : advisor1hMode === "both"
+                          ? "Either 1H verdict blocks. Mode A/B marginal: +29.0R with the 4H layer on Pair, +44.0R with it on Both (the shipped pairing)."
+                          : null}
+                  </p>
+                  <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
+                    {advisor1hMode === ""
+                      ? "Shared = follow the 4H mode above. Set BTC to keep the per-pair arm on the 4H layer while the hourly layer runs macro-only."
+                      : "Blank = share the 4H mode. Clears to Shared on save."}
+                  </p>
+                </div>
+              )}
               <p className="mt-1.5 text-[10px] leading-relaxed text-slate-400">
                 Vote pool: RSI/OBV/A-D/CMF divergence · VWAP stretch · thin zones ·
                 <span className="font-semibold text-slate-600"> MACD(6,14,10) divergence + histogram flips</span> (weight 1 —
@@ -990,8 +1060,9 @@ export function StrategyConfigPanel() {
                 </div>
                 <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
                   The SAME detector/weights on 1H bars — a faster second opinion that stacks with the 4H layer (either veto blocks).
-                  Has its own per-side thresholds (Advisor group; blank = shared). Backtest (Sep 1–12 disk cache, wired L3.5/S2.5):
-                  457t · WR 47.5% · +44.0R marginal on top of the 4H book. Off by default.
+                  Has its own per-side thresholds and its own input mode (blank = shared with the 4H layer). Backtest (Sep 1–12 disk cache,
+                  wired L3.5/S2.5): 457t · WR 47.5% · +44.0R marginal on top of the 4H book — and +74.3R when this layer runs BTC-only
+                  while the 4H layer runs Pair. Off by default.
                 </p>
                 {advisor1hState && (
                   <p className={cn("mt-1 text-[11px]", advisor1hState.ageMs > 5 * 60 * 60 * 1000 ? "text-amber-600" : "text-slate-500")}>

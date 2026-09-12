@@ -293,21 +293,40 @@ export const updateConfig = mutation({
     // 1H advisor per-side thresholds (2026-09-12): unset = fall back to the
     // shared advisor thresholds. Backtest sweet spot: L3.5/S2.5 (vote
     // quantization — L3.25-3.5 / S2.25-2.75 all land on the same book).
-    advisor1hLongThreshold: v.optional(v.number()),
-    advisor1hShortThreshold: v.optional(v.number()),
+    //
+    // NULL-ACCEPTING (2026-09-12 fix): the panel renders these as "blank =
+    // shared" and its save handler maps EVERY blank emptyIsNull field to null
+    // before calling updateConfig (see StrategyConfigPanel.handleSave). With
+    // a plain v.optional(v.number()) the validator rejected that null and the
+    // whole payload failed — so the main Save button threw "Unable to save
+    // strategy settings" on any save while these overrides were unset, which
+    // is the default state. Same shape as shortTakeProfitPct (the only other
+    // null-cleared override); the handler turns null into `undefined` before
+    // patching, so nothing null is ever stored.
+    advisor1hLongThreshold: v.optional(v.union(v.null(), v.number())),
+    advisor1hShortThreshold: v.optional(v.union(v.null(), v.number())),
     // 1H-only MACD flag weight (2026-09-12): consumed by the hourly
     // advisorTick when baking stored vote counts; unset = share
     // advisorMacdWeight. Sweep sweet spot: 0.5 (hourly flags fire ~3x more).
-    advisor1hMacdWeight: v.optional(v.number()),
+    advisor1hMacdWeight: v.optional(v.union(v.null(), v.number())),
     // 1H-only StochRSI periods (2026-09-12): same tick-time baking; unset =
     // share the advisorStochRsi* fields. Sweep sweet spot: 8/8 (+37.5R
     // marginal vs +26.0R at the shared 14/14).
-    advisor1hStochRsiRsiPeriod: v.optional(v.number()),
-    advisor1hStochRsiStochPeriod: v.optional(v.number()),
+    advisor1hStochRsiRsiPeriod: v.optional(v.union(v.null(), v.number())),
+    advisor1hStochRsiStochPeriod: v.optional(v.union(v.null(), v.number())),
     // 1H-only divergence age (2026-09-12): same tick-time baking; unset =
     // share advisorDivergenceAgeBars. Sweep sweet spot: 8 bars (+44.0R
     // marginal vs +37.5R at the shared 6).
-    advisor1hDivergenceAgeBars: v.optional(v.number()),
+    advisor1hDivergenceAgeBars: v.optional(v.union(v.null(), v.number())),
+    // 1H-only advisor INPUT MODE (2026-09-12): which verdicts gate the hourly
+    // layer — "pair" (the pair's own 1H read), "btc" (BTC's 1H read alone) or
+    // "both". Unset/null = share advisorMode (the pre-fix behaviour). Until
+    // now BOTH layers read the single shared advisorMode, so the mode A/B's
+    // best cell (4H=pair + 1H=btc → 641t · WR 46.8% · +203.5R, i.e. +74.3R
+    // over the pair-only 4H book) was NOT reachable from the panel. Null is
+    // accepted for the same blank-clears-the-override reason as the knobs
+    // above.
+    advisor1hMode: v.optional(v.union(v.null(), v.literal("pair"), v.literal("btc"), v.literal("both"))),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;
@@ -554,6 +573,13 @@ async function processPair(
     // cache) showed hourly flags fire ~3x more often, so shipped L2/S1
     // over-vetoes on 1H (-11.6R marginal) while L4/S2.5 is +5.3R. Fails
     // open (missing/stale map = no veto) exactly like the 4H layer.
+    //
+    // INPUT MODE (2026-09-12): the hourly layer has its OWN mode override
+    // (advisor1hMode) so it can drop the per-pair arm while the 4H layer keeps
+    // it — unset shares the 4H mode. The mode A/B measured the split at its
+    // best when the arms differ: 4H=pair + 1H=btc = 641t · WR 46.8% · +203.5R
+    // (+74.3R over the pair-only 4H book) vs 1H=both +29.0R and 1H=pair
+    // +2.8R. BTC's 1H verdict alone blocks 61 shorts at 21.3% WR (-26.2R).
     if ((cfg as any).advisor1hEnabled) {
       const sideThreshold1h =
         signal.side === "LONG"
@@ -564,7 +590,7 @@ async function processPair(
         advisor1h?.BTC,
         signal.side,
         sideThreshold1h,
-        cfg.advisorMode ?? "both",
+        (cfg as any).advisor1hMode ?? cfg.advisorMode ?? "both",
       );
       if (sideState1h.status === "veto") {
         return {

@@ -172,6 +172,13 @@ export interface StrategyConfig {
   advisor1hStochRsiRsiPeriod?: number;   // unset = shared advisorStochRsiRsiPeriod
   advisor1hStochRsiStochPeriod?: number; // unset = shared advisorStochRsiStochPeriod
   advisor1hDivergenceAgeBars?: number;   // unset = shared advisorDivergenceAgeBars
+  // Which verdicts gate the HOURLY layer: "pair" | "btc" | "both".
+  // unset = share advisorMode (so a book that never sets it keeps the
+  // pre-2026-09-12 behaviour where one mode drove both layers). Needed
+  // because the mode A/B's best cell runs the layers on DIFFERENT arms —
+  // 4H=pair + 1H=btc = 641t · WR 46.8% · +203.5R (+74.3R over the pair-only
+  // 4H book), vs +29.0R for 1H=both and +2.8R for 1H=pair in the same grid.
+  advisor1hMode?: "pair" | "btc" | "both";
   // SHORT FLOW GATE (2026-09-09, paper + live, default ON): SHORT entries
   // require aggressive-seller confirmation on the L1 flow snapshot
   // (flowBias < 0). Backtested on real Sep 2-8 signals (7/30 + combo
@@ -408,6 +415,13 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       typeof c.advisor1hStochRsiStochPeriod === "number" ? c.advisor1hStochRsiStochPeriod : undefined,
     advisor1hDivergenceAgeBars:
       typeof c.advisor1hDivergenceAgeBars === "number" ? c.advisor1hDivergenceAgeBars : undefined,
+    // Pass-through, `undefined` PRESERVED (unset = share advisorMode). A
+    // fallback to DEFAULT_CONFIG.advisorMode here would silently pin the 1H
+    // layer to "both" and make the panel's "shared" option a lie.
+    advisor1hMode:
+      c.advisor1hMode === "pair" || c.advisor1hMode === "btc" || c.advisor1hMode === "both"
+        ? c.advisor1hMode
+        : undefined,
     shortFlowGate: c.shortFlowGate ?? DEFAULT_CONFIG.shortFlowGate,
     longTrendGate: c.longTrendGate ?? DEFAULT_CONFIG.longTrendGate,
     shortTrendGate: c.shortTrendGate ?? DEFAULT_CONFIG.shortTrendGate,

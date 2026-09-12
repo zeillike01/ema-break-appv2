@@ -364,6 +364,15 @@ const schema = defineSchema(
       // vs +37.5R at the shipped 6, best-at-fixed-thresholds on all three
       // exit geometries probed.
       advisor1hDivergenceAgeBars: v.optional(v.number()),
+      // 1H-only advisor INPUT MODE (2026-09-12): which verdicts gate the
+      // hourly layer — "pair" | "btc" | "both". UNSET = share advisorMode
+      // (the pre-fix behaviour, so nothing changes for books that never set
+      // it). Added because the mode A/B's best cell needs the two layers on
+      // DIFFERENT modes (4H=pair + 1H=btc → 641t · WR 46.8% · +203.5R, +74.3R
+      // over the pair-only 4H book), which the single shared advisorMode
+      // knob could not express. The gate resolves it as
+      // `advisor1hMode ?? advisorMode ?? "both"`.
+      advisor1hMode: v.optional(v.union(v.literal("pair"), v.literal("btc"), v.literal("both"))),
       advisorStochRsiRsiPeriod: v.optional(v.number()),
       advisorStochRsiStochPeriod: v.optional(v.number()),
       advisorStochRsiKSmooth: v.optional(v.number()),
