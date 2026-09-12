@@ -83,7 +83,7 @@ export interface AdvisorConfig {
   // is unset, the shared advisorVetoThreshold applies to that side.
   advisorLongThreshold: number;
   advisorShortThreshold: number;
-  advisorDivergenceAgeBars: number;  // 4H bars a confirmed divergence stays active (6 = 24h)
+  advisorDivergenceAgeBars: number;  // 4H bars a confirmed divergence stays active (4 = 16h, wired 2026-09-12)
   advisorVwapExtremePct: number;     // close vs 4H VWAP stretch that flags exhaustion (default 3)
   advisorRsiExtreme: number;         // RSI level that counts as stretched (default 70)
   // Weighted-vote model (2026-09-08, measured on the Sep 2-8 book replay):

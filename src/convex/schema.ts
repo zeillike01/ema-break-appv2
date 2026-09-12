@@ -327,6 +327,13 @@ const schema = defineSchema(
       // fall back to advisorVetoThreshold.
       advisorLongThreshold: v.optional(v.number()),
       advisorShortThreshold: v.optional(v.number()),
+      // 4H divergence age in 4H bars (how recent a confirmed divergence must
+      // be to vote). WIRED to 4 on 2026-09-12 (was 6): A/B'd in
+      // run-trio-advisor-lab.ts against this exact stored stack (4H
+      // mode="both", 1H layer off) and better in all three windows —
+      // Sep 1-12 +115.1R → +125.3R, Aug 20-Sep 1 -103.3R → -61.1R,
+      // Aug 1-Sep 1 -140.3R → -102.2R. The shorter window retires stale
+      // divergences sooner, so the veto tracks present structure.
       advisorDivergenceAgeBars: v.optional(v.number()),
       advisorVwapExtremePct: v.optional(v.number()),
       advisorRsiExtreme: v.optional(v.number()),
@@ -359,10 +366,10 @@ const schema = defineSchema(
       advisor1hStochRsiStochPeriod: v.optional(v.number()),
       // 1H-only divergence age (2026-09-12): unset = share
       // advisorDivergenceAgeBars. Gates ALL divergence flags (how recent a
-      // divergence must be to vote). Sweep (12 ages x 6 thresholds, disk
-      // cache, independently audited): sweet spot 8 bars — +44.0R 1H marginal
-      // vs +37.5R at the shipped 6, best-at-fixed-thresholds on all three
-      // exit geometries probed.
+      // divergence must be to vote). WIRED to 12 (the sweep's earlier 8 was
+      // beaten by 12 both in-sample — +81.4R vs +74.3R 1H marginal, 4H pinned
+      // to the pair arm — and out of sample on Aug 20-Sep 1: +47.8R vs
+      // +39.7R). Written into both config rows; blank still means "share".
       advisor1hDivergenceAgeBars: v.optional(v.number()),
       // 1H-only advisor INPUT MODE (2026-09-12): which verdicts gate the
       // hourly layer — "pair" | "btc" | "both". UNSET = share advisorMode

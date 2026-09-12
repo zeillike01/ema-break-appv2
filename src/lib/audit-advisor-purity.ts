@@ -36,7 +36,7 @@ type AdvisorCfg = Parameters<typeof evaluateAdvisor>[1];
 // The exact operating points the trio lab uses per layer.
 const CFGS: Record<string, AdvisorCfg> = {
   "4h": {
-    advisorVetoThreshold: 2, advisorDivergenceAgeBars: 6, advisorVwapExtremePct: 3,
+    advisorVetoThreshold: 2, advisorDivergenceAgeBars: 4, advisorVwapExtremePct: 3,
     advisorRsiExtreme: 70, advisorStrongWeight: 2, advisorWeakWeight: 0.5,
     advisorMacdEnabled: true, advisorMacdWeight: 1, advisorMacdFast: 6,
     advisorMacdSlow: 14, advisorMacdSignal: 10, advisorStochRsiEnabled: true,
@@ -45,7 +45,7 @@ const CFGS: Record<string, AdvisorCfg> = {
     advisorTfLabel: "4H",
   },
   "1h": {
-    advisorVetoThreshold: 2, advisorDivergenceAgeBars: 8, advisorVwapExtremePct: 3,
+    advisorVetoThreshold: 2, advisorDivergenceAgeBars: 12, advisorVwapExtremePct: 3,
     advisorRsiExtreme: 70, advisorStrongWeight: 2, advisorWeakWeight: 0.5,
     advisorMacdEnabled: true, advisorMacdWeight: 0.5, advisorMacdFast: 6,
     advisorMacdSlow: 14, advisorMacdSignal: 10, advisorStochRsiEnabled: true,

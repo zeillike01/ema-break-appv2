@@ -129,7 +129,7 @@ export interface StrategyConfig {
   // (needs the exhaustion pair). Unset side = fall back to advisorVetoThreshold.
   advisorLongThreshold: number;
   advisorShortThreshold: number;
-  advisorDivergenceAgeBars: number;  // 4H bars a confirmed divergence stays active (6 = 24h)
+  advisorDivergenceAgeBars: number;  // 4H bars a confirmed divergence stays active (4 = 16h, wired 2026-09-12)
   advisorVwapExtremePct: number;     // % stretch above/below 4H VWAP that flags exhaustion (3)
   advisorRsiExtreme: number;         // RSI level counted as stretched (70)
   // Weighted-vote model (2026-09-08): strong tells (bullish divergence at
@@ -294,7 +294,13 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // resolveConfig keeps sides in sync with the shared knob when unset.
   advisorLongThreshold: 2,
   advisorShortThreshold: 1,
-  advisorDivergenceAgeBars: 6,
+  // 4H divergence age (2026-09-12): 6 → 4. Swept in run-trio-advisor-lab.ts
+  // against the ACTUAL stored stack (4H mode="both", 1H layer off) and better
+  // in every window probed: Sep 1-12 +115.1R → +125.3R (+10.2R, maxDD 48.7 →
+  // 50.1R), Aug 20-Sep 1 -103.3R → -61.1R (+42.2R), Aug 1-Sep 1 -140.3R →
+  // -102.2R (+38.1R). Shortening the window drops stale divergences sooner, so
+  // the 4H veto fires on present structure instead of a day-old signal.
+  advisorDivergenceAgeBars: 4,
   advisorVwapExtremePct: 3,
   advisorRsiExtreme: 70,
   // Weighted votes (replay-validated, +$68.44 vs +$55.99 uniform): bullish

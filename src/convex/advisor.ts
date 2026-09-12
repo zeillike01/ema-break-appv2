@@ -150,10 +150,12 @@ function advisorConfigFrom(config: any) {
       typeof config?.advisorShortThreshold === "number"
         ? config.advisorShortThreshold
         : vetoThreshold,
+    // 4H age default 6 → 4 (2026-09-12, wired): see DEFAULT_CONFIG in
+    // layer2-signal.ts for the three-window evidence.
     advisorDivergenceAgeBars:
       typeof config?.advisorDivergenceAgeBars === "number"
         ? config.advisorDivergenceAgeBars
-        : 6,
+        : 4,
     advisorVwapExtremePct:
       typeof config?.advisorVwapExtremePct === "number"
         ? config.advisorVwapExtremePct
@@ -225,14 +227,17 @@ function advisorConfigFrom(config: any) {
         ? config.advisor1hStochRsiStochPeriod
         : config?.advisorStochRsiStochPeriod,
     // 1H-only divergence age (2026-09-12): unset = share the resolved shared
-    // value (6 when the row never set it — an undefined age would silently
-    // kill ALL divergence votes, so this fallback hardcodes the default).
+    // value (an undefined age would silently kill ALL divergence votes, so this
+    // fallback hardcodes the shared default). The SHIPPED 1H value is 12 and is
+    // written into both config rows — 12 beat the earlier 8 in the sweep and
+    // in the out-of-sample window (+81.4R vs +74.3R in-sample, +47.8R vs
+    // +39.7R on Aug 20-Sep 1, both with 4H pinned to the pair arm).
     advisor1hDivergenceAgeBars:
       typeof config?.advisor1hDivergenceAgeBars === "number"
         ? config.advisor1hDivergenceAgeBars
         : typeof config?.advisorDivergenceAgeBars === "number"
           ? config.advisorDivergenceAgeBars
-          : 6,
+          : 4,
     advisorMacdFast:
       typeof config?.advisorMacdFast === "number"
         ? config.advisorMacdFast

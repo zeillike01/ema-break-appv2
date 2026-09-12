@@ -79,7 +79,9 @@ const TF_MS: Record<Tf, number> = { "15m": 15 * 60_000, "1h": 3600_000, "4h": 4 
 // 4H: the shipped live setting (thresholds L2/S1).
 const CFG_4H: AdvisorCfg = {
   advisorVetoThreshold: 2,
-  advisorDivergenceAgeBars: 6,
+  // WIRED 4 (2026-09-12) — the lab is pinned to the shipped detector, so a
+  // future sweep starts from what actually runs instead of the old default.
+  advisorDivergenceAgeBars: 4,
   advisorVwapExtremePct: 3,
   advisorRsiExtreme: 70,
   advisorStrongWeight: 2,
@@ -102,7 +104,8 @@ const TH_4H: Thresholds = { long: 2, short: 1 };
 // 1H: the wired swept sweet spot (see run-1h-*-sweep.ts).
 const CFG_1H: AdvisorCfg = {
   ...CFG_4H,
-  advisorDivergenceAgeBars: 8,
+  // WIRED 12 (2026-09-12), was 8.
+  advisorDivergenceAgeBars: 12,
   advisorMacdWeight: 0.5,
   advisorStochRsiRsiPeriod: 8,
   advisorStochRsiStochPeriod: 8,
@@ -121,9 +124,16 @@ const CFG_15M: AdvisorCfg = {
 };
 const TH_15M: Thresholds = { long: 3.5, short: 2.5 };
 
-const MODE_4H: Mode = "pair";
-const MODE_1H: Mode = "btc";
+// Pinned stack modes. Overridable because the LAB'S assumption and the STORED
+// config can differ — audited 2026-09-12: both books actually have
+// advisorMode="both" and advisor1hEnabled unset (1H layer OFF), i.e. the live
+// stack is 4H(both) alone, NOT the 4H(pair)+1H(btc) pair these experiments were
+// tuned against. TRIO_MODE_4H / TRIO_MODE_1H / TRIO_1H_OFF let a run reproduce
+// the real book so a change can be justified against what is actually live.
+const MODE_4H: Mode = (process.env.TRIO_MODE_4H as Mode) ?? "pair";
+const MODE_1H: Mode = (process.env.TRIO_MODE_1H as Mode) ?? "btc";
 const MODE_15M: Mode = "btc";
+const LAYER_1H_OFF = process.env.TRIO_1H_OFF === "1";
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 function toK(b: { openTime: number; open: number; high: number; low: number; close: number; volume: number; closeTime: number }[]): Kline[] {
@@ -348,7 +358,7 @@ async function main(): Promise<void> {
   console.log("════════ TRIO ADVISOR LAB — 4H(pair) + 1H(btc) + 15m layer ════════");
   console.log(`window ${new Date(START_MS).toISOString().slice(0, 10)} → ${new Date(END_MS).toISOString().slice(0, 16).replace("T", " ")}Z · ${pairs.length} pairs`);
   console.log(`geometry SL ${(SL_PCT * 100).toFixed(2)}% / TP ${(TP_PCT * 100).toFixed(2)}% (${(TP_PCT / SL_PCT).toFixed(1)}R) · fees ${FEE_R}R · hold cap ${MAX_HOLD}×15m`);
-  console.log(`pinned: 4H mode=${MODE_4H} L${TH_4H.long}/S${TH_4H.short} · 1H mode=${MODE_1H} L${TH_1H.long}/S${TH_1H.short}\n`);
+  console.log(`pinned: 4H mode=${MODE_4H} L${TH_4H.long}/S${TH_4H.short} · 1H ${LAYER_1H_OFF ? "OFF" : `mode=${MODE_1H} L${TH_1H.long}/S${TH_1H.short}`}\n`);
 
   // ── Load ──
   const k15 = new Map<string, Kline[]>();
@@ -448,10 +458,10 @@ async function main(): Promise<void> {
 
   const l4h = indexLayer(buildLayer("4h", CFG_4H, TH_4H, MODE_4H, btc4h));
   const l1h = indexLayer(buildLayer("1h", CFG_1H, TH_1H, MODE_1H, btc1h));
-  const baseLayers = [l4h, l1h];
+  const baseLayers = LAYER_1H_OFF ? [l4h] : [l4h, l1h];
   const baseBook = applyStack(entries, baseLayers);
   const b0 = summarize(baseBook);
-  console.log(`2-LAYER BASELINE (4H pair + 1H btc): ${b0.n}t · WR ${pct(b0.wr)} · ${r0(b0.sumR)} · maxDD ${b0.maxDD.toFixed(1)}R`);
+  console.log(`BASELINE (${LAYER_1H_OFF ? `4H ${MODE_4H} only` : `4H ${MODE_4H} + 1H ${MODE_1H}`}): ${b0.n}t · WR ${pct(b0.wr)} · ${r0(b0.sumR)} · maxDD ${b0.maxDD.toFixed(1)}R`);
   console.log(`  (raw catalog ${raw.n}t · ${r0(raw.sumR)} → the 2 layers removed ${raw.n - b0.n}t · ${r0(raw.sumR - b0.sumR)} of PnL, ${r0(-(raw.sumR - b0.sumR))} net value)\n`);
 
   // ── One-shot trio run (no sweep) ──
@@ -495,7 +505,7 @@ async function main(): Promise<void> {
     const built = buildLayer(sweepLayer, cfg, baseTh, baseMode, btcSrc);
     // The fixed layers for this stack: 4H pair + 1H btc, but when the SWEPT
     // layer is one of those two, it is replaced by the variant.
-    const fixed: Layer[] = [l4h, l1h].filter((l) => l.tf !== sweepLayer);
+    const fixed: Layer[] = (LAYER_1H_OFF ? [l4h] : [l4h, l1h]).filter((l) => l.tf !== sweepLayer);
     const baseForSweep = summarize(applyStack(entries, fixed));
 
     const rows: { th: Thresholds; mode: Mode; book: Book }[] = [];

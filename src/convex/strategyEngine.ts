@@ -315,8 +315,10 @@ export const updateConfig = mutation({
     advisor1hStochRsiRsiPeriod: v.optional(v.union(v.null(), v.number())),
     advisor1hStochRsiStochPeriod: v.optional(v.union(v.null(), v.number())),
     // 1H-only divergence age (2026-09-12): same tick-time baking; unset =
-    // share advisorDivergenceAgeBars. Sweep sweet spot: 8 bars (+44.0R
-    // marginal vs +37.5R at the shared 6).
+    // share advisorDivergenceAgeBars. WIRED value 12 — the sweep's earlier 8
+    // was beaten by 12 in-sample (+81.4R vs +74.3R marginal) AND out of sample
+    // on Aug 20-Sep 1 (+47.8R vs +39.7R), so 12 is written into both config
+    // rows rather than left to the shared fallback.
     advisor1hDivergenceAgeBars: v.optional(v.union(v.null(), v.number())),
     // 1H-only advisor INPUT MODE (2026-09-12): which verdicts gate the hourly
     // layer — "pair" (the pair's own 1H read), "btc" (BTC's 1H read alone) or
