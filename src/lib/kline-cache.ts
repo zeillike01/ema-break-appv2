@@ -165,16 +165,18 @@ function toFile(
   };
 }
 
-function merge(a: CachedKline[], b: CachedKline[]): CachedKline[] {
-  const seen = new Set<number>();
-  const out: CachedKline[] = [];
-  for (const k of [...a, ...b]) {
-    if (seen.has(k.openTime)) continue;
-    seen.add(k.openTime);
-    out.push(k);
-  }
-  out.sort((x, y) => x.openTime - y.openTime);
-  return out;
+/**
+ * Merge two bar lists by openTime. On collision the FIRST list wins — call
+ * it merge(fetched, held) so freshly-fetched (authoritative, final-OHLC)
+ * rows overwrite whatever the file held. The openTime collision case is
+ * exactly how a stale partial bar gets healed: the tail fetch overlaps the
+ * last held bar, and the fetched copy replaces the partial one.
+ */
+function merge(fetched: CachedKline[], held: CachedKline[]): CachedKline[] {
+  const out = new Map<number, CachedKline>();
+  for (const k of held) out.set(k.openTime, k); // held first…
+  for (const k of fetched) out.set(k.openTime, k); // …fetched wins
+  return [...out.values()].sort((x, y) => x.openTime - y.openTime);
 }
 
 export type CacheOptions = {
@@ -203,40 +205,60 @@ export async function getCachedKlines(
   const endMs = opts.endMs ?? Date.now();
   const step = INTERVAL_SEC[interval] ?? 900;
 
+  // A bar is only "closed" once its closeTime has passed. Filtering on load
+  // AND persist is what keeps a partial (still-forming) OHLC out of the file:
+  // MEXC's range endpoint returns the in-progress bar at the head of a range,
+  // and without this filter the tail check (which resumes AFTER the last held
+  // openTime) would never refetch it — permanently freezing a partial bar in
+  // the dataset. (Found by audit-kline-cache on the first seed: 42/42 files.)
+  const nowMs = Date.now();
+  const isClosed = (b: CachedKline) => b.closeTime <= nowMs;
+
   const cached = load(pair, interval);
   let bars: CachedKline[] = cached
-    ? cached.time.map((t, i) => ({
-        openTime: t,
-        open: cached.open[i],
-        high: cached.high[i],
-        low: cached.low[i],
-        close: cached.close[i],
-        volume: cached.vol[i],
-        closeTime: t + step * 1000,
-      }))
+    ? cached.time
+        .map((t, i) => ({
+          openTime: t,
+          open: cached.open[i],
+          high: cached.high[i],
+          low: cached.low[i],
+          close: cached.close[i],
+          volume: cached.vol[i],
+          closeTime: t + step * 1000,
+        }))
+        .filter(isClosed)
     : [];
 
-  // Missing HEAD: requested start is older than what we hold.
+  // Missing HEAD: requested start is older than what we hold. headEnd
+  // OVERLAPS the first held bar (fetched wins the dedupe) so a partial first
+  // row can also be healed.
   const heldStart = bars.length ? bars[0].openTime : Infinity;
   if (startMs < heldStart - step * 1000) {
-    const headEnd = bars.length ? bars[0].openTime - step : endMs;
+    const headEnd = bars.length ? bars[0].openTime : endMs;
     const head = await fetchMexcRange(pair, interval, Math.floor(startMs / 1000), Math.floor(headEnd / 1000));
     bars = merge(head, bars);
   }
 
-  // Missing TAIL: requested end is newer than what we hold.
+  // Missing TAIL: requested end is newer than what we hold. The fetch starts
+  // AT the last held bar's openTime (one-bar overlap, fetched wins the
+  // dedupe) so the just-closed bar is always refetched with its FINAL OHLC —
+  // a partial copy stored earlier can never survive.
   const heldEnd = bars.length ? bars[bars.length - 1].openTime : -Infinity;
   if (endMs > heldEnd + step * 1000) {
-    const tailStart = bars.length ? bars[bars.length - 1].openTime + 1 : startMs;
+    const tailStart = bars.length ? bars[bars.length - 1].openTime : startMs;
     const tail = await fetchMexcRange(pair, interval, Math.floor(tailStart / 1000), Math.floor(endMs / 1000));
-    bars = merge(bars, tail);
+    bars = merge(tail, bars);
   }
 
-  // Persist the widened cache (skip when read-only or nothing changed).
+  // Persist the widened cache — CLOSED bars only (see isClosed above). Skip
+  // when read-only or nothing changed.
   if (!readOnly && bars.length > 0) {
-    const persisted = toFile(pair, interval, bars, Math.min(startMs, cached?.startMs ?? startMs));
-    fs.mkdirSync(CACHE_DIR, { recursive: true });
-    fs.writeFileSync(cachePath(pair, interval), JSON.stringify(persisted));
+    const closed = bars.filter(isClosed);
+    if (closed.length > 0) {
+      const persisted = toFile(pair, interval, closed, Math.min(startMs, cached?.startMs ?? startMs));
+      fs.mkdirSync(CACHE_DIR, { recursive: true });
+      fs.writeFileSync(cachePath(pair, interval), JSON.stringify(persisted));
+    }
   }
 
   return bars
