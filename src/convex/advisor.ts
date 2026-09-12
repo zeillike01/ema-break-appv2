@@ -206,6 +206,13 @@ function advisorConfigFrom(config: any) {
       typeof config?.advisorMacdWeight === "number"
         ? config.advisorMacdWeight
         : 1,
+    // 1H-only MACD weight (2026-09-12): unset = share advisorMacdWeight.
+    // Only the hourly advisorTick consumes this — the weight is baked into
+    // the stored vote counts at tick time, so the engine needs no re-read.
+    advisor1hMacdWeight:
+      typeof config?.advisor1hMacdWeight === "number"
+        ? config.advisor1hMacdWeight
+        : config?.advisorMacdWeight,
     advisorMacdFast:
       typeof config?.advisorMacdFast === "number"
         ? config.advisorMacdFast
@@ -355,7 +362,10 @@ export const advisorTick = action({
             advisorStrongWeight: strongWeight,
             advisorWeakWeight: weakWeight,
             advisorMacdEnabled: cfg.advisorMacdEnabled,
-            advisorMacdWeight: cfg.advisorMacdWeight,
+            // 1H layer (2026-09-12): the weight is baked into the stored vote
+            // counts at tick time, so the hourly tick must read the 1H-only
+            // weight (falls back to the shared one in advisorConfigFrom).
+            advisorMacdWeight: is1h ? cfg.advisor1hMacdWeight : cfg.advisorMacdWeight,
             advisorMacdFast: cfg.advisorMacdFast,
             advisorMacdSlow: cfg.advisorMacdSlow,
             advisorMacdSignal: cfg.advisorMacdSignal,

@@ -284,10 +284,14 @@ export const updateConfig = mutation({
     advisorStochRsiDSmooth: v.optional(v.number()),
     advisorStochRsiUseD: v.optional(v.boolean()),
     // 1H advisor per-side thresholds (2026-09-12): unset = fall back to the
-    // shared advisor thresholds. Backtest sweet spot: L4/S2.5 (hourly flags
-    // fire ~3x more often than 4H — shipped L2/S1 over-vetoes there).
+    // shared advisor thresholds. Backtest sweet spot: L3.5/S2.5 (vote
+    // quantization — L3.25-3.5 / S2.25-2.75 all land on the same book).
     advisor1hLongThreshold: v.optional(v.number()),
     advisor1hShortThreshold: v.optional(v.number()),
+    // 1H-only MACD flag weight (2026-09-12): consumed by the hourly
+    // advisorTick when baking stored vote counts; unset = share
+    // advisorMacdWeight. Sweep sweet spot: 0.5 (hourly flags fire ~3x more).
+    advisor1hMacdWeight: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;

@@ -339,10 +339,16 @@ const schema = defineSchema(
       // UNSET (= off) until the Sep-1→now cache backtest validates it.
       advisor1hEnabled: v.optional(v.boolean()),
       // 1H advisor per-side thresholds (2026-09-12): unset = fall back to
-      // the shared advisor thresholds. Backtest sweet spot L4/S2.5 — hourly
-      // flags fire ~3x more often than 4H, so shipped L2/S1 over-vetoes.
+      // the shared advisor thresholds. MACD sweep (Sep 1-12, disk cache):
+      // sweet spot L3.5/S2.5 — vote quantization makes L3.25-3.5 / S2.25-2.75
+      // land on the identical book, L4/S2.5 over-vetoes (~3R worse).
       advisor1hLongThreshold: v.optional(v.number()),
       advisor1hShortThreshold: v.optional(v.number()),
+      // 1H-only MACD flag weight (2026-09-12): unset = share advisorMacdWeight.
+      // Swept 13 param sets x 3 weights: shipped 6/14/10 params already optimal,
+      // but the hourly layer's sweet spot is weight 0.5 (+26.0R marginal vs
+      // +22.8R at the shared w1) — hourly MACD flags fire ~3x more often.
+      advisor1hMacdWeight: v.optional(v.number()),
       advisorStochRsiRsiPeriod: v.optional(v.number()),
       advisorStochRsiStochPeriod: v.optional(v.number()),
       advisorStochRsiKSmooth: v.optional(v.number()),
