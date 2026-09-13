@@ -633,6 +633,126 @@ async function main(): Promise<void> {
     }
   }
 
+  // ── lock-trade collector (for profiling) ──
+  function lockTrades(w: { start: number; end: number }, gate: string, bank: number, lock: number, sess?: (t: number) => boolean): Trade[] {
+    const ok = makeAllowed(gate);
+    const taken: Trade[] = [];
+    for (const p of pairs) {
+      const c = ctxFor(p, w);
+      if (!c) continue;
+      let flatFrom = -Infinity, busyUntilIdx = -1;
+      for (const s of proxySignals(c.kl, c.ctx, w.start)) {
+        if (s.barIdx <= busyUntilIdx) continue;
+        if (s.signalTime < flatFrom) continue;
+        if (!ok(p, s.side, s.signalTime)) continue;
+        if (sess && !sess(s.signalTime)) continue;
+        if (!allowed75(p, s.side, s.signalTime)) continue;
+        const ex = exitLadder(c.kl, s.barIdx + 1, s.side, null, TP1_R, 2, false, bank, lock);
+        if (!ex) continue;
+        taken.push({ pair: p, side: s.side, signalTime: s.signalTime, exitTime: c.kl[ex.exitIdx].closeTime, r: ex.r, how: ex.how });
+        busyUntilIdx = ex.exitIdx;
+        flatFrom = c.kl[ex.exitIdx].closeTime + COOLDOWN_MS;
+      }
+    }
+    return taken;
+  }
+
+  // 1h EMA9/21 (trend-profile feature, distinct from the 1h advisor votes)
+  const h1ema = new Map<string, { t: number[]; e9: number[]; e21: number[] }>();
+  for (const [p, kl] of k1h) {
+    const closes = kl.map((k) => k.close);
+    h1ema.set(p, { t: kl.map((k) => k.closeTime), e9: emaSeeded(closes, 9), e21: emaSeeded(closes, 21) });
+  }
+  const h1dirAt = (pair: string, t: number): "up" | "down" | null => {
+    const e = h1ema.get(pair);
+    if (!e) return null;
+    let lo = 0, hi = e.t.length - 1, best = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (e.t[mid] <= t) { best = mid; lo = mid + 1; } else hi = mid - 1; }
+    if (best < 1 || !Number.isFinite(e.e9[best]) || !Number.isFinite(e.e21[best])) return null;
+    return e.e9[best] > e.e21[best] ? "up" : e.e9[best] < e.e21[best] ? "down" : null;
+  };
+  const h4slopeAt = (pair: string, t: number): "up" | "down" | null => {
+    const e = ema75.get(pair);
+    if (!e) return null;
+    let lo = 0, hi = e.t.length - 1, best = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (e.t[mid] <= t) { best = mid; lo = mid + 1; } else hi = mid - 1; }
+    if (best < 3 || !Number.isFinite(e.ema[best]) || !Number.isFinite(e.ema[best - 3])) return null;
+    return e.ema[best] > e.ema[best - 3] ? "up" : e.ema[best] < e.ema[best - 3] ? "down" : null;
+  };
+  const sessionOf = (t: number): string => {
+    const h = new Date(t).getUTCHours();
+    if (h < 8) return "asia(00-08)";
+    if (h < 13) return "london(08-13)";
+    if (h < 21) return "ny(13-21)";
+    return "late(21-24)";
+  };
+
+  // ── TABLE E: TOUCH × LOCK geometry (the +1R touch level is itself a knob) ──
+  console.log(`\n════ E · TOUCH × LOCK GEOMETRY (market + EMA75, sequential) ════`);
+  for (const gate of GATES) {
+    for (const touch of [0.5, 0.75, 1.0, 1.25, 1.5]) {
+      const lock = Math.max(0.1, touch - 0.25);
+      const books = WINDOWS.map((w) => runArm(w, gate, true, "market", true, touch, 0, 2, 0, lock));
+      const worst = Math.min(...books.map((b) => b.sumR));
+      console.log(`  [${gate}] touch ${touch.toFixed(2)}R lock ${lock.toFixed(2)}R → ${books.map((b) => `${r0(b.sumR)} ${b.wr.toFixed(0)}% DD${b.maxDD.toFixed(0)}`).join("  ")}   worst ${r0(worst)}`);
+    }
+  }
+
+  // ── TABLE F: LOSS PROFILE — who are the remaining −1.08R trades? ──
+  const profGate = GATES[0];
+  console.log(`\n════ F · LOSS PROFILE (PURE LOCK b=0 lock=0.8, union span, gated(${profGate})) ════`);
+  {
+    const span = { start: Date.parse("2026-08-01T00:00:00.000Z"), end: PINNED_END };
+    const trades = lockTrades(span, profGate, 0, 0.8);
+    const feats: { name: string; of: (t: Trade) => string }[] = [
+      { name: "1h EMA9/21", of: (t) => { const d = h1dirAt(t.pair, t.signalTime); if (!d) return "n/a"; return t.side === "LONG" ? (d === "up" ? "agree" : "disagree") : (d === "down" ? "agree" : "disagree"); } },
+      { name: "4h EMA75 slope", of: (t) => { const d = h4slopeAt(t.pair, t.signalTime); if (!d) return "n/a"; return t.side === "LONG" ? (d === "up" ? "agree" : "disagree") : (d === "down" ? "agree" : "disagree"); } },
+      { name: "session (UTC)", of: (t) => sessionOf(t.signalTime) },
+      { name: "side", of: (t) => t.side },
+      { name: "exit kind", of: (t) => t.how },
+    ];
+    for (const f of feats) {
+      const m = new Map<string, Trade[]>();
+      for (const t of trades) {
+        const k = f.of(t);
+        if (!m.has(k)) m.set(k, []);
+        m.get(k)!.push(t);
+      }
+      const rows = [...m.entries()].sort((a, b) => summarize(b[1]).sumR - summarize(a[1]).sumR);
+      console.log(`  ── by ${f.name} ──`);
+      for (const [k, ts] of rows) {
+        const b = summarize(ts);
+        const avg = b.n ? b.sumR / b.n : 0;
+        console.log(`     ${k.padEnd(14)} n ${String(b.n).padStart(4)} WR ${pct(b.wr).padStart(6)} ${r0(b.sumR).padStart(9)} avg ${avg.toFixed(3)}`);
+      }
+    }
+  }
+
+  // ── TABLE G: SESSION FILTER test (the profile's dead-weight buckets) ──
+  // London (08-13 UTC) + late (21-24) carried 32% of trades for 1.5% of R in
+  // the profile. Because the sequential book reallocates freed slots, testing
+  // the filter as a REAL gate (not a partition) is the only honest way to see
+  // whether sumR improves.
+  console.log(`\n════ G · SESSION FILTER (PURE LOCK b=0 lock=0.8 + EMA75, sequential) ════`);
+  {
+    const h = (t: number) => new Date(t).getUTCHours();
+    const variants: { label: string; sess?: (t: number) => boolean }[] = [
+      { label: "all hours (base)", sess: undefined },
+      { label: "asia only (00-08)", sess: (t) => h(t) < 8 },
+      { label: "ny only (13-21)", sess: (t) => h(t) >= 13 && h(t) < 21 },
+      { label: "asia+ny (drop ldn/late)", sess: (t) => h(t) < 8 || (h(t) >= 13 && h(t) < 21) },
+      { label: "drop london (08-13)", sess: (t) => h(t) < 8 || h(t) >= 13 },
+    ];
+    for (const gate of GATES) {
+      console.log(`  [${gate}]`);
+      for (const v of variants) {
+        const books = WINDOWS.map((w) => summarize(lockTrades(w, gate, 0, 0.8, v.sess)));
+        const worst = Math.min(...books.map((b) => b.sumR));
+        console.log(`    ${v.label.padEnd(28)} ${books.map((b) => `${r0(b.sumR)} ${b.wr.toFixed(0)}% DD${b.maxDD.toFixed(0)}`.padStart(20)).join("  ")}   worst ${r0(worst)}`);
+      }
+    }
+  }
+
   // ── TABLE D: bucket sign test of the leading arm vs PROXY ──
   console.log(`\n════ D · SIGN TEST · 6 × 7-day buckets · gated(4h) ════`);
   {
