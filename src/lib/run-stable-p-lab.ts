@@ -240,6 +240,37 @@ function ratchetR(kl: Kline[], start: number, entry: number, side: Side): number
   return ratchetExit(kl, start, entry, side).r;
 }
 
+interface BookTrade { pair: string; side: Side; t: number; exitTime: number; r: number; why: ExitWhy; cost: number }
+interface BookStats {
+  n: number; wr: number; net: number; netPerT: number; grossPerT: number; costPerT: number;
+  maxDD: number; pf: number; avgWin: number; avgLoss: number;
+}
+/**
+ * Performance of a SEQUENTIAL book. Drawdown is only meaningful here — the trades
+ * are non-overlapping and ordered by exit time, unlike the independent-signal
+ * observations used by the ladder.
+ */
+function bookStats(ts: BookTrade[]): BookStats {
+  const n = ts.length;
+  if (!n) return { n: 0, wr: NaN, net: 0, netPerT: NaN, grossPerT: NaN, costPerT: NaN, maxDD: 0, pf: NaN, avgWin: NaN, avgLoss: NaN };
+  const chrono = [...ts].sort((a, b) => a.exitTime - b.exitTime);
+  let cum = 0, peak = 0, maxDD = 0, costSum = 0;
+  for (const t of chrono) {
+    cum += t.r; costSum += t.cost;
+    if (cum > peak) peak = cum;
+    if (peak - cum > maxDD) maxDD = peak - cum;
+  }
+  const wins = ts.filter((t) => t.r > 0);
+  const losses = ts.filter((t) => t.r <= 0);
+  const gp = wins.reduce((a, t) => a + t.r, 0);
+  const gl = Math.abs(losses.reduce((a, t) => a + t.r, 0));
+  return {
+    n, wr: (wins.length / n) * 100, net: cum, netPerT: cum / n, grossPerT: (cum + costSum) / n,
+    costPerT: costSum / n, maxDD, pf: gp / (gl || 1),
+    avgWin: gp / (wins.length || 1), avgLoss: -gl / (losses.length || 1),
+  };
+}
+
 function advisorStates(kl: Kline[], cfg: typeof CFG_4H): Map<number, StoredAdvisorMetrics> {
   const m = new Map<number, StoredAdvisorMetrics>();
   for (let i = 0; i < kl.length; i++) {
@@ -382,13 +413,27 @@ async function main(): Promise<void> {
     if (best < 0 || !Number.isFinite(e.ema[best])) return true;
     return side === "LONG" ? e.close[best] > e.ema[best] : e.close[best] < e.ema[best];
   };
-  const advisorOk = (pair: string, side: Side, t: number): boolean => {
-    const th4 = side === "LONG" ? 2 : 1;
-    if (advisorVetoForMode(lookups.get(`4h:${pair}`)?.(t), lookups.get("4h:BTC")?.(t), side, th4, "both").status === "veto") return false;
-    const th1 = side === "LONG" ? 3.5 : 2.5;
-    if (advisorVetoForMode(lookups.get(`1h:${pair}`)?.(t), lookups.get("1h:BTC")?.(t), side, th1, "btc").status === "veto") return false;
+  /** Which gates are switched on. The shipped book has all three. */
+  interface GateFlags { ema75: boolean; adv4h: boolean; adv1h: boolean }
+  const SHIPPED: GateFlags = { ema75: true, adv4h: true, adv1h: true };
+
+  /**
+   * ONE gate implementation, used by the ladder, the book and every ablation arm.
+   * Each arm must differ from the others by nothing but its flags, or the
+   * ablation is measuring the harness instead of the gates.
+   */
+  function passes(pair: string, side: Side, t: number, g: GateFlags): boolean {
+    if (g.ema75 && !allowed75(pair, side, t)) return false;
+    if (g.adv4h) {
+      const th4 = side === "LONG" ? 2 : 1;
+      if (advisorVetoForMode(lookups.get(`4h:${pair}`)?.(t), lookups.get("4h:BTC")?.(t), side, th4, "both").status === "veto") return false;
+    }
+    if (g.adv1h) {
+      const th1 = side === "LONG" ? 3.5 : 2.5;
+      if (advisorVetoForMode(lookups.get(`1h:${pair}`)?.(t), lookups.get("1h:BTC")?.(t), side, th1, "btc").status === "veto") return false;
+    }
     return true;
-  };
+  }
 
   /** Gated signals (proxy flip + 4H EMA75 + advisor) per half. Entry is FIXED. */
   function buildSignals(period: { start: number; end: number }): Map<string, { kl: Kline[]; sigs: Sig[] }> {
@@ -410,8 +455,7 @@ async function main(): Promise<void> {
         const t = kl[i].closeTime;
         if (t < period.start || t > period.end) continue;
         if (!universeAt(p, t)) continue;
-        if (!allowed75(p, s.side, t)) continue;
-        if (!advisorOk(p, s.side, t)) continue;
+        if (!passes(p, s.side, t, SHIPPED)) continue;
         sigs.push({ pair: p, idx: i + 1, side: s.side, t });
       }
       out.set(p, { kl, sigs });
@@ -628,10 +672,8 @@ async function main(): Promise<void> {
   console.log("PURE LOCK exit (1R stop, ratchet to +0.8R on a 1R touch, +2R target, 150-bar time stop),");
   console.log("one position per pair, 1h cooldown, point-in-time universe.\n");
 
-  interface BookTrade { pair: string; side: Side; t: number; exitTime: number; r: number; why: ExitWhy; cost: number }
-
   /** ONE kl per pair spanning the whole era, with its own signal list. */
-  function buildEra(): Map<string, { kl: Kline[]; sigs: Sig[] }> {
+  function buildEra(g: GateFlags): Map<string, { kl: Kline[]; sigs: Sig[] }> {
     const from = PERIODS[0].start - (WARMUP + 60) * TF_MS["15m"];
     const out = new Map<string, { kl: Kline[]; sigs: Sig[] }>();
     for (const p of DATA_PAIRS) {
@@ -650,8 +692,7 @@ async function main(): Promise<void> {
         const t = kl[i].closeTime;
         if (t < PERIODS[0].start || t > end) continue;
         if (!universeAt(p, t)) continue;
-        if (!allowed75(p, s.side, t)) continue;
-        if (!advisorOk(p, s.side, t)) continue;
+        if (!passes(p, s.side, t, g)) continue;
         sigs.push({ pair: p, idx: i + 1, side: s.side, t });
       }
       out.set(p, { kl, sigs });
@@ -676,22 +717,15 @@ async function main(): Promise<void> {
     return trades;
   }
 
-  const eraTrades = runBook(buildEra()).sort((a, b) => a.exitTime - b.exitTime);
-  const sumR = eraTrades.reduce((a, t) => a + t.r, 0);
-  let cum = 0, peak = 0, maxDD = 0;
-  for (const t of eraTrades) { cum += t.r; if (cum > peak) peak = cum; if (peak - cum > maxDD) maxDD = peak - cum; }
-  const wins = eraTrades.filter((t) => t.r > 0);
-  const losses = eraTrades.filter((t) => t.r <= 0);
-  const gp = wins.reduce((a, t) => a + t.r, 0);
-  const gl = Math.abs(losses.reduce((a, t) => a + t.r, 0));
+  const eraTrades = runBook(buildEra(SHIPPED));
+  const era = bookStats(eraTrades);
   const maxLoss = eraTrades.reduce((a, t) => Math.min(a, t.r), 0);
   const days = (PERIODS[1].end - PERIODS[0].start) / 86_400_000;
 
-  console.log(`trades ${eraTrades.length} over ${days.toFixed(0)} days  (${(eraTrades.length / days).toFixed(1)}/day across 20 pairs)`);
-  console.log(`win rate ${pct1((wins.length / (eraTrades.length || 1)) * 100)}   avg win ${r3(gp / (wins.length || 1))}R   avg loss ${r3(-gl / (losses.length || 1))}R   worst ${r3(maxLoss)}R`);
-  console.log(`net ${r3(sumR)}R   net/trade ${r3(sumR / (eraTrades.length || 1))}   max drawdown ${maxDD.toFixed(1)}R   profit factor ${(gp / (gl || 1)).toFixed(3)}`);
-  const costSum = eraTrades.reduce((a, t) => a + t.cost, 0);
-  console.log(`gross ${r3(sumR + costSum)}R   gross/trade ${r3((sumR + costSum) / (eraTrades.length || 1))}   cost paid ${r3(costSum)}R   cost/trade ${r3(costSum / (eraTrades.length || 1))}`);
+  console.log(`trades ${era.n} over ${days.toFixed(0)} days  (${(era.n / days).toFixed(1)}/day across 20 pairs)`);
+  console.log(`win rate ${pct1(era.wr)}   avg win ${r3(era.avgWin)}R   avg loss ${r3(era.avgLoss)}R   worst ${r3(maxLoss)}R`);
+  console.log(`net ${r3(era.net)}R   net/trade ${r3(era.netPerT)}   max drawdown ${era.maxDD.toFixed(1)}R   profit factor ${era.pf.toFixed(3)}`);
+  console.log(`gross ${r3(era.net + era.costPerT * era.n)}R   gross/trade ${r3(era.grossPerT)}   cost paid ${r3(era.costPerT * era.n)}R   cost/trade ${r3(era.costPerT)}`);
 
   const mix = { TP: 0, LOCK: 0, SL: 0, TIME: 0 } as Record<ExitWhy, number>;
   for (const t of eraTrades) mix[t.why]++;
@@ -723,6 +757,49 @@ async function main(): Promise<void> {
     const mSum = m.reduce((a, t) => a + t.r, 0);
     console.log(
       `${k.padEnd(10)}${String(m.length).padStart(5)}   ${pct1((m.filter((t) => t.r > 0).length / m.length) * 100).padStart(5)}   ${r3(mSum).padStart(8)}   ${r3(mSum / m.length).padStart(7)}`,
+    );
+  }
+
+  // ── 6. GATE ABLATION — what do the 4H EMA75 and the two advisors contribute?
+  console.log("\n════════ 6. GATE ABLATION · whole era, same harness, only the flags differ ════════");
+  console.log("Each arm is the identical sequential book; the gates are the only difference.\n");
+  console.log("variant                                  trades   win%    net R    net/t   gross/t  cost/t   maxDD    PF");
+  const ARMS: { label: string; g: GateFlags }[] = [
+    { label: "raw proxy flip (no gates)", g: { ema75: false, adv4h: false, adv1h: false } },
+    { label: "+ 4H EMA75", g: { ema75: true, adv4h: false, adv1h: false } },
+    { label: "+ 4H EMA75 + 4H advisor", g: { ema75: true, adv4h: true, adv1h: false } },
+    { label: "+ 4H EMA75 + 1H advisor", g: { ema75: true, adv4h: false, adv1h: true } },
+    { label: "SHIPPED: EMA75 + 4H + 1H advisor", g: SHIPPED },
+    { label: "advisors only (no EMA75)", g: { ema75: false, adv4h: true, adv1h: true } },
+  ];
+  const armStats = new Map<string, BookStats>();
+  for (const a of ARMS) {
+    const s = bookStats(runBook(buildEra(a.g)));
+    armStats.set(a.label, s);
+    console.log(
+      `${a.label.padEnd(40)}${String(s.n).padStart(5)}   ${pct1(s.wr).padStart(5)}   ${r3(s.net).padStart(8)}   ${r3(s.netPerT).padStart(7)}   ${r3(s.grossPerT).padStart(7)}  ${r3(s.costPerT).padStart(6)}   ${s.maxDD.toFixed(0).padStart(5)}R  ${s.pf.toFixed(3)}`,
+    );
+  }
+  console.log("\nMARGINAL EFFECT — what each gate does against the arm it is added to:");
+  const show = (from: string, to: string) => {
+    const a = armStats.get(from)!, b = armStats.get(to)!;
+    console.log(
+      `  ${to.padEnd(40)} net/t ${r3(b.netPerT - a.netPerT).padStart(7)}   n ${String(b.n - a.n).padStart(5)}   (${a.n} → ${b.n})`,
+    );
+  };
+  show("raw proxy flip (no gates)", "+ 4H EMA75");
+  show("+ 4H EMA75", "+ 4H EMA75 + 4H advisor");
+  show("+ 4H EMA75", "+ 4H EMA75 + 1H advisor");
+  show("+ 4H EMA75", "SHIPPED: EMA75 + 4H + 1H advisor");
+
+  console.log("\nSAME-HALF VIEW — does any arm change the sign in either half?");
+  console.log("arm                                      OOS net/t   IS net/t   OOS n   IS n");
+  for (const a of [ARMS[0], ARMS[1], ARMS[ARMS.length - 1]]) {
+    const ts = runBook(buildEra(a.g));
+    const o = bookStats(ts.filter((t) => t.t < PERIODS[1].start));
+    const i = bookStats(ts.filter((t) => t.t >= PERIODS[1].start));
+    console.log(
+      `${a.label.padEnd(40)} ${r3(o.netPerT).padStart(9)}   ${r3(i.netPerT).padStart(8)}   ${String(o.n).padStart(6)}  ${String(i.n).padStart(6)}`,
     );
   }
 
