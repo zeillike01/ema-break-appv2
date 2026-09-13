@@ -202,7 +202,9 @@ function dayIndex(kl: Kline[]): Map<number, number[]> {
  * `start` and `hit`/`barsHeld` are ABSOLUTE kl indices; every duration below is
  * converted to bars-held before being charged funding.
  */
-function ratchetR(kl: Kline[], start: number, entry: number, side: Side): number {
+type ExitWhy = "TP" | "LOCK" | "SL" | "TIME";
+interface Exit { r: number; exitIdx: number; why: ExitWhy; cost: number }
+function ratchetExit(kl: Kline[], start: number, entry: number, side: Side): Exit {
   const isLong = side === "LONG";
   const slDist = entry * SL_PCT;
   const stop = isLong ? entry - slDist : entry + slDist;
@@ -216,11 +218,13 @@ function ratchetR(kl: Kline[], start: number, entry: number, side: Side): number
     const fund = bars * FUNDING_PER_BAR_R;
     const level = armed ? lock : stop;
     if (isLong ? b.low <= level : b.high >= level) {
-      return (armed ? 0.8 : -1) - ENTRY_COST_R - STOP_COST_R - fund;
+      const cost = ENTRY_COST_R + STOP_COST_R + fund;
+      return { r: (armed ? 0.8 : -1) - cost, exitIdx: i, why: armed ? "LOCK" : "SL", cost };
     }
     if (!armed && (isLong ? b.high >= touch : b.low <= touch)) armed = true;
     if (isLong ? b.high >= tp : b.low <= tp) {
-      return 2 - ENTRY_COST_R - TARGET_COST_R - fund;
+      const cost = ENTRY_COST_R + TARGET_COST_R + fund;
+      return { r: 2 - cost, exitIdx: i, why: "TP", cost };
     }
   }
   const j = Math.min(kl.length, start + MAX_HOLD) - 1;
@@ -228,7 +232,12 @@ function ratchetR(kl: Kline[], start: number, entry: number, side: Side): number
   const last = kl[j].close;
   const runR = ((isLong ? last - entry : entry - last) / entry) / SL_PCT;
   const gr = armed ? Math.max(0.8, runR) : runR;
-  return gr - ENTRY_COST_R - STOP_COST_R - bars * FUNDING_PER_BAR_R;
+  const cost = ENTRY_COST_R + STOP_COST_R + bars * FUNDING_PER_BAR_R;
+  return { r: gr - cost, exitIdx: j, why: "TIME", cost };
+}
+/** Thin wrapper — ONE exit implementation, so the two cannot drift apart again. */
+function ratchetR(kl: Kline[], start: number, entry: number, side: Side): number {
+  return ratchetExit(kl, start, entry, side).r;
 }
 
 function advisorStates(kl: Kline[], cfg: typeof CFG_4H): Map<number, StoredAdvisorMetrics> {
@@ -603,6 +612,124 @@ async function main(): Promise<void> {
   console.log("  ≈1.0 means the trigger does not select unusually wide bars, so the stop-before-");
   console.log("  target tie-break is not asymmetric between gated and placebo. >>1.0 would mean");
   console.log("  part of the measured timing deficit is the tie-break rule, not the market.");
+
+  // ── 5. THE PROXY BOOK OVER THE WHOLE ERA — sequential, real costs
+  //
+  // WHAT THIS FIXES: earlier labs built one kl per HALF and then merged the two
+  // signal lists into a "both" book. But a signal's `idx` indexes the kl it was
+  // built from, so merging the two halves' signals and running them against one
+  // half's kl silently points every later signal at the wrong bar. Symptom: the
+  // "both" column came out at n≈OOS and net/t≈OOS, i.e. it was never the whole
+  // era at all. The correct construction is ONE kl spanning the era, ONE signal
+  // list, ONE sequential run — and the per-half view is a BUCKETING of the
+  // resulting trades, never a separate run.
+  console.log("\n════════ 5. PROXY BOOK · WHOLE ERA Mar01→Sep12, sequential, real costs ════════");
+  console.log("proxy flip (15m MACD-hist) + 4H EMA75 gate + advisor, taker entry at next open,");
+  console.log("PURE LOCK exit (1R stop, ratchet to +0.8R on a 1R touch, +2R target, 150-bar time stop),");
+  console.log("one position per pair, 1h cooldown, point-in-time universe.\n");
+
+  interface BookTrade { pair: string; side: Side; t: number; exitTime: number; r: number; why: ExitWhy; cost: number }
+
+  /** ONE kl per pair spanning the whole era, with its own signal list. */
+  function buildEra(): Map<string, { kl: Kline[]; sigs: Sig[] }> {
+    const from = PERIODS[0].start - (WARMUP + 60) * TF_MS["15m"];
+    const out = new Map<string, { kl: Kline[]; sigs: Sig[] }>();
+    for (const p of DATA_PAIRS) {
+      const raw = k15.get(p);
+      if (!raw) continue;
+      const kl = raw.filter((b) => b.openTime >= from && b.closeTime <= end);
+      if (kl.length < WARMUP + 10) continue;
+      const closes = kl.map((k) => k.close);
+      const hist = macdHistogram(closes);
+      const emaF = emaSeeded(closes, PROXY_EMA_FAST);
+      const emaS = emaSeeded(closes, PROXY_EMA_SLOW);
+      const sigs: Sig[] = [];
+      for (let i = WARMUP; i < kl.length - 1; i++) {
+        const s = proxySignalAt(closes, i, { hist, emaFastArr: emaF, emaSlowArr: emaS });
+        if (!s) continue;
+        const t = kl[i].closeTime;
+        if (t < PERIODS[0].start || t > end) continue;
+        if (!universeAt(p, t)) continue;
+        if (!allowed75(p, s.side, t)) continue;
+        if (!advisorOk(p, s.side, t)) continue;
+        sigs.push({ pair: p, idx: i + 1, side: s.side, t });
+      }
+      out.set(p, { kl, sigs });
+    }
+    return out;
+  }
+
+  function runBook(books: Map<string, { kl: Kline[]; sigs: Sig[] }>): BookTrade[] {
+    const trades: BookTrade[] = [];
+    for (const { kl, sigs } of books.values()) {
+      let busyUntilIdx = -1, flatFrom = -Infinity;
+      for (const s of sigs) {
+        if (s.idx >= kl.length - 1) continue;
+        if (s.idx <= busyUntilIdx) continue;
+        if (s.t < flatFrom) continue;
+        const ex = ratchetExit(kl, s.idx, kl[s.idx].open, s.side);
+        trades.push({ pair: s.pair, side: s.side, t: s.t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, why: ex.why, cost: ex.cost });
+        busyUntilIdx = ex.exitIdx;
+        flatFrom = kl[ex.exitIdx].closeTime + COOLDOWN_MS;
+      }
+    }
+    return trades;
+  }
+
+  const eraTrades = runBook(buildEra()).sort((a, b) => a.exitTime - b.exitTime);
+  const sumR = eraTrades.reduce((a, t) => a + t.r, 0);
+  let cum = 0, peak = 0, maxDD = 0;
+  for (const t of eraTrades) { cum += t.r; if (cum > peak) peak = cum; if (peak - cum > maxDD) maxDD = peak - cum; }
+  const wins = eraTrades.filter((t) => t.r > 0);
+  const losses = eraTrades.filter((t) => t.r <= 0);
+  const gp = wins.reduce((a, t) => a + t.r, 0);
+  const gl = Math.abs(losses.reduce((a, t) => a + t.r, 0));
+  const maxLoss = eraTrades.reduce((a, t) => Math.min(a, t.r), 0);
+  const days = (PERIODS[1].end - PERIODS[0].start) / 86_400_000;
+
+  console.log(`trades ${eraTrades.length} over ${days.toFixed(0)} days  (${(eraTrades.length / days).toFixed(1)}/day across 20 pairs)`);
+  console.log(`win rate ${pct1((wins.length / (eraTrades.length || 1)) * 100)}   avg win ${r3(gp / (wins.length || 1))}R   avg loss ${r3(-gl / (losses.length || 1))}R   worst ${r3(maxLoss)}R`);
+  console.log(`net ${r3(sumR)}R   net/trade ${r3(sumR / (eraTrades.length || 1))}   max drawdown ${maxDD.toFixed(1)}R   profit factor ${(gp / (gl || 1)).toFixed(3)}`);
+  const costSum = eraTrades.reduce((a, t) => a + t.cost, 0);
+  console.log(`gross ${r3(sumR + costSum)}R   gross/trade ${r3((sumR + costSum) / (eraTrades.length || 1))}   cost paid ${r3(costSum)}R   cost/trade ${r3(costSum / (eraTrades.length || 1))}`);
+
+  const mix = { TP: 0, LOCK: 0, SL: 0, TIME: 0 } as Record<ExitWhy, number>;
+  for (const t of eraTrades) mix[t.why]++;
+  const mixShare = (v: number) => `${((v / (eraTrades.length || 1)) * 100).toFixed(0)}%`;
+  console.log(`exit mix: TP ${mixShare(mix.TP)} · LOCK ${mixShare(mix.LOCK)} · SL ${mixShare(mix.SL)} · TIME ${mixShare(mix.TIME)}`);
+  const byExit = (w: ExitWhy) => eraTrades.filter((t) => t.why === w);
+  console.log(`  contribution: TP ${r3(byExit("TP").reduce((a, t) => a + t.r, 0))}R · LOCK ${r3(byExit("LOCK").reduce((a, t) => a + t.r, 0))}R · SL ${r3(byExit("SL").reduce((a, t) => a + t.r, 0))}R · TIME ${r3(byExit("TIME").reduce((a, t) => a + t.r, 0))}R`);
+
+  console.log("\nhalf        trades   win%    net R     net/t    maxDD");
+  for (const p of PERIODS) {
+    const h = eraTrades.filter((t) => t.t >= p.start && t.t <= p.end);
+    if (!h.length) continue;
+    const hSum = h.reduce((a, t) => a + t.r, 0);
+    let c = 0, pk = 0, dd = 0;
+    for (const t of h) { c += t.r; if (c > pk) pk = c; if (pk - c > dd) dd = pk - c; }
+    console.log(
+      `${p.label.padEnd(12)}${String(h.length).padStart(5)}   ${pct1((h.filter((t) => t.r > 0).length / h.length) * 100).padStart(5)}   ${r3(hSum).padStart(8)}   ${r3(hSum / h.length).padStart(7)}   ${dd.toFixed(1).padStart(6)}R`,
+    );
+  }
+
+  console.log("\nmonth     trades   win%    net R     net/t");
+  const months = new Map<string, BookTrade[]>();
+  for (const t of eraTrades) {
+    const k = new Date(t.t).toISOString().slice(0, 7);
+    const a = months.get(k); if (a) a.push(t); else months.set(k, [t]);
+  }
+  for (const k of [...months.keys()].sort()) {
+    const m = months.get(k)!;
+    const mSum = m.reduce((a, t) => a + t.r, 0);
+    console.log(
+      `${k.padEnd(10)}${String(m.length).padStart(5)}   ${pct1((m.filter((t) => t.r > 0).length / m.length) * 100).padStart(5)}   ${r3(mSum).padStart(8)}   ${r3(mSum / m.length).padStart(7)}`,
+    );
+  }
+
+  console.log("\nDRIFT BASELINE for scale, from section 4 (same-side placebo on this tape):");
+  console.log("  a random same-day, same-side entry touches +1R before −1R 61% of the time;");
+  console.log("  the proxy reaches it 52%. So the book's P&L should be read against a tape that");
+  console.log("  already pays to be long, not against zero.");
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 }
