@@ -530,6 +530,17 @@ async function main(): Promise<void> {
         for (let j = i - 20; j < i; j++) sum += kl[j].volume;
         volAvg[i] = sum / 20;
       }
+      // Volume oscillator: EMA(vol,5) vs EMA(vol,20), in percent. This is volume
+      // TREND, not level — a different axis from volExpand below, and the one the
+      // cited MACD-volume rule uses. Causal: EMA-seeded, read at the signal bar.
+      const volSeries = kl.map((k) => k.volume);
+      const volOscF = emaSeeded(volSeries, 5);
+      const volOscS = emaSeeded(volSeries, 20);
+      const volOsc: number[] = volSeries.map((_, i) =>
+        Number.isFinite(volOscF[i]) && Number.isFinite(volOscS[i]) && volOscS[i] > 0
+          ? ((volOscF[i] - volOscS[i]) / volOscS[i]) * 100
+          : NaN,
+      );
       for (const s of sigs) {
         if (s.idx >= kl.length - 1) continue;
         const entry = kl[s.idx].open;
@@ -551,8 +562,15 @@ async function main(): Promise<void> {
           ema50Trend: alignRaw && Number.isFinite(slopeRef) && (s.side === "LONG" ? e50 > slopeRef : e50 < slopeRef),
           volExpand: volAvg[iSig] > 0 && kl[iSig].volume >= 1.5 * volAvg[iSig],
           wideBar: Number.isFinite(dayAvgRange) && dayAvgRange > 0 && range > dayAvgRange,
+          // The two halves of the cited XAUUSD MACD-volume confluence, kept apart so
+          // each can be judged alone: oscillator sign (side-relative) and "not
+          // collapsing" volume (current bar >= 50% of the previous bar's).
+          volOscPos: Number.isFinite(volOsc[iSig]) && (s.side === "LONG" ? volOsc[iSig] > 0 : volOsc[iSig] < 0),
+          volHoldPrev: iSig >= 1 && kl[iSig].volume >= 0.5 * kl[iSig - 1].volume,
         };
         feats.ema50TrendVol = feats.ema50Trend && feats.volExpand;
+        feats.volOscAndHold = feats.volOscPos && feats.volHoldPrev;
+        feats.volOscAndSpike = feats.volOscPos && feats.volExpand;
         // Same-day, SAME-SIDE placebo: holding direction fixed isolates the
         // trigger's TIMING from any directional drift in the window.
         const pool = days.get(day) ?? [];
@@ -816,6 +834,40 @@ async function main(): Promise<void> {
   }
 
   console.log("\nmonth     trades   win%    net R     net/t");
+  // ── VOLUME CONFLUENCE — the cited MACD-volume rule, against its own null ──
+  //
+  // Volume LEVEL was already tested (volExpand: >= 1.5x the 20-bar mean) and lost.
+  // This is volume TREND — a positive volume oscillator — plus the cited rule's
+  // "not collapsing" half. The two halves are measured separately as well as
+  // together, because one rule can hold two opposing effects, and only a row with
+  // its own null can separate them.
+  console.log("\n════════ VOLUME CONFLUENCE · the MACD-volume rule, each row vs its own null ════════");
+  console.log("LONG: volume oscillator (EMA5 > EMA20 of volume) positive AND current volume >= 50% of");
+  console.log("the previous bar's. SHORT mirrors the oscillator. Promotion bar: diff > 0 and t >= 2.\n");
+  console.log("condition                             n   gatedP    gated − random     t     incR     OOS      IS   verdict");
+  const volObs = [...obs.oos, ...obs.is];
+  const volRung = RUNGS.indexOf(1.0);
+  const volIsDay = Math.floor(PERIODS[1].start / 86_400_000);
+  const volMean = (a: Obs[]) => (a.length ? a.reduce((s, o) => s + o.incR, 0) / a.length : NaN);
+  const VOL_ROWS: { label: string; f: (o: Obs) => boolean }[] = [
+    { label: "all gated (baseline)", f: () => true },
+    { label: "+ vol oscillator > 0", f: (o) => o.feats.volOscPos },
+    { label: "+ vol >= 50% of prev bar", f: (o) => o.feats.volHoldPrev },
+    { label: "+ osc > 0 AND vol >= 50% prev (cited)", f: (o) => o.feats.volOscAndHold },
+    { label: "+ osc > 0 AND vol >= 1.5x mean (spike)", f: (o) => o.feats.volOscAndSpike },
+  ];
+  for (const c of VOL_ROWS) {
+    const sub = volObs.filter(c.f);
+    const d = placeboDiff(sub, volRung);
+    const verdict = d.diff > 0 && d.t >= 2 ? "BEATS RANDOM" : "not better than random";
+    console.log(
+      `${c.label.padEnd(44)}${String(sub.length).padStart(5)}  ${pct1(d.gatedP).padStart(6)}   ` +
+      `${(d.diff >= 0 ? "+" : "−")}${(Math.abs(d.diff) * 100).toFixed(1)}pt ±${(d.se * 100).toFixed(1)}`.padEnd(16) +
+      `${d.t.toFixed(2).padStart(6)}   ${r3(volMean(sub)).padStart(7)}  ` +
+      `${r3(volMean(sub.filter((o) => o.day < volIsDay))).padStart(7)}  ${r3(volMean(sub.filter((o) => o.day >= volIsDay))).padStart(7)}   ${verdict}`,
+    );
+  }
+
   const months = new Map<string, BookTrade[]>();
   for (const t of eraTrades) {
     const k = new Date(t.t).toISOString().slice(0, 7);
