@@ -18,7 +18,7 @@ import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
-import { fetchKlines, fetchHtfTrend1h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import { fetchKlines, fetchHtfTrend1h, fetchHtfTrend4h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
 import { computeBreakerState } from "../lib/circuit-breaker";
 import { advisorVetoForMode } from "../lib/htf-advisor";
@@ -219,6 +219,10 @@ export const updateConfig = mutation({
     htfLongEma: v.optional(v.number()),
     htfGateShort: v.optional(v.boolean()),
     htfGateLong: v.optional(v.boolean()),
+    // HTF gate timeframe (2026-09-13): "1h" or "4h". Undefined/absent keeps
+    // the swapped default ("4h") at the read site — the fail-safe ternary
+    // there means legacy rows get the swap without a migration.
+    htfTf: v.optional(v.union(v.literal("1h"), v.literal("4h"))),
     // Short flow gate (2026-09-09, paper + live): SHORT needs flowBias < 0.
     shortFlowGate: v.optional(v.boolean()),
     // Hard EMA trend gates (2026-09-10, paper + live): LONG requires
@@ -646,32 +650,39 @@ async function processPair(
       };
     }
 
-    // HTF 1h trend gates (2026-09-06, paper + live share these exact rules;
+    // HTF trend gates (2026-09-06, paper + live share these exact rules;
     // price-vs-EMA semantics since 2026-09-11): the verdict compares the
-    // last CLOSED 1h close against 1H EMA(htfEma). SHORT is vetoed while
-    // that close is ABOVE the EMA ("up"), LONG while it is BELOW ("down").
-    // Per-side switches + periods are panel-adjustable (htfGateLong was
-    // disabled at ship — the 09-06 sweep showed 1H-down longs profitable —
-    // but the trader enabled it on both books on 2026-09-11). Fail-open:
-    // missing/flat data stays allowed. Runs BEFORE the price fetch so a
-    // blocked candidate also skips the ticker + enrichment MEXC calls.
+    // last CLOSED HTF-bar close against the HTF EMA(htfEma). SHORT is vetoed
+    // while that close is ABOVE the EMA ("up"), LONG while it is BELOW
+    // ("down"). Per-side switches + periods are panel-adjustable.
+    // TIMEFRAME SWAP (2026-09-13, both books): default htfTf = "4h" — the
+    // swap analyzer (run-layer2-htf-swap.ts) over the closed layer2 sample
+    // showed the 4h deep-EMA read would have blocked the −9R cluster bucket
+    // (kept book +8.1R vs −0.75R as-run) while the 1h reads added little.
+    // "4h" uses fetchHtfTrend4h: deep SMA-seeded EMA (>= period+65 bars) on
+    // the last CLOSED 4h bar — matches the analyzer bit-for-bit. "1h" keeps
+    // the original fetchHtfTrend1h path. Fail-open: missing/flat data stays
+    // allowed. Runs BEFORE the price fetch so a blocked candidate also skips
+    // the ticker + enrichment MEXC calls.
     const htfGateOn = signal.side === "SHORT" ? cfg.htfGateShort : cfg.htfGateLong;
     const htfEma = signal.side === "SHORT" ? cfg.htfShortEma : cfg.htfLongEma;
-    // Price-vs-EMA semantics (2026-09-11): verdict = last CLOSED 1h close
-    // vs the 1H EMA(htfEma). up = close above (longs ok, shorts vetoed),
-    // down = close below (shorts ok, longs vetoed), flat/missing = allow.
+    const htfTf = cfg.htfTf === "1h" ? "1h" : "4h";
+    // Price-vs-EMA semantics: verdict = last CLOSED HTF-bar close vs the
+    // EMA(htfEma). up = close above (longs ok, shorts vetoed), down = close
+    // below (shorts ok, longs vetoed), flat/missing = allow.
     if (htfGateOn) {
-      const htf = await fetchHtfTrend1h(pair, htfEma);
+      const htf = htfTf === "1h" ? await fetchHtfTrend1h(pair, htfEma) : await fetchHtfTrend4h(pair, htfEma);
+      const tfLabel = htfTf === "1h" ? "1H" : "4H";
       if (signal.side === "SHORT" && htf === "up") {
         return {
           pair,
-          result: `${pair}: SHORT blocked — last 1h close ABOVE 1H EMA ${htfEma} (HTF gate, price-vs-EMA)`,
+          result: `${pair}: SHORT blocked — last ${tfLabel} close ABOVE ${tfLabel} EMA ${htfEma} (HTF gate, price-vs-EMA)`,
         };
       }
       if (signal.side === "LONG" && htf === "down") {
         return {
           pair,
-          result: `${pair}: LONG blocked — last 1h close BELOW 1H EMA ${htfEma} (HTF gate, price-vs-EMA)`,
+          result: `${pair}: LONG blocked — last ${tfLabel} close BELOW ${tfLabel} EMA ${htfEma} (HTF gate, price-vs-EMA)`,
         };
       }
     }

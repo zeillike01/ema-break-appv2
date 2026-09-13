@@ -69,6 +69,14 @@ export interface StrategyConfig {
   htfLongEma: number;
   htfGateShort: boolean;
   htfGateLong: boolean;
+  // HTF gate timeframe (2026-09-13 swap, both books): "4h" reads the verdict
+  // on 4h bars with a deep SMA-seeded EMA (fetchHtfTrend4h, 240-bar window —
+  // bit-identical to run-layer2-htf-swap.ts); "1h" keeps the original ≤60-bar
+  // 1h read. OPTIONAL — undefined/legacy rows RESOLVE TO "4h" (the analyzer's
+  // measured default: the 4h deep-EMA read would have blocked the −9R cluster
+  // bucket on the closed layer2 sample, kept book +8.1R vs −0.75R as-run).
+  // Set both per-side periods to 75 for the analyzer's proposed config.
+  htfTf?: "1h" | "4h";
   // CHASE GUARD (2026-09-07, LIVE only): when the live position cap delays an
   // entry, the bot remembers the FIRST signal per pair (price + bar time) and
   // refuses to enter later if price has drifted too far from that setup

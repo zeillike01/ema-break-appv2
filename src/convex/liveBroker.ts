@@ -48,7 +48,7 @@ import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { api } from "./_generated/api";
 import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEngine";
-import { fetchKlines, fetchHtfTrend1h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import { fetchKlines, fetchHtfTrend1h, fetchHtfTrend4h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { buildTradeEnrichment } from "./paperTrading";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
 import {
@@ -722,23 +722,25 @@ async function processPairLive(
         entered: false,
       };
     }
-    // HTF 1h trend gates (2026-09-06) — identical to paper, from the shared
+    // HTF trend gates (2026-09-06) — identical to paper, from the shared
     // config. PRICE-VS-EMA semantics (2026-09-11, user spec): SHORT vetoed
-    // when the last CLOSED 1h close is ABOVE 1H EMA(htfShortEma); LONG
-    // vetoed when it is BELOW 1H EMA(htfLongEma). (Was EMA-slope: EMA vs
-    // prior close — a dump with a still-rising slow EMA allowed longs 4%
-    // under the EMA, and a recovery bounce above the EMA still read "down".)
-    // Fail-open on missing/flat data, same as paper. Runs before the
+    // when the last CLOSED HTF close is ABOVE the HTF EMA; LONG vetoed when
+    // it is BELOW. TIMEFRAME SWAP (2026-09-13, both books): default "4h"
+    // (fetchHtfTrend4h — deep 240-bar SMA-seeded EMA, bit-identical to the
+    // swap analyzer); cfg.htfTf === "1h" restores the original ≤60-bar 1h
+    // read. Fail-open on missing/flat data, same as paper. Runs before the
     // ticker/contract-meta calls so a blocked candidate skips that I/O.
     const htfGateOn = signal.side === "SHORT" ? cfg.htfGateShort : cfg.htfGateLong;
     const htfEma = signal.side === "SHORT" ? cfg.htfShortEma : cfg.htfLongEma;
+    const htfTf = cfg.htfTf === "1h" ? "1h" : "4h";
     if (htfGateOn) {
-      const htf = await fetchHtfTrend1h(pair, htfEma);
+      const htf = htfTf === "1h" ? await fetchHtfTrend1h(pair, htfEma) : await fetchHtfTrend4h(pair, htfEma);
+      const tfLabel = htfTf === "1h" ? "1H" : "4H";
       if (signal.side === "SHORT" && htf === "up") {
-        return { pair, result: `${pair}: SHORT blocked — last 1h close ABOVE 1H EMA ${htfEma} (HTF gate, price-vs-EMA)`, entered: false };
+        return { pair, result: `${pair}: SHORT blocked — last ${tfLabel} close ABOVE ${tfLabel} EMA ${htfEma} (HTF gate, price-vs-EMA)`, entered: false };
       }
       if (signal.side === "LONG" && htf === "down") {
-        return { pair, result: `${pair}: LONG blocked — last 1h close BELOW 1H EMA ${htfEma} (HTF gate, price-vs-EMA)`, entered: false };
+        return { pair, result: `${pair}: LONG blocked — last ${tfLabel} close BELOW ${tfLabel} EMA ${htfEma} (HTF gate, price-vs-EMA)`, entered: false };
       }
     }
     if ((cfg.blocklist ?? []).includes(pair)) {

@@ -132,6 +132,48 @@ export async function fetchHtfTrend1h(
   }
 }
 
+/**
+ * HTF 4h trend read for the direction gates (proxy-style deep EMA,
+ * 2026-09-13): same price-vs-EMA verdict rule as fetchHtfTrend1h but on 4h
+ * bars with an SMA-seeded EMA over a deep 240-bar window so period-75 reads
+ * are converged — a 75-period EMA inside the 1h gate's 60-bar window would
+ * be pure seed lag. The 240-bar window matches the swap measurement
+ * (run-layer2-htf-swap.ts) bit-for-bit: that analyzer used emaSeeded on the
+ * last 240 4h closes up to the last CLOSED 4h bar. emaSmaSeeded here is the
+ * same algorithm as proxy-signal.emaSeeded, kept local to avoid a
+ * layer2-signal → proxy-signal import edge.
+ * Fail-open (undefined = allow) when history is short or the fetch fails.
+ */
+export function emaSmaSeeded(values: number[], period: number): number[] {
+  const out = new Array<number>(values.length).fill(NaN);
+  if (period <= 0 || values.length < period) return out;
+  const k = 2 / (period + 1);
+  let acc = 0;
+  for (let i = 0; i < period; i++) acc += values[i];
+  out[period - 1] = acc / period;
+  for (let i = period; i < values.length; i++) out[i] = values[i] * k + out[i - 1] * (1 - k);
+  return out;
+}
+
+export async function fetchHtfTrend4h(
+  coin: string,
+  period: number,
+): Promise<"up" | "down" | "flat" | undefined> {
+  try {
+    // Exactly 240 closed 4h bars — the analyzer's window (pre.slice(-240)).
+    const klines = await fetchKlines(coin, "4h", 240);
+    if (!klines || klines.length < period + 5) return undefined;
+    const closes = klines.map((k) => k.close);
+    const e = emaSmaSeeded(closes, period);
+    const emaVal = e[e.length - 1];
+    const lastClose = closes[closes.length - 1];
+    if (!Number.isFinite(emaVal) || lastClose == null) return undefined;
+    return emaVal > lastClose ? "down" : emaVal < lastClose ? "up" : "flat";
+  } catch {
+    return undefined;
+  }
+}
+
 /** Fetch current price from MEXC futures ticker. */
 export async function fetchTickerPrice(coin: string): Promise<number> {
   const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(coin)}`);

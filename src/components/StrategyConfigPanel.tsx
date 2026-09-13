@@ -96,8 +96,8 @@ const FIELDS: FieldDef[] = [
   { key: "spreadWide", label: "Spread wide block", type: "number", min: 0, max: 1, step: 0.01, group: "Filters", suffix: "%" },
   { key: "atrSpikeMult", label: "ATR spike blocker", type: "number", min: 1, max: 5, step: 0.1, group: "Filters", suffix: "×" },
   // HTF gate EMA periods — see the HTF 1H gate section for what each vetoes.
-  { key: "htfShortEma", label: "1H gate EMA · short", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
-  { key: "htfLongEma", label: "1H gate EMA · long", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
+  { key: "htfShortEma", label: "HTF gate EMA · short", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
+  { key: "htfLongEma", label: "HTF gate EMA · long", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
   // Chase guard (2026-09-07, LIVE only): cap-delayed entries skip when price
   // drifted past maxSignalDriftPct from the pair's first signal, or that
   // signal is older than signalMaxAgeMin. Paper ignores both.
@@ -169,6 +169,8 @@ export function StrategyConfigPanel() {
   // the htfShortEma/htfLongEma fields.
   const [htfGateShort, setHtfGateShort] = useState(true);
   const [htfGateLong, setHtfGateLong] = useState(false);
+  // HTF gate timeframe (2026-09-13 swap): 4h deep-EMA read (default) vs 1h legacy.
+  const [htfTf, setHtfTf] = useState<"1h" | "4h">("4h");
   // Editable copies of the gate periods (htfShortEma/htfLongEma in config).
   const [htfShortEma, setHtfShortEma] = useState(15);
   const [htfLongEma, setHtfLongEma] = useState(30);
@@ -249,6 +251,7 @@ export function StrategyConfigPanel() {
     setFundingMode((config as any).fundingMode === "strict" ? "strict" : "bonus");
     setHtfGateShort((config as any).htfGateShort !== false);
     setHtfGateLong((config as any).htfGateLong === true);
+    setHtfTf((config as any).htfTf === "1h" ? "1h" : "4h");
     setHtfShortEma((config as any).htfShortEma ?? 15);
     setHtfLongEma((config as any).htfLongEma ?? 30);
     setShortFlowGate((config as any).shortFlowGate !== false);
@@ -536,6 +539,23 @@ export function StrategyConfigPanel() {
     }
   };
 
+  const toggleHtfTf = async () => {
+    if (!(await askLiveConfirm(`Switching the HTF gate timeframe to ${htfTf === "4h" ? "1H (legacy 60-bar read)" : "4H (deep 240-bar EMA)"} — this changes which bars the trend gate reads.`))) return;
+    const next: "1h" | "4h" = htfTf === "4h" ? "1h" : "4h";
+    const prev = htfTf;
+    setHtfTf(next);
+    setHtfSaving(true);
+    try {
+      await updateConfig({ book, htfTf: next } as any);
+      setHtfFlash(`HTF gate ${next.toUpperCase()} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setHtfTf(prev);
+      setHtfFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setHtfSaving(false);
+    }
+  };
+
   const setHtfEmaPeriod = async (side: "SHORT" | "LONG", value: string) => {
     const parsed = Number(value);
     // Panel range matches the Filters group fields (5–200). Save only valid
@@ -615,6 +635,7 @@ export function StrategyConfigPanel() {
       setFundingMode(result.config.fundingMode === "strict" ? "strict" : "bonus");
       setHtfGateShort(result.config.htfGateShort !== false);
       setHtfGateLong(result.config.htfGateLong === true);
+      setHtfTf(result.config.htfTf === "1h" ? "1h" : "4h");
       setHtfShortEma(result.config.htfShortEma ?? 15);
       setHtfLongEma(result.config.htfLongEma ?? 30);
       setShortFlowGate(result.config.shortFlowGate !== false);
@@ -831,23 +852,38 @@ export function StrategyConfigPanel() {
         {/* ── HTF 1H trend gates ── */}
         <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
           <div className="mb-1.5 flex items-center justify-between">
-            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">HTF 1H gate</h4>
-            {htfSaving ? (
-              <span className="text-[10px] text-slate-400">saving…</span>
-            ) : htfFlash ? (
-              <span className={cn("text-[10px] font-medium", htfFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
-                {htfFlash}
-              </span>
-            ) : null}
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">HTF gate</h4>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void toggleHtfTf()}
+                disabled={htfSaving}
+                className={cn(
+                  "rounded-xl border px-2.5 py-1.5 text-[10px] font-bold transition-all disabled:opacity-50",
+                  htfTf === "4h"
+                    ? "border-sky-300/50 bg-sky-500/10 text-sky-700"
+                    : "border-slate-300/50 bg-slate-500/10 text-slate-600",
+                )}
+              >
+                {htfTf === "4h" ? "4H · deep EMA" : "1H · legacy"}
+              </button>
+              {htfSaving ? (
+                <span className="text-[10px] text-slate-400">saving…</span>
+              ) : htfFlash ? (
+                <span className={cn("text-[10px] font-medium", htfFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
+                  {htfFlash}
+                </span>
+              ) : null}
+            </div>
           </div>
           <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
-            Vetoes entries that trade against the coin's 1H trend (EMA{` ${local.htfShortEma ?? "?"}`} short / EMA{` ${local.htfLongEma ?? "?"}`} long).
+            Vetoes entries that trade against the coin's {htfTf === "4h" ? "4H" : "1H"} trend (EMA{` ${local.htfShortEma ?? "?"}`} short / EMA{` ${local.htfLongEma ?? "?"}`} long).{htfTf === "4h" ? " 4H read = deep 240-bar SMA-seeded EMA on the last closed 4h bar." : ""}
           </p>
           <div className="mb-3 space-y-2">
             <div className="flex items-center justify-between gap-2 rounded-xl border border-white/60 bg-white/30 px-3 py-2">
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-slate-600">Short gate EMA</div>
-                <div className="text-[10px] text-slate-400">1H trend period · 5–200</div>
+                <div className="text-[10px] text-slate-400">{htfTf === "4h" ? "4H" : "1H"} trend period · 5–200</div>
               </div>
               <input
                 type="number"
@@ -867,7 +903,7 @@ export function StrategyConfigPanel() {
             <div className="flex items-center justify-between gap-2 rounded-xl border border-white/60 bg-white/30 px-3 py-2">
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-slate-600">Long gate EMA</div>
-                <div className="text-[10px] text-slate-400">1H trend period · 5–200</div>
+                <div className="text-[10px] text-slate-400">{htfTf === "4h" ? "4H" : "1H"} trend period · 5–200</div>
               </div>
               <input
                 type="number"
@@ -888,14 +924,14 @@ export function StrategyConfigPanel() {
           <div className="space-y-2">
             <GateRow
               title="Short gate"
-              blurb={htfGateShort ? "blocks SHORT when the last 1h close is above the 1H gate EMA" : "shorts allowed regardless of the 1H gate EMA"}
+              blurb={htfGateShort ? `blocks SHORT when the last ${htfTf} close is above the ${htfTf.toUpperCase()} gate EMA` : `shorts allowed regardless of the ${htfTf.toUpperCase()} gate EMA`}
               on={htfGateShort}
               disabled={htfSaving}
               onToggle={() => toggleHtfGate("SHORT")}
             />
             <GateRow
               title="Long gate (mirror)"
-              blurb={htfGateLong ? "blocks LONG when the last 1h close is below the 1H gate EMA" : "longs allowed regardless of the 1H gate EMA"}
+              blurb={htfGateLong ? `blocks LONG when the last ${htfTf} close is below the ${htfTf.toUpperCase()} gate EMA` : `longs allowed regardless of the ${htfTf.toUpperCase()} gate EMA`}
               on={htfGateLong}
               disabled={htfSaving}
               onToggle={() => toggleHtfGate("LONG")}
