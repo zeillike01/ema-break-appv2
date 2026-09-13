@@ -230,19 +230,45 @@ function ladderFor(kl: Kline[], start: number, entry: number, side: Side): Ladde
 const r3 = (v: number) => (Number.isFinite(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(3)}` : "   —  ");
 const pct1 = (v: number) => (Number.isNaN(v) ? " — " : `${v.toFixed(0)}%`);
 
-/** One rung traded alone: exit at +kR (maker limit) or −1R (taker stop). */
-interface RungTrade { k: number; r: number; win: boolean; exitIdx: number; bars: number }
+/**
+ * One rung traded alone. THREE outcomes, not two:
+ *
+ *   TP   — the rung was touched before the stop → maker limit fill at +kR
+ *   SL   — the stop was touched first          → taker stop-market at −1R
+ *   TIME — the 150-bar window ran out without touching either level
+ *
+ * The TIME case is the one this function got wrong first: it booked a timeout as
+ * a full −1R stop. A timeout exits at the market close, so its R can be anything
+ * — booking it at −1R systematically overstated every rung's losses, and it is
+ * the whole reason the first run showed wider targets degrading monotonically
+ * while `ratchetR` (which handles the same case correctly) did not agree.
+ *
+ * `exitIdx` is BARS HELD, never an absolute kl index — the two must not be mixed.
+ */
+type RungWhy = "TP" | "SL" | "TIME";
+interface RungTrade { k: number; r: number; win: boolean; exitIdx: number; bars: number; why: RungWhy; cost: number }
 function priceRung(kl: Kline[], start: number, entry: number, side: Side, lad: Ladder, kIdx: number): RungTrade {
   const hitIdx = lad.hit[kIdx];
   const k = RUNGS[kIdx];
+  const isLong = side === "LONG";
+  const entryCost = ENTRY_COST_R;
   if (hitIdx >= 0) {
     const bars = hitIdx - start + 1;
-    const r = k - ENTRY_COST_R - TARGET_COST_R - bars * FUNDING_PER_BAR_R;
-    return { k, r, win: true, exitIdx: hitIdx, bars };
+    const cost = entryCost + TARGET_COST_R + bars * FUNDING_PER_BAR_R;
+    return { k, r: k - cost, win: true, exitIdx: bars, bars, why: "TP", cost };
   }
-  const bars = lad.stopIdx >= 0 ? lad.stopIdx - start + 1 : lad.barsHeld;
-  const r = -1 - ENTRY_COST_R - STOP_COST_R - bars * FUNDING_PER_BAR_R;
-  return { k, r, win: false, exitIdx: lad.stopIdx >= 0 ? lad.stopIdx : Math.min(kl.length, start + MAX_HOLD) - 1, bars };
+  if (lad.stopIdx >= 0) {
+    const bars = lad.stopIdx - start + 1;
+    const cost = entryCost + STOP_COST_R + bars * FUNDING_PER_BAR_R;
+    return { k, r: -1 - cost, win: false, exitIdx: bars, bars, why: "SL", cost };
+  }
+  // TIME: exit at the market close at the end of the window.
+  const lastIdx = Math.min(kl.length, start + MAX_HOLD) - 1;
+  const bars = lastIdx - start + 1;
+  const last = kl[lastIdx].close;
+  const runR = ((isLong ? last - entry : entry - last) / entry) / SL_PCT;
+  const cost = entryCost + STOP_COST_R + bars * FUNDING_PER_BAR_R;
+  return { k, r: runR - cost, win: runR > 0, exitIdx: bars, bars, why: "TIME", cost };
 }
 
 function stats(rs: RungTrade[]): { n: number; wr: number; sumR: number; netPerT: number; maxDD: number } {
@@ -358,6 +384,10 @@ async function main(): Promise<void> {
   // ── 1. The ladder — measured touch probability, per half, nothing fitted
   console.log("════════ 1. MFE LADDER · P(touch +kR before −1R), entry fixed ════════");
   console.log("rung      OOS       IS      both    (this is the ENTRY's true hit-rate curve)\n");
+  console.log("READ WITH CARE: this curve is CAPPED at 150 bars (37.5h). The textbook benchmark");
+  console.log("for a driftless walk, P = 1/(1+k), assumes no time limit, so comparing the two");
+  console.log("directly makes the far rungs look artificially thin. Censoring is reported per");
+  console.log("rung as TIME% in section 2; only the rungs with low TIME% can be read at all.\n");
   const touchP = new Map<number, { oos: number; is: number; both: number }>();
   for (let r = 0; r < RUNGS.length; r++) {
     const pOos = (obs.oos.filter((o) => o.lad.hit[r] >= 0).length / (obs.oos.length || 1)) * 100;
@@ -370,23 +400,35 @@ async function main(): Promise<void> {
   // ── 2. Measured vs required — ONE inequality per rung, no fitting
   console.log("\n════════ 2. MEASURED vs REQUIRED · the viability test ════════");
   console.log("A rung is viable iff measured P > break-even P at the REAL cost.\n");
-  console.log("rung    measured P     required P   verdict     net/t(OOS)  net/t(IS)   both?");
+  console.log("rung   measured P   required P   verdict            TIME%   net/t(OOS)  net/t(IS)   both?");
   const viable: number[] = [];
   for (let r = 0; r < RUNGS.length; r++) {
     const k = RUNGS[r];
+    const all = [...obs.oos, ...obs.is].map((o) => o.rungTrades[r]);
     const sOos = stats(obs.oos.map((o) => o.rungTrades[r]));
     const sIs = stats(obs.is.map((o) => o.rungTrades[r]));
-    // required p: p(k − cT) = (1 − p)(1 + cS), with cT/cS the realised mean costs
-    const cT = ENTRY_COST_R + TARGET_COST_R + 4 * FUNDING_PER_BAR_R;
-    const cS = ENTRY_COST_R + STOP_COST_R + 8 * FUNDING_PER_BAR_R;
-    const reqP = ((1 + cS) / (k - cT + 1 + cS)) * 100;
+    // cT / cS are MEASURED from the trades actually priced. Inventing them from a
+    // guessed bar count (the first version used "4 bars to target, 8 to stop") is
+    // the same class of error as the hand-typed fee this lab exists to correct.
+    const tp = all.filter((t) => t.why === "TP");
+    const rest = all.filter((t) => t.why !== "TP");
+    const cT = tp.length ? tp.reduce((a, t) => a + t.cost, 0) / tp.length : 0;
+    const cS = rest.length ? rest.reduce((a, t) => a + t.cost, 0) / rest.length : 0;
+    const timeShare = (all.filter((t) => t.why === "TIME").length / (all.length || 1)) * 100;
     const measured = touchP.get(k)!.both;
-    const ok = measured > reqP;
+    const reqP = ((1 + cS) / (k - cT + 1 + cS)) * 100;
+    // The two-outcome break-even model only describes a pure ±race. Once a
+    // meaningful share of non-touches are TIME exits — whose gross is not −1R —
+    // the model no longer applies and the rung is reported as censored, not as a
+    // verdict. This is the guard the far rungs needed.
+    const modelled = timeShare <= 10;
+    const ok = modelled && measured > reqP;
     if (ok && sOos.netPerT > 0 && sIs.netPerT > 0) viable.push(k);
     console.log(
       `+${k.toFixed(1)}R   ${pct1(measured).padStart(9)}     ${pct1(reqP).padStart(9)}   ` +
-      `${ok ? "  PASS  " : "  fail  "}   ${r3(sOos.netPerT).padStart(9)}   ${r3(sIs.netPerT).padStart(9)}   ` +
-      `${sOos.netPerT > 0 && sIs.netPerT > 0 ? " YES" : "  — "}`,
+      `${(modelled ? (ok ? "  PASS  " : "  fail  ") : "  n/a censored  ")}   ${pct1(timeShare).padStart(4)}   ` +
+      `${r3(sOos.netPerT).padStart(9)}   ${r3(sIs.netPerT).padStart(9)}   ` +
+      `${modelled && sOos.netPerT > 0 && sIs.netPerT > 0 ? " YES" : "  — "}`,
     );
   }
   console.log(`\nrungs clearing BOTH the break-even inequality and both halves: ${viable.length ? viable.map((v) => `+${v}R`).join(" · ") : "none"}`);
@@ -394,7 +436,7 @@ async function main(): Promise<void> {
   // ── 3. Exit-geometry comparison at the real cost, per half
   console.log("\n════════ 3. EXIT GEOMETRY · net R per trade, real cost, per half ════════");
   console.log("Fixed 1R stop throughout. 'LOCK 0.8' is the incumbent's current geometry.\n");
-  console.log("geometry                       OOS net/t   IS net/t    both net/t   n       WR");
+  console.log("geometry                       OOS net/t   IS net/t    both net/t   n       WR   TIME%");
   const geoms: { label: string; r: (o: Obs) => number }[] = [
     { label: "incumbent: lock 0.8R / TP 2R", r: (o) => o.incR },
     { label: "no lock: TP 1.0R", r: (o) => o.rungTrades[RUNGS.indexOf(1.0)].r },
@@ -406,12 +448,15 @@ async function main(): Promise<void> {
   ];
   for (const g of geoms) {
     const f = (a: Obs[]) => {
-      const rs = a.map((o) => ({ k: 0, r: g.r(o), win: g.r(o) > 0, exitIdx: o.lad.hit[0] >= 0 ? o.lad.hit[0] : o.lad.barsHeld, bars: o.lad.barsHeld }));
+      // exitIdx is BARS HELD for every row — never a mix of an absolute hit index
+      // and a bar count, which is what made this row's maxDD meaningless before.
+      const rs = a.map((o) => ({ k: 0, r: g.r(o), win: g.r(o) > 0, exitIdx: o.lad.barsHeld, bars: o.lad.barsHeld, why: "TP" as RungWhy, cost: 0 }));
       return stats(rs);
     };
     const oOos = f(obs.oos), oIs = f(obs.is), oBoth = f([...obs.oos, ...obs.is]);
+    const timeShare = (obs.oos.concat(obs.is).filter((o) => o.lad.stopIdx < 0).length / (oBoth.n || 1)) * 100;
     console.log(
-      `${g.label.padEnd(30)} ${r3(oOos.netPerT).padStart(9)}   ${r3(oIs.netPerT).padStart(8)}   ${r3(oBoth.netPerT).padStart(10)}   ${String(oBoth.n).padStart(5)}  ${pct1(oBoth.wr).padStart(4)}`,
+      `${g.label.padEnd(30)} ${r3(oOos.netPerT).padStart(9)}   ${r3(oIs.netPerT).padStart(8)}   ${r3(oBoth.netPerT).padStart(10)}   ${String(oBoth.n).padStart(5)}  ${pct1(oBoth.wr).padStart(4)}  ${pct1(timeShare).padStart(4)}`,
     );
   }
   console.log("\nincumbent geometry is priced with the same cost model here, so this row is a");
