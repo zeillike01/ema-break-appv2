@@ -38,6 +38,7 @@ import { fetchKlines } from "../lib/mexc/mexcFetchers";
 import {
   evaluateAdvisor,
   ADVISOR_MACD_DEFAULTS,
+  ADVISOR_SMARTVOL_DEFAULTS,
   ADVISOR_STOCHRSI_DEFAULTS,
   type AdvisorPairState,
 } from "../lib/htf-advisor";
@@ -215,6 +216,29 @@ function advisorConfigFrom(config: any) {
       typeof config?.advisor1hMacdWeight === "number"
         ? config.advisor1hMacdWeight
         : config?.advisorMacdWeight,
+    // Smart Vol MACD family (2026-09-13, user's Pine indicator): OFF by
+    // default — the sweep could not beat the shipped FIXED anchor, so the
+    // shipped stack must be unchanged until the user flips the weight up.
+    advisorSmartVolEnabled:
+      typeof config?.advisorSmartVolEnabled === "boolean"
+        ? config.advisorSmartVolEnabled
+        : false,
+    advisorSmartVolWeight:
+      typeof config?.advisorSmartVolWeight === "number"
+        ? config.advisorSmartVolWeight
+        : 0,
+    advisorSmartVolFast:
+      typeof config?.advisorSmartVolFast === "number"
+        ? config.advisorSmartVolFast
+        : ADVISOR_SMARTVOL_DEFAULTS.fast,
+    advisorSmartVolSlow:
+      typeof config?.advisorSmartVolSlow === "number"
+        ? config.advisorSmartVolSlow
+        : ADVISOR_SMARTVOL_DEFAULTS.slow,
+    advisorSmartVolSignal:
+      typeof config?.advisorSmartVolSignal === "number"
+        ? config.advisorSmartVolSignal
+        : ADVISOR_SMARTVOL_DEFAULTS.signal,
     // 1H-only StochRSI periods (2026-09-12): unset = share the advisor-
     // StochRsi* fields. Same tick-time baking as the MACD weight — the
     // hourly tick reads these, the 4H tick and BTC backfill never do.
@@ -271,6 +295,7 @@ function toStored(s: AdvisorPairState) {
     thinZoneLong: s.thinZoneLong, thinZoneShort: s.thinZoneShort,
     macdBearDiv: s.macdBearDiv, macdBullDiv: s.macdBullDiv,
     histXDown: s.histXDown, histXUp: s.histXUp,
+    smartVolXDown: s.smartVolXDown, smartVolXUp: s.smartVolXUp,
     longStatus: s.long.status,
     longVotes: s.long.votes,
     shortStatus: s.short.status,
@@ -431,6 +456,15 @@ export const advisorTick = action({
             advisorMacdFast: cfg.advisorMacdFast,
             advisorMacdSlow: cfg.advisorMacdSlow,
             advisorMacdSignal: cfg.advisorMacdSignal,
+            // Smart Vol MACD (2026-09-13): MUST be forwarded explicitly —
+            // same rule as the MACD/StochRSI families (this call passes a
+            // hand-built subset; an omitted knob silently falls back to the
+            // module default and panel edits would do nothing).
+            advisorSmartVolEnabled: cfg.advisorSmartVolEnabled,
+            advisorSmartVolWeight: cfg.advisorSmartVolWeight,
+            advisorSmartVolFast: cfg.advisorSmartVolFast,
+            advisorSmartVolSlow: cfg.advisorSmartVolSlow,
+            advisorSmartVolSignal: cfg.advisorSmartVolSignal,
             // StochRSI (2026-09-11): MUST be forwarded explicitly — this call
             // passes a hand-built subset, so any knob omitted here silently
             // falls back to the module default and panel edits do nothing.
@@ -718,6 +752,7 @@ export const getBtcChartData = action({
       price: r.price, barTime: r.barTime, rsi: r.rsi, stochD: r.stochD, stochK: r.stochK, cmf: r.cmf, vwapDistPct: r.vwapDistPct,
       rsiBear: r.rsiBear, rsiBull: r.rsiBull, obvBear: r.obvBear, obvBull: r.obvBull,
       adBear: r.adBear, adBull: r.adBull, cmfBear: r.cmfBear, cmfBull: r.cmfBull,
+      smartVolXDown: r.smartVolXDown, smartVolXUp: r.smartVolXUp,
       vwapExhaustLong: r.vwapExhaustLong, vwapExhaustShort: r.vwapExhaustShort,
       thinZoneLong: r.thinZoneLong, thinZoneShort: r.thinZoneShort,
       macdBearDiv: r.macdBearDiv ?? false, macdBullDiv: r.macdBullDiv ?? false,
