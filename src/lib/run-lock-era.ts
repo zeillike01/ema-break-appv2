@@ -53,8 +53,15 @@ import { evaluateAdvisor, advisorVetoForMode, type StoredAdvisorMetrics } from "
 import { LAYER1_PAIRS } from "./tracked-pairs";
 import { PROXY_WARMUP_BARS, emaSeeded, macdHistogram, proxySignalAt, PROXY_EMA_FAST, PROXY_EMA_SLOW } from "./proxy-signal";
 
-const START_MS = Number(process.env.ERA_START_MS) || Date.parse("2026-06-01T00:00:00.000Z");
-const END_MS = Number(process.env.ERA_END_MS) || Date.parse("2026-09-12T12:00:00.000Z");
+/** Accepts either epoch ms or an ISO date — `Number("2026-03-01")` is NaN and
+ *  silently fell back to the default window on the first OOS attempt. */
+function envTime(v: string | undefined, fallbackIso: string): number {
+  if (!v) return Date.parse(fallbackIso);
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : Date.parse(v);
+}
+const START_MS = envTime(process.env.ERA_START_MS, "2026-06-01T00:00:00.000Z");
+const END_MS = envTime(process.env.ERA_END_MS, "2026-09-12T12:00:00.000Z");
 const GATES = (process.env.ERA_GATES ?? "4h,4h+1h").split(",").map((s) => s.trim());
 const WINDOW_DAYS = Number(process.env.ERA_WINDOW_DAYS ?? 7);
 
