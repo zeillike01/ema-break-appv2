@@ -76,13 +76,14 @@ import {
 /** Book tag — shared with paperTrading via src/lib/books.ts, never a literal. */
 const PROXY_CONFIG_NAME = PROXY_BOOK;
 /**
- * proxy-v2-tightatr (2026-09-13): adds the tight-ATR entry gate (config:
- * tightAtrEnabled) — the audited INVERSE "Tight Rope" rule, evaluated on the
- * just-closed signal bar. The variant bump is what makes the forward record
- * distinguishable from the 664t proxy-v1 seed trades, whose recorded numbers
- * were produced WITHOUT the gate.
+ * proxy-v3-ema75 (2026-09-13): adds the 4H EMA75 regime gate (config:
+ * htfEma75Enabled) — the ORIGINAL SPEC's higher-timeframe filter and the one
+ * component every ablation credited (+0.042R/t marginal, maxDD halved). Its
+ * absence from proxy-v1/v2 was a wiring gap: the labs and audits all measured
+ * the book WITH this gate, so the live record was not comparable. tight-ATR
+ * arrived in proxy-v2. Variant bumps keep the forward record segmentable.
  */
-const PROXY_VARIANT = "proxy-v2-tightatr";
+const PROXY_VARIANT = "proxy-v3-ema75";
 
 // ── Sizing / risk (mirrors the layer2 engine so books are comparable) ──
 const LEVERAGE = 60; // same as strategyEngine.LEVERAGE
@@ -105,6 +106,13 @@ const TF_MS = 15 * 60_000;
  * counted and dropped, never repriced.
  */
 const MAX_SIGNAL_AGE_MS = PROXY_BAR_MS;
+/**
+ * 4H EMA75 regime gate: fetch depth and period. 240 bars matters: the SMA-seeded
+ * EMA75 leaves ~30% seed bias after only 45 recursion bars (120-bar fetch) but
+ * ~1% after 165 (240-bar fetch) — comparable to the labs' 300-bar warm-up.
+ */
+const EMA75_BARS = 240;
+const EMA75_PERIOD = 75;
 
 /**
  * Seed for this book's OWN strategyConfig row.
@@ -169,6 +177,11 @@ const PROXY_CONFIG_SEED: Record<string, unknown> = {
   // Honest label: risk overlay, not proven edge (t=0.13 vs 0). Flag-gated so
   // it can be A/B'd off.
   tightAtrEnabled: true,
+  // 4H EMA75 regime gate (proxy-v3) — the original spec's HTF filter:
+  // long only while the last CLOSED 4h close is above 4H EMA75, short only
+  // while below. The only gate whose marginal value every ablation measured
+  // positive; ON by default, flippable for A/B.
+  htfEma75Enabled: true,
 };
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -289,15 +302,16 @@ export const ensureProxyBook = mutation({
         updatedAt: Date.now(),
       } as any);
     } else if ((config as any).proxyVariant !== PROXY_VARIANT) {
-      // One-time proxy-v2 migration: stamp the variant and write the gate
-      // flag explicitly ON (the tick would default it on anyway via
+      // One-time variant migration: stamp the variant and write the new
+      // gate flags explicitly ON (the tick would default them on anyway via
       // `!== false`; this makes the live state visible and flippable from
       // the first scan). Idempotent — runs once per variant bump.
       await ctx.db.patch(config._id, {
         tightAtrEnabled: PROXY_CONFIG_SEED.tightAtrEnabled as boolean,
+        htfEma75Enabled: PROXY_CONFIG_SEED.htfEma75Enabled as boolean,
         proxyVariant: PROXY_VARIANT,
         updatedAt: Date.now(),
-        updatedBy: "proxy-v2-migration",
+        updatedBy: "proxy-v3-migration",
       } as any);
     }
     return account;
@@ -325,9 +339,8 @@ export const getProxyConfig = query({
 });
 
 /**
- * Flip the proxy book's tight-ATR entry gate (proxy-v2). Writes the raw row
- * field the tick reads (cfgRow.tightAtrEnabled !== false) — no schema change
- * beyond the two optional fields this feature owns.
+ * Flip the proxy book's entry gates (proxy-v2/v3 flags). Writes the raw row
+ * fields the tick reads (cfgRow.X !== false).
  */
 export const setProxyTightAtr = mutation({
   args: { enabled: v.boolean() },
@@ -341,6 +354,24 @@ export const setProxyTightAtr = mutation({
       tightAtrEnabled: args.enabled,
       updatedAt: Date.now(),
       updatedBy: "setProxyTightAtr",
+    });
+    return true;
+  },
+});
+
+/** Flip the proxy book's 4H EMA75 regime gate (proxy-v3). */
+export const setProxyHtfEma75 = mutation({
+  args: { enabled: v.boolean() },
+  handler: async (ctx, args) => {
+    const config = await ctx.db
+      .query("strategyConfig")
+      .withIndex("by_name", (q) => q.eq("name", PROXY_CONFIG_NAME))
+      .first();
+    if (!config) return false;
+    await ctx.db.patch(config._id, {
+      htfEma75Enabled: args.enabled,
+      updatedAt: Date.now(),
+      updatedBy: "setProxyHtfEma75",
     });
     return true;
   },
@@ -463,11 +494,12 @@ export const proxyTick = action({
 
     const cfgRow: any = await ctx.runQuery(api.proxyEngine.getProxyConfig, {});
     const cfg = resolveConfig(cfgRow);
-    // Proxy-only flag, raw off the stored row (the shared StrategyConfig
-    // contract doesn't carry it). `!== false` = default ON when the row
-    // predates the flag — fail-safe, because the audited state is gate-ON;
-    // setting the field false on the row is the explicit off switch.
+    // Proxy-only flags, raw off the stored row (the shared StrategyConfig
+    // contract doesn't carry them). `!== false` = default ON when the row
+    // predates the flag — fail-safe, because the audited state is gates-ON;
+    // setting a field false on the row is the explicit off switch.
     const tightAtr = cfgRow?.tightAtrEnabled !== false;
+    const htfEma75On = cfgRow?.htfEma75Enabled !== false;
 
     // Advisor docs, read ONCE per tick and shared by every pair (zero extra
     // per-entry MEXC calls), each behind the same 5h freshness gate as layer2 —
@@ -538,6 +570,27 @@ export const proxyTick = action({
         // closed before the gate is evaluated and before the next-bar entry.
         const trSeries = trueRangeSeries(klines);
         const atrSeries = wilderAtr14(trSeries);
+        // 4H EMA75 regime gate (proxy-v3, the original spec's HTF filter): the
+        // last CLOSED 4h close must sit on the trade's side of EMA75. Fetched
+        // and computed ONCE per pair per tick — not per signal bar — so catch-up
+        // scans don't refetch. A short/failed feed fails OPEN like the advisor
+        // docs (a blackout must not freeze the book), matching the labs'
+        // allowed75 semantics (fail-open on missing data).
+        let htf75Ready = false, htf75Close = NaN, htf75Ema = NaN;
+        if (htfEma75On) {
+          try {
+            const htfKl = await fetchKlines(pair, "4h", EMA75_BARS);
+            if (htfKl.length >= EMA75_PERIOD + 2) {
+              const htfCloses = htfKl.map((k) => k.close);
+              const htfEma = emaSeeded(htfCloses, EMA75_PERIOD);
+              htf75Close = htfKl[htfKl.length - 2].close;
+              htf75Ema = htfEma[htfKl.length - 2];
+              htf75Ready = Number.isFinite(htf75Ema);
+            }
+          } catch { /* fail open */ }
+        }
+        const htf75Blocks = (side: "LONG" | "SHORT"): boolean =>
+          htf75Ready && (side === "LONG" ? htf75Close <= htf75Ema : htf75Close >= htf75Ema);
 
         // Evaluate every bar after the watermark, capped so a long outage
         // cannot evaluate the whole series in one tick.
@@ -562,6 +615,10 @@ export const proxyTick = action({
           }
           if (tightAtr && !tightAtrGateAt(trSeries, atrSeries, i)) {
             results.push(`${pair}: ${sig.side} blocked — tightATR veto (ATR≥SMA20)`);
+            continue;
+          }
+          if (htf75Blocks(sig.side)) {
+            results.push(`${pair}: ${sig.side} blocked — 4H EMA75 regime`);
             continue;
           }
           // Only the just-closed bar is tradeable — see MAX_SIGNAL_AGE_MS.

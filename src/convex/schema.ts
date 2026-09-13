@@ -397,6 +397,12 @@ const schema = defineSchema(
       // Migration bookkeeping for the same feature: which proxy variant the
       // row was seeded for. Unset on rows created before proxy-v2.
       proxyVariant: v.optional(v.string()),
+      // PROXY BOOK ONLY (2026-09-13, proxy-v3): the ORIGINAL SPEC's 4H EMA75
+      // regime gate — long only while the last CLOSED 4h close is above 4H
+      // EMA75, short only while below. The one gate every ablation measured
+      // positive (+0.042R/t marginal, maxDD ~halved). Read raw by proxyEngine
+      // (!== false), so legacy rows default ON (the audited state).
+      htfEma75Enabled: v.optional(v.boolean()),
       // Weighted-vote model (2026-09-08): strong tells (thin zones, bullish
       // divergence) weigh advisorStrongWeight; weak tells (RSI/OBV bearish
       // divergence) weigh advisorWeakWeight. Both = 1 = uniform.
