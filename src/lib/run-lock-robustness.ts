@@ -183,12 +183,20 @@ async function main(): Promise<void> {
   const k4h = new Map<string, Kline[]>();
   const since15 = START_MS - (WARMUP + 50) * TF_MS["15m"];
   const sinceAdv = (tf: string) => START_MS - ADV_WINDOW * TF_MS[tf];
+  // 4H WARM-UP (audit 2026-09-13): the array must be deep enough that the
+  // advisor's own MIN_BARS=120 gate is satisfied BEFORE the first tested
+  // window — otherwise the first ~4 days of the era run with the per-pair 4H
+  // advisor failing open (BTC's branch still votes, so the gate is partial) —
+  // and that the SMA-seeded 4H EMA75 (~200 bars to converge) is settled.
+  // 260 bars ≈ 43 days of run-up, so the cache is head-fetched back past
+  // CACHE_START_MS on the first run and every later window is evenly gated.
+  const since4h = START_MS - 260 * TF_MS["4h"];
   for (const p of pairs) {
     try { const b = toK(await getCachedKlines(p, "15m", { startMs: Math.max(since15, CACHE_START_MS), endMs: END_MS })); if (b.length >= WARMUP + 10) k15raw.set(p, b); } catch { /* */ }
-    try { const b = toK(await getCachedKlines(p, "4h", { startMs: CACHE_START_MS, endMs: END_MS })); if (b.length >= 100) k4h.set(p, b); } catch { /* */ }
+    try { const b = toK(await getCachedKlines(p, "4h", { startMs: since4h, endMs: END_MS })); if (b.length >= 100) k4h.set(p, b); } catch { /* */ }
     try { const b = toK(await getCachedKlines(p, "1h", { startMs: sinceAdv("1h"), endMs: END_MS })); if (b.length >= 130) k1h.set(p, b); } catch { /* */ }
   }
-  try { const b = toK(await getCachedKlines("BTC", "4h", { startMs: CACHE_START_MS, endMs: END_MS })); if (b.length >= 100) k4h.set("BTC", b); } catch { /* */ }
+  try { const b = toK(await getCachedKlines("BTC", "4h", { startMs: since4h, endMs: END_MS })); if (b.length >= 100) k4h.set("BTC", b); } catch { /* */ }
   try { const b = toK(await getCachedKlines("BTC", "1h", { startMs: sinceAdv("1h"), endMs: END_MS })); if (b.length >= 130) k1h.set("BTC", b); } catch { /* */ }
   console.log(`loaded ${k15raw.size} 15m · ${k1h.size} 1h · ${k4h.size} 4h in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 
@@ -276,10 +284,30 @@ async function main(): Promise<void> {
     return taken;
   }
 
-  // Era volume profile per window (average 24h quote volume across pairs).
+  // Era volume profile per window — CROSS-PAIR COMPARABLE.
+  //
+  // MEXC's kline `vol` is denominated in CONTRACTS and contract size differs
+  // per pair (BTC 0.0001, ETH 0.01, SOL 0.1, …), so raw `vol × close` is
+  // proportional to quote turnover WITHIN a pair but not comparable ACROSS
+  // pairs. Averaging the raw values made BTC 99.5% of the metric, turning the
+  // "volume" terciles into a BTC-activity proxy (audit 2026-09-13).
+  // Normalizing each pair by its own era median makes the metric unit-free and
+  // gives every pair equal weight. Verified the cached `vol` really is the
+  // contract count (not quote turnover) by diffing against MEXC's `amount`.
+  const pairRef = new Map<string, number>();
+  for (const [p, kl] of k15raw) {
+    const vals: number[] = [];
+    for (const b of kl) if (b.closeTime >= START_MS && b.closeTime <= END_MS) vals.push(b.volume * b.close);
+    if (!vals.length) continue;
+    vals.sort((a, b) => a - b);
+    const med = vals[vals.length >> 1];
+    if (med > 0) pairRef.set(p, med);
+  }
   function windowVolume(w: { start: number; end: number }): number {
     let tot = 0, n = 0;
-    for (const [, kl] of k15raw) {
+    for (const [p, kl] of k15raw) {
+      const ref = pairRef.get(p);
+      if (!ref) continue;
       const from = kl.findIndex((b) => b.closeTime >= w.start);
       if (from < 0) continue;
       const to = kl.findIndex((b) => b.closeTime > w.end);
@@ -287,7 +315,7 @@ async function main(): Promise<void> {
       if (!seg.length) continue;
       let v = 0;
       for (const b of seg) v += b.volume * b.close;
-      tot += v / seg.length; n++;
+      tot += (v / seg.length) / ref; n++;
     }
     return n ? tot / n : 0;
   }
