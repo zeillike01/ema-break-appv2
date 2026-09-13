@@ -252,7 +252,7 @@ function exitFixed(kl: Kline[], start: number, side: Side, entryPrice: number | 
  *     at 0 — the BE stop already protects it);
  *   · SL-first tie-break per bar, pessimistic like the harness.
  */
-function exitLadder(kl: Kline[], start: number, side: Side, entryPrice: number | null, tp1R = TP1_R, tp2R = 2, trail = false, bankFrac = 0.5): { r: number; exitIdx: number; how: string } | null {
+function exitLadder(kl: Kline[], start: number, side: Side, entryPrice: number | null, tp1R = TP1_R, tp2R = 2, trail = false, bankFrac = 0.5, lockR = 0): { r: number; exitIdx: number; how: string } | null {
   if (start >= kl.length) return null;
   const e = entryPrice ?? kl[start].open;
   const isLong = side === "LONG";
@@ -270,15 +270,23 @@ function exitLadder(kl: Kline[], start: number, side: Side, entryPrice: number |
     // stop first: initial until TP1 fills; after, BE-parked or TRAILING at
     // (peak − 1R) floored at entry — the trail locks 0.5·(peak−1R)·… as the
     // runner extends instead of giving every post-TP1 pullback back to BE.
+    // Post-TP1 stop: BREAKEVEN, or a PROFIT LOCK at entry + lockR·risk (the
+    // fee-cliff fix — "bank nothing, lock a hair of profit" keeps the full
+    // runner while making the scratch outcome a counted WIN), optionally
+    // trailing at (peak − 1R) if `trail`.
+    const insured = e + lockR * slDist;
     const stop = banked
-      ? (trail ? Math.max(e, e + (peakR - 1) * slDist) : e)
+      ? (trail ? Math.max(insured, e + (peakR - 1) * slDist) : insured)
       : initStop;
     if (isLong ? b.low <= stop : b.high >= stop) {
       if (banked) {
-        // bankFrac 0 = BE-ONLY: the FULL position rides past TP1 with an
-        // insured stop, so the stop leg carries the whole fee.
-        const r = bankFrac > 0 ? bankA + (0 - feeHalf) : 0 - FEE_R;
-        return { r, exitIdx: i, how: trail && peakR > 1 ? "trail-stop" : "BE-stop" };
+        // Runner half exits at `stop`: r = (stop − e)/risk − its fee share.
+        const runGross = lockR > 0 ? lockR : 0;
+        const r = bankFrac > 0
+          ? bankA + (runGross * (1 - bankFrac) - (1 - bankFrac) * FEE_R)
+          : runGross - FEE_R;
+        const how = runGross > 0 ? "lock-stop" : "BE-stop";
+        return { r, exitIdx: i, how: trail && peakR > 1 ? "trail-stop" : how };
       }
       return { r: -1 - FEE_R, exitIdx: i, how: "SL" };
     }
@@ -488,6 +496,8 @@ async function main(): Promise<void> {
     tp1R = TP1_R,
     ghostOff = 0,
     tp2R = 2,
+    bank = 0.5,
+    lockR = 0,
   ): Book {
     const ok = makeAllowed(gate);
     const taken: Trade[] = [];
@@ -516,7 +526,7 @@ async function main(): Promise<void> {
           flatFrom = c.kl[ex.exitIdx].closeTime + COOLDOWN_MS;
         } else {
           const ex = ladder
-            ? exitLadder(c.kl, s.barIdx + 1, s.side, null, tp1R, tp2R)
+            ? exitLadder(c.kl, s.barIdx + 1, s.side, null, tp1R, tp2R, false, bank, lockR)
             : exitFixed(c.kl, s.barIdx + 1, s.side, null, COMMON);
           if (!ex) continue;
           trades.push({ pair: p, side: s.side, signalTime: s.signalTime, exitTime: c.kl[ex.exitIdx].closeTime, r: ex.r, how: ex.how });
@@ -586,6 +596,43 @@ async function main(): Promise<void> {
     console.log(line.join("\n"));
   }
 
+  // ── TABLE C2: the FEE-CLIFF sweep — minimum bank / profit-lock ──
+  // Theory: a TP1-then-scratch outcome nets b·TP1R − FEE_R, which is a WIN
+  // only while b > FEE_R/TP1R (cliff ≈ 0.08 at TP1=1R). Choose the smallest b
+  // above it (or b=0 + a stop locked at lockR > FEE_R) and every non-stop
+  // outcome counts as a win while the runner keeps its full size.
+  console.log(`\n════ C2 · FEE-CLIFF: minimum bank × profit-lock (market + EMA75, sequential) ════`);
+  {
+    const cells: { label: string; bank: number; lock: number }[] = [
+      { label: "b=0    lock=0    (BE-only)", bank: 0, lock: 0 },
+      { label: "b=0    lock=0.08 (at cliff)", bank: 0, lock: 0.08 },
+      { label: "b=0    lock=0.10", bank: 0, lock: 0.1 },
+      { label: "b=0    lock=0.15 (pure lock)", bank: 0, lock: 0.15 },
+      { label: "b=0    lock=0.20", bank: 0, lock: 0.2 },
+      { label: "b=0    lock=0.30", bank: 0, lock: 0.3 },
+      { label: "b=0    lock=0.50", bank: 0, lock: 0.5 },
+      { label: "b=0    lock=0.65", bank: 0, lock: 0.65 },
+      { label: "b=0    lock=0.80", bank: 0, lock: 0.8 },
+      { label: "b=0    lock=0.95", bank: 0, lock: 0.95 },
+      { label: "b=0.09 lock=0    (min-bank)", bank: 0.09, lock: 0 },
+      { label: "b=0.5  lock=0    (BANKRUN)", bank: 0.5, lock: 0 },
+    ];
+    for (const gate of GATES) {
+      console.log(`  [${gate}]  (TP1=${TP1_R}R)
+            ${WINDOWS.map((w) => w.label.trim().padStart(22)).join("")}`);
+      for (const c of cells) {
+        const books = WINDOWS.map((w) => runArm(w, gate, true, "market", true, TP1_R, 0, 2, c.bank, c.lock));
+        console.log(`    ${c.label.padEnd(36)}${books.map((b) => `${r0(b.sumR)} ${b.wr.toFixed(0)}%`.padStart(22)).join("")}`);
+      }
+      console.log(`    ${"maxDD →".padEnd(36)}`);
+      for (const c of cells) {
+        const books = WINDOWS.map((w) => runArm(w, gate, true, "market", true, TP1_R, 0, 2, c.bank, c.lock));
+        console.log(`    ${c.label.padEnd(36)}${books.map((b) => `DD ${b.maxDD.toFixed(0)}R n${b.n}`.padStart(22)).join("")}`);
+      }
+      console.log("");
+    }
+  }
+
   // ── TABLE D: bucket sign test of the leading arm vs PROXY ──
   console.log(`\n════ D · SIGN TEST · 6 × 7-day buckets · gated(4h) ════`);
   {
@@ -593,11 +640,11 @@ async function main(): Promise<void> {
     const NB = 6;
     const bucketMs = (span.end - span.start) / NB;
     const j = (t: number) => Math.min(NB - 1, Math.max(0, Math.floor((t - span.start) / bucketMs)));
-    const vars: { label: string; sel75: boolean; entry: "market" | "ghost"; ladder: boolean; off?: number; trail?: boolean; bank?: number }[] = [
+    const vars: { label: string; sel75: boolean; entry: "market" | "ghost"; ladder: boolean; off?: number; trail?: boolean; bank?: number; lock?: number }[] = [
       { label: "PROXY (harness)", sel75: false, entry: "market", ladder: false },
-      { label: "BANKRUN (mkt+ladr+EMA75)", sel75: true, entry: "market", ladder: true },
-      { label: "BE-ONLY after 1R + EMA75", sel75: true, entry: "market", ladder: true, bank: 0 },
-      { label: "BANKRUN-PB (.3ATR pullback)", sel75: true, entry: "ghost", ladder: true, off: 0.3 },
+      { label: "BANKRUN b=.5 (prior)", sel75: true, entry: "market", ladder: true },
+      { label: "PURE LOCK b=0 lk=.15", sel75: true, entry: "market", ladder: true, bank: 0, lock: 0.15 },
+      { label: "MIN-BANK b=.09 lk=0", sel75: true, entry: "market", ladder: true, bank: 0.09, lock: 0 },
     ];
     const perVar: { label: string; bucket: number[]; book: Book }[] = [];
     for (const v of vars) {
@@ -618,9 +665,9 @@ async function main(): Promise<void> {
             const fill = ghostFill(c.kl, s.barIdx, s.side, v.off ?? 0);
             if (!fill) continue;
             if (fill.fillIdx <= busyUntilIdx) continue;
-            ex = v.ladder ? exitLadder(c.kl, fill.fillIdx, s.side, fill.price, TP1_R, 2, v.trail ?? false, v.bank ?? 0.5) : exitFixed(c.kl, fill.fillIdx, s.side, fill.price, COMMON);
+            ex = v.ladder ? exitLadder(c.kl, fill.fillIdx, s.side, fill.price, TP1_R, 2, v.trail ?? false, v.bank ?? 0.5, v.lock ?? 0) : exitFixed(c.kl, fill.fillIdx, s.side, fill.price, COMMON);
           } else {
-            ex = v.ladder ? exitLadder(c.kl, s.barIdx + 1, s.side, null, TP1_R, 2, v.trail ?? false, v.bank ?? 0.5) : exitFixed(c.kl, s.barIdx + 1, s.side, null, COMMON);
+            ex = v.ladder ? exitLadder(c.kl, s.barIdx + 1, s.side, null, TP1_R, 2, v.trail ?? false, v.bank ?? 0.5, v.lock ?? 0) : exitFixed(c.kl, s.barIdx + 1, s.side, null, COMMON);
           }
           if (!ex) continue;
           trades.push({ pair: p, side: s.side, signalTime: s.signalTime, exitTime: c.kl[ex.exitIdx].closeTime, r: ex.r, how: ex.how });
@@ -664,19 +711,18 @@ async function main(): Promise<void> {
     }
     console.log(`${"TOTAL".padEnd(20)}${perVar.map((v) => r0(v.book.sumR).padStart(20))}`);
     console.log(`${"n / WR / maxDD".padEnd(20)}${perVar.map((v) => `${v.book.n}/${v.book.wr.toFixed(0)}%/${v.book.maxDD.toFixed(0)}`.padStart(20))}`);
-    const [base, eng, full, beonly, nog] = perVar;
+    const [base, eng, full, lock, minbank] = perVar;
     const test = (a: { bucket: number[] }, b: { bucket: number[] }) => {
       const wins = b.bucket.filter((v, i) => v > a.bucket[i]).length;
       let c = 0; for (let k = wins; k <= NB; k++) c += factorial(NB) / (factorial(k) * factorial(NB - k));
       return { wins, p: c / 2 ** NB };
     };
+    const winner = lock.book.sumR > full.book.sumR && lock.book.wr >= 50 ? lock : full;
     const t1 = test(base, full);
-    const t2 = test(base, beonly);
-    const t3 = test(base, nog);
-    const tE1 = test(eng, full);
-    const tE2 = test(eng, beonly);
-    console.log(`\nvs PROXY:  BANKRUN ${t1.wins}/${NB} (p≈${t1.p.toFixed(3)}) · BE-ONLY ${t2.wins}/${NB} (p≈${t2.p.toFixed(3)}) · PB ${t3.wins}/${NB} (p≈${t3.p.toFixed(3)})`);
-    console.log(`vs ENGINE: BANKRUN ${tE1.wins}/${NB} (p≈${tE1.p.toFixed(3)}) · BE-ONLY ${tE2.wins}/${NB} (p≈${tE2.p.toFixed(3)})`);
+    const t2 = test(base, lock);
+    const t3 = test(eng, winner);
+    console.log(`\nvs PROXY:  BANKRUN-b.5 ${t1.wins}/${NB} (p≈${t1.p.toFixed(3)}) · PURE-LOCK ${t2.wins}/${NB} (p≈${t2.p.toFixed(3)})`);
+    console.log(`BEST vs ENGINE: ${t3.wins}/${NB} (p≈${t3.p.toFixed(3)}) — best arm ${winner.label} (WR ${winner.book.wr.toFixed(0)}%)`);
   }
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
