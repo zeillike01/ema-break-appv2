@@ -94,6 +94,24 @@ const TF_MS: Record<string, number> = { "15m": 900_000, "1h": 3_600_000, "4h": 1
 /** Ladder rungs, in R, measured from the entry. */
 const RUNGS = [0.5, 0.8, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0];
 
+/**
+ * Header block for the confluence report. Each row it introduces is a conditioner
+ * carrying its own same-day, same-side null, so the promotion bar has to be stated
+ * next to the numbers rather than in prose somewhere else.
+ */
+const CONFLUENCE_HEADER = [
+  "",
+  "════════ CONFLUENCE CONDITIONERS · every row against its own same-day same-side null ════════",
+  "A confluence filter only SELECTS a subset of the same trigger's signals, so the question is",
+  "not whether the subset backtests better — it is whether the selected entries beat a random",
+  "entry on the same pair, same day, same side. Promotion bar: diff > 0 and t >= 2.",
+  "",
+  "condition                          n   gatedP    gated − random     t     incR     OOS      IS   verdict",
+].join("\n");
+
+/** Printed verbatim by the confluence block; kept here so the report body stays a single call. */
+const COST_LAB_ERR = CONFLUENCE_HEADER;
+
 // ── THE REAL COST MODEL, in R. No hand-typed constants. ───────────────────
 const ENTRY_COST_R = (COSTS.takerFeePct + COSTS.entrySlipPct) / 100 / SL_PCT;
 const TARGET_COST_R = COSTS.makerFeePct / 100 / SL_PCT;
@@ -161,6 +179,36 @@ interface Obs {
    *  and part of the measured timing effect is the rule, not the market. */
   range: number;
   dayAvgRange: number;
+  /** Causal, side-relative conditioner features known at the signal bar. */
+  feats: Record<string, boolean>;
+}
+
+/**
+ * Paired gated-vs-placebo difference for one rung, with a cluster-robust SE.
+ * A conditioner is only worth anything if THIS is positive and significant —
+ * "the filtered backtest looked better" is the exact test that has produced
+ * every false positive in this project.
+ */
+function placeboDiff(subset: Obs[], r: number): { gatedP: number; placeboP: number; diff: number; se: number; t: number; n: number } {
+  const byDay = new Map<number, number[]>();
+  let gs = 0, ps = 0, used = 0;
+  for (const o of subset) {
+    if (!o.placebo.length) continue;
+    const g = o.lad.hit[r] >= 0 ? 1 : 0;
+    const pj = o.placebo.reduce((a, v) => a + v[r], 0) / o.placebo.length;
+    gs += g; ps += pj; used++;
+    const a = byDay.get(o.day);
+    if (a) a.push(g - pj); else byDay.set(o.day, [g - pj]);
+  }
+  if (!used) return { gatedP: NaN, placeboP: NaN, diff: NaN, se: NaN, t: 0, n: 0 };
+  const diff = (gs - ps) / used;
+  let acc = 0;
+  for (const arr of byDay.values()) {
+    const mg = arr.reduce((a, b) => a + b, 0) / arr.length;
+    acc += (arr.length * (mg - diff)) ** 2;
+  }
+  const se = Math.sqrt(acc) / used;
+  return { gatedP: (gs / used) * 100, placeboP: (ps / used) * 100, diff, se, t: se > 0 ? diff / se : 0, n: used };
 }
 
 /** Deterministic PRNG so the placebo draw is reproducible. */
@@ -473,6 +521,15 @@ async function main(): Promise<void> {
     const rand = mulberry32(0x9e3779b9);
     for (const [p, { kl, sigs }] of books) {
       const days = dayIndex(kl);
+      const closes = kl.map((k) => k.close);
+      const ema50 = emaSeeded(closes, 50);
+      // 20-bar mean volume, computed up to and including each bar (causal).
+      const volAvg: number[] = new Array(kl.length).fill(0);
+      for (let i = 20; i < kl.length; i++) {
+        let sum = 0;
+        for (let j = i - 20; j < i; j++) sum += kl[j].volume;
+        volAvg[i] = sum / 20;
+      }
       for (const s of sigs) {
         if (s.idx >= kl.length - 1) continue;
         const entry = kl[s.idx].open;
@@ -484,6 +541,18 @@ async function main(): Promise<void> {
         const dayAvgRange = dayBars.length
           ? dayBars.reduce((a, j) => a + (kl[j].high - kl[j].low) / kl[j].open, 0) / dayBars.length
           : NaN;
+        // ── conditioner features, all known at the signal bar (causal)
+        const iSig = s.idx - 1;
+        const e50 = ema50[iSig];
+        const alignRaw = Number.isFinite(e50) ? (s.side === "LONG" ? closes[iSig] > e50 : closes[iSig] < e50) : false;
+        const slopeRef = iSig >= 5 ? ema50[iSig - 5] : NaN;
+        const feats: Record<string, boolean> = {
+          ema50Align: alignRaw,
+          ema50Trend: alignRaw && Number.isFinite(slopeRef) && (s.side === "LONG" ? e50 > slopeRef : e50 < slopeRef),
+          volExpand: volAvg[iSig] > 0 && kl[iSig].volume >= 1.5 * volAvg[iSig],
+          wideBar: Number.isFinite(dayAvgRange) && dayAvgRange > 0 && range > dayAvgRange,
+        };
+        feats.ema50TrendVol = feats.ema50Trend && feats.volExpand;
         // Same-day, SAME-SIDE placebo: holding direction fixed isolates the
         // trigger's TIMING from any directional drift in the window.
         const pool = days.get(day) ?? [];
@@ -503,7 +572,7 @@ async function main(): Promise<void> {
           }
         }
         out.push({
-          pair: s.pair, lad, incR: ratchetR(kl, s.idx, entry, s.side), day, placebo, placeboRS, range, dayAvgRange,
+          pair: s.pair, lad, incR: ratchetR(kl, s.idx, entry, s.side), day, placebo, placeboRS, range, dayAvgRange, feats,
           rungTrades: RUNGS.map((_, r) => priceRung(kl, s.idx, entry, s.side, lad, r)),
         });
       }
@@ -757,6 +826,40 @@ async function main(): Promise<void> {
     const mSum = m.reduce((a, t) => a + t.r, 0);
     console.log(
       `${k.padEnd(10)}${String(m.length).padStart(5)}   ${pct1((m.filter((t) => t.r > 0).length / m.length) * 100).padStart(5)}   ${r3(mSum).padStart(8)}   ${r3(mSum / m.length).padStart(7)}`,
+    );
+  }
+
+  // ── CONFLUENCE CONDITIONERS — can a filter fix the timing?
+  //
+  // A confluence indicator can only SELECT a subset of the same trigger's signals;
+  // it cannot change what the trigger does. So the question is not whether the
+  // filtered backtest looks better — that is how every false positive in this
+  // project began — but whether the selected entries beat a random entry on the
+  // SAME pair, SAME day, SAME side. Each row carries its own placebo null and a
+  // day-clustered t, which no earlier confluence test in this project ever had.
+  console.log(COST_LAB_ERR);
+  const IS_DAY = Math.floor(PERIODS[1].start / 86_400_000);
+  const jointObs = [...obs.oos, ...obs.is];
+  const idx1 = RUNGS.indexOf(1.0);
+  const meanInc = (a: Obs[]) => (a.length ? a.reduce((s, o) => s + o.incR, 0) / a.length : NaN);
+  const COND: { label: string; f: (o: Obs) => boolean }[] = [
+    { label: "all gated (baseline)", f: () => true },
+    { label: "+ EMA50 price side", f: (o) => o.feats.ema50Align },
+    { label: "+ EMA50 side AND slope", f: (o) => o.feats.ema50Trend },
+    { label: "+ volume >=1.5x 20-bar mean", f: (o) => o.feats.volExpand },
+    { label: "+ wide entry bar (> day avg)", f: (o) => o.feats.wideBar },
+    { label: "+ EMA50 trend AND volume", f: (o) => o.feats.ema50TrendVol },
+  ];
+  for (const c of COND) {
+    const sub = jointObs.filter(c.f);
+    const d = placeboDiff(sub, idx1);
+    const oos = meanInc(sub.filter((o) => o.day < IS_DAY));
+    const iss = meanInc(sub.filter((o) => o.day >= IS_DAY));
+    const verdict = d.diff > 0 && d.t >= 2 ? "BEATS RANDOM" : "not better than random";
+    console.log(
+      `${c.label.padEnd(33)}${String(sub.length).padStart(5)}  ${pct1(d.gatedP).padStart(6)}   ` +
+      `${(d.diff >= 0 ? "+" : "−")}${(Math.abs(d.diff) * 100).toFixed(1)}pt ±${(d.se * 100).toFixed(1)}`.padEnd(16) +
+      `${d.t.toFixed(2).padStart(6)}   ${r3(meanInc(sub)).padStart(7)}  ${r3(oos).padStart(7)}  ${r3(iss).padStart(7)}   ${verdict}`,
     );
   }
 
