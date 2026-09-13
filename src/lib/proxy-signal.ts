@@ -27,13 +27,13 @@
 /** Engine constants — fixed by the mechanic's definition. */
 export const PROXY_EMA_FAST = 7;
 export const PROXY_EMA_SLOW = 30;
-// MACD params (2026-09-13, proxy-v4): 12/26/10 → 15/26/11. The 80-cell sweep
-// (run-macd-sweep.ts) put the robust sweet spot on the fast=15 row — 15/26/11
-// best neighbor-robustness, +0.032R/t and −23R drawdown vs 12/26/10 on
-// identical rails, whole fast=15 row dominating the top, smooth degradation
-// toward fast=10. Live config override: proxyMacdFast/proxyMacdSignal on the
-// proxy config row (setProxyMacd mutation) — these constants are the defaults.
-export const PROXY_MACD_FAST = 15;
+// MACD params: 12/26/10 (the project's proven flip). The 80-cell sweep
+// (run-macd-sweep.ts) measured 15/26/11 as the robust sweet spot (+0.032R/t,
+// −23R drawdown); it is available live via the proxyMacdFast/proxyMacdSignal
+// config-row override (setProxyMacd mutation) but the DEFAULT stays 12/26/10
+// per the trader's 2026-09-13 call — the Smart Volume MACD work is advisor-
+// side, not a trigger change.
+export const PROXY_MACD_FAST = 12;
 export const PROXY_MACD_SLOW = 26;
 /**
  * MACD signal period — 9 → 10 on 2026-09-12 (run-proxy-macd-sweep.ts).
@@ -59,7 +59,7 @@ export const PROXY_MACD_SLOW = 26;
  * not significant). It was shipped because it holds under both gates at the
  * book's own geometry, not because the margin is large.
  */
-export const PROXY_MACD_SIGNAL = 11;
+export const PROXY_MACD_SIGNAL = 10;
 /** Bars of 15m history the signal needs before it is trustworthy. */
 export const PROXY_WARMUP_BARS = 200;
 /**

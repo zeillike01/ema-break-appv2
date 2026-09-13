@@ -85,7 +85,7 @@ const PROXY_CONFIG_NAME = PROXY_BOOK;
  * the book WITH this gate, so the live record was not comparable. tight-ATR
  * arrived in proxy-v2. Variant bumps keep the forward record segmentable.
  */
-const PROXY_VARIANT = "proxy-v4-macd1511";
+const PROXY_VARIANT = "proxy-v3-ema75";
 
 // ── Sizing / risk (mirrors the layer2 engine so books are comparable) ──
 const LEVERAGE = 60; // same as strategyEngine.LEVERAGE
@@ -179,13 +179,11 @@ const PROXY_CONFIG_SEED: Record<string, unknown> = {
   // Honest label: risk overlay, not proven edge (t=0.13 vs 0). Flag-gated so
   // it can be A/B'd off.
   tightAtrEnabled: true,
-  // MACD override (proxy-v4, 2026-09-13): the run-macd-sweep sweet spot —
-  // +0.032R/t and −23R drawdown vs 12/26/10 on identical rails, advisor
-  // ablation validated ON the new trigger (FIX +0.020/t, both halves +).
-  // Slow stays 26. Defaults also flipped in proxy-signal.ts; these row fields
-  // exist so the live values are visible and A/B-flippable without a deploy.
-  proxyMacdFast: 15,
-  proxyMacdSignal: 11,
+  // MACD override fields (kept from proxy-v4 work): the 15/26/11 sweet spot
+  // is A/B-flippable live via setProxyMacd, but the shipped default stays
+  // 12/26/10 (trader call 2026-09-13 — Smart Volume MACD is advisor-side).
+  proxyMacdFast: 12,
+  proxyMacdSignal: 10,
   // 4H EMA75 regime gate (proxy-v3) — the original spec's HTF filter:
   // long only while the last CLOSED 4h close is above 4H EMA75, short only
   // while below. The only gate whose marginal value every ablation measured
@@ -322,7 +320,7 @@ export const ensureProxyBook = mutation({
         proxyMacdSignal: PROXY_CONFIG_SEED.proxyMacdSignal as number,
         proxyVariant: PROXY_VARIANT,
         updatedAt: Date.now(),
-        updatedBy: "proxy-v4-migration",
+        updatedBy: "proxy-v3-restore",
       } as any);
     }
     return account;
@@ -595,7 +593,7 @@ export const proxyTick = action({
         }
 
         const closes = klines.map((k) => k.close);
-        const hist = macdHistogram(closes, macdF, 26, macdG);
+        const hist = macdHistogram(closes, macdF, 26, macdG); // macdF/G default 12/10 (v3 restore)
         const emaFastArr = emaSeeded(closes, PROXY_EMA_FAST);
         const emaSlowArr = emaSeeded(closes, PROXY_EMA_SLOW);
         // Tight-ATR gate series (proxy-v2): computed ONCE per pair per tick
