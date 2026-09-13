@@ -295,3 +295,92 @@ export function findProxySignals(closes: number[], fromIndex = PROXY_WARMUP_BARS
   }
   return out;
 }
+
+// ── Tight-ATR entry gate (the audited INVERSE "Tight Rope" rule) ──────────
+//
+// The user-cited rule VETOES tight candles (ATR below its trailing average);
+// the audit (src/lib/audit-proxy-atr-flip.ts) measured that reading as the
+// worst filter on the proxy book (−0.109R/trade incR) and its INVERSE as the
+// only configuration that stopped the book bleeding (+0.018R incR, PF 1.013
+// under the lab's ratchet exit; −0.012R/t under the live fixed bracket, vs
+// −0.086R/t ungated). This module ships the INVERSE, flag-gated, because the
+// live engine has no ratchet and must not inherit the lab's exit assumption.
+//
+// ⚠ PARITY: the formulas below are line-for-line the lab's (Wilder ATR(14)
+// seeded at index 14 over TR[1..14]; SMA(20) references; NaN = not ready),
+// NOT layer2's atrPct15m — a different ATR read would silently de-tune the
+// gate from everything the audit measured.
+
+/** Wilder ATR(14) is undefined before this index (needs TR[1..14]). */
+export const ATR_GATE_MIN_INDEX = 14;
+/** Reference window for "current volatility vs its recent average". */
+export const ATR_GATE_REF_WINDOW = 20;
+
+/**
+ * True ranges over a bar array (index 0 is NaN — TR needs the previous close).
+ * Identical to the lab's `tr` construction, including the first TR needing
+ * `kl[i-1].close` (abs-gap form: TR = max(H−L, |H−PC|, |L−PC|)).
+ */
+export function trueRangeSeries(bars: ProxyExitBar[]): number[] {
+  const tr = new Array<number>(bars.length).fill(NaN);
+  for (let i = 1; i < bars.length; i++) {
+    const pc = bars[i - 1].close;
+    tr[i] = Math.max(
+      bars[i].high - bars[i].low,
+      Math.abs(bars[i].high - pc),
+      Math.abs(bars[i].low - pc),
+    );
+  }
+  return tr;
+}
+
+/**
+ * Wilder ATR(14): SMA over TR[1..14] at index 14, then the (13·prev + TR)/14
+ * recursion — same seeding as the lab, NOT the bar-slice average the engine
+ * records as a trade tag.
+ */
+export function wilderAtr14(tr: number[]): number[] {
+  const atr = new Array<number>(tr.length).fill(NaN);
+  if (tr.length <= ATR_GATE_MIN_INDEX) return atr;
+  let s = 0;
+  for (let i = 1; i <= ATR_GATE_MIN_INDEX; i++) s += tr[i];
+  atr[ATR_GATE_MIN_INDEX] = s / ATR_GATE_MIN_INDEX;
+  for (let i = ATR_GATE_MIN_INDEX + 1; i < tr.length; i++) {
+    atr[i] = (atr[i - 1] * (ATR_GATE_MIN_INDEX - 1) + tr[i]) / ATR_GATE_MIN_INDEX;
+  }
+  return atr;
+}
+
+/**
+ * SMA(win) evaluated at index i; NaN when the window is incomplete or any
+ * element is NaN (so a warm-up bar can never read as "calm").
+ */
+function windowMean(series: number[], i: number, win: number): number {
+  if (i - win + 1 < 0) return NaN;
+  let s = 0;
+  for (let j = i - win + 1; j <= i; j++) {
+    const v = series[j];
+    if (!Number.isFinite(v)) return NaN;
+    s += v;
+  }
+  return s / win;
+}
+
+/**
+ * The gate, evaluated ON the signal bar (the just-closed flip bar).
+ *
+ *   true  → ATR(14) < SMA20(ATR)  — volatility contracting: ALLOW (inverse rule)
+ *   false → ATR(14) ≥ SMA20(ATR)  — volatility expanding: VETO
+ *   false → ATR or reference not ready (NaN) — fail-closed, VETO
+ *
+ * Fail-closed on warm-up is deliberate: the flip mechanism itself needs 200
+ * bars (PROXY_WARMUP_BARS), and the earliest tradeable flips therefore always
+ * sit well past this gate's 33-bar readiness floor — but the engine feeds a
+ * 240-bar rolling window, so the boundary is real and must not default open.
+ */
+export function tightAtrGateAt(tr: number[], atr: number[], i: number): boolean {
+  const cur = atr[i];
+  if (!Number.isFinite(cur) || i < ATR_GATE_MIN_INDEX + ATR_GATE_REF_WINDOW - 1) return false;
+  const ref = windowMean(atr, i, ATR_GATE_REF_WINDOW);
+  return Number.isFinite(ref) && cur < ref;
+}

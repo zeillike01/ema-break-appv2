@@ -385,6 +385,18 @@ const schema = defineSchema(
       advisorStochRsiKSmooth: v.optional(v.number()),
       advisorStochRsiDSmooth: v.optional(v.number()),
       advisorStochRsiUseD: v.optional(v.boolean()),
+      // PROXY BOOK ONLY (2026-09-13, proxy-v2): tight-ATR entry gate — the
+      // audited INVERSE "Tight Rope" rule. When true (proxy seed), a 15m
+      // flip may only enter while ATR(14) < SMA20(ATR) on the just-closed
+      // signal bar (volatility contracting). Evidence: audit-proxy-atr-flip.ts
+      // — ungated −0.086R/t → gated −0.012R/t under the live fixed-bracket
+      // exit, maxDD 331R → 89R; NOT proven edge (t=0.13), shipped as a risk
+      // overlay. Read raw off the stored row by proxyEngine (!== false), so
+      // legacy rows without the field default ON (the audited state).
+      tightAtrEnabled: v.optional(v.boolean()),
+      // Migration bookkeeping for the same feature: which proxy variant the
+      // row was seeded for. Unset on rows created before proxy-v2.
+      proxyVariant: v.optional(v.string()),
       // Weighted-vote model (2026-09-08): strong tells (thin zones, bullish
       // divergence) weigh advisorStrongWeight; weak tells (RSI/OBV bearish
       // divergence) weigh advisorWeakWeight. Both = 1 = uniform.
