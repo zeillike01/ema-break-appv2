@@ -239,6 +239,13 @@ function advisorConfigFrom(config: any) {
       typeof config?.advisorSmartVolSignal === "number"
         ? config.advisorSmartVolSignal
         : ADVISOR_SMARTVOL_DEFAULTS.signal,
+    // 1H isolation for the SmartVol family (2026-09-13): unset = OFF on the
+    // hourly layer. The lab tested the family on the 4H advisor ONLY — the
+    // 1H branch must read its own weight, never inherit the shared one.
+    advisor1hSmartVolWeight:
+      typeof config?.advisor1hSmartVolWeight === "number"
+        ? config.advisor1hSmartVolWeight
+        : 0,
     // 1H-only StochRSI periods (2026-09-12): unset = share the advisor-
     // StochRsi* fields. Same tick-time baking as the MACD weight — the
     // hourly tick reads these, the 4H tick and BTC backfill never do.
@@ -461,7 +468,10 @@ export const advisorTick = action({
             // hand-built subset; an omitted knob silently falls back to the
             // module default and panel edits would do nothing).
             advisorSmartVolEnabled: cfg.advisorSmartVolEnabled,
-            advisorSmartVolWeight: cfg.advisorSmartVolWeight,
+            // 1H isolation (2026-09-13): the hourly layer reads its own weight
+            // (advisor1hSmartVolWeight, default 0 = OFF) — never the shared
+            // 4H weight. run-smartvol-advisor-lab.ts measured the 4H scope.
+            advisorSmartVolWeight: is1h ? cfg.advisor1hSmartVolWeight : cfg.advisorSmartVolWeight,
             advisorSmartVolFast: cfg.advisorSmartVolFast,
             advisorSmartVolSlow: cfg.advisorSmartVolSlow,
             advisorSmartVolSignal: cfg.advisorSmartVolSignal,

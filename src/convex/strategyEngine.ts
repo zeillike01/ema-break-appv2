@@ -396,6 +396,18 @@ export const updateConfig = mutation({
     // accepted for the same blank-clears-the-override reason as the knobs
     // above.
     advisor1hMode: v.optional(v.union(v.null(), v.literal("pair"), v.literal("btc"), v.literal("both"))),
+    // Smart Volume MACD vote family (2026-09-13, run-smartvol-advisor-lab.ts):
+    // 4H-advisor-only family, ships OFF (no stored keys → weight 0). The lab
+    // showed the strongest veto-family lift measured (+0.036–0.052 net/t at
+    // weight 1) but it failed the pre-registered null bar — promote from the
+    // panel only with that caveat in mind. advisorSmartVolWeight > 0 arms the
+    // family (enabled implied); 0/blank = off.
+    advisorSmartVolEnabled: v.optional(v.boolean()),
+    advisorSmartVolWeight: v.optional(v.number()),
+    advisorSmartVolFast: v.optional(v.number()),
+    advisorSmartVolSlow: v.optional(v.number()),
+    advisorSmartVolSignal: v.optional(v.number()),
+    advisor1hSmartVolWeight: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;

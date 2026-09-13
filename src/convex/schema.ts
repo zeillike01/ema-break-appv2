@@ -356,6 +356,21 @@ const schema = defineSchema(
       // but the hourly layer's sweet spot is weight 0.5 (+26.0R marginal vs
       // +22.8R at the shared w1) — hourly MACD flags fire ~3x more often.
       advisor1hMacdWeight: v.optional(v.number()),
+      // Smart Volume MACD vote family (2026-09-13, run-smartvol-advisor-lab.ts):
+      // the strongest veto-family result measured on this book — weight 1 lifts
+      // all four arms (e.g. NEW/FIXED +0.020 → +0.059 net/t, DD 66→62R) — but
+      // it FAILED the pre-registered day-clustered null bar (t +0.5 to +1.2 < 2;
+      // a random same-day/same-side pick vetoes as well), so it ships OFF until
+      // the forward record confirms. 4H advisor only: the advisor tick's 1H
+      // branch reads advisor1hSmartVolWeight, never this shared value.
+      advisorSmartVolEnabled: v.optional(v.boolean()),
+      advisorSmartVolWeight: v.optional(v.number()),
+      advisorSmartVolFast: v.optional(v.number()),
+      advisorSmartVolSlow: v.optional(v.number()),
+      advisorSmartVolSignal: v.optional(v.number()),
+      // 1H layer isolation for the same family: unset = OFF on the hourly
+      // layer (the lab's tested scope). A number here would arm it on 1H too.
+      advisor1hSmartVolWeight: v.optional(v.number()),
       // 1H-only StochRSI periods (2026-09-12): unset = share the advisor-
       // StochRsi* fields. Sweep (15 settings, disk cache, audited method):
       // sweet spot 8/8/3/3 %D — +37.5R 1H marginal vs +26.0R at the shipped

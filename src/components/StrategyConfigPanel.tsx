@@ -119,6 +119,13 @@ const FIELDS: FieldDef[] = [
   // Backtest sweet spot L4/S2.5 — hourly flags fire ~3x more often than 4H.
   { key: "advisor1hLongThreshold", label: "1H veto threshold · long (blank = shared)", type: "number", min: 1, max: 8, step: 0.5, group: "Advisor", emptyIsNull: true },
   { key: "advisor1hShortThreshold", label: "1H veto threshold · short (blank = shared)", type: "number", min: 1, max: 8, step: 0.5, group: "Advisor", emptyIsNull: true },
+  // Smart Volume MACD vote weight (2026-09-13, 4H advisor only): 0 = OFF
+  // (shipped state). run-smartvol-advisor-lab.ts: strongest veto-family lift
+  // measured (+0.040 net/t at weight 1, all four arms positive) but it FAILED
+  // the pre-registered day-clustered null bar (t ≤ 1.2 < 2) — a random
+  // same-day/same-side veto does as well. Weight > 0 arms the family; the 1H
+  // layer stays off unless advisor1hSmartVolWeight is set via API.
+  { key: "advisorSmartVolWeight", label: "SmartVol MACD vote weight · 4H (0 = off)", type: "number", min: 0, max: 3, step: 0.5, group: "Advisor" },
   { key: "advisor1hMacdWeight", label: "1H MACD flag weight (blank = shared)", type: "number", min: 0.1, max: 3, step: 0.1, group: "Advisor", emptyIsNull: true },
   { key: "advisor1hStochRsiRsiPeriod", label: "1H StochRSI · RSI period (blank = shared)", type: "number", min: 2, max: 50, step: 1, group: "Advisor", emptyIsNull: true },
   { key: "advisor1hStochRsiStochPeriod", label: "1H StochRSI · stoch period (blank = shared)", type: "number", min: 2, max: 50, step: 1, group: "Advisor", emptyIsNull: true },
