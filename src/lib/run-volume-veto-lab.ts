@@ -6,6 +6,14 @@
  *   "If the 15m crossover candle's volume is < 1.5x the 15m Vol MA 14,
  *    VETO the trade."
  *
+ * ROUND 2 (same session): the "Tight Rope" ATR veto, paired with volume —
+ *   "If the current ATR is lower than the average ATR of the last 20
+ *    candles, VETO."
+ * Two readings exist and BOTH are printed, each against its own null:
+ *   (a) ATR(14) vs the SMA20 of the ATR series   (cited reading)
+ *   (b) raw true range vs the SMA20 of true range (alternate reading)
+ * "Paired with volume" = trade only if volume OK AND ATR OK.
+ *
  * It arrives aimed at "EMA crossovers", so it has to be wired onto BOTH books,
  * because they have different trigger mechanics:
  *
@@ -241,8 +249,11 @@ interface Obs {
   lad: { hit1: number };
   incR: number;
   placebo: number[]; // per-draw 1R touch indicators, same day/side
+  /** Entry-bar range vs the same-day average — the stop-before-target tie-break
+   *  bites harder on wide bars, so kept-subset range ratios must be reported. */
+  range: number; dayRange: number;
   /** Signal-candle features, all causal. v = cited veto feature itself. */
-  feats: { v: boolean; trend: boolean; momo: boolean; score: number; volRatio: number };
+  feats: { v: boolean; trend: boolean; momo: boolean; score: number; volRatio: number; atrOk: boolean; trOk: boolean; atrRatio: number };
 }
 function placeboDiff(sub: Obs[]): { gatedP: number; placeboP: number; diff: number; se: number; t: number; n: number } {
   const byDay = new Map<number, number[]>();
@@ -430,6 +441,7 @@ async function main(): Promise<void> {
     kl: Kline[]; days: Map<number, number[]>;
     volMA: number[];             // VolMA14 of volume, causal (includes current bar, like a live MA)
     ema50: number[]; rsi: number[];
+    tr: number[]; atr: number[]; atrAvg: number[]; trAvg: number[];
   }
   const ctx = new Map<string, PairCtx>();
   const rand = mulberry32(0x9e3779b9);
@@ -453,7 +465,17 @@ async function main(): Promise<void> {
       const trend = Number.isFinite(e50) && (s.side === "LONG" ? kl[iSig].close > e50 : kl[iSig].close < e50)
         && Number.isFinite(slopeRef) && (s.side === "LONG" ? e50 > slopeRef : e50 < slopeRef);
       const momo = Number.isFinite(rsiNow) && (s.side === "LONG" ? rsiNow > 50 : rsiNow < 50);
+      // The Tight Rope ATR veto, both readings. Veto = current BELOW the trailing average.
+      const atrOk = Number.isFinite(c.atr[iSig]) && Number.isFinite(c.atrAvg[iSig]) && c.atr[iSig] >= c.atrAvg[iSig];
+      const trOk = Number.isFinite(c.tr[iSig]) && Number.isFinite(c.trAvg[iSig]) && c.tr[iSig] >= c.trAvg[iSig];
+      const atrRatio = Number.isFinite(c.atr[iSig]) && Number.isFinite(c.atrAvg[iSig]) && c.atrAvg[iSig] > 0 ? c.atr[iSig] / c.atrAvg[iSig] : NaN;
       const score = (v ? 1 : 0) + (trend ? 1 : 0) + (momo ? 1 : 0);
+      const entryBar = kl[s.idx];
+      const range = (entryBar.high - entryBar.low) / entryBar.open;
+      const dayBars = c.days.get(day) ?? [];
+      const dayRange = dayBars.length
+        ? dayBars.reduce((a, j) => a + (kl[j].high - kl[j].low) / kl[j].open, 0) / dayBars.length
+        : NaN;
       const pool = c.days.get(day) ?? [];
       const placebo: number[] = [];
       for (let d = 0; d < PLACEBO_DRAWS; d++) {
@@ -465,8 +487,8 @@ async function main(): Promise<void> {
       out.push({
         pair: s.pair, idx: s.idx, side: s.side, t: s.t, day, lad,
         incR: ratchetExit(kl, s.idx, entry, s.side).r,
-        placebo,
-        feats: { v, trend, momo, score, volRatio: vr },
+        placebo, range, dayRange,
+        feats: { v, trend, momo, score, volRatio: vr, atrOk, trOk, atrRatio },
       });
     }
     return out;
@@ -489,7 +511,29 @@ async function main(): Promise<void> {
       for (let j = i - VOL_MA + 1; j <= i; j++) s += kl[j].volume;
       volMA[i] = s / VOL_MA;
     }
-    ctx.set(p, { kl, days: dayIndex(kl), volMA, ema50: emaSeeded(closes, 50), rsi: wilderRsi(closes) });
+    // Wilder ATR(14) + the two "average of the last 20" references, all causal.
+    const tr = new Array<number>(kl.length).fill(NaN);
+    for (let i = 1; i < kl.length; i++) {
+      const pc = kl[i - 1].close;
+      tr[i] = Math.max(kl[i].high - kl[i].low, Math.abs(kl[i].high - pc), Math.abs(kl[i].low - pc));
+    }
+    const atr = new Array<number>(kl.length).fill(NaN);
+    {
+      let s = 0;
+      for (let i = 1; i <= 14 && i < kl.length; i++) s += tr[i];
+      atr[14] = kl.length > 14 ? s / 14 : NaN;
+      for (let i = 15; i < kl.length; i++) atr[i] = (atr[i - 1] * 13 + tr[i]) / 14;
+    }
+    const winMean = (arr: number[], i: number, w: number) => {
+      if (i - w + 1 < 0) return NaN;
+      let s = 0;
+      for (let j = i - w + 1; j <= i; j++) { const v = arr[j]; if (!Number.isFinite(v)) return NaN; s += v; }
+      return s / w;
+    };
+    const atrAvg = new Array<number>(kl.length).fill(NaN);
+    const trAvg = new Array<number>(kl.length).fill(NaN);
+    for (let i = 0; i < kl.length; i++) { atrAvg[i] = winMean(atr, i, 20); trAvg[i] = winMean(tr, i, 20); }
+    ctx.set(p, { kl, days: dayIndex(kl), volMA, ema50: emaSeeded(closes, 50), rsi: wilderRsi(closes), tr, atr, atrAvg, trAvg });
     const hist = macdHistogram(closes);
     const emaF = emaSeeded(closes, PROXY_EMA_FAST);
     const emaS = emaSeeded(closes, PROXY_EMA_SLOW);
@@ -537,6 +581,10 @@ async function main(): Promise<void> {
       { label: "all signals (baseline)", f: () => true },
       { label: `VOL OK (≥${VOL_MULT}× VolMA${VOL_MA}) — veto INVERSE`, f: (o) => o.feats.v },
       { label: `VETOED (<${VOL_MULT}× VolMA${VOL_MA}) — what the rule kills`, f: (o) => !o.feats.v },
+      { label: "ATR OK (≥ SMA20 of ATR14) — veto INVERSE", f: (o) => o.feats.atrOk },
+      { label: "ATR VETOED (< SMA20 of ATR14)", f: (o) => !o.feats.atrOk },
+      { label: "TR variant OK (raw TR ≥ its SMA20)", f: (o) => o.feats.trOk },
+      { label: "PAIRED: VOL OK and ATR OK", f: (o) => o.feats.v && o.feats.atrOk },
     ];
     for (const row of rows) {
       const sub = obs.filter(row.f);
@@ -550,10 +598,29 @@ async function main(): Promise<void> {
         `${r3(mean(sub.filter((o) => o.day < IS_DAY))).padStart(7)}  ${r3(mean(sub.filter((o) => o.day >= IS_DAY))).padStart(7)}   ${verdict}`,
       );
     }
-    // identity check: kept + removed must recombine to the baseline
+    // identity checks: each partition must recombine to the baseline
     const kept = obs.filter(rows[1].f), removed = obs.filter(rows[2].f);
     const rec = (kept.length * placeboDiff(kept).diff + removed.length * placeboDiff(removed).diff) / (kept.length + removed.length);
     console.log(`  identity: kept·n + vetoed·n recombines to ${sgn(rec)} (must equal baseline)`);
+    const kA = obs.filter(rows[3].f), vA = obs.filter(rows[4].f);
+    const recA = (kA.length * placeboDiff(kA).diff + vA.length * placeboDiff(vA).diff) / (kA.length + vA.length);
+    console.log(`  identity: ATR kept+vetoed recombines to ${sgn(recA)} (must equal baseline)`);
+    // Error bar on the expectancy itself, cluster-robust by UTC day (the same
+    // correction that made the naive ±0.8pt a ±1.4pt on the touch diff). A
+    // positive mean without this is not a claim.
+    const incSe = (a: Obs[]) => {
+      const byDay = new Map<number, number[]>();
+      for (const o of a) { const arr = byDay.get(o.day); if (arr) arr.push(o.incR); else byDay.set(o.day, [o.incR]); }
+      const mean = a.reduce((s, o) => s + o.incR, 0) / (a.length || 1);
+      let acc = 0;
+      for (const arr of byDay.values()) { const m = arr.reduce((x, y) => x + y, 0) / arr.length; acc += (arr.length * (m - mean)) ** 2; }
+      return { mean, se: Math.sqrt(acc) / (a.length || 1) };
+    };
+    for (const [lbl, sub] of [["ATR OK (kept)", kA], ["ATR VETOED (tight)", vA]] as const) {
+      const s = incSe(sub);
+      const tt = s.se > 0 ? s.mean / s.se : 0;
+      console.log(`  ${lbl.padEnd(20)} incR ${r3(s.mean)} ±${s.se.toFixed(3)} (cluster) · t vs 0 = ${tt.toFixed(2)}`);
+    }
   }
 
   // ── Section 2: signal-candle point system (original book) ──
@@ -583,25 +650,28 @@ async function main(): Promise<void> {
   // ── Section 3: whole-era sequential books, veto on/off, both books ──
   console.log("\n════════ WHOLE-ERA SEQUENTIAL BOOKS · veto ON vs OFF · real costs ════════");
   console.log("book & filter                         trades   win%    net R    net/t   gross/t  cost/t   maxDD    PF    OOS n/t   IS n/t");
-  const arms: { label: string; books: Map<string, { kl: Kline[]; sigs: Sig[] }>; obs: Obs[]; useVeto: boolean }[] = [
-    { label: "PROXY no veto", books: proxyBooks, obs: proxyObs, useVeto: false },
-    { label: "PROXY + volume veto", books: proxyBooks, obs: proxyObs, useVeto: true },
-    { label: "ORIG no veto", books: origBooks, obs: origObs, useVeto: false },
-    { label: "ORIG + volume veto", books: origBooks, obs: origObs, useVeto: true },
-    { label: "ORIG + points ≥1", books: origBooks, obs: origObs, useVeto: false },
-    { label: "ORIG + points ≥2", books: origBooks, obs: origObs, useVeto: false },
-    { label: "ORIG + points ≥3", books: origBooks, obs: origObs, useVeto: false },
+  const arms: { label: string; books: Map<string, { kl: Kline[]; sigs: Sig[] }>; obs: Obs[]; keep?: (o: Obs) => boolean }[] = [
+    { label: "PROXY no veto", books: proxyBooks, obs: proxyObs },
+    { label: "PROXY + volume veto", books: proxyBooks, obs: proxyObs, keep: (o) => o.feats.v },
+    { label: "PROXY + ATR veto", books: proxyBooks, obs: proxyObs, keep: (o) => o.feats.atrOk },
+    { label: "PROXY + INVERSE ATR (keep tight)", books: proxyBooks, obs: proxyObs, keep: (o) => !o.feats.atrOk },
+    { label: "PROXY + vol AND ATR veto", books: proxyBooks, obs: proxyObs, keep: (o) => o.feats.v && o.feats.atrOk },
+    { label: "ORIG no veto", books: origBooks, obs: origObs },
+    { label: "ORIG + volume veto", books: origBooks, obs: origObs, keep: (o) => o.feats.v },
+    { label: "ORIG + ATR veto", books: origBooks, obs: origObs, keep: (o) => o.feats.atrOk },
+    { label: "ORIG + INVERSE ATR (keep tight)", books: origBooks, obs: origObs, keep: (o) => !o.feats.atrOk },
+    { label: "ORIG + vol AND ATR veto", books: origBooks, obs: origObs, keep: (o) => o.feats.v && o.feats.atrOk },
+    { label: "ORIG + points ≥2", books: origBooks, obs: origObs, keep: (o) => o.feats.score >= 2 },
+    { label: "ORIG + points ≥3", books: origBooks, obs: origObs, keep: (o) => o.feats.score >= 3 },
   ];
   for (const arm of arms) {
     let sigs: Map<string, { kl: Kline[]; sigs: Sig[] }> = arm.books;
-    if (arm.useVeto || arm.label.includes("points")) {
+    if (arm.keep) {
       const filtered = new Map<string, { kl: Kline[]; sigs: Sig[] }>();
       // Key by pair:idx — a bare idx is a PER-PAIR bar index, so a flat Set
       // would let pair B inherit pair A's kept bars (this printed a veto book
       // with MORE trades than kept signals on the first run).
-      const keep = new Set(arm.obs.filter((o) =>
-        arm.useVeto ? o.feats.v : o.feats.score >= Number(arm.label.match(/≥(\d)/)![1]),
-      ).map((o) => `${o.pair}:${o.idx}`));
+      const keep = new Set(arm.obs.filter(arm.keep).map((o) => `${o.pair}:${o.idx}`));
       for (const [p, { kl, sigs: list }] of arm.books) {
         filtered.set(p, { kl, sigs: list.filter((s) => keep.has(`${s.pair}:${s.idx}`)) });
       }
@@ -634,6 +704,20 @@ async function main(): Promise<void> {
       const q = (p: number) => vr[Math.min(vr.length - 1, Math.floor(p * vr.length))];
       console.log(`  vol/MA14 at signal candles: p10 ${q(0.10).toFixed(2)}× · p25 ${q(0.25).toFixed(2)}× · median ${q(0.50).toFixed(2)}× · p75 ${q(0.75).toFixed(2)}× · p90 ${q(0.90).toFixed(2)}×`);
     }
+    const ar = obs.map((o) => o.feats.atrRatio).filter(Number.isFinite).sort((a, b) => a - b);
+    if (ar.length) {
+      const q = (p: number) => ar[Math.min(ar.length - 1, Math.floor(p * ar.length))];
+      console.log(`  ATR/SMA20(ATR) at signal candles: p10 ${q(0.10).toFixed(2)}× · p25 ${q(0.25).toFixed(2)}× · median ${q(0.50).toFixed(2)}× · p75 ${q(0.75).toFixed(2)}× · p90 ${q(0.90).toFixed(2)}×`);
+    }
+    // Tie-break caveat diagnostic: if the ATR-kept subset selects wider entry
+    // bars, part of its deficit vs the null is the stop-before-target rule, not
+    // the market. Ratio ≈1.0 means the subset is not loading the tie-break.
+    const rangeRatio = (a: Obs[]) => {
+      const w = a.filter((o) => Number.isFinite(o.dayRange) && o.dayRange > 0);
+      const rs = w.reduce((s, o) => s + o.range, 0), ds = w.reduce((s, o) => s + o.dayRange, 0);
+      return ds > 0 ? rs / ds : NaN;
+    };
+    console.log(`  entry-bar range vs same-day avg: ATR-kept ${rangeRatio(obs.filter((o) => o.feats.atrOk)).toFixed(2)}× · ATR-vetoed ${rangeRatio(obs.filter((o) => !o.feats.atrOk)).toFixed(2)}×`);
   }
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
