@@ -35,6 +35,12 @@ import { buildTradeEnrichment } from "./paperTrading";
 
 // ── Constants ──
 
+// HTF GATE ERA MIGRATION (2026-09-13): one-time stamp that flips both layer2
+// rows to the measured 4h EMA75 gate (run-layer2-4h-ema-sweep.ts: EMA75 tied-
+// best on the era-long surrogate, mid-plateau of the 60–90 band, best OOS
+// half; same plateau the proxy sweep found). Bump the variant to re-stamp.
+const LAYER2_VARIANT = "layer2-v2-4h-ema75";
+
 const LEVERAGE = 60; // 60x (2026-09-09): user config — liq ≈1.67% vs 1.5% stop
 // Risk per trade (2026-09-10): now a per-book config knob (cfg.riskPct,
 // StrategyConfigPanel → Risk group). This fallback only applies if a stored
@@ -137,6 +143,36 @@ async function readConfigRow(ctx: any, name: string) {
     .withIndex("by_name", (q: any) => q.eq("name", name))
     .first();
 }
+
+/**
+ * One-time HTF-gate era stamp for BOTH layer2 rows (paper "ema-momentum" +
+ * "live"), idempotent — no-ops once layer2Variant matches LAYER2_VARIANT.
+ * Writes the measured gate (4h EMA75, run-layer2-4h-ema-sweep.ts) explicitly
+ * over the stored panel values and re-arms both per-side switches. Bump
+ * LAYER2_VARIANT to re-stamp after a future era change.
+ */
+export const ensureLayer2GateMigration = mutation({
+  args: {},
+  handler: async (ctx): Promise<string[]> => {
+    const notes: string[] = [];
+    for (const name of ["ema-momentum", "live"] as const) {
+      const row = await readConfigRow(ctx, name);
+      if (!row || (row as any).layer2Variant === LAYER2_VARIANT) continue;
+      await ctx.db.patch(row._id, {
+        htfShortEma: 75,
+        htfLongEma: 75,
+        htfTf: "4h",
+        htfGateShort: true,
+        htfGateLong: true,
+        layer2Variant: LAYER2_VARIANT,
+        updatedAt: Date.now(),
+        updatedBy: "layer2-4h-ema75-migration",
+      } as any);
+      notes.push(`config[${name}]: HTF gate migrated → 4h EMA75 (both sides, gates ON) [${LAYER2_VARIANT}]`);
+    }
+    return notes;
+  },
+});
 
 export const getConfig = query({
   args: { book: v.optional(v.union(v.literal("paper"), v.literal("live"))) },
@@ -833,6 +869,18 @@ export const strategyTick = action({
     const results: string[] = [];
     let signalCount = 0;
     let entryCount = 0;
+
+    // One-time variant migration for the HTF gate era (idempotent; runs once
+    // per variant bump). The user request wired the 4H timeframe on 09-13;
+    // the era sweep then fixed the PERIOD at 75. The paper row's explicit
+    // 15/30 and the live row's explicit 25/25 would otherwise win the
+    // default-merge forever, so the stamp writes 75/75 explicitly — and
+    // re-arms the gate switches (paper's had drifted OFF pre-request).
+    // Mutations can't run inside an action, so the stamp lives in its own
+    // idempotent mutation below and is invoked here + by liveTick.
+    for (const note of await ctx.runMutation(api.strategyEngine.ensureLayer2GateMigration, {})) {
+      results.push(note);
+    }
 
     // Load the PAPER config row (name "ema-momentum") through
     // resolvePaperConfig. Funding is currently forced OFF there (2026-09-08:

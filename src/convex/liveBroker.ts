@@ -1092,6 +1092,13 @@ export const liveEntryTick = action({
       const configRecord: any = await ctx.runQuery(api.strategyEngine.getConfig, { book: "live" });
       const cfg: any = resolveConfig(configRecord);
 
+      // One-time layer2 HTF-gate era stamp (idempotent; see
+      // ensureLayer2GateMigration in strategyEngine.ts) — keeps the live row
+      // on the measured 4h EMA75 read without a manual panel edit.
+      for (const note of await ctx.runMutation(api.strategyEngine.ensureLayer2GateMigration, {})) {
+        results.push(note);
+      }
+
       // LIVE CIRCUIT BREAKER (2026-09-10): N consecutive losses veto ALL
       // entry signals for a cooldown (default 3 losses / 12h), then the scan
       // resumes. Checked BEFORE the metrics fetch so a paused bot skips the

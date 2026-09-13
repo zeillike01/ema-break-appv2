@@ -397,6 +397,11 @@ const schema = defineSchema(
       // Migration bookkeeping for the same feature: which proxy variant the
       // row was seeded for. Unset on rows created before proxy-v2.
       proxyVariant: v.optional(v.string()),
+      // LAYER2 books (2026-09-13, layer2-v2-4h-ema75): which HTF-gate era the
+      // paper/live rows were stamped for. The one-time migration in
+      // strategyTick writes htfShortEma/htfLongEma = 75, htfTf = "4h", and
+      // re-arms both gate switches when the variant differs.
+      layer2Variant: v.optional(v.string()),
       // PROXY BOOK ONLY (2026-09-13, proxy-v3): the ORIGINAL SPEC's 4H EMA75
       // regime gate — long only while the last CLOSED 4h close is above 4H
       // EMA75, short only while below. The one gate every ablation measured

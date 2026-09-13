@@ -256,11 +256,16 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // already govern themselves — they block only ENA + JASMY). ENA stays: it
   // is both blocklisted and out of the tracked universe.
   blocklist: ["ENA"],
-  // 1H HTF gates: see interface comment. Short gate = the 2026-09-03 mining
-  // finding (SHORT vs up-1H: 19-22% WR) retuned to EMA 15 by the 09-06 sweep.
-  // Long mirror default OFF — measured to destroy long PnL at every period.
-  htfShortEma: 15,
-  htfLongEma: 20,
+  // HTF gate period: the 2026-09-13 era-long surrogate sweep
+  // (run-layer2-4h-ema-sweep.ts, Mar 1 → Sep 12, layer2's own signal core +
+  // the paper book's exit brackets) fixed the period at EMA75 on the 4h
+  // timeframe — tied-best net/t, best OOS half, mid-plateau of the 60–90
+  // band. Timeframe default "4h" (htfTf undefined → "4h" at the read sites)
+  // per the same-day swap analyzer + user request. Stored rows were stamped
+  // 75/75 by the layer2-v2-4h-ema75 migration (ensureLayer2GateMutation in
+  // strategyEngine.ts), so these defaults govern fresh rows only.
+  htfShortEma: 75,
+  htfLongEma: 75,
   htfGateShort: true,
   htfGateLong: false,
   // Chase-guard defaults: skip cap-delayed entries whose price has moved more

@@ -288,7 +288,17 @@ describe("advisorSignalWeights (classification table behind the weighted model)"
 
   it("uniform weights (1/1) restore the original model", () => {
     const w = advisorSignalWeights({ advisorStrongWeight: 1, advisorWeakWeight: 1, advisorMacdWeight: 1 });
-    for (const v of Object.values(w)) expect(v).toBe(1);
+    for (const [flag, weight] of Object.entries(w)) {
+      // smartVol ships default-OFF (weight 0): the 2026-09-13 16-cell
+      // smart-vol sweep found no promotable edge, so the family stays
+      // dormant unless an operator explicitly sets a weight. Uniform 1/1
+      // therefore restores the ORIGINAL (pre-smartVol) model exactly.
+      if (flag === "smartVolXDown" || flag === "smartVolXUp") {
+        expect(weight).toBe(0);
+      } else {
+        expect(weight).toBe(1);
+      }
+    }
   });
 });
 

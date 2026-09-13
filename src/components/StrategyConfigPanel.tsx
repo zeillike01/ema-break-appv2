@@ -172,8 +172,8 @@ export function StrategyConfigPanel() {
   // HTF gate timeframe (2026-09-13 swap): 4h deep-EMA read (default) vs 1h legacy.
   const [htfTf, setHtfTf] = useState<"1h" | "4h">("4h");
   // Editable copies of the gate periods (htfShortEma/htfLongEma in config).
-  const [htfShortEma, setHtfShortEma] = useState(15);
-  const [htfLongEma, setHtfLongEma] = useState(30);
+  const [htfShortEma, setHtfShortEma] = useState(75);
+  const [htfLongEma, setHtfLongEma] = useState(75);
   const [htfSaving, setHtfSaving] = useState(false);
   const [htfFlash, setHtfFlash] = useState<string | null>(null);
   // SHORT flow gate (2026-09-09, paper + live shared): SHORT requires
@@ -252,8 +252,8 @@ export function StrategyConfigPanel() {
     setHtfGateShort((config as any).htfGateShort !== false);
     setHtfGateLong((config as any).htfGateLong === true);
     setHtfTf((config as any).htfTf === "1h" ? "1h" : "4h");
-    setHtfShortEma((config as any).htfShortEma ?? 15);
-    setHtfLongEma((config as any).htfLongEma ?? 30);
+    setHtfShortEma((config as any).htfShortEma ?? 75);
+    setHtfLongEma((config as any).htfLongEma ?? 75);
     setShortFlowGate((config as any).shortFlowGate !== false);
     setLongTrendGate((config as any).longTrendGate !== false);
     setShortTrendGate((config as any).shortTrendGate !== false);
@@ -636,8 +636,8 @@ export function StrategyConfigPanel() {
       setHtfGateShort(result.config.htfGateShort !== false);
       setHtfGateLong(result.config.htfGateLong === true);
       setHtfTf(result.config.htfTf === "1h" ? "1h" : "4h");
-      setHtfShortEma(result.config.htfShortEma ?? 15);
-      setHtfLongEma(result.config.htfLongEma ?? 30);
+      setHtfShortEma(result.config.htfShortEma ?? 75);
+      setHtfLongEma(result.config.htfLongEma ?? 75);
       setShortFlowGate(result.config.shortFlowGate !== false);
       setLongTrendGate(result.config.longTrendGate !== false);
       setShortTrendGate(result.config.shortTrendGate !== false);
