@@ -145,7 +145,51 @@ interface Sig { pair: string; idx: number; side: Side; t: number }
 /** For a signal: the bar index at which each rung was first touched, else -1. */
 interface Ladder { hit: number[]; stopIdx: number; barsHeld: number }
 /** One gated signal, walked once, with every rung priced off the same ladder. */
-interface Obs { pair: string; rungTrades: RungTrade[]; lad: Ladder; incR: number }
+interface Obs {
+  pair: string;
+  rungTrades: RungTrade[];
+  lad: Ladder;
+  incR: number;
+  /** UTC day bucket, for cluster-robust errors. */
+  day: number;
+  /** Same-day, same-side placebo touch indicators: [draw][rung]. */
+  placebo: number[][];
+  /** Same-day placebo with a RANDOM side — separates drift from timing. */
+  placeboRS: number[][];
+  /** Entry-bar range and the pair's same-day average range: if the trigger picks
+   *  systematically wider bars, the stop-before-target tie-break is asymmetric
+   *  and part of the measured timing effect is the rule, not the market. */
+  range: number;
+  dayAvgRange: number;
+}
+
+/** Deterministic PRNG so the placebo draw is reproducible. */
+function mulberry32(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Bar indices grouped by UTC day, so a placebo entry can be drawn from the SAME
+ * day as the signal it controls for. Restricting to the same day removes the
+ * day's drift and regime from the comparison, leaving only the question the lab
+ * actually cares about: does this trigger time an entry better than an arbitrary
+ * time on the same pair on the same day?
+ */
+function dayIndex(kl: Kline[]): Map<number, number[]> {
+  const m = new Map<number, number[]>();
+  for (let i = WARMUP; i < kl.length - 2; i++) {
+    const d = Math.floor(kl[i].closeTime / 86_400_000);
+    const a = m.get(d);
+    if (a) a.push(i); else m.set(d, [i]);
+  }
+  return m;
+}
 
 /**
  * The incumbent PURE LOCK exit, walked bar by bar and priced with the real cost
@@ -271,13 +315,19 @@ function priceRung(kl: Kline[], start: number, entry: number, side: Side, lad: L
   return { k, r: runR - cost, win: runR > 0, exitIdx: bars, bars, why: "TIME", cost };
 }
 
+/**
+ * NOTE ON maxDD: this lab observes every gated signal INDEPENDENTLY, with no
+ * occupancy, so the observations overlap in time and `exitIdx` is a per-pair bar
+ * count rather than a global clock. Sorting those and taking a running peak gives
+ * a drawdown curve for a book that cannot exist. maxDD is therefore NOT reported
+ * from here — it is computed on the sequential book only (run-regime-lab.ts).
+ */
 function stats(rs: RungTrade[]): { n: number; wr: number; sumR: number; netPerT: number; maxDD: number } {
   const n = rs.length;
-  if (!n) return { n: 0, wr: NaN, sumR: 0, netPerT: NaN, maxDD: 0 };
-  const chrono = [...rs].sort((a, b) => a.exitIdx - b.exitIdx);
-  let cum = 0, peak = 0, maxDD = 0;
-  for (const t of chrono) { cum += t.r; if (cum > peak) peak = cum; if (peak - cum > maxDD) maxDD = peak - cum; }
-  return { n, wr: (rs.filter((t) => t.r > 0).length / n) * 100, sumR: cum, netPerT: cum / n, maxDD };
+  if (!n) return { n: 0, wr: NaN, sumR: 0, netPerT: NaN, maxDD: NaN };
+  let cum = 0;
+  for (const t of rs) cum += t.r;
+  return { n, wr: (rs.filter((t) => t.r > 0).length / n) * 100, sumR: cum, netPerT: cum / n, maxDD: NaN };
 }
 
 async function main(): Promise<void> {
@@ -364,14 +414,45 @@ async function main(): Promise<void> {
    * Run every signal INDEPENDENTLY (no occupancy), so the ladder is a property
    * of the entry and the tape only — nothing is filtered by sequencing.
    */
+  const PLACEBO_DRAWS = 4;
   function observe(books: Map<string, { kl: Kline[]; sigs: Sig[] }>): Obs[] {
     const out: Obs[] = [];
-    for (const { kl, sigs } of books.values()) {
+    const rand = mulberry32(0x9e3779b9);
+    for (const [p, { kl, sigs }] of books) {
+      const days = dayIndex(kl);
       for (const s of sigs) {
         if (s.idx >= kl.length - 1) continue;
         const entry = kl[s.idx].open;
         const lad = ladderFor(kl, s.idx, entry, s.side);
-        out.push({ pair: s.pair, lad, incR: ratchetR(kl, s.idx, entry, s.side), rungTrades: RUNGS.map((_, r) => priceRung(kl, s.idx, entry, s.side, lad, r)) });
+        const day = Math.floor(kl[s.idx - 1].closeTime / 86_400_000);
+        const entryBar = kl[s.idx];
+        const range = (entryBar.high - entryBar.low) / entryBar.open;
+        const dayBars = days.get(day) ?? [];
+        const dayAvgRange = dayBars.length
+          ? dayBars.reduce((a, j) => a + (kl[j].high - kl[j].low) / kl[j].open, 0) / dayBars.length
+          : NaN;
+        // Same-day, SAME-SIDE placebo: holding direction fixed isolates the
+        // trigger's TIMING from any directional drift in the window.
+        const pool = days.get(day) ?? [];
+        const placebo: number[][] = [];
+        const placeboRS: number[][] = [];
+        if (pool.length) {
+          for (let d = 0; d < PLACEBO_DRAWS; d++) {
+            const j = pool[Math.floor(rand() * pool.length)];
+            const pEntry = kl[j + 1].open;
+            const pl = ladderFor(kl, j + 1, pEntry, s.side);
+            placebo.push(RUNGS.map((_, r) => (pl.hit[r] >= 0 ? 1 : 0)));
+            // Second draw at the SAME bar but a random side: any difference from
+            // the same-side draw is directional drift, not timing.
+            const otherSide: Side = s.side === "LONG" ? "SHORT" : "LONG";
+            const plr = ladderFor(kl, j + 1, pEntry, rand() < 0.5 ? s.side : otherSide);
+            placeboRS.push(RUNGS.map((_, r) => (plr.hit[r] >= 0 ? 1 : 0)));
+          }
+        }
+        out.push({
+          pair: s.pair, lad, incR: ratchetR(kl, s.idx, entry, s.side), day, placebo, placeboRS, range, dayAvgRange,
+          rungTrades: RUNGS.map((_, r) => priceRung(kl, s.idx, entry, s.side, lad, r)),
+        });
       }
     }
     return out;
@@ -436,7 +517,9 @@ async function main(): Promise<void> {
   // ── 3. Exit-geometry comparison at the real cost, per half
   console.log("\n════════ 3. EXIT GEOMETRY · net R per trade, real cost, per half ════════");
   console.log("Fixed 1R stop throughout. 'LOCK 0.8' is the incumbent's current geometry.\n");
-  console.log("geometry                       OOS net/t   IS net/t    both net/t   n       WR   TIME%");
+  console.log("geometry                       OOS net/t   IS net/t    both net/t   n       WR  noStop%");
+  console.log("(noStop% = share of signals that never touched the stop inside the window — a");
+  console.log(" censoring diagnostic, not an exit count for the target rows)\n");
   const geoms: { label: string; r: (o: Obs) => number }[] = [
     { label: "incumbent: lock 0.8R / TP 2R", r: (o) => o.incR },
     { label: "no lock: TP 1.0R", r: (o) => o.rungTrades[RUNGS.indexOf(1.0)].r },
@@ -467,6 +550,59 @@ async function main(): Promise<void> {
   console.log("ladder census (NOT the ratchet's outcome — the ratchet exits at +0.8R on the");
   console.log("first retrace after +1R, so ladder-TP overstates ratchet-TP):");
   console.log(`  ladder MFE +1R touched ${((census.lock + census.tp) / cn * 100).toFixed(0)}% · +2R touched ${((census.tp / cn) * 100).toFixed(0)}% · never +1R ${((census.stop / cn) * 100).toFixed(0)}%`);
+
+  // ── 4. PLACEBO NULL — is the excess edge the TRIGGER, or just the TAPE?
+  console.log("\n════════ 4. GATED vs SAME-DAY PLACEBO · errors clustered by UTC day ════════");
+  console.log("The ladder's ~+1.5pt excess over 1/(1+k) has no attribution without a null.");
+  console.log("Placebo = an arbitrary entry on the SAME pair, SAME day, SAME side, so the");
+  console.log("day's drift and the direction are held fixed and only TIMING is under test.\n");
+  console.log("rung   gated P   placebo P   rand-side P      diff    cluster SE   naive SE       t  verdict");
+  const joint = [...obs.oos, ...obs.is];
+  for (let r = 0; r < RUNGS.length; r++) {
+    const byDay = new Map<number, number[]>();
+    let gatedSum = 0, placeboSum = 0, rsSum = 0, rsN = 0, used = 0;
+    for (const o of joint) {
+      if (!o.placebo.length) continue;
+      const g = o.lad.hit[r] >= 0 ? 1 : 0;
+      const pj = o.placebo.reduce((a, v) => a + v[r], 0) / o.placebo.length;
+      gatedSum += g; placeboSum += pj; used++;
+      for (const v of o.placeboRS) { rsSum += v[r]; rsN++; }
+      const a = byDay.get(o.day);
+      if (a) a.push(g - pj); else byDay.set(o.day, [g - pj]);
+    }
+    const gp = gatedSum / used, pp = placeboSum / used, prs = rsN ? rsSum / rsN : NaN;
+    const diff = gp - pp;
+    // Cluster-robust (sandwich) SE of the mean paired difference, clustered by day:
+    // signals arrive in bursts and crypto pairs are cross-correlated, so the naive
+    // binomial SE over n signals is far too small.
+    let acc = 0;
+    for (const arr of byDay.values()) {
+      const mg = arr.reduce((a, b) => a + b, 0) / arr.length;
+      acc += (arr.length * (mg - diff)) ** 2;
+    }
+    const se = Math.sqrt(acc) / used;
+    const naive = Math.sqrt(Math.max(0, gp * (1 - gp)) / used);
+    const t = se > 0 ? diff / se : 0;
+    console.log(
+      `+${RUNGS[r].toFixed(1)}R   ${pct1(gp * 100).padStart(6)}    ${pct1(pp * 100).padStart(8)}   ${pct1(prs * 100).padStart(9)}   ` +
+      `   ${(diff >= 0 ? "+" : "−")}${(Math.abs(diff) * 100).toFixed(1)}pt  ` +
+      ` ±${(se * 100).toFixed(1)}pt     ±${(naive * 100).toFixed(1)}pt   ${t.toFixed(2).padStart(6)}  ${Math.abs(t) >= 2 ? "real" : "NOISE"}`,
+    );
+  }
+  console.log("\nDrift check: same-side placebo (61% at +1R) vs random-side placebo. If the");
+  console.log("random-side level falls back toward the theoretical 50% for a fair race, then the");
+  console.log("same-side placebo's elevation is the window's drift, and the PAIRED gated-vs-");
+  console.log("same-side difference is drift-free and measures TIMING alone.");
+  console.log("If a rung's t is inside ±2 the trigger's timing is not distinguishable from");
+  console.log("random; if t is strongly NEGATIVE the trigger's timing is worse than random.");
+  const withDay = joint.filter((o) => Number.isFinite(o.dayAvgRange));
+  const meanRange = withDay.reduce((a, o) => a + o.range, 0) / (withDay.length || 1);
+  const meanDayRange = withDay.reduce((a, o) => a + o.dayAvgRange, 0) / (withDay.length || 1);
+  console.log(`\nentry-bar range check: gated mean ${(meanRange * 100).toFixed(3)}% vs same-day average `);
+  console.log(`  ${(meanDayRange * 100).toFixed(3)}%  (ratio ${(meanRange / meanDayRange).toFixed(2)}×)`);
+  console.log("  ≈1.0 means the trigger does not select unusually wide bars, so the stop-before-");
+  console.log("  target tie-break is not asymmetric between gated and placebo. >>1.0 would mean");
+  console.log("  part of the measured timing deficit is the tie-break rule, not the market.");
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 }
