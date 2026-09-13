@@ -126,6 +126,8 @@ interface Trade {
   pair: string; side: Side; signalTime: number; exitTime: number; r: number;
   regime: number;      // BTC vs its own 4H EMA75 at signal: +1 above, -1 below
   hindsight: boolean;  // pair was added to the universe AFTER 2026-09-07
+  er4h: number;        // Kaufman efficiency ratio of the pair's 4H closes, 20 bars
+  slope4h: number;     // 4H EMA75 slope over 6 bars, as a fraction of its level
 }
 interface Ctx { closes: number[]; hist: number[]; emaF: number[]; emaS: number[] }
 function buildCtx(kl: Kline[]): Ctx {
@@ -183,11 +185,21 @@ function exitLock(kl: Kline[], start: number, side: Side): { r: number; exitIdx:
   return { r: (locked ? Math.max(LOCK_R, runR) : runR) - FEE_R, exitIdx: j };
 }
 
-interface Stats { n: number; wr: number; sumR: number; maxDD: number }
-/** Real equity curve over trades ordered by EXIT time. */
+interface Stats { n: number; wr: number; sumR: number; maxDD: number; grossR: number }
+/** Kaufman efficiency ratio: |net move| / |path| over n bars. Scale-free trend
+ *  quality — 1 = a clean straight trend, ~0 = pure chop. */
+function efficiencyRatio(closes: number[], i: number, n: number): number {
+  if (i - n < 0) return NaN;
+  let path = 0;
+  for (let k = i - n + 1; k <= i; k++) path += Math.abs(closes[k] - closes[k - 1]);
+  if (path <= 0) return 0;
+  return Math.abs(closes[i] - closes[i - n]) / path;
+}
+/** Real equity curve over trades ordered by EXIT time. `grossR` adds the fee
+ *  back — the era's whole verdict turns on the gap between the two. */
 function curve(taken: Trade[]): Stats {
   const n = taken.length;
-  if (!n) return { n: 0, wr: NaN, sumR: 0, maxDD: 0 };
+  if (!n) return { n: 0, wr: NaN, sumR: 0, maxDD: 0, grossR: 0 };
   const chrono = [...taken].sort((a, b) => a.exitTime - b.exitTime);
   let cum = 0, peak = 0, maxDD = 0;
   for (const t of chrono) {
@@ -195,7 +207,7 @@ function curve(taken: Trade[]): Stats {
     if (cum > peak) peak = cum;
     if (peak - cum > maxDD) maxDD = peak - cum;
   }
-  return { n, wr: (taken.filter((t) => t.r > 0).length / n) * 100, sumR: cum, maxDD };
+  return { n, wr: (taken.filter((t) => t.r > 0).length / n) * 100, sumR: cum, maxDD, grossR: cum + n * FEE_R };
 }
 
 function advisorStates(kl: Kline[], cfg: typeof CFG_4H): Map<number, StoredAdvisorMetrics> {
@@ -297,9 +309,19 @@ async function main(): Promise<void> {
   type Arm = "LOCK" | "PROXY";
   type Segment = { start: number; end: number };
 
+  /** 4H EMA75 slope over `m` bars, as a fraction of its level (signed). */
+  const slopeAt = (pair: string, t: number, m = 6): number => {
+    const e = ema75.get(pair);
+    const i = asOf4h(pair, t);
+    if (!e || i < m || !Number.isFinite(e.ema[i]) || !Number.isFinite(e.ema[i - m]) || e.ema[i] === 0) return NaN;
+    return (e.ema[i] - e.ema[i - m]) / e.ema[i];
+  };
+  type Sel = (pair: string, side: Side, t: number) => boolean;
+  const slopeAgrees = (s: Side, sl: number) => (s === "LONG" ? sl > 0 : sl < 0);
+
   /** ONE runner. `segments` + `universeFn` are the only things that vary:
    *  windowed vs continuous, hindsight vs point-in-time. */
-  function runBook(arm: Arm, gate: string, segments: Segment[], universeFn: UniverseFn): Trade[] {
+  function runBook(arm: Arm, gate: string, segments: Segment[], universeFn: UniverseFn, sel?: Sel): Trade[] {
     const ok = makeAllowed(gate);
     const taken: Trade[] = [];
     for (const p of DATA_PAIRS) {
@@ -317,14 +339,22 @@ async function main(): Promise<void> {
           if (s.barIdx <= busyUntilIdx) continue;
           if (s.signalTime < flatFrom) continue;
           if (!ok(p, s.side, s.signalTime)) continue;
-          if (arm === "LOCK" && !allowed75(p, s.side, s.signalTime)) continue;
+          if (arm === "LOCK") {
+            const pass = sel ? sel(p, s.side, s.signalTime) : allowed75(p, s.side, s.signalTime);
+            if (!pass) continue;
+          }
           const ex = arm === "LOCK" ? exitLock(kl, s.barIdx + 1, s.side) : exitFixed(kl, s.barIdx + 1, s.side);
           if (!ex) continue;
+          const e75 = ema75.get(p);
+          const i4 = asOf4h(p, s.signalTime);
+          const er4h = e75 && i4 >= 20 ? efficiencyRatio(e75.close, i4, 20) : NaN;
+          const slope4h = e75 && i4 >= 6 ? (e75.ema[i4] - e75.ema[i4 - 6]) / e75.ema[i4] : NaN;
           taken.push({
             pair: p, side: s.side, signalTime: s.signalTime,
             exitTime: kl[ex.exitIdx].closeTime, r: ex.r,
             regime: btcRegimeAt(s.signalTime),
             hindsight: !PRE_0903.includes(p),
+            er4h, slope4h,
           });
           busyUntilIdx = ex.exitIdx;
           flatFrom = kl[ex.exitIdx].closeTime + COOLDOWN_MS;
@@ -363,13 +393,13 @@ async function main(): Promise<void> {
   }
 
   console.log("════════════════════ CONTINUOUS EQUITY CURVES ════════════════════");
-  console.log("run                            gate    arm      n     WR      sumR      maxDD");
+  console.log("run                            gate    arm      n     WR      net      gross     gross/t   maxDD");
   for (const r of runs) {
     for (const g of GATES) {
       for (const arm of ["PROXY", "LOCK"] as const) {
         const s = curve(results.get(r.label)!.get(`${arm}|${g}`)!);
         console.log(
-          `${r.label.padEnd(30)} ${g.padEnd(7)} ${arm.padEnd(6)} ${String(s.n).padStart(4)}  ${pct1(s.wr).padStart(4)}  ${r0(s.sumR).padStart(8)}  ${s.maxDD.toFixed(1).padStart(6)}R`,
+          `${r.label.padEnd(30)} ${g.padEnd(7)} ${arm.padEnd(6)} ${String(s.n).padStart(4)}  ${pct1(s.wr).padStart(4)}  ${r0(s.sumR).padStart(8)}  ${r0(s.grossR).padStart(8)}  ${(s.grossR / s.n).toFixed(3).padStart(7)}  ${s.maxDD.toFixed(1).padStart(6)}R`,
         );
       }
     }
@@ -405,6 +435,40 @@ async function main(): Promise<void> {
     }
   }
 
+  // ── Does 4H trend QUALITY separate winners from losers? ────────────────
+  // A gate is only worth building if it does. Scale-free (Kaufman ER), so it
+  // carries no fitted level. If the top ER quartile is not clearly better,
+  // NO formula built on trend quality can rescue this book.
+  console.log("\n════════ 4H EFFICIENCY RATIO vs OUTCOME (run C, trade-level) ════════");
+  for (const g of GATES) {
+    for (const arm of ["PROXY", "LOCK"] as const) {
+      const tr = results.get(runs[2].label)!.get(`${arm}|${g}`)!.filter((t) => Number.isFinite(t.er4h));
+      const sorted = [...tr].sort((a, b) => a.er4h - b.er4h);
+      const cells: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        const seg = sorted.slice(Math.floor((i * sorted.length) / 4), Math.floor(((i + 1) * sorted.length) / 4));
+        if (!seg.length) continue;
+        const s = curve(seg);
+        cells.push(`ER ${seg[0].er4h.toFixed(2)}–${seg[seg.length - 1].er4h.toFixed(2)} n${String(s.n).padStart(4)} ${pct1(s.wr).padStart(4)} ${r0(s.sumR).padStart(8)} g/t ${(s.grossR / s.n).toFixed(3)}`);
+      }
+      console.log(`  ${g.padEnd(7)} ${arm.padEnd(6)} ${cells.join("\n" + " ".repeat(23))}`);
+    }
+  }
+
+  // ── Does the 4H EMA75 SLOPE (not its level) agree with the winning side? ─
+  console.log("\n════════ 4H EMA75 SLOPE ALIGNMENT (run C, trade-level) ════════");
+  for (const g of GATES) {
+    for (const arm of ["PROXY", "LOCK"] as const) {
+      const tr = results.get(runs[2].label)!.get(`${arm}|${g}`)!.filter((t) => Number.isFinite(t.slope4h));
+      const aligned = tr.filter((t) => (t.side === "LONG" ? t.slope4h > 0 : t.slope4h < 0));
+      const counter = tr.filter((t) => (t.side === "LONG" ? t.slope4h < 0 : t.slope4h > 0));
+      const a = curve(aligned), c = curve(counter);
+      console.log(
+        `  ${g.padEnd(7)} ${arm.padEnd(6)} ALIGNED n${String(a.n).padStart(4)} ${pct1(a.wr).padStart(4)} ${r0(a.sumR).padStart(8)} g/t ${(a.grossR / a.n).toFixed(3)}  ·  COUNTER n${String(c.n).padStart(4)} ${pct1(c.wr).padStart(4)} ${r0(c.sumR).padStart(8)} g/t ${(c.grossR / c.n).toFixed(3)}`,
+      );
+    }
+  }
+
   // ── Which pairs actually carried the era (run C) ────────────────────────
   for (const g of GATES) {
     const tr = results.get(runs[2].label)!.get(`LOCK|${g}`)!;
@@ -426,6 +490,68 @@ async function main(): Promise<void> {
     const lateSum = lateAdd.reduce((a, r) => a + r.sumR, 0);
     console.log(`  → the 9 removed pairs contribute ${r0(remSum)} over ${removed.reduce((a, r) => a + r.n, 0)}t`);
     console.log(`  → the late-added pairs (ONDO ZEC TAO PONS PUMP) contribute ${r0(lateSum)} over ${lateAdd.reduce((a, r) => a + r.n, 0)}t`);
+  }
+
+  // ── SELECTION MATRIX — which ROLE for the higher timeframe carries edge? ─
+  // The incumbent uses the 4H EMA75 LEVEL as a trend-alignment filter. The
+  // trade-level diagnostics above say the level/align half is the dead half,
+  // so this isolates the ROLE (level vs slope, with vs against) on the same
+  // trigger, exit, gates and point-in-time universe. Judged on GROSS edge per
+  // trade, because net R rewards churn while the fee is the binding cost.
+  const sels: { label: string; fn: Sel }[] = [
+    { label: "incumbent · level only", fn: (p, s, t) => allowed75(p, s, t) },
+    { label: "slope agrees (trend)", fn: (p, s, t) => { const sl = slopeAt(p, t); return Number.isFinite(sl) && slopeAgrees(s, sl); } },
+    { label: "level + slope agree", fn: (p, s, t) => { const sl = slopeAt(p, t); return allowed75(p, s, t) && Number.isFinite(sl) && slopeAgrees(s, sl); } },
+    { label: "counter-slope only", fn: (p, s, t) => { const sl = slopeAt(p, t); return Number.isFinite(sl) && !slopeAgrees(s, sl); } },
+    { label: "level + counter-slope", fn: (p, s, t) => { const sl = slopeAt(p, t); return allowed75(p, s, t) && Number.isFinite(sl) && !slopeAgrees(s, sl); } },
+  ];
+  console.log("\n════════ SELECTION ROLE on the continuous + point-in-time book (LOCK) ════════");
+  console.log("selection                       gate    n     WR      net      gross   gross/t   maxDD");
+  for (const sel of sels) {
+    for (const g of GATES) {
+      const s = curve(runBook("LOCK", g, continuous, pitUni, sel.fn));
+      console.log(
+        `${sel.label.padEnd(30)} ${g.padEnd(7)} ${String(s.n).padStart(4)}  ${pct1(s.wr).padStart(4)}  ${r0(s.sumR).padStart(8)}  ${r0(s.grossR).padStart(8)}  ${(s.grossR / s.n).toFixed(3).padStart(7)}  ${s.maxDD.toFixed(1).padStart(6)}R`,
+      );
+    }
+  }
+
+  // ── Lookback robustness: is 6 bars a plateau or a fitted spike? ─────────
+  console.log("\n════════ COUNTER-SLOPE LOOKBACK sensitivity (level + counter) ════════");
+  for (const M of [3, 6, 10, 20]) {
+    const sel: Sel = (p, s, t) => {
+      const sl = slopeAt(p, t, M);
+      return allowed75(p, s, t) && Number.isFinite(sl) && !slopeAgrees(s, sl);
+    };
+    const cells: string[] = [];
+    for (const g of GATES) {
+      const st = curve(runBook("LOCK", g, continuous, pitUni, sel));
+      cells.push(`${g} n${String(st.n).padStart(4)} ${r0(st.sumR).padStart(8)} g/t ${(st.grossR / st.n).toFixed(3)}`);
+    }
+    console.log(`  slope ${String(M).padStart(2)} bars   ${cells.join("   ·   ")}`);
+  }
+
+  // ── 6-bucket sign test: does the new rule beat the incumbent most buckets? ─
+  console.log("\n════════ 6-BUCKET SIGN TEST — level+counter vs incumbent (LOCK) ════════");
+  const NB = 6;
+  const span = (END_MS - START_MS) / NB;
+  const winner: Sel = (p, s, t) => {
+    const sl = slopeAt(p, t);
+    return allowed75(p, s, t) && Number.isFinite(sl) && !slopeAgrees(s, sl);
+  };
+  for (const g of GATES) {
+    const inc = runBook("LOCK", g, continuous, pitUni);
+    const win = runBook("LOCK", g, continuous, pitUni, winner);
+    let wins = 0;
+    const cells: string[] = [];
+    for (let b = 0; b < NB; b++) {
+      const a = START_MS + b * span, z = START_MS + (b + 1) * span;
+      const ci = curve(inc.filter((t) => t.signalTime >= a && t.signalTime < z));
+      const cw = curve(win.filter((t) => t.signalTime >= a && t.signalTime < z));
+      if (cw.sumR > ci.sumR) wins++;
+      cells.push(`b${b + 1} ${r0(cw.sumR)}/${r0(ci.sumR)}`);
+    }
+    console.log(`  ${g.padEnd(7)} new ≥ inc in ${wins}/${NB} buckets  ·  ${cells.join("  ")}`);
   }
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
