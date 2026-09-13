@@ -61,6 +61,8 @@ import {
   PROXY_BAR_MS,
   PROXY_EMA_FAST,
   PROXY_EMA_SLOW,
+  PROXY_MACD_FAST,
+  PROXY_MACD_SIGNAL,
   PROXY_WARMUP_BARS,
   emaSeeded,
   isTradeableSignalBar,
@@ -83,7 +85,7 @@ const PROXY_CONFIG_NAME = PROXY_BOOK;
  * the book WITH this gate, so the live record was not comparable. tight-ATR
  * arrived in proxy-v2. Variant bumps keep the forward record segmentable.
  */
-const PROXY_VARIANT = "proxy-v3-ema75";
+const PROXY_VARIANT = "proxy-v4-macd1511";
 
 // ── Sizing / risk (mirrors the layer2 engine so books are comparable) ──
 const LEVERAGE = 60; // same as strategyEngine.LEVERAGE
@@ -177,6 +179,13 @@ const PROXY_CONFIG_SEED: Record<string, unknown> = {
   // Honest label: risk overlay, not proven edge (t=0.13 vs 0). Flag-gated so
   // it can be A/B'd off.
   tightAtrEnabled: true,
+  // MACD override (proxy-v4, 2026-09-13): the run-macd-sweep sweet spot —
+  // +0.032R/t and −23R drawdown vs 12/26/10 on identical rails, advisor
+  // ablation validated ON the new trigger (FIX +0.020/t, both halves +).
+  // Slow stays 26. Defaults also flipped in proxy-signal.ts; these row fields
+  // exist so the live values are visible and A/B-flippable without a deploy.
+  proxyMacdFast: 15,
+  proxyMacdSignal: 11,
   // 4H EMA75 regime gate (proxy-v3) — the original spec's HTF filter:
   // long only while the last CLOSED 4h close is above 4H EMA75, short only
   // while below. The only gate whose marginal value every ablation measured
@@ -309,9 +318,11 @@ export const ensureProxyBook = mutation({
       await ctx.db.patch(config._id, {
         tightAtrEnabled: PROXY_CONFIG_SEED.tightAtrEnabled as boolean,
         htfEma75Enabled: PROXY_CONFIG_SEED.htfEma75Enabled as boolean,
+        proxyMacdFast: PROXY_CONFIG_SEED.proxyMacdFast as number,
+        proxyMacdSignal: PROXY_CONFIG_SEED.proxyMacdSignal as number,
         proxyVariant: PROXY_VARIANT,
         updatedAt: Date.now(),
-        updatedBy: "proxy-v3-migration",
+        updatedBy: "proxy-v4-migration",
       } as any);
     }
     return account;
@@ -372,6 +383,26 @@ export const setProxyHtfEma75 = mutation({
       htfEma75Enabled: args.enabled,
       updatedAt: Date.now(),
       updatedBy: "setProxyHtfEma75",
+    });
+    return true;
+  },
+});
+
+/** Flip the proxy book's MACD fast/signal params (proxy-v4, slow pinned 26). */
+export const setProxyMacd = mutation({
+  args: { fast: v.number(), signal: v.number() },
+  handler: async (ctx, args) => {
+    if (!(args.fast >= 2 && args.fast <= 50) || !(args.signal >= 2 && args.signal <= 50)) return false;
+    const config = await ctx.db
+      .query("strategyConfig")
+      .withIndex("by_name", (q) => q.eq("name", PROXY_CONFIG_NAME))
+      .first();
+    if (!config) return false;
+    await ctx.db.patch(config._id, {
+      proxyMacdFast: args.fast,
+      proxyMacdSignal: args.signal,
+      updatedAt: Date.now(),
+      updatedBy: "setProxyMacd",
     });
     return true;
   },
@@ -500,6 +531,10 @@ export const proxyTick = action({
     // setting a field false on the row is the explicit off switch.
     const tightAtr = cfgRow?.tightAtrEnabled !== false;
     const htfEma75On = cfgRow?.htfEma75Enabled !== false;
+    // MACD override (proxy-v4): raw row fields with the proxy-signal defaults
+    // as fallback — a legacy row without the fields runs the new sweet spot.
+    const macdF = typeof cfgRow?.proxyMacdFast === "number" && cfgRow.proxyMacdFast > 0 ? cfgRow.proxyMacdFast : PROXY_MACD_FAST;
+    const macdG = typeof cfgRow?.proxyMacdSignal === "number" && cfgRow.proxyMacdSignal > 0 ? cfgRow.proxyMacdSignal : PROXY_MACD_SIGNAL;
 
     // Advisor docs, read ONCE per tick and shared by every pair (zero extra
     // per-entry MEXC calls), each behind the same 5h freshness gate as layer2 —
@@ -560,7 +595,7 @@ export const proxyTick = action({
         }
 
         const closes = klines.map((k) => k.close);
-        const hist = macdHistogram(closes);
+        const hist = macdHistogram(closes, macdF, 26, macdG);
         const emaFastArr = emaSeeded(closes, PROXY_EMA_FAST);
         const emaSlowArr = emaSeeded(closes, PROXY_EMA_SLOW);
         // Tight-ATR gate series (proxy-v2): computed ONCE per pair per tick

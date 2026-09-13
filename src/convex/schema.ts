@@ -403,6 +403,14 @@ const schema = defineSchema(
       // positive (+0.042R/t marginal, maxDD ~halved). Read raw by proxyEngine
       // (!== false), so legacy rows default ON (the audited state).
       htfEma75Enabled: v.optional(v.boolean()),
+      // PROXY BOOK ONLY (2026-09-13, proxy-v4): MACD fast/signal override for
+      // the flip trigger (slow stays 26). The 80-cell sweep's robust sweet spot
+      // 15/26/11 (+0.032R/t, −23R drawdown vs 12/26/10 on identical rails;
+      // advisor ablation validated the new trigger: FIX +0.020/t, both halves
+      // +). Read raw by proxyEngine with proxy-signal defaults as fallback, so
+      // legacy rows run the sweet spot without a migration.
+      proxyMacdFast: v.optional(v.number()),
+      proxyMacdSignal: v.optional(v.number()),
       // Weighted-vote model (2026-09-08): strong tells (thin zones, bullish
       // divergence) weigh advisorStrongWeight; weak tells (RSI/OBV bearish
       // divergence) weigh advisorWeakWeight. Both = 1 = uniform.

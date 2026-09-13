@@ -153,7 +153,7 @@ async function main(): Promise<void> {
 
   interface PC { kl: Kline[]; hist: number[]; smHist: Map<string, number[]>; emaF: number[]; emaS: number[]; tr: number[]; atr: number[]; atrSma: number[] }
   const S = new Map<string, PC>();
-  const SM_SETS = [[12, 26, 10], [15, 26, 11]] as const;
+  const SM_SETS = [[6, 20, 10], [8, 21, 9], [10, 20, 10], [12, 26, 10], [12, 26, 12], [15, 26, 11], [20, 40, 12], [24, 52, 12]] as const;
   for (const p of DATA_PAIRS) {
     const raw = k15.get(p); if (!raw) continue;
     const from = ERA_START - (WARMUP + 60) * TF_MS;
@@ -190,12 +190,8 @@ async function main(): Promise<void> {
       const line = fA.map((v, i) => v - sA[i]);
       const sig = emaSeeded(line.map((v) => (Number.isFinite(v) ? v : 0)), g);
       hist.set(`sm${f}/${slw}/${g}`, line.map((v, i) => v - sig[i]));
+      hist.set(`smline${f}/${slw}/${g}`, line);
     }
-    // Shipped price-MACD histogram (15/26/11, the adopted sweet spot) for parity.
-    const pF = emaSeeded(closes, 15), pS = emaSeeded(closes, 26);
-    const pLine = pF.map((v, i) => v - pS[i]);
-    const pSig = emaSeeded(pLine.map((v) => (Number.isFinite(v) ? v : 0)), 11);
-    const pHist = pLine.map((v, i) => v - pSig[i]);
     // Confluence σ: trailing 200-bar rolling σ of the smart hist (15/26/11).
     const sm1511 = hist.get("sm15/26/11")!;
     const rollSigma = new Array<number>(kl.length).fill(NaN);
@@ -207,9 +203,25 @@ async function main(): Promise<void> {
       const m = s / 200;
       rollSigma[i] = Math.sqrt(Math.max(0, s2 / 200 - m * m));
     }
-    S.set(p, { kl, hist: pHist, smHist: hist, emaF: emaSeeded(closes, PROXY_EMA_FAST), emaS: emaSeeded(closes, PROXY_EMA_SLOW), tr, atr, atrSma });
-    void rollSigma;
-    void sm1511;
+    S.set(p, { kl, hist: hist.get("sm15/26/11")!, smHist: hist, emaF: emaSeeded(closes, PROXY_EMA_FAST), emaS: emaSeeded(closes, PROXY_EMA_SLOW), tr, atr, atrSma });
+  }
+
+  // Shipped price-MACD histograms (12/26/10 live default AND 15/26/11) as
+  // separate series for the parity row and the inv-confluence base trigger.
+  const priceHist = new Map<string, Map<string, number[]>>();
+  for (const [p, raw] of k15) {
+    const from = ERA_START - (WARMUP + 60) * TF_MS;
+    const kl = raw.filter((b) => b.openTime >= from && b.closeTime <= ERA_END);
+    if (kl.length < WARMUP + 10) continue;
+    const closes = kl.map((k) => k.close);
+    const m = new Map<string, number[]>();
+    for (const [f, slw, g] of [[12, 26, 10], [15, 26, 11]] as const) {
+      const fA = emaSeeded(closes, f), sA = emaSeeded(closes, slw);
+      const line = fA.map((v, i) => v - sA[i]);
+      const sig = emaSeeded(line.map((v) => (Number.isFinite(v) ? v : 0)), g);
+      m.set(`p${f}/${slw}/${g}`, line.map((v, i) => v - sig[i]));
+    }
+    priceHist.set(p, m);
   }
 
   const sigmaOf = new Map<string, number[]>();
@@ -226,11 +238,18 @@ async function main(): Promise<void> {
     sigmaOf.set(p, roll);
   }
 
-  const book = (mode: "price" | "sm1210" | "sm1511" | "c03" | "c05", kind: "lock" | "fixed") => {
+  const book = (mode: string, kind: "lock" | "fixed") => {
     const out: BT[] = [];
     for (const [p, pc] of S) {
-      const { kl, hist, smHist, emaF, emaS, atr, atrSma } = pc;
-      const sm = mode === "sm1210" ? smHist.get("sm12/26/10")! : smHist.get("sm15/26/11")!;
+      const { kl, smHist, emaF, emaS, atr, atrSma } = pc;
+      const ph = priceHist.get(p)!;
+      const trig = mode === "price" ? ph.get("p12/26/10")!
+        : mode === "p1511" ? ph.get("p15/26/11")!
+        : mode.startsWith("zc") ? smHist.get(`smline${mode.slice(2)}`)!
+        : mode.startsWith("sm") ? smHist.get(mode)!
+        : ph.get("p12/26/10")!; // inv* — shipped live trigger
+      const invThr = mode.startsWith("inv") ? Number(mode.slice(3)) : 0;
+      const conf = invThr > 0 ? smHist.get("sm15/26/11")! : null;
       const sig = sigmaOf.get(p)!;
       let busy = -1, flatFrom = -Infinity;
       for (let i = WARMUP; i < kl.length - 1; i++) {
@@ -238,25 +257,17 @@ async function main(): Promise<void> {
         if (t < ERA_START || t > ERA_END || !universeAt(p, t)) continue;
         const ef = emaF[i], es = emaS[i];
         if (!Number.isFinite(ef) || !Number.isFinite(es)) continue;
+        const hp = trig[i - 1], hc = trig[i];
+        if (!Number.isFinite(hp) || !Number.isFinite(hc)) continue;
         let side: Side | null = null;
-        if (mode === "price") {
-          const hp = hist[i - 1], hc = hist[i];
-          if (!Number.isFinite(hp) || !Number.isFinite(hc)) continue;
-          if (hp < 0 && hc >= 0 && ef > es) side = "LONG";
-          else if (hp > 0 && hc <= 0 && ef < es) side = "SHORT";
-        } else {
-          const hp = sm[i - 1], hc = sm[i];
-          if (!Number.isFinite(hp) || !Number.isFinite(hc)) continue;
-          if (hp < 0 && hc >= 0 && ef > es) side = "LONG";
-          else if (hp > 0 && hc <= 0 && ef < es) side = "SHORT";
-          if (side && (mode === "c03" || mode === "c05")) {
-            const conf = smHist.get("sm15/26/11")![i];
-            const sg = sig[i];
-            if (!Number.isFinite(conf) || !Number.isFinite(sg) || sg <= 0) continue;
-            const need = mode === "c03" ? 0.3 : 0.5;
-            if (side === "LONG" && conf < need * sg) continue;
-            if (side === "SHORT" && conf > -need * sg) continue;
-          }
+        if (hp < 0 && hc >= 0 && ef > es) side = "LONG";
+        else if (hp > 0 && hc <= 0 && ef < es) side = "SHORT";
+        if (side && conf) {
+          const c = conf[i], sgv = sig[i];
+          if (!Number.isFinite(c) || !Number.isFinite(sgv) || sgv <= 0) continue;
+          // Chase veto: veto when smart flow runs strongly OPPOSITE the entry.
+          if (side === "LONG" && c < -invThr * sgv) continue;
+          if (side === "SHORT" && c > invThr * sgv) continue;
         }
         if (!side) continue;
         if (!allowed75(p, side, t)) continue;
@@ -273,25 +284,37 @@ async function main(): Promise<void> {
     return out;
   };
 
-  const ARMS: [string, "price" | "sm1210" | "sm1511" | "c03" | "c05"][] = [
-    ["PARITY shipped", "price"],
-    ["T smart 12/26/10", "sm1210"],
-    ["T smart 15/26/11", "sm1511"],
-    ["C conf ≥0.3σ", "c03"],
-    ["C conf ≥0.5σ", "c05"],
+  const ARMS: [string, string][] = [
+    ["PARITY live 12/26/10", "price"],
+    ["price 15/26/11 (ref)", "p1511"],
+    ["sm cross 6/20/10", "sm6/20/10"],
+    ["sm cross 8/21/9", "sm8/21/9"],
+    ["sm cross 10/20/10", "sm10/20/10"],
+    ["sm cross 12/26/10", "sm12/26/10"],
+    ["sm cross 12/26/12", "sm12/26/12"],
+    ["sm cross 15/26/11", "sm15/26/11"],
+    ["sm cross 20/40/12", "sm20/40/12"],
+    ["sm cross 24/52/12", "sm24/52/12"],
+    ["sm zerocross 8/21/9", "zc8/21/9"],
+    ["sm zerocross 15/26/11", "zc15/26/11"],
+    ["sm zerocross 24/52/12", "zc24/52/12"],
+    ["inv-chase-veto 0.5σ", "inv0.5"],
+    ["inv-chase-veto 1.0σ", "inv1"],
+    ["inv-chase-veto 1.5σ", "inv1.5"],
+    ["inv-chase-veto 2.0σ", "inv2"],
   ];
   const books = new Map<string, { l: BT[]; f: BT[] }>();
   for (const [label, mode] of ARMS) books.set(label, { l: book(mode, "lock"), f: book(mode, "fixed") });
 
-  const par = books.get("PARITY shipped")!;
+  const par = books.get("PARITY live 12/26/10")!;
   const psL = stats(par.l), psF = stats(par.f);
   const eq = (v: number, ref: number) => Math.abs(v - ref) < 5e-4;
-  const ok = psL.n === 1603 && eq(psL.netPerT, 0.008) && psF.n === 1535 && eq(psF.netPerT, 0.020);
-  console.log(`PARITY: LOCK ${psL.n}t ${r3(psL.netPerT)} · FIXED ${psF.n}t ${r3(psF.netPerT)} → ${ok ? "EXACT ✓" : "MISMATCH ✗ (untrusted)"}`);
+  const ok = psL.n === 1694 && eq(psL.netPerT, 0.007) && psF.n === 1609 && eq(psF.netPerT, -0.012);
+  console.log(`PARITY (live 12/26/10): LOCK ${psL.n}t ${r3(psL.netPerT)} · FIXED ${psF.n}t ${r3(psF.netPerT)} → ${ok ? "EXACT ✓" : "MISMATCH ✗ (untrusted)"}`);
   if (!ok) return;
 
-  console.log(`\narm             |    n   | LOCK/t  | FIX/t   | FIX DD | FIX PF |  OOS   |   IS`);
-  const pool = books.get("PARITY shipped")!.f;
+  console.log(`\narm                    |    n   | LOCK/t  | FIX/t   | FIX DD | FIX PF |  OOS   |   IS`);
+  const pool = books.get("PARITY live 12/26/10")!.f;
   const poolByStratum = new Map<string, BT[]>();
   for (const t of pool) { const k = `${Math.floor(t.t / DAY_MS)}|${t.side}`; const a = poolByStratum.get(k) ?? []; a.push(t); poolByStratum.set(k, a); }
   for (const [label, mode] of ARMS) {
@@ -301,12 +324,11 @@ async function main(): Promise<void> {
     const oos = b.f.filter((t) => t.t < IS_START), is = b.f.filter((t) => t.t >= IS_START);
     const moos = oos.length ? oos.reduce((x, t) => x + t.r, 0) / oos.length : NaN;
     const mis = is.length ? is.reduce((x, t) => x + t.r, 0) / is.length : NaN;
-    console.log(`${label.padEnd(15)} | ${String(sf.n).padStart(5)}t | ${r3(stats(b.l).netPerT)} | ${r3(sf.netPerT)} | ${sf.maxDD.toFixed(0).padStart(5)}R | ${sf.pf.toFixed(3)}  | ${r3(moos)} | ${r3(mis)}`);
+    console.log(`${label.padEnd(22)} | ${String(sf.n).padStart(5)}t | ${r3(stats(b.l).netPerT)} | ${r3(sf.netPerT)} | ${sf.maxDD.toFixed(0).padStart(5)}R | ${sf.pf.toFixed(3)}  | ${r3(moos)} | ${r3(mis)}`);
   }
 
-  // Placebo nulls (FIXED) — parity pool strata (same-day/side; confluence arms
-  // are subsets of the same trigger so the null tests selection quality).
-  console.log(`\n── PLACEBO NULL (arm − random same-day/side same-count from parity pool, FIXED, 400 reps) ──`);
+  // Placebo nulls (FIXED) vs the live-trigger parity pool strata.
+  console.log(`\n── PLACEBO NULL (arm − random same-day/side same-count from live-trigger pool, FIXED, 400 reps) ──`);
   const REPS = 400;
   for (const [label, mode] of ARMS) {
     if (mode === "price") continue;
@@ -316,7 +338,7 @@ async function main(): Promise<void> {
     const strata = new Map<string, number[]>();
     for (const t of tr) { const k = `${Math.floor(t.t / DAY_MS)}|${t.side}`; const a = strata.get(k) ?? []; a.push(t.r); strata.set(k, a); }
     const diffs: number[] = [];
-    const rng = mulberry32(0x5eed0001 ^ label.length * 7919);
+    const rng = mulberry32(0x5eed0001 ^ Math.round(label.length * 7919));
     for (let rep = 0; rep < REPS; rep++) {
       let pnet = 0;
       for (const [str, rs] of strata) {
@@ -328,7 +350,7 @@ async function main(): Promise<void> {
     }
     const mean = diffs.reduce((x, v) => x + v, 0) / REPS;
     const sd = Math.sqrt(diffs.reduce((x, v) => x + (v - mean) ** 2, 0) / (REPS - 1)) || 1e-9;
-    console.log(`  ${label.padEnd(15)} ${r3(mean)} ± ${sd.toFixed(3)}   t ${(mean / sd >= 0 ? "+" : "−")}${Math.abs(mean / sd).toFixed(2)}   (${tr.length}t)`);
+    console.log(`  ${label.padEnd(22)} ${r3(mean)} ± ${sd.toFixed(3)}   t ${(mean / sd >= 0 ? "+" : "−")}${Math.abs(mean / sd).toFixed(2)}   (${tr.length}t)`);
   }
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
