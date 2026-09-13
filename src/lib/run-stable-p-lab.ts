@@ -530,6 +530,55 @@ async function main(): Promise<void> {
         for (let j = i - 20; j < i; j++) sum += kl[j].volume;
         volAvg[i] = sum / 20;
       }
+      // ── HTF alignment inputs + 15m RSI(14), precomputed per pair so the signal
+      //    loop does lookups, not indicator maths. HTF MACD line = EMA12 − EMA26
+      //    on the HTF's own closes, EMA-seeded like every other series here.
+      const macdSigns = (src: Kline[] | undefined) => {
+        const t: number[] = [];
+        const macd: number[] = [];
+        if (src && src.length) {
+          const c = src.map((k) => k.close);
+          const f = emaSeeded(c, 12);
+          const sl = emaSeeded(c, 26);
+          for (let i = 0; i < c.length; i++) {
+            t.push(src[i].closeTime);
+            macd.push(f[i] - sl[i]);
+          }
+        }
+        return { t, macd };
+      };
+      const h4 = macdSigns(k4h.get(p));
+      const h1 = macdSigns(k1h.get(p));
+      /** Sign of the HTF MACD line at the last HTF bar that CLOSED at or before t. */
+      const htfSignAt = (m: { t: number[]; macd: number[] }, t: number): number => {
+        let lo = 0, hi = m.t.length - 1, best = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (m.t[mid] <= t) { best = mid; lo = mid + 1; } else hi = mid - 1;
+        }
+        const v = best < 0 ? NaN : m.macd[best];
+        return Number.isFinite(v) ? Math.sign(v) : 0;
+      };
+      /** Wilder RSI(14) on the 15m closes — causal, aligned to the same index. */
+      const rsi15: number[] = (() => {
+        const P = 14;
+        const out = new Array<number>(closes.length).fill(NaN);
+        if (closes.length <= P) return out;
+        let g = 0, l = 0;
+        for (let i = 1; i <= P; i++) {
+          const d = closes[i] - closes[i - 1];
+          if (d > 0) g += d; else l -= d;
+        }
+        g /= P; l /= P;
+        out[P] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+        for (let i = P + 1; i < closes.length; i++) {
+          const d = closes[i] - closes[i - 1];
+          g = (g * (P - 1) + Math.max(d, 0)) / P;
+          l = (l * (P - 1) + Math.max(-d, 0)) / P;
+          out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+        }
+        return out;
+      })();
       // Volume oscillator: EMA(vol,5) vs EMA(vol,20), in percent. This is volume
       // TREND, not level — a different axis from volExpand below, and the one the
       // cited MACD-volume rule uses. Causal: EMA-seeded, read at the signal bar.
@@ -554,6 +603,10 @@ async function main(): Promise<void> {
           : NaN;
         // ── conditioner features, all known at the signal bar (causal)
         const iSig = s.idx - 1;
+        // HTF MACD sign at the last CLOSED 4H / 1H bar at or before this signal bar.
+        const sign4h = htfSignAt(h4, kl[iSig].closeTime);
+        const sign1h = htfSignAt(h1, kl[iSig].closeTime);
+        const rsiNow = rsi15[iSig];
         const e50 = ema50[iSig];
         const alignRaw = Number.isFinite(e50) ? (s.side === "LONG" ? closes[iSig] > e50 : closes[iSig] < e50) : false;
         const slopeRef = iSig >= 5 ? ema50[iSig - 5] : NaN;
@@ -562,6 +615,13 @@ async function main(): Promise<void> {
           ema50Trend: alignRaw && Number.isFinite(slopeRef) && (s.side === "LONG" ? e50 > slopeRef : e50 < slopeRef),
           volExpand: volAvg[iSig] > 0 && kl[iSig].volume >= 1.5 * volAvg[iSig],
           wideBar: Number.isFinite(dayAvgRange) && dayAvgRange > 0 && range > dayAvgRange,
+          // Cited HTF alignment (4H/1H MACD above zero for longs, below for shorts)
+          // and the cited RSI(14) "right side of 50" check, both side-relative.
+          htf4h: sign4h !== 0 && (s.side === "LONG" ? sign4h > 0 : sign4h < 0),
+          htf1h: sign1h !== 0 && (s.side === "LONG" ? sign1h > 0 : sign1h < 0),
+          rsi50: Number.isFinite(rsiNow) && (s.side === "LONG" ? rsiNow > 50 : rsiNow < 50),
+          rsiUp: iSig >= 3 && Number.isFinite(rsiNow) && Number.isFinite(rsi15[iSig - 3]) &&
+            (s.side === "LONG" ? rsiNow > rsi15[iSig - 3] : rsiNow < rsi15[iSig - 3]),
           // The two halves of the cited XAUUSD MACD-volume confluence, kept apart so
           // each can be judged alone: oscillator sign (side-relative) and "not
           // collapsing" volume (current bar >= 50% of the previous bar's).
@@ -569,6 +629,9 @@ async function main(): Promise<void> {
           volHoldPrev: iSig >= 1 && kl[iSig].volume >= 0.5 * kl[iSig - 1].volume,
         };
         feats.ema50TrendVol = feats.ema50Trend && feats.volExpand;
+        feats.htfAligned = feats.htf4h && feats.htf1h;
+        feats.htf4hRsi = feats.htf4h && feats.rsi50;
+        feats.htf4hRsiUp = feats.htf4hRsi && feats.rsiUp;
         feats.volOscAndHold = feats.volOscPos && feats.volHoldPrev;
         feats.volOscAndSpike = feats.volOscPos && feats.volExpand;
         // Same-day, SAME-SIDE placebo: holding direction fixed isolates the
@@ -743,6 +806,40 @@ async function main(): Promise<void> {
   console.log("  ≈1.0 means the trigger does not select unusually wide bars, so the stop-before-");
   console.log("  target tie-break is not asymmetric between gated and placebo. >>1.0 would mean");
   console.log("  part of the measured timing deficit is the tie-break rule, not the market.");
+
+  // ── HTF ALIGNMENT + RSI — the two cited rules, each against its own null ──
+  //
+  // The book already gates on the 4H EMA75 and two advisor stacks. These are the
+  // cited alternatives: the 4H (and 1H) MACD above zero for longs and below for
+  // shorts, plus RSI(14) on the right side of 50. Same null as every other row —
+  // the selected entries must beat a random same-day, same-side entry.
+  console.log("\n════════ HTF ALIGNMENT + RSI · each row vs its own same-day same-side null ════════");
+  console.log("LONG: HTF MACD line > 0, and/or RSI(14) > 50. SHORT mirrors. Promotion bar: diff > 0, t >= 2.\n");
+  console.log("condition                             n   gatedP    gated − random     t     incR     OOS      IS   verdict");
+  const htfObs = [...obs.oos, ...obs.is];
+  const htfRung = RUNGS.indexOf(1.0);
+  const htfIsDay = Math.floor(PERIODS[1].start / 86_400_000);
+  const htfMean = (a: Obs[]) => (a.length ? a.reduce((s, o) => s + o.incR, 0) / a.length : NaN);
+  const HTF_ROWS: { label: string; f: (o: Obs) => boolean }[] = [
+    { label: "all gated (baseline)", f: () => true },
+    { label: "+ 4H MACD above/below zero (cited)", f: (o) => o.feats.htf4h },
+    { label: "+ 1H MACD above/below zero", f: (o) => o.feats.htf1h },
+    { label: "+ 4H AND 1H MACD aligned", f: (o) => o.feats.htfAligned },
+    { label: "+ RSI(14) 15m right of 50 (cited)", f: (o) => o.feats.rsi50 },
+    { label: "+ 4H MACD AND RSI 50 (both cited)", f: (o) => o.feats.htf4hRsi },
+    { label: "+ 4H MACD AND RSI 50 AND rising", f: (o) => o.feats.htf4hRsiUp },
+  ];
+  for (const c of HTF_ROWS) {
+    const sub = htfObs.filter(c.f);
+    const d = placeboDiff(sub, htfRung);
+    const verdict = d.diff > 0 && d.t >= 2 ? "BEATS RANDOM" : "not better than random";
+    console.log(
+      `${c.label.padEnd(44)}${String(sub.length).padStart(5)}  ${pct1(d.gatedP).padStart(6)}   ` +
+      `${(d.diff >= 0 ? "+" : "−")}${(Math.abs(d.diff) * 100).toFixed(1)}pt ±${(d.se * 100).toFixed(1)}`.padEnd(16) +
+      `${d.t.toFixed(2).padStart(6)}   ${r3(htfMean(sub)).padStart(7)}  ` +
+      `${r3(htfMean(sub.filter((o) => o.day < htfIsDay))).padStart(7)}  ${r3(htfMean(sub.filter((o) => o.day >= htfIsDay))).padStart(7)}   ${verdict}`,
+    );
+  }
 
   // ── 5. THE PROXY BOOK OVER THE WHOLE ERA — sequential, real costs
   //
