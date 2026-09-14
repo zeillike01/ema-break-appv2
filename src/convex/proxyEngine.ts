@@ -527,6 +527,53 @@ export const getProxyClosedTrades = query({
       .take(Math.min(Math.max(args.limit ?? 40, 1), 200)),
 });
 
+/** Reset the proxy book (2026-09-14): delete EVERY open + closed proxy
+ * trade, zero the stats row, and restore the account to its starting state.
+ * Destructive — wipes the forward record for a clean A/B start under the
+ * flipped MACD 15/26/11 trigger. The config row, gates, and variant stamps
+ * are untouched; lastScanBarClose is kept so the first tick doesn't rescan
+ * history (cooldowns are cleared so no stale re-entry blocks). */
+export const resetProxyBook = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const open = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status", (q) => q.eq("book", PROXY_BOOK).eq("status", "open"))
+      .collect();
+    const closed = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status", (q) => q.eq("book", PROXY_BOOK).eq("status", "closed"))
+      .collect();
+    for (const t of [...open, ...closed]) await ctx.db.delete(t._id);
+    const account = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", PROXY_BOOK))
+      .first();
+    if (account) {
+      await ctx.db.patch(account._id, {
+        balance: PROXY_START_BALANCE,
+        startBalance: PROXY_START_BALANCE,
+        lastSignalTimes: {},
+        totalScans: 0,
+      });
+    }
+    const stats = await ctx.db
+      .query("bookStats")
+      .withIndex("by_book", (q) => q.eq("book", PROXY_BOOK))
+      .first();
+    if (stats) {
+      await ctx.db.patch(stats._id, {
+        closedCount: 0,
+        wins: 0,
+        realizedPnl: 0,
+        totalFeesUsd: 0,
+        updatedAt: Date.now(),
+      });
+    }
+    return { openDeleted: open.length, closedDeleted: closed.length, balanceReset: !!account, statsReset: !!stats };
+  },
+});
+
 // ── Entry tick ──────────────────────────────────────────────────────────────
 
 /**
