@@ -838,10 +838,12 @@ export function evaluateAdvisor(
   if (rdEnabled) {
     // Source selection (2026-09-13): the differential's input series. Built
     // lazily (only when the family is armed) — the dormant default must not
-    // pay for 13-series construction. "volume" is log10-bounded so 2021-era
-    // volume explosions cannot dominate pivot geometry; "atr" uses Wilder
-    // ATR(14) (Pine default length).
-    const rdSrcName = cfg.advisorRsiDivSource ?? "close";
+    // pay for 13-series construction. Default "open": the 13-source sweep
+    // (run-rsi-div-lab.ts) measured open as the only coherent winner
+    // (+0.012 to +0.022 net/t across arms; close WORSE than off). "volume"
+    // is log10-bounded so 2021-era volume explosions cannot dominate pivot
+    // geometry; "atr" uses Wilder ATR(14) (Pine default length).
+    const rdSrcName = cfg.advisorRsiDivSource ?? "open";
     const rdSrc = rsiDivSourceSeries(klines, closes, rdSrcName);
     const rsiF = rsiSeries(rdSrc, rdFast);
     const rsiS = rsiSeries(rdSrc, rdSlow);

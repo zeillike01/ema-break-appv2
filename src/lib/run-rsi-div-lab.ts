@@ -159,6 +159,7 @@ async function main(): Promise<void> {
 
   // flags4h[pair] = Map<barCloseTime, Record<source, Flags>> — computed ONCE.
   const flags4h = new Map<string, Map<number, Record<string, Flags>>>();
+  const fireTally = new Map<string, { n: number; bear: number; bull: number; xd: number; xu: number }>();
   for (const [p, kl] of k4h) {
     const m = new Map<number, Record<string, Flags>>();
     for (let i = ADV_WINDOW - 1; i < kl.length; i++) {
@@ -166,12 +167,28 @@ async function main(): Promise<void> {
       if (t < ERA_START || t > ERA_END) continue;
       const win = kl.slice(i - ADV_WINDOW + 1, i + 1);
       const per: Record<string, Flags> = {};
-      for (const src of SOURCES) per[src] = rsiDivFlagsAt(win, src, 5, 14, 4);
+      for (const src of SOURCES) {
+        const f = rsiDivFlagsAt(win, src, 5, 14, 4);
+        per[src] = f;
+        const ft = fireTally.get(src) ?? { n: 0, bear: 0, bull: 0, xd: 0, xu: 0 };
+        ft.n++;
+        if (f.bearDiv) ft.bear++;
+        if (f.bullDiv) ft.bull++;
+        if (f.xDown) ft.xd++;
+        if (f.xUp) ft.xu++;
+        fireTally.set(src, ft);
+      }
       m.set(t, per);
     }
     flags4h.set(p, m);
     console.log(`flags ${p} in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
   }
+  console.log("\n  flag fire rates (share of pair×4H bars) — all-zero would mean the sweep is void:");
+  for (const [src, ft] of fireTally) {
+    const pct = (x: number) => (100 * x) / (ft.n || 1);
+    console.log(`    ${src.padEnd(6)} bearDiv ${pct(ft.bear).toFixed(1)}%  bullDiv ${pct(ft.bull).toFixed(1)}%  xDown ${pct(ft.xd).toFixed(1)}%  xUp ${pct(ft.xu).toFixed(1)}%`);
+  }
+  console.log("");
 
   const mkLookup = <T,>(m: Map<number, T>) => {
     const keys = [...m.keys()].sort((a, b) => a - b);
@@ -211,10 +228,20 @@ async function main(): Promise<void> {
     const fl4 = (rec: Record<string, Flags> | undefined): Flags | undefined => (rec && src ? rec[src] : undefined);
     const armed = (st: StoredAdvisorMetrics | undefined, f: Flags | undefined): StoredAdvisorMetrics | undefined => {
       if (!st || !f || rsiDivW <= 0) return st;
+      const lv = (st.longVotes ?? 0) + (f.bearDiv ? rsiDivW : 0) + (f.xDown ? rsiDivW : 0);
+      const sv = (st.shortVotes ?? 0) + (f.bullDiv ? rsiDivW : 0) + (f.xUp ? rsiDivW : 0);
+      // Recompute the status strings at the build-time thresholds (CFG_4H_BASE:
+      // long/short both 2). advisorVetoFor requires stored === "veto", so
+      // adding votes alone could never flip an "ok" base row — this recomputed
+      // doc is exactly what evaluateAdvisor returns with the family armed
+      // (status = votes >= threshold; the family enters the sums additively
+      // with identical weights).
       return {
         ...st,
-        longVotes: (st.longVotes ?? 0) + (f.bearDiv ? rsiDivW : 0) + (f.xDown ? rsiDivW : 0),
-        shortVotes: (st.shortVotes ?? 0) + (f.bullDiv ? rsiDivW : 0) + (f.xUp ? rsiDivW : 0),
+        longVotes: lv,
+        shortVotes: sv,
+        longStatus: lv >= 2 ? "veto" : "ok",
+        shortStatus: sv >= 2 ? "veto" : "ok",
       };
     };
     const th4 = side === "LONG" ? 2 : 1;

@@ -272,12 +272,13 @@ function advisorConfigFrom(config: any) {
         ? config.advisor1hRsiDivWeight
         : 0,
     // Source of the RSI-Div differential (2026-09-13): the Pine indicator's
-    // selectable source list, ported (ADVISOR_RSIDIV_SOURCES). Unset = "close"
-    // (the Pine default and the only source measured so far).
+    // selectable source list, ported (ADVISOR_RSIDIV_SOURCES). Unset = "open"
+    // — the 13-source sweep's only coherent winner (close measured WORSE
+    // than the family being off).
     advisorRsiDivSource:
       typeof config?.advisorRsiDivSource === "string"
         ? (config.advisorRsiDivSource as AdvisorRsiDivSource)
-        : "close",
+        : "open",
     // 1H-only StochRSI periods (2026-09-12): unset = share the advisor-
     // StochRsi* fields. Same tick-time baking as the MACD weight — the
     // hourly tick reads these, the 4H tick and BTC backfill never do.
