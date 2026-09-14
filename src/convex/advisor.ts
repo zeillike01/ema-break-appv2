@@ -250,11 +250,15 @@ function advisorConfigFrom(config: any) {
         : 0,
     // RSI-Div differential family (2026-09-13): defaults per the lab — 5/14
     // (Pine), weight 0 = OFF, 1H isolation unset = 0 (never inherit the 4H
-    // weight; the lab tested 4H only).
+    // weight; the lab tested 4H only). Enabled defaults TRUE when unset:
+    // the WEIGHT is the master switch (arm condition needs weight > 0), so
+    // the panel knob "0 = off, 1 = arm" is the whole UX. The boolean stays
+    // as an explicit kill-switch (set false to force-off regardless of
+    // weight) and matches the SmartVol knob's contract.
     advisorRsiDivEnabled:
       typeof config?.advisorRsiDivEnabled === "boolean"
         ? config.advisorRsiDivEnabled
-        : false,
+        : true,
     advisorRsiDivWeight:
       typeof config?.advisorRsiDivWeight === "number"
         ? config.advisorRsiDivWeight
