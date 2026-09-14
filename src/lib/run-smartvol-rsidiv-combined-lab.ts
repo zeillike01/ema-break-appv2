@@ -363,25 +363,38 @@ async function main(): Promise<void> {
     console.log(`\nw${w} blocked cohort: ${s.n}t · net ${s.net >= 0 ? "+" : ""}${s.net.toFixed(1)}R · avg ${r3(s.netPerT)}/t · WR ${s.wr.toFixed(1)}%   (path-added: ${sa.n}t ${sa.net >= 0 ? "+" : ""}${sa.net.toFixed(1)}R)`);
   }
 
-  // ── Compounding projection (2026-09-14): risk 1% of CURRENT equity per
-  // trade, starting $50 — chronological ENTRY order, equity multiplied by
-  // (1 + 0.01×r) per trade. Path-dependent, so this uses the real sequence,
-  // not the arithmetic mean. The R values are already net of all costs.
-  console.log("\n── compounding · risk 1% of equity · start $50 ──");
-  for (const bk of ["NEW:fixed", "NEW:lock"] as const) {
-    for (const w of [0, 1] as const) {
-      const src = w === 0 ? baseBooks.get(bk)! : comboBooks.get(`${bk}:w${w}`)!;
-      const seq = [...src].sort((a, b) => a.t - b.t);
-      let eq = 50, pk = 50, dd = 0, losses = 0, maxLossStreak = 0;
+  // ── GEOMETRY (2026-09-14): sizing schemes on the real live-arm path —
+  // start $50, chronological ENTRY order, net R (costs already deducted).
+  // Schemes: flat-$ (no compounding) · fixed-fraction ladder · full/half/
+  // quarter Kelly (f* = μ/σ² of the R sequence) · square-root risk.
+  console.log("\n── geometry · live arm (NEW:fixed) · start $50 ──");
+  {
+    const seq = [...baseBooks.get("NEW:fixed")!].sort((a, b) => a.t - b.t);
+    const rs = seq.map((t) => t.r);
+    const mu = rs.reduce((a, b) => a + b, 0) / rs.length;
+    const varr = rs.reduce((a, b) => a + (b - mu) ** 2, 0) / (rs.length - 1);
+    const kelly = mu / varr;
+    console.log(`  per-trade R: μ=${mu.toFixed(3)} · σ=${Math.sqrt(varr).toFixed(3)} · full Kelly f* = μ/σ² = ${(100 * kelly).toFixed(1)}% of equity`);
+    const sim = (name: string, riskR: (eq: number) => number, dollar = false) => {
+      let eq = 50, pk = 50, dd = 0, below = 0, longest = 0, minEq = 50;
       for (const t of seq) {
-        eq *= 1 + 0.01 * t.r;
-        if (eq > pk) { pk = eq; losses = 0; } else { losses++; if (losses > maxLossStreak) maxLossStreak = losses; }
+        eq = dollar ? eq + riskR(50) * t.r : eq * (1 + riskR(eq) * t.r);
+        if (eq < 0) eq = 0;
+        if (eq < minEq) minEq = eq;
+        if (eq > pk) { pk = eq; below = 0; } else { below++; if (below > longest) longest = below; }
         if (pk > 0 && (pk - eq) / pk > dd) dd = (pk - eq) / pk;
       }
-      console.log(`  ${bk} svm w${w}: $50 → $${eq.toFixed(2)}  (${(eq / 50).toFixed(2)}×) · max equity DD ${(100 * dd).toFixed(1)}% · worst loss streak ${maxLossStreak}`);
-    }
+      console.log(`  ${name.padEnd(22)} $50 → $${eq.toFixed(2).padStart(8)}  (${(eq / 50).toFixed(2)}×) · maxDD ${(100 * dd).toFixed(0).padStart(3)}% · minEq $${minEq.toFixed(2)} · underwater ${String(longest).padStart(3)} trades`);
+    };
+    sim("flat $0.50/trade", () => 0.01, true);
+    sim("fixed 0.5%", () => 0.005);
+    sim("fixed 1%", () => 0.01);
+    sim("fixed 2%", () => 0.02);
+    sim(`full Kelly ${(100 * kelly).toFixed(1)}%`, () => kelly);
+    sim(`half Kelly ${(100 * kelly / 2).toFixed(1)}%`, () => kelly / 2);
+    sim(`quarter Kelly ${(100 * kelly / 4).toFixed(1)}%`, () => kelly / 4);
+    sim("sqrt 1%·√(eq/50)", (eq) => 0.01 * Math.sqrt(Math.max(eq, 1) / 50));
   }
-  console.log(`  (non-compounded reference: 143.3R × $0.50 first-trade risk = +$71.65 → $121.65)`);
 
   console.log(`\n(${((Date.now() - t0) / 1000).toFixed(0)}s total)`);
 }
