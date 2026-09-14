@@ -646,6 +646,63 @@ function thinZone(k: Kline[], lastIdx: number): { long: boolean; short: boolean 
   return { long: thin && nearHigh, short: thin && nearLow };
 }
 
+/** The RSI-Div differential's input series by source name (2026-09-13).
+ * Shared by evaluateAdvisor and the sweep lab's flag helper so the lab can
+ * never drift from the shipped source definitions. */
+function rsiDivSourceSeries(k: Kline[], closes: number[], src: AdvisorRsiDivSource): number[] {
+  switch (src) {
+    case "open": return k.map((x) => x.open);
+    case "high": return k.map((x) => x.high);
+    case "low": return k.map((x) => x.low);
+    case "hl2": return k.map((x) => (x.high + x.low) / 2);
+    case "hlc3": return k.map((x) => (x.high + x.low + x.close) / 3);
+    case "ohlc4": return k.map((x) => (x.open + x.high + x.low + x.close) / 4);
+    case "ema30": return emaSeries(closes, 30);
+    case "sma30": return smaSeries(closes, 30);
+    case "vwap": return vwapSeries(k, VWAP_BARS);
+    case "macd": return macdSeries(closes, 12, 26, 9).line;
+    case "volume": return k.map((x) => (x.volume > 0 ? Math.log10(x.volume) : 0));
+    case "atr": return atrSeries(k, 14);
+    default: return closes;
+  }
+}
+
+/** RSI-Div differential flags for the LAST bar of a window (2026-09-13),
+ * replicating evaluateAdvisor's semantics exactly: the passed array IS the
+ * window (same contract as evaluateAdvisor), PIVOT_L/R=2 confirmation,
+ * MIN_PIVOT_SEP=3, the same age gate, the same fresh-flip window
+ * (MACD_HIST_FLIP_BARS). Exported so the source sweep can compute flags
+ * once per pair×4H-bar×source and rebuild every armed advisor arm from the
+ * base state + weight×flags — the family enters the vote sums additively,
+ * so base votes + weight×flags reproduce the armed advisor bit-for-bit. */
+export function rsiDivFlagsAt(
+  window: Kline[],
+  src: AdvisorRsiDivSource,
+  fast: number,
+  slow: number,
+  ageBars: number,
+): { bearDiv: boolean; bullDiv: boolean; xDown: boolean; xUp: boolean } {
+  const lastIdx = window.length - 1;
+  const closes = window.map((x) => x.close);
+  const s = rsiDivSourceSeries(window, closes, src);
+  const rsiF = rsiSeries(s, fast);
+  const rsiS = rsiSeries(s, slow);
+  const diff = rsiF.map((v, i) => v - rsiS[i]);
+  const { highs, lows } = findPivots(window);
+  const bearFire = lastDivergence(highs, diff, "bearish");
+  const bullFire = lastDivergence(lows, diff, "bullish");
+  const bearDiv = withinAge(bearFire, lastIdx, ageBars);
+  const bullDiv = withinAge(bullFire, lastIdx, ageBars);
+  let xDown = false, xUp = false;
+  for (let j = Math.max(1, lastIdx - (MACD_HIST_FLIP_BARS - 1)); j <= lastIdx; j++) {
+    const a = diff[j - 1], b = diff[j];
+    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    if (a > 0 && b <= 0) xDown = true;
+    if (a < 0 && b >= 0) xUp = true;
+  }
+  return { bearDiv, bullDiv, xDown, xUp };
+}
+
 // ── Main evaluation ──
 
 export function evaluateAdvisor(
@@ -785,23 +842,7 @@ export function evaluateAdvisor(
     // volume explosions cannot dominate pivot geometry; "atr" uses Wilder
     // ATR(14) (Pine default length).
     const rdSrcName = cfg.advisorRsiDivSource ?? "close";
-    const rdSrc = (() => {
-      switch (rdSrcName) {
-        case "open": return klines.map((k) => k.open);
-        case "high": return klines.map((k) => k.high);
-        case "low": return klines.map((k) => k.low);
-        case "hl2": return klines.map((k) => (k.high + k.low) / 2);
-        case "hlc3": return klines.map((k) => (k.high + k.low + k.close) / 3);
-        case "ohlc4": return klines.map((k) => (k.open + k.high + k.low + k.close) / 4);
-        case "ema30": return emaSeries(closes, 30);
-        case "sma30": return smaSeries(closes, 30);
-        case "vwap": return vwapSeries(klines, VWAP_BARS);
-        case "macd": return macdSeries(closes, 12, 26, 9).line;
-        case "volume": return klines.map((k) => (k.volume > 0 ? Math.log10(k.volume) : 0));
-        case "atr": return atrSeries(klines, 14);
-        default: return closes;
-      }
-    })();
+    const rdSrc = rsiDivSourceSeries(klines, closes, rdSrcName);
     const rsiF = rsiSeries(rdSrc, rdFast);
     const rsiS = rsiSeries(rdSrc, rdSlow);
     const diff = rsiF.map((v, i) => v - rsiS[i]);
