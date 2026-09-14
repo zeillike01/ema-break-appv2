@@ -1,51 +1,70 @@
 /**
- * PROXY S/R ZONE-VETO LAB — support/resistance advisor, lookback ≤ 25 bars. (2026-09-14)
+ * S/R ROOM-TO-MOVE VETO — 1H pivot levels vs the proxy book's 3% TP. (2026-09-14)
  *
- * User proposal: detect support/resistance from the previous (up to) 25 closed
- * 15m bars; veto a SHORT that is near a SUPPORT zone (~2.5%) and a LONG that is
- * near a RESISTANCE zone — because the proxy TP is 3.0% (2.0 × the 1.5% stop)
- * and a zone inside 2.5% is the wall that rejects price before TP.
+ * Motivation (user): "an advisor looking back up to 25 bars on 1H, detecting
+ * support and resistance; if a signal is close to the zone, veto it — e.g.
+ * SHORT near support 2.5% away gets vetoed since the TP target is 3%"
+ * (proxy TP = 2.0 × 1.5% SL = 3%). A wall between entry and target
+ * structurally caps the runner: the trade can't pay its full 2R.
  *
- * Detector (v1, deliberate simplicity):
- *   · pivot highs/lows on the 15m slice with fractal L/R = 2 or 3 (swept),
- *     CONFIRMED only: a pivot at bar j is known from bar j+R onward — no
- *     lookahead, closed bars only.
- *   · window: pivots with i−LB ≤ j ≤ i−R (LB = 25 primary, 20/40 neighborhood)
- *     — levels must come from the last LB bars.
- *   · at signal bar i (decision price = close[i], entry = open[i+1]):
- *       resDist = nearest pivot-high level ABOVE close, in %
- *       supDist = nearest pivot-low level BELOW close, in %
- *     No level above/below in the window → distance = ∞ → fail-open (allow).
- *   · veto (primary TH = 2.5%): LONG when resDist ≤ TH · SHORT when supDist ≤ TH.
+ * Mechanism (exact): for each signal (15m bar closing at t), read the pair's
+ * 1H klines. Pivot highs/lows over the FULL 1H series (tie-tolerant: a level
+ * holds on retests), but only pivots CONFIRMED by lr later closed bars
+ * (i + lr ≤ j) and FORMED within the last `win` closed 1H bars
+ * (i ≥ j − win + 1) count as live levels — j = last 1H bar with
+ * closeTime ≤ t (closed bars only, no lookahead). The wall distance is
+ * computed from the SIGNAL BAR'S CLOSE (the price known at decision time —
+ * live-implementable):
+ *   LONG : distance to the nearest pivot HIGH above = level/close − 1
+ *   SHORT: distance to the nearest pivot LOW below  = 1 − level/close
+ * Veto the entry when that distance < th. No level on the target side →
+ * trade keeps its room → allowed. Missing 1H data → fail-open (allow).
  *
- * Arms & discipline: anchor parity (1,022t/+0.140) bit-for-bit before anything
- * is read; PASS 0 = outcome by distance-to-opposing-zone at the shipped
- * signals; PASS 1 = TH ∈ {1.5,2.0,2.5,3.0} × R ∈ {2,3} on LB 25. PRE-REGISTERED
- * ship rule: lowest era maxDD among cells with era net ≥ +140.0R AND null t
- * ≥ +0.90; only a selected cell may later run a one-shot holdout — never the
- * grid. EXPLORATORY (labeled, not pre-registered): the PASS-0-derived REVERSE
- * veto — far-from-zone (≥ 2.5%) trades removed — documented only.
+ * PASS A (study, no veto): bucket the ANCHOR book's trades by target-side
+ * wall distance (<1%, 1–2%, 2–3%, 3–4.5%, ≥4.5%, none) — does proximity to
+ * the wall actually predict worse outcomes before any arm is built?
+ * PASS B (arms): grid th ∈ {2.0, 2.5, 3.0}% × pivot lr ∈ {2, 3} × win ∈
+ * {20, 25, 30}. PRIMARY (user's numbers): th=2.5%, lr=2, win=25.
+ * PASS C (the INVERSE, discovered by PASS A): "no wall" trades (price
+ * already beyond all recent 1H structure) are the poison — veto LONG when
+ * the room above exceeds th or no overhead pivot exists (overextension
+ * veto). Shorts untouched (their no-wall bucket is profitable).
  *
- * Rails: the shipped proxy book, copied exactly from the parity-verified
- * labs (MACD 15/26/11 cross + EMA7/30 side, 4H EMA75 close-side gate,
- * tight-ATR (ATR14 < SMA20), BTC regime gate P, armed 4H+1H advisors
- * (both/btc, L2/S1 + L3.5/S2.5), fixed exits (SL 1.5% / TP 3.0%, funding,
- * costs), cooldown 1h, per-pair single position, MAX_HOLD 150, evolving
- * universe.
+ * PRE-REGISTERED selection rule (fixed before the grid is printed):
+ *   choose the cell with the LOWEST era maxDD among cells with era net
+ *   ≥ +140.0R (anchor −3.3R) AND null t ≥ +0.90. Only that cell (plus the
+ *   anchor and the primary for reference) may proceed to holdout.
  *
- * ── RESULT (era 2026-03-01 → 2026-09-12, parity ✓ 1022t/0.140) ──
- *   PASS 0: the hypothesis is INVERTED on this book. Near-zone trades
- *     (dist < 1.5%: 752t at +0.208/t) are the PROFIT ENGINE — the MACD-cross
- *     family fires AT zones because a cross at a level is the bounce itself.
- *     The weak cohort is FAR longs (resDist ≥ 2.5%: 151t at −0.203/t, WR
- *     31.1%) — "clear air above" arrives late for a breakout family.
- *   PASS 1: every proximity-veto cell amputates +153…+171R of profit and
- *     sinks the era net to −14…−29R. PRE-REGISTERED: NO ELIGIBLE CELL.
- *     The proposed S/R veto (short near support / long near resistance)
- *     would have destroyed the shipped book's entire era profit.
- *   EXPLORATORY reverse veto: see the labeled block in the output — the far
- *     longs are the poison, a different (and riskier, n=151t) idea.
+ * Rails: the shipped proxy book bit-for-bit (MACD 15/26/11 core, 4H EMA75,
+ * tight-ATR, regime P ±0.5%/18b, armed 4H+1H advisors, fixed exit SL 1.5% /
+ * TP 2R / MAX_HOLD 150 / funding, cooldown 1h, per-pair lock, evolving
+ * universe). Anchor must reproduce 1,022t/+0.140 exactly before anything
+ * else is read.
  *
+ * ── RESULT (era 2026-03-01 → 2026-09-12, anchor parity ✓ 1022t/0.140) ──
+ *   PASS A (correlation): the near-wall hypothesis is INVERTED on this book.
+ *     Near-wall trades are fine-to-great: <1% +0.133/t, 1–2% +0.422/t (the
+ *     BEST bucket, WR 51.5%). The poison is the opposite end: NO-wall trades
+ *     (price already beyond all recent 1H structure) −0.056/t overall,
+ *     LONGs −0.216/t WR 30.8%; SHORT no-wall is fine (+0.266/t).
+ *     Interpretation: entries near structure sit INSIDE the range where this
+ *     book's edge lives (walls break on MACD-cross momentum); entries with
+ *     no overhead 1H structure are late chases into thin air.
+ *   PASS B (near-wall veto, the user's ask): NO ELIGIBLE CELL. Every cell
+ *     deletes profit — primary (2.5%/2/25) vetoes 826t worth +147.3R
+ *     (LONG +59.7R, SHORT +87.6R). DD improves (42.1 → 19.6–27.9R) but
+ *     only by amputating the book (n 183–340, net ≈ −28…+19R).
+ *   PASS C (inverse overextension veto, LONG-only): all 16 cells lift net
+ *     (+159…+171R, net/t up to +0.189, Δ up to +0.049) and DD eases to
+ *     40.2R, removing ~110–135 late-chase LONGs worth ≈ −21…−28R — but
+ *     null t is negative on every cell (−1.9…−2.6) → fails the
+ *     pre-registered ≥ +0.90 bar. WATCH, not shipped: mechanism is real
+ *     (PASS A bucket monotonicity), sample is not proven.
+ *   VERDICT: the near-wall S/R veto is measured-negative — the wall is
+ *     where the profit lives, not where it dies. The overextension veto is
+ *     the forward-watch candidate if a future era grows the no-wall LONG
+ *     cohort (pre-registered next steps: neighborhood stability + one-shot
+ *     holdout, same discipline as the E12/gateL watch cells).
  * Usage: bun run src/lib/run-proxy-sr-veto-lab.ts
  */
 import type { Kline } from "./types";
@@ -53,7 +72,6 @@ import { getCachedKlines } from "./kline-cache";
 import { advisorVetoForMode, evaluateAdvisor, type StoredAdvisorMetrics } from "./htf-advisor";
 import { LAYER1_PAIRS } from "./tracked-pairs";
 import { emaSeeded, PROXY_WARMUP_BARS } from "./proxy-signal";
-import { BTC_REGIME_LOOKBACK, BTC_REGIME_TH_PCT, BTC_REGIME_EMA } from "./btc-regime";
 import { COSTS, BARS_PER_8H } from "./costs";
 
 const SL_PCT = 0.015, MAX_HOLD = 150, WARMUP = PROXY_WARMUP_BARS, ADV_WINDOW = 400;
@@ -65,7 +83,6 @@ const FUNDING_PER_BAR_R = (COSTS.fundingPctPer8h / 100 / SL_PCT) / BARS_PER_8H;
 const ERA_START = Date.parse("2026-03-01T00:00:00Z"), ERA_END = Date.parse("2026-09-12T12:00:00Z");
 const IS_START = Date.parse("2026-06-01T00:00:00Z");
 const TF_MS = 900_000, H4 = 14_400_000, H1 = 3_600_000;
-const ADV_4H_BARS = 400, ADV_1H_BARS = 720;
 const CFG_4H = { advisorVetoThreshold: 2, advisorDivergenceAgeBars: 4, advisorVwapExtremePct: 3, advisorRsiExtreme: 70, advisorStrongWeight: 2, advisorWeakWeight: 0.5, advisorMacdEnabled: true, advisorMacdWeight: 1, advisorMacdFast: 6, advisorMacdSlow: 14, advisorMacdSignal: 10, advisorStochRsiEnabled: true, advisorStochRsiRsiPeriod: 14, advisorStochRsiStochPeriod: 14, advisorStochRsiKSmooth: 3, advisorStochRsiDSmooth: 3, advisorStochRsiUseD: true, advisorTfLabel: "4H", advisorRsiDivEnabled: true, advisorRsiDivWeight: 1 } as const;
 const CFG_1H = { ...CFG_4H, advisorDivergenceAgeBars: 12, advisorMacdWeight: 0.5, advisorStochRsiRsiPeriod: 8, advisorStochRsiStochPeriod: 8, advisorTfLabel: "1H", advisorRsiDivEnabled: false, advisorRsiDivWeight: 0 };
 const CORE_18 = ["SOL", "ADA", "INJ", "JASMY", "PYTH", "WIF", "PENDLE", "AVAX", "DOT", "DOGE", "LINK", "HYPE", "XRP", "RENDER", "TIA", "APT", "SEI", "WLD"];
@@ -79,6 +96,7 @@ const T_SEP03 = Date.parse("2026-09-03T00:00:00Z"), T_SEP07 = Date.parse("2026-0
 const universeAt = (p: string, t: number) => (t < T_SEP03 ? PRE_0903.includes(p) : t < T_SEP07 ? SEP03_20.includes(p) : t < T_SEP11 ? SEP07_20.includes(p) : SEP11_25.includes(p));
 const toK = (b: any[]): Kline[] => b.map((x) => ({ ...x, quoteVolume: x.volume, trades: 0, isClosed: true } as Kline));
 type Side = "LONG" | "SHORT";
+interface Cell { th: number; lr: number; win: number; mode: "near" | "stretch" }
 const r3 = (v: number) => (Number.isFinite(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(3)}` : "   —  ");
 const f2 = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`;
 
@@ -97,11 +115,7 @@ function exitFor(kl: Kline[], start: number, entry: number, side: Side) {
   const runR = ((isLong ? kl[j].close - entry : entry - kl[j].close) / entry) / SL_PCT;
   return { r: runR - (TAKER_ENTRY_R + STOP_COST_R + (j - start + 1) * FUNDING_PER_BAR_R), exitIdx: j };
 }
-interface BT { pair: string; side: Side; t: number; exitTime: number; r: number; resDist: number; supDist: number }
-const removedCohortOf = (fullArr: BT[], armArr: BT[]) => {
-  const keep = new Set(armArr.map((t) => `${t.pair}|${t.t}|${t.side}`));
-  return fullArr.filter((t) => !keep.has(`${t.pair}|${t.t}|${t.side}`));
-};
+interface BT { pair: string; side: Side; t: number; exitTime: number; r: number; dist: number }
 function stats(ts: BT[]) {
   const n = ts.length || 1;
   const net = ts.reduce((a, t) => a + t.r, 0);
@@ -133,20 +147,38 @@ function nullT(trades: BT[]): number {
   return sd > 0 ? m / (sd / Math.sqrt(ds.length)) : NaN;
 }
 
+/** Pivot indices over the full 1H series (tie-tolerant: a level holds on
+ * retests — a pivot high survives if no neighbor bar has a STRICTLY higher
+ * high; a pivot low if none has a strictly lower low). */
+function pivots(kl: Kline[], lr: number): { highs: number[]; lows: number[] } {
+  const highs: number[] = [], lows: number[] = [];
+  for (let i = lr; i < kl.length - lr; i++) {
+    let okH = true, okL = true;
+    for (let j = i - lr; j <= i + lr; j++) {
+      if (j === i) continue;
+      if (kl[j].high > kl[i].high) okH = false;
+      if (kl[j].low < kl[i].low) okL = false;
+    }
+    if (okH) highs.push(i);
+    if (okL) lows.push(i);
+  }
+  return { highs, lows };
+}
+
 async function main(): Promise<void> {
   const t0 = Date.now();
-  console.log(`════════ PROXY S/R ZONE-VETO — era 2026-03-01 → 2026-09-12 ════════`);
+  console.log(`════════ S/R ROOM-TO-MOVE VETO — era 2026-03-01 → 2026-09-12 — proxy rails ════════`);
 
   const k15 = new Map<string, Kline[]>(), k1h = new Map<string, Kline[]>(), k4h = new Map<string, Kline[]>();
   const since15 = ERA_START - (WARMUP + 60) * TF_MS;
-  const since1h = ERA_START - 600 * H1;
+  const since1h = ERA_START - (ADV_WINDOW + 60) * H1;
   const since4h = ERA_START - 300 * H4;
   for (const p of [...DATA_PAIRS, "BTC"]) {
     try { const b = toK(await getCachedKlines(p, "15m", { startMs: since15, endMs: ERA_END })); if (b.length >= WARMUP + 10) k15.set(p, b); } catch { /* */ }
     try { const b = toK(await getCachedKlines(p, "1h", { startMs: since1h, endMs: ERA_END })); if (b.length >= 200) k1h.set(p, b); } catch { /* */ }
     try { const b = toK(await getCachedKlines(p, "4h", { startMs: since4h, endMs: ERA_END })); if (b.length >= 100) k4h.set(p, b); } catch { /* */ }
   }
-  console.log(`loaded ${k15.size}×15m · ${k4h.size}×4h in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+  console.log(`loaded ${k15.size}×15m · ${k1h.size}×1h · ${k4h.size}×4h in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 
   const advisorStates = (kl: Kline[], cfg: Parameters<typeof evaluateAdvisor>[1]): Map<number, StoredAdvisorMetrics> => {
     const m = new Map<number, StoredAdvisorMetrics>();
@@ -161,7 +193,6 @@ async function main(): Promise<void> {
   const btc1hKl = k1h.get("BTC");
   if (!btc1hKl) { console.log("BTC 1H klines missing — aborting."); return; }
   const base1hBtc = advisorStates(btc1hKl, CFG_1H);
-  console.log(`advisors built in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 
   const mkLookup = <T,>(m: Map<number, T>) => {
     const keys = [...m.keys()].sort((a, b) => a - b);
@@ -192,20 +223,50 @@ async function main(): Promise<void> {
   const btcKl = k4h.get("BTC");
   if (!btcKl) { console.log("BTC 4h klines missing — aborting."); return; }
   const btcCloses = btcKl.map((k) => k.close);
-  const btcEma75 = emaSeeded(btcCloses, BTC_REGIME_EMA);
+  const btcEma75 = emaSeeded(btcCloses, 75);
   const btcT = btcKl.map((k) => k.closeTime);
-  const regimeAt = (t: number): "up" | "down" | "chop" | undefined => {
+  const regimeOk = (side: Side, t: number): boolean => {
     let lo = 0, hi = btcT.length - 1, best = -1;
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (btcT[mid] <= t) { best = mid; lo = mid + 1; } else hi = mid - 1; }
-    if (best < BTC_REGIME_LOOKBACK) return undefined;
-    const now = btcEma75[best], before = btcEma75[best - BTC_REGIME_LOOKBACK];
-    if (!Number.isFinite(now) || !Number.isFinite(before) || before <= 0) return undefined;
-    const s = (100 * (now - before)) / before;
-    return s > BTC_REGIME_TH_PCT ? "up" : s < -BTC_REGIME_TH_PCT ? "down" : "chop";
+    if (best < 18 || !Number.isFinite(btcEma75[best]) || !Number.isFinite(btcEma75[best - 18])) return side === "SHORT";
+    const slope = (btcEma75[best] - btcEma75[best - 18]) / btcEma75[best - 18];
+    const reg = slope > 0.005 ? "up" : slope < -0.005 ? "down" : "chop";
+    return side === "LONG" ? reg !== "chop" : reg !== "up";
   };
 
-  // Per-pair 15m precompute + CONFIRMED pivot level lists per R.
-  interface PC { kl: Kline[]; hist: number[]; emaF: number[]; emaS: number[]; atr: number[]; atrSma: number[]; piv: Map<number, { hiIdx: number[]; hiLvl: number[]; loIdx: number[]; loLvl: number[] }> }
+  // 1H pivot tables per pair (both lr variants), computed once.
+  const piv = new Map<string, Map<number, { highs: number[]; lows: number[] }>>();
+  const kl1hT = new Map<string, number[]>();
+  for (const [p, kl] of k1h) {
+    kl1hT.set(p, kl.map((k) => k.closeTime));
+    const m = new Map<number, { highs: number[]; lows: number[] }>();
+    for (const lr of [2, 3]) m.set(lr, pivots(kl, lr));
+    piv.set(p, m);
+  }
+  /** Wall distance for a signal at time t with reference price ref:
+   * LONG → distance to the nearest confirmed pivot HIGH above ref within the
+   * last `win` closed 1H bars; SHORT → nearest pivot LOW below. +Infinity =
+   * no wall (full room). */
+  const wallDist = (p: string, t: number, side: Side, ref: number, lr: number, win: number): number => {
+    const ts = kl1hT.get(p), pv = piv.get(p)?.get(lr);
+    if (!ts || !pv) return Infinity;
+    let lo = 0, hi = ts.length - 1, j = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (ts[mid] <= t) { j = mid; lo = mid + 1; } else hi = mid - 1; }
+    if (j < 0) return Infinity;
+    const from = Math.max(0, j - win + 1);
+    const idxs = side === "LONG" ? pv.highs : pv.lows;
+    let bestDist = Infinity;
+    for (const i of idxs) {
+      if (i < from) continue;
+      if (i > j - lr) break; // not yet confirmed by lr closed bars at time t
+      const level = side === "LONG" ? k1h.get(p)![i].high : k1h.get(p)![i].low;
+      const d = side === "LONG" ? level / ref - 1 : 1 - level / ref;
+      if (d > 0 && d < bestDist) bestDist = d;
+    }
+    return bestDist;
+  };
+
+  interface PC { kl: Kline[]; hist: number[]; emaF: number[]; emaS: number[]; atr: number[]; atrSma: number[] }
   const S = new Map<string, PC>();
   for (const p of DATA_PAIRS) {
     const raw = k15.get(p); if (!raw) continue;
@@ -234,51 +295,11 @@ async function main(): Promise<void> {
     const fA = emaSeeded(closes, 15), sA = emaSeeded(closes, 26);
     const line = fA.map((v, i) => v - sA[i]);
     const sig = emaSeeded(line.map((v) => (Number.isFinite(v) ? v : 0)), 11);
-    const piv = new Map<number, { hiIdx: number[]; hiLvl: number[]; loIdx: number[]; loLvl: number[] }>();
-    for (const R of [2, 3] as const) {
-      const hiIdx: number[] = [], hiLvl: number[] = [], loIdx: number[] = [], loLvl: number[] = [];
-      for (let j = R; j < kl.length - R; j++) {
-        let isHi = true, isLo = true;
-        for (let w = j - R; w <= j + R; w++) {
-          if (w === j) continue;
-          if (kl[w].high >= kl[j].high) isHi = false;
-          if (kl[w].low <= kl[j].low) isLo = false;
-          if (!isHi && !isLo) break;
-        }
-        if (isHi) { hiIdx.push(j); hiLvl.push(kl[j].high); }
-        if (isLo) { loIdx.push(j); loLvl.push(kl[j].low); }
-      }
-      piv.set(R, { hiIdx, hiLvl, loIdx, loLvl });
-    }
-    S.set(p, { kl, hist: line.map((v, i) => v - sig[i]), emaF: emaSeeded(closes, 7), emaS: emaSeeded(closes, 30), atr, atrSma, piv });
+    S.set(p, { kl, hist: line.map((v, i) => v - sig[i]), emaF: emaSeeded(closes, 7), emaS: emaSeeded(closes, 30), atr, atrSma });
   }
-  console.log(`pairs with data: ${S.size} · pivots in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+  console.log(`pairs with data: ${S.size} · 1H pivots in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 
-  /** Nearest CONFIRMED level above/below close[i] from pivots in the last LB bars.
-   * resDist/supDist in % (Infinity when no level on that side in the window). */
-  function nearestDistances(pc: PC, i: number, R: number, LB: number): { resDist: number; supDist: number } {
-    const { kl, piv } = pc;
-    const close = kl[i].close;
-    const pv = piv.get(R)!;
-    let resDist = Infinity, supDist = Infinity;
-    const jLo = Math.max(0, i - LB), jHi = i - R; // confirmed by bar i, within LB
-    for (let a = pv.hiIdx.length - 1; a >= 0; a--) {
-      const j = pv.hiIdx[a];
-      if (j < jLo) break;
-      if (j > jHi) continue;
-      if (pv.hiLvl[a] > close) { const d = (100 * (pv.hiLvl[a] - close)) / close; if (d < resDist) resDist = d; }
-    }
-    for (let a = pv.loIdx.length - 1; a >= 0; a--) {
-      const j = pv.loIdx[a];
-      if (j < jLo) break;
-      if (j > jHi) continue;
-      if (pv.loLvl[a] < close) { const d = (100 * (close - pv.loLvl[a])) / close; if (d < supDist) supDist = d; }
-    }
-    return { resDist, supDist };
-  }
-
-  type Arm = "off" | { th: number; R: number; LB: number };
-  const book = (arm: Arm): BT[] => {
+  const book = (cell: Cell): BT[] => {
     const out: BT[] = [];
     for (const [p, pc] of S) {
       const { kl, hist, emaF, emaS, atr, atrSma } = pc;
@@ -296,21 +317,23 @@ async function main(): Promise<void> {
         if (!side) continue;
         if (!allowed75(p, side, t)) continue;
         if (!(Number.isFinite(atr[i]) && Number.isFinite(atrSma[i]) && atr[i] < atrSma[i])) continue;
-        const rg = regimeAt(t);
-        if (rg && ((side === "LONG" && rg === "chop") || (side === "SHORT" && rg === "up"))) continue;
+        if (!regimeOk(side, t)) continue;
         const th4 = side === "LONG" ? 2 : 1;
         if (advisorVetoForMode(armed4hAt.get(p)?.(t), armed4hAt.get("BTC")?.(t), side, th4, "both").status === "veto") continue;
         const th1 = side === "LONG" ? 3.5 : 2.5;
         if (advisorVetoForMode(undefined, base1hBtcAt(t), side, th1, "btc").status === "veto") continue;
-        const { resDist, supDist } = nearestDistances(pc, i, arm === "off" ? 2 : arm.R, arm === "off" ? 25 : arm.LB);
-        if (arm !== "off") {
-          if (side === "LONG" && resDist <= arm.th) continue;
-          if (side === "SHORT" && supDist <= arm.th) continue;
-        }
+        // S/R room-to-move: distance from the SIGNAL close (decision-time price).
+        // th = Infinity (anchor) vetoes nothing.
+        const dist = wallDist(p, t, side, kl[i].close, cell.lr, cell.win);
+        if (cell.mode === "stretch") {
+          // Inverse veto (LONG-only): too much room = price beyond all recent
+          // 1H structure = overextension. SHORT untouched by measurement.
+          if (side === "LONG" && (!Number.isFinite(dist) || dist > cell.th)) continue;
+        } else if (Number.isFinite(cell.th) && dist < cell.th) continue;
         const idx = i + 1;
         if (idx >= kl.length - 1 || idx <= busy || t < flatFrom) continue;
         const ex = exitFor(kl, idx, kl[idx].open, side);
-        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, resDist, supDist });
+        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, dist });
         busy = ex.exitIdx;
         flatFrom = kl[ex.exitIdx].closeTime + COOLDOWN_MS;
       }
@@ -318,79 +341,95 @@ async function main(): Promise<void> {
     return out;
   };
 
+  // ── Parity (anchor: th = Infinity → no S/R veto) ──
+  const ANCHOR: Cell = { th: Infinity, lr: 2, win: 25, mode: "near" };
+  const anchor = book(ANCHOR);
+  const a0 = stats(anchor);
+  const parityOk = a0.n === 1022 && Math.abs(a0.netPerT - 0.140) <= 0.0006 + 1e-9;
+  console.log(`  PARITY anchor got ${a0.n}t/${a0.netPerT.toFixed(3)} exp 1022t/0.140 ${parityOk ? "✓" : "✗"}`);
+  if (!parityOk) { console.log("PARITY FAILED — aborting."); return; }
+  const r0 = a0.netPerT;
+
   const isOos = (ts: BT[]) => {
     const is = ts.filter((t) => t.t < IS_START), oos = ts.filter((t) => t.t >= IS_START);
     const mp = (a: BT[]) => (a.length ? a.reduce((x, t) => x + t.r, 0) / a.length : NaN);
     return `${mp(is).toFixed(3)}→${mp(oos).toFixed(3)}`;
   };
 
-  // ── Anchor parity ──
-  const off = book("off");
-  const aO = stats(off);
-  const parityOk = aO.n === 1022 && Math.abs(aO.netPerT - 0.140) <= 0.0006 + 1e-9;
-  console.log(`  PARITY got ${aO.n}t/${aO.netPerT.toFixed(3)}  exp 1022t/0.140  ${parityOk ? "✓" : "✗"}`);
-  if (!parityOk) { console.log("PARITY FAILED — aborting."); return; }
-
-  // ── PASS 0: outcome by distance-to-OPPOSING-zone at the shipped signals ──
-  const distOf = (t: BT): number => (t.side === "LONG" ? t.resDist : t.supDist);
-  const bucket = (lbl: string, lo: number, hi: number) => {
-    const arr = off.filter((t) => distOf(t) >= lo && distOf(t) < hi);
+  // ── PASS A: does wall proximity predict worse outcomes? (anchor trades) ──
+  console.log(`\n── PASS A · wall distance vs outcome (anchor, dist from signal close) ──`);
+  const bkt = (lbl: string, lo: number, hi: number, pool: BT[]) => {
+    const arr = pool.filter((t) => t.dist >= lo && t.dist < hi);
     const s = stats(arr);
-    console.log(`  ${lbl.padEnd(16)} ${String(s.n).padStart(5)}t  ${r3(s.netPerT).padStart(8)}/t  net ${f2(s.net).padStart(8)}  WR ${s.wr.toFixed(1).padStart(5)}%`);
+    console.log(`  ${lbl.padEnd(14)} ${String(s.n).padStart(5)}t  ${r3(s.netPerT).padStart(8)}/t  net ${f2(s.net).padStart(8)}  WR ${s.wr.toFixed(1).padStart(5)}%`);
   };
-  console.log(`\n── PASS 0 · distance to opposing zone (res for LONG, sup for SHORT) ──`);
-  bucket("< 1.5%", 0, 1.5);
-  bucket("1.5–2.5%", 1.5, 2.5);
-  bucket("2.5–3.0%", 2.5, 3.0);
-  bucket("3.0–5.0%", 3.0, 5.0);
-  bucket("≥ 5.0%", 5.0, Infinity);
-  bucket("no level (∞)", Infinity, Infinity);
-  console.log(`  — by side (primary 2.5% window) —`);
-  for (const sd of ["LONG", "SHORT"] as const) {
-    const arr = off.filter((t) => t.side === sd);
-    const near = arr.filter((t) => distOf(t) < 2.5);
-    const far = arr.filter((t) => distOf(t) >= 2.5);
-    const sN = stats(near), sF = stats(far);
-    console.log(`  ${sd}: near<2.5% ${sN.n}t ${r3(sN.netPerT)}/t WR ${sN.wr.toFixed(1)}%  ·  far≥2.5% ${sF.n}t ${r3(sF.netPerT)}/t WR ${sF.wr.toFixed(1)}%`);
+  for (const [sd, pool] of [["ALL", anchor], ["LONG", anchor.filter((t) => t.side === "LONG")], ["SHORT", anchor.filter((t) => t.side === "SHORT")]] as const) {
+    console.log(`  — ${sd} (wall = resistance above for LONG / support below for SHORT) —`);
+    bkt("<1%", 0, 0.01, pool);
+    bkt("1–2%", 0.01, 0.02, pool);
+    bkt("2–3%", 0.02, 0.03, pool);
+    bkt("3–4.5%", 0.03, 0.045, pool);
+    bkt("≥4.5%", 0.045, Infinity, pool);
+    const none = pool.filter((t) => !Number.isFinite(t.dist));
+    const sN = stats(none);
+    console.log(`  ${"no wall".padEnd(14)} ${String(sN.n).padStart(5)}t  ${r3(sN.netPerT).padStart(8)}/t  net ${f2(sN.net).padStart(8)}  WR ${sN.wr.toFixed(1).padStart(5)}%`);
   }
 
-  // ── PASS 1: proximity-veto grid ──
-  const row = (lbl: string, ts: BT[]) => {
-    const s = stats(ts);
-    const rem = stats(removedCohortOf(off, ts));
-    console.log(`${lbl.padEnd(20)} ${String(s.n).padStart(5)}t | ${f2(s.net).padStart(8)} | ${r3(s.netPerT).padStart(7)} | ${s.wr.toFixed(1).padStart(5)}% | ${s.maxDD.toFixed(1).padStart(5)}R | ${(Number.isFinite(nullT(ts)) ? nullT(ts).toFixed(2) : "—").padStart(6)} | ${isOos(ts)} | removed ${String(rem.n).padStart(4)}t ${f2(rem.net).padStart(7)}R`);
-  };
-  console.log(`\narm                 |    n   |   net R  |  net/t  |   WR   |   DD   | null t | IS/OOS        | removed cohort`);
-  row("off (anchor)", off);
-  const cells: { th: number; R: number; LB: number }[] = [];
-  for (const th of [1.5, 2.0, 2.5, 3.0]) for (const R of [2, 3]) cells.push({ th, R, LB: 25 });
-  const results = cells.map((c) => ({ c, s: stats(book(c)) }));
-  results.sort((a, b) => a.s.maxDD - b.s.maxDD);
-  for (const { c, s } of results) row(`th=${c.th.toFixed(1)} R=${c.R} LB=${c.LB}`, book(c));
-
-  const eligible = results.filter((r) => r.s.net >= 140.0 && nullT(book(r.c)) >= 0.90);
-  const pick = eligible[0]; // results already sorted by maxDD
-  console.log(`\nPRE-REGISTERED RULE: lowest DD among era net ≥ +140.0R & null ≥ +0.90 → ${pick ? `th=${pick.c.th} R=${pick.c.R} LB=${pick.c.LB} (DD ${pick.s.maxDD.toFixed(1)}R, net ${f2(pick.s.net)}, ${pick.s.n}t)` : "NO ELIGIBLE CELL"}`);
-  if (pick) {
-    for (const LB of [20, 40] as const) {
-      const c = { ...pick.c, LB };
-      const s = stats(book(c));
-      console.log(`  neighborhood LB=${LB}: ${s.n}t  ${f2(s.net)}R  ${r3(s.netPerT)}/t  DD ${s.maxDD.toFixed(1)}R  null ${(Number.isFinite(nullT(book(c))) ? nullT(book(c)).toFixed(2) : "—")}`);
+  // ── PASS B: the near-wall grid (the user's hypothesis) ──
+  const rows: { c: Cell; s: ReturnType<typeof stats>; nt: number }[] = [];
+  for (const th of [0.02, 0.025, 0.03]) {
+    for (const lr of [2, 3]) {
+      for (const win of [20, 25, 30]) {
+        const ts = book({ th, lr, win, mode: "near" });
+        rows.push({ c: { th, lr, win, mode: "near" }, s: stats(ts), nt: nullT(ts) });
+      }
     }
   }
-
-  // ── EXPLORATORY (PASS-0-derived, NOT pre-registered — labeled as such):
-  // the REVERSE veto. PASS 0 showed far-from-zone longs are the weak cohort
-  // (resDist ≥ 2.5%: −0.203/t) — "clear air above" is LATE for this breakout
-  // family. Measured here only to document whether it deserves a formal
-  // pre-registered lab, never shipped from this run.
-  console.log(`\n── EXPLORATORY reverse veto (far ≥ 2.5% removed; PASS-0-derived, not pre-registered) ──`);
-  for (const sf of ["LONG", "SHORT", "BOTH"] as const) {
-    const ts = off.filter((t) => !(distOf(t) >= 2.5 && (sf === "BOTH" || t.side === sf)));
-    const s = stats(ts);
-    const rem = stats(removedCohortOf(off, ts));
-    console.log(`  far-veto ${sf.padEnd(5)} ${String(s.n).padStart(5)}t  ${f2(s.net)}R  ${r3(s.netPerT)}/t  DD ${s.maxDD.toFixed(1)}R  null ${(Number.isFinite(nullT(ts)) ? nullT(ts).toFixed(2) : "—")}  removed ${rem.n}t ${f2(rem.net)}R (${r3(rem.netPerT)}/t)`);
+  console.log(`\n── PASS B · near-wall grid th × lr × win (era) ──`);
+  console.log(`th      lr win |    n   |  net R  |  net/t  |   WR   |   DD   | null t | IS/OOS`);
+  for (const r of [...rows].sort((a, b) => a.s.maxDD - b.s.maxDD)) {
+    const prim = r.c.th === 0.025 && r.c.lr === 2 && r.c.win === 25;
+    console.log(`${(r.c.th * 100).toFixed(1)}%   ${String(r.c.lr).padStart(2)} ${String(r.c.win).padStart(3)} | ${String(r.s.n).padStart(5)}t | ${f2(r.s.net).padStart(7)} | ${r.s.netPerT.toFixed(3).padStart(7)}${prim ? "*" : " "} | ${r.s.wr.toFixed(1).padStart(5)}% | ${r.s.maxDD.toFixed(1).padStart(5)}R | ${(Number.isFinite(r.nt) ? r.nt.toFixed(2) : "—").padStart(6)} | ${isOos(book(r.c))}  (Δ ${r.s.netPerT - r0 >= 0 ? "+" : "−"}${Math.abs(r.s.netPerT - r0).toFixed(3)})`);
   }
+  const eligible = rows.filter((r) => r.s.net >= 140.0 && r.nt >= 0.90);
+  const pick = [...eligible].sort((a, b) => a.s.maxDD - b.s.maxDD)[0];
+  console.log(`PRE-REGISTERED RULE: lowest DD among era net ≥ +140.0R & null ≥ +0.90 → ${pick ? `th=${pick.c.th * 100}% lr=${pick.c.lr} win=${pick.c.win} (DD ${pick.s.maxDD.toFixed(1)}R, net ${f2(pick.s.net)}, ${pick.s.n}t)` : "NO ELIGIBLE CELL"}`);
+
+  // ── PASS C: the inverse — "too much room" (overextension) veto ──
+  // PASS A found the poison sits where the user's hypothesis doesn't: trades
+  // with NO nearby wall (price beyond all recent 1H structure) lose, LONGs
+  // worst (−0.216/t, WR 30.8%). Thresholds around the 4.5% bucket boundary
+  // where the ALL bucket turns negative; neighbors for stability.
+  console.log(`\n── PASS C · inverse veto: LONG with room > th or no wall (overextension) ──`);
+  console.log(`th      lr win |    n   |  net R  |  net/t  |   WR   |   DD   | null t | IS/OOS`);
+  const invRows: { c: Cell; s: ReturnType<typeof stats>; nt: number }[] = [];
+  for (const th of [0.03, 0.035, 0.045, 0.06]) {
+    for (const [lr, win] of [[2, 20], [2, 25], [2, 30], [3, 25]] as const) {
+      const ts = book({ th, lr, win, mode: "stretch" });
+      invRows.push({ c: { th, lr, win, mode: "stretch" }, s: stats(ts), nt: nullT(ts) });
+    }
+  }
+  for (const r of [...invRows].sort((a, b) => b.s.net - a.s.net)) {
+    console.log(`${(r.c.th * 100).toFixed(1)}%   ${String(r.c.lr).padStart(2)} ${String(r.c.win).padStart(3)} | ${String(r.s.n).padStart(5)}t | ${f2(r.s.net).padStart(7)} | ${r.s.netPerT.toFixed(3).padStart(7)}  | ${r.s.wr.toFixed(1).padStart(5)}% | ${r.s.maxDD.toFixed(1).padStart(5)}R | ${(Number.isFinite(r.nt) ? r.nt.toFixed(2) : "—").padStart(6)} | ${isOos(book(r.c))}  (Δ ${r.s.netPerT - r0 >= 0 ? "+" : "−"}${Math.abs(r.s.netPerT - r0).toFixed(3)})`);
+  }
+  const invElig = invRows.filter((r) => r.s.net >= 140.0 && r.nt >= 0.90);
+  const invPick = [...invElig].sort((a, b) => a.s.maxDD - b.s.maxDD)[0];
+  console.log(`PRE-REGISTERED RULE: lowest DD among era net ≥ +140.0R & null ≥ +0.90 → ${invPick ? `th=${(invPick.c.th * 100).toFixed(1)}% lr=${invPick.c.lr} win=${invPick.c.win} (DD ${invPick.s.maxDD.toFixed(1)}R, net ${f2(invPick.s.net)}, ${invPick.s.n}t)` : "NO ELIGIBLE CELL"}`);
+
+  // ── Vetoed-cohort anatomy (PRIMARY near cell + the inverse pick) ──
+  const cohort = (lbl: string, armTs: BT[]) => {
+    const keep = new Set(armTs.map((t) => `${t.pair}|${t.t}|${t.side}`));
+    const rem = anchor.filter((t) => !keep.has(`${t.pair}|${t.t}|${t.side}`));
+    const s = stats(rem);
+    console.log(`  ${lbl}: ${s.n}t  ${f2(s.net)}R  (${r3(s.netPerT)}/t)  WR ${s.wr.toFixed(1)}%`);
+    for (const sd of ["LONG", "SHORT"] as const) {
+      const s2 = stats(rem.filter((t) => t.side === sd));
+      console.log(`    ${sd}: ${s2.n}t  ${f2(s2.net)}R  (${r3(s2.netPerT)}/t)  WR ${s2.wr.toFixed(1)}%`);
+    }
+  };
+  console.log(`\n── vetoed cohorts ──`);
+  cohort(`PRIMARY near th=2.5% lr=2 win=25`, book({ th: 0.025, lr: 2, win: 25, mode: "near" }));
+  if (invPick) cohort(`INVERSE th=${(invPick.c.th * 100).toFixed(1)}% lr=${invPick.c.lr} win=${invPick.c.win}`, book(invPick.c));
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 }
