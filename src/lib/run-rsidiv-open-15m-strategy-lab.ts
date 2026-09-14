@@ -25,6 +25,7 @@ import { ema } from "./layer2-signal";
 import { emaSmaSeeded } from "./mexc/mexcFetchers";
 import { emaSeeded } from "./proxy-signal";
 import { BTC_REGIME_LOOKBACK, BTC_REGIME_TH_PCT, BTC_REGIME_EMA } from "./btc-regime";
+import { macdHistogram } from "./proxy-signal";
 import { evaluateAdvisor, advisorVetoForMode, type StoredAdvisorMetrics } from "./htf-advisor";
 
 const ERA_START = Date.parse("2026-03-01T00:00:00Z"), ERA_END = Date.parse("2026-09-12T12:00:00Z");
@@ -161,6 +162,8 @@ async function main(): Promise<void> {
   interface PC {
     kl: Kline[]; e7: number[]; e30: number[]; e50: number[];
     divO: number[]; divC: number[]; volSma: number[]; atr: number[]; rsi7: number[];
+    // MACD histograms keyed "f/s/g" (fast/slow/signal) — PASS D confluence sweep.
+    macd: Map<string, number[]>;
   }
   const S = new Map<string, PC>();
   for (const [p, raw] of k15) {
@@ -192,6 +195,12 @@ async function main(): Promise<void> {
       atr[14] = s / 14;
       for (let i = 15; i < kl.length; i++) atr[i] = (atr[i - 1] * 13 + tr[i]) / 14;
     }
+    // PASS D grid — 20 (f,s,g) settings on closes, same emaSeeded convention as the engine.
+    const macd = new Map<string, number[]>();
+    for (const f of [6, 8, 10, 12, 15])
+      for (const s of [21, 26, 34])
+        for (const g of [9, 10, 11])
+          if (s > f) macd.set(`${f}/${s}/${g}`, macdHistogram(closes, f, s, g));
     S.set(p, {
       kl,
       e7: ema(closes, 7), e30: ema(closes, 30), e50: ema(closes, 50),
@@ -200,6 +209,7 @@ async function main(): Promise<void> {
       volSma,
       atr,
       rsi7: rsi7Wilder(closes),
+      macd,
     });
   }
 
@@ -472,7 +482,11 @@ async function main(): Promise<void> {
   // Same generator as run-layer2-grind-fix-lab.ts bit-for-bit: EMA7/30 side,
   // stretch ≤1.5% from e7, ATR-spike guard, RSI(7)≤78 — but triggered only
   // when a fresh extreme exists. FULL HTF wrapper + DOWN-block.
-  const l2Book = (withExtreme: boolean, ext: number, fresh: number, adv4 = true, adv1 = true): Trade[] => {
+  const l2Book = (
+    withExtreme: boolean, ext: number, fresh: number, adv4 = true, adv1 = true,
+    // PASS D: MACD confluence. mode "off" | "sign" (histogram side-agrees) | "cross" (fresh side-agreeing flip).
+    macdKey = "", macdMode: "off" | "sign" | "cross" = "off",
+  ): Trade[] => {
     const out: Trade[] = [];
     for (const [p, pc] of S) {
       const { kl, e7, e30, atr, rsi7, divO } = pc;
@@ -496,6 +510,18 @@ async function main(): Promise<void> {
           if (rangePct / atrPct > 2.0) continue;
         }
         if (side === "LONG" && Number.isFinite(rsi7[i]) && rsi7[i] > 78) continue;
+        if (macdMode !== "off" && macdKey) {
+          const h = pc.macd.get(macdKey);
+          const hv = h?.[i];
+          const hp = i > 0 ? h?.[i - 1] : undefined;
+          if (!hv || !Number.isFinite(hv) || (macdMode === "cross" && hp !== undefined && !Number.isFinite(hp))) continue;
+          const sideOk = side === "LONG" ? hv >= 0 : hv <= 0;
+          if (macdMode === "sign") { if (!sideOk) continue; }
+          else {
+            const crossed = side === "LONG" ? (hp ?? 1) < 0 && hv >= 0 : (hp ?? -1) > 0 && hv <= 0;
+            if (!crossed) continue;
+          }
+        }
         if (withExtreme) {
           let has = false;
           for (let j = Math.max(0, i - fresh + 1); j <= i; j++) {
@@ -580,6 +606,44 @@ async function main(): Promise<void> {
     const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
     const nt = nullT(tr);
     console.log(`${a.name.padEnd(14)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "−"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "—").padStart(6)} | ${r3(is)}→${r3(oos)}`);
+  }
+
+  // ── PASS D · MACD confluence sweep on the E10·f3 book ──
+  // Partner filter for div(open): a parametrized MACD on 15m closes must
+  // side-agree with the trade (histogram ≥0 for LONG / ≤0 for SHORT).
+  //   mode "sign"  = state agreement (histogram currently on the trade's side)
+  //   mode "cross" = fresh flip (side-agreeing zero-cross on the JUST-CLOSED bar)
+  // 20 (fast,slow,signal) cells × 2 modes, all other rails identical. Anchor:
+  // E10·f3 with the gate off must reproduce +161.0R bit-for-bit.
+  console.log(`\n── PASS D · MACD confluence on E10·f3 · 20 settings × {sign, cross} ──`);
+  console.log(`setting      | mode  |    n   |  net R  |  net/t  |   WR   |  Mar–May |  Jun–Jul |  Aug–Sep |   DD   | null t | OOS/IS`);
+  const anchorD = l2Book(true, 10, 3);
+  const sAnchor = stats(anchorD);
+  console.log(`${"(gate off)".padEnd(12)} |  —    | ${String(sAnchor.n).padStart(5)}t | ${sAnchor.net >= 0 ? "+" : "−"}${Math.abs(sAnchor.net).toFixed(1).padStart(6)} | ${r3(sAnchor.netPerT)} | ${sAnchor.wr.toFixed(1).padStart(5)}% | ${winNet(anchorD, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(anchorD, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(anchorD, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${sAnchor.maxDD.toFixed(0).padStart(5)}R |        |`);
+  const keysD: string[] = [];
+  for (const f of [6, 8, 10, 12, 15]) for (const s of [21, 26, 34]) for (const g of [9, 10, 11]) if (s > f) keysD.push(`${f}/${s}/${g}`);
+  for (const key of keysD) {
+    for (const mode of ["sign", "cross"] as const) {
+      const tr = l2Book(true, 10, 3, true, true, key, mode);
+      const s = stats(tr);
+      const is = tr.filter((t) => t.t < IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t < IS_START).length);
+      const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
+      const nt = nullT(tr);
+      console.log(`${key.padEnd(12)} | ${mode.padEnd(5)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "−"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "—").padStart(6)} | ${r3(is)}→${r3(oos)}`);
+    }
+  }
+
+  // Blocked-cohort autopsy for the most robust cell (6/26/10 cross): the gate
+  // must remove poison, not profitable trades. (Same standard as HA, E10.)
+  {
+    const bestKey = "6/26/10";
+    const candD = l2Book(true, 10, 3, true, true, bestKey, "cross");
+    const keepD = new Set(candD.map((t) => `${t.pair}|${t.t}|${t.side}`));
+    const blocked = anchorD.filter((t) => !keepD.has(`${t.pair}|${t.t}|${t.side}`));
+    const bs = stats(blocked), bnt = nullT(blocked);
+    const bl = blocked.filter((t) => t.side === "LONG"), bsh = blocked.filter((t) => t.side === "SHORT");
+    console.log(`\n${bestKey} cross-mode blocked cohort: ${bs.n}t · net ${(bs.net >= 0 ? "+" : "")}${bs.net.toFixed(1)}R · avg ${r3(bs.netPerT)}/t · WR ${bs.wr.toFixed(1)}% · null t ${Number.isFinite(bnt) ? bnt.toFixed(2) : "—"}`);
+    console.log(`  blocked LONG ${bl.length}t ${r3(stats(bl).netPerT)}/t · blocked SHORT ${bsh.length}t ${r3(stats(bsh).netPerT)}/t`);
   }
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
