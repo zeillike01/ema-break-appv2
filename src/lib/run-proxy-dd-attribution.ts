@@ -84,7 +84,7 @@ function exitFor(kl: Kline[], start: number, entry: number, side: Side, kind: "l
   const cost = TAKER_ENTRY_R + STOP_COST_R + (j - start + 1) * FUNDING_PER_BAR_R;
   return { r: gr - cost, exitIdx: j };
 }
-interface BT { pair: string; side: Side; t: number; exitTime: number; r: number; reg: string; rvol: number; atrR: number }
+interface BT { pair: string; side: Side; t: number; exitTime: number; r: number; reg: string; rvol: number; atrR: number; ei: number; xi: number; entry: number; bsl: number }
 function stats(ts: BT[]) {
   const n = ts.length || 1;
   const net = ts.reduce((a, t) => a + t.r, 0);
@@ -139,6 +139,12 @@ async function main(): Promise<void> {
     const r = regimeP(t);
     if (side === "LONG") return r !== "chop";
     return r !== "up";
+  };
+  const btcSlopeAt = (t: number): number => {
+    let lo = 0, hi = btcT.length - 1, best = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (btcT[mid] <= t) { best = mid; lo = mid + 1; } else hi = mid - 1; }
+    if (best < 18 || !Number.isFinite(btcEma75[best]) || !Number.isFinite(btcEma75[best - 18])) return NaN;
+    return (btcEma75[best] - btcEma75[best - 18]) / btcEma75[best - 18];
   };
 
   const mkLookup = <T,>(m: Map<number, T>) => {
@@ -241,7 +247,7 @@ async function main(): Promise<void> {
         const rvol = Number.isFinite(volMa[i]) && volMa[i] > 0 ? vol[i] / volMa[i] : NaN;
         const atrR = Number.isFinite(atrSma[i]) && atrSma[i] > 0 ? atr[i] / atrSma[i] : NaN;
         const ex = exitFor(kl, idx, kl[idx].open, side, "fixed");
-        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, reg, rvol, atrR });
+        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, reg, rvol, atrR, ei: idx, xi: ex.exitIdx, entry: kl[idx].open, bsl: btcSlopeAt(t) });
         busy = ex.exitIdx;
         flatFrom = kl[ex.exitIdx].closeTime + COOLDOWN_MS;
       }
@@ -345,6 +351,40 @@ async function main(): Promise<void> {
   console.log(`  median atrR at entry — era ${med(R0.map((t) => t.atrR)).toFixed(2)} · DD window ${med(ddWin.map((t) => t.atrR)).toFixed(2)}`);
   printMap("  July ex-post: with old 1.5× volume veto:", byKey(july, (t) => (Number.isFinite(t.rvol) && t.rvol < 1.5 ? "rvol<1.5 (vetoed)" : "rvol≥1.5 (kept)")));
   printMap("  Jun28–Jul23 ex-post with 1.5× veto:", byKey(ddWin, (t) => (Number.isFinite(t.rvol) && t.rvol < 1.5 ? "rvol<1.5 (vetoed)" : "rvol≥1.5 (kept)")));
+
+  // ── 6. Anatomy of full stops: BTC & EMA75 behavior during the trade ──
+  const stops = R0.filter((t) => t.r <= -1.0), tps = R0.filter((t) => t.r >= 1.8);
+  const btc15 = k15.get("BTC");
+  const lbCl = (arr: Kline[], ts: number) => { let lo = 0, hi = arr.length - 1, b = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (arr[m].closeTime >= ts) { b = m; hi = m - 1; } else lo = m + 1; } return b; };
+  const emaAt = (p: string, ts: number) => { const e = ema75.get(p); if (!e) return NaN; let lo = 0, hi = e.t.length - 1, b = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (e.t[m] <= ts) { b = m; lo = m + 1; } else hi = m - 1; } return b >= 0 ? e.ema[b] : NaN; };
+  const feats = (tr: BT) => {
+    const e75 = emaAt(tr.pair, tr.t);
+    const stretch = Number.isFinite(e75) && e75 > 0 ? (tr.side === "LONG" ? (tr.entry / e75 - 1) : (1 - tr.entry / e75)) * 100 : NaN;
+    let crossed = false;
+    const e = ema75.get(tr.pair);
+    if (e) for (let j = 0; j < e.t.length; j++) { if (e.t[j] > tr.t && e.t[j] <= tr.exitTime) { if (tr.side === "LONG" ? e.close[j] < e.ema[j] : e.close[j] > e.ema[j]) { crossed = true; break; } } }
+    let bret = NaN;
+    if (btc15) { const i0 = lbCl(btc15, tr.t + 1), i1 = lbCl(btc15, tr.exitTime); if (i0 >= 0 && i1 >= 0) bret = (tr.side === "LONG" ? 1 : -1) * (btc15[i1].close / btc15[i0].open - 1) * 100; }
+    return { stretch, crossed, bret };
+  };
+  const sumFeats = (arr: BT[]) => {
+    const st = arr.map((t) => feats(t));
+    const vals = (k: "stretch" | "bret") => st.map((f) => f[k]).filter(Number.isFinite);
+    const share = (pred: (f: ReturnType<typeof feats>) => boolean) => (100 * st.filter(pred).length) / (st.length || 1);
+    return { medSt: med(vals("stretch")), near: share((f) => Number.isFinite(f.stretch) && f.stretch < 0.5), far: share((f) => Number.isFinite(f.stretch) && f.stretch > 2), crossed: share((f) => f.crossed), medB: med(vals("bret")), bAgt: share((f) => Number.isFinite(f.bret) && f.bret < -0.25), bAgtBig: share((f) => Number.isFinite(f.bret) && f.bret < -0.75) };
+  };
+  const fs = sumFeats(stops), ft = sumFeats(tps);
+  console.log(`\n── 6. Anatomy of full stops (${stops.length}) vs TPs (${tps.length}) — BTC & EMA75 behavior ──`);
+  console.log(`  entry dist to pair 4H EMA75 (dir-adj): stops median ${fs.medSt.toFixed(2)}% (within 0.5%: ${fs.near.toFixed(0)}% · beyond 2%: ${fs.far.toFixed(0)}%) · TPs median ${ft.medSt.toFixed(2)}% (${ft.near.toFixed(0)}% / ${ft.far.toFixed(0)}%)`);
+  console.log(`  pair 4H closed across EMA75 against the trade during window: stops ${fs.crossed.toFixed(0)}% · TPs ${ft.crossed.toFixed(0)}%`);
+  console.log(`  BTC move during trade (direction-adj median): stops ${fs.medB.toFixed(2)}% · TPs ${ft.medB.toFixed(2)}%`);
+  console.log(`  BTC moved >0.25% AGAINST: stops ${fs.bAgt.toFixed(0)}% (strong >0.75%: ${fs.bAgtBig.toFixed(0)}%) · TPs ${ft.bAgt.toFixed(0)}% (${ft.bAgtBig.toFixed(0)}%)`);
+  const joint = (arr: BT[]) => { let flip = 0, idio = 0, midr = 0; for (const tr of arr) { const f = feats(tr); const agt = Number.isFinite(f.bret) && f.bret < -0.25; if (agt && f.crossed) flip++; else if (!agt && !f.crossed && Number.isFinite(f.bret) && f.bret >= 0) idio++; else midr++; } return { flip, idio, midr }; };
+  const js = joint(stops), jd = joint(ddWin.filter((t) => t.r <= -1.0));
+  console.log(`  stop taxonomy (era): regime-flip (BTC against + pair crossed EMA75) ${js.flip} (${(100 * js.flip / (stops.length || 1)).toFixed(0)}%) · idiosyncratic (BTC with + no cross) ${js.idio} (${(100 * js.idio / (stops.length || 1)).toFixed(0)}%) · mixed ${js.midr} (${(100 * js.midr / (stops.length || 1)).toFixed(0)}%)`);
+  console.log(`  stop taxonomy (DD-window stops only): flip ${jd.flip} (${(100 * jd.flip / (ddWin.filter((t) => t.r <= -1.0).length || 1)).toFixed(0)}%) · idio ${jd.idio} (${(100 * jd.idio / (ddWin.filter((t) => t.r <= -1.0).length || 1)).toFixed(0)}%) · mixed ${jd.midr}`);
+  const slopeStops = { neg: stops.filter((t) => Number.isFinite(t.bsl) && (t.side === "LONG" ? t.bsl < 0 : t.bsl > 0)).length, pos: stops.filter((t) => Number.isFinite(t.bsl) && (t.side === "LONG" ? t.bsl >= 0 : t.bsl <= 0)).length };
+  console.log(`  stops with BTC 4H EMA75 slope AGAINST at entry: ${slopeStops.neg} (${(100 * slopeStops.neg / (stops.length || 1)).toFixed(0)}%)`);
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 }
 
