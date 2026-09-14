@@ -472,7 +472,7 @@ async function main(): Promise<void> {
   // Same generator as run-layer2-grind-fix-lab.ts bit-for-bit: EMA7/30 side,
   // stretch ≤1.5% from e7, ATR-spike guard, RSI(7)≤78 — but triggered only
   // when a fresh extreme exists. FULL HTF wrapper + DOWN-block.
-  const l2Book = (withExtreme: boolean, ext: number, fresh: number): Trade[] => {
+  const l2Book = (withExtreme: boolean, ext: number, fresh: number, adv4 = true, adv1 = true): Trade[] => {
     const out: Trade[] = [];
     for (const [p, pc] of S) {
       const { kl, e7, e30, atr, rsi7, divO } = pc;
@@ -507,10 +507,14 @@ async function main(): Promise<void> {
         }
         const g = lookup75(p, t);
         if (g !== undefined && ((side === "LONG" && g === "down") || (side === "SHORT" && g === "up"))) continue;
-        const av = advisorVetoForMode(lookupVt(vt4h.get(p), t), undefined, side, side === "LONG" ? 2 : 1, "pair");
-        if (av.status === "veto") continue;
-        const a1 = advisorVetoForMode(undefined, lookupVt(vt1hBtc, t), side, side === "LONG" ? 3.5 : 2.5, "btc");
-        if (a1.status === "veto") continue;
+        if (adv4) {
+          const av = advisorVetoForMode(lookupVt(vt4h.get(p), t), undefined, side, side === "LONG" ? 2 : 1, "pair");
+          if (av.status === "veto") continue;
+        }
+        if (adv1) {
+          const a1 = advisorVetoForMode(undefined, lookupVt(vt1hBtc, t), side, side === "LONG" ? 3.5 : 2.5, "btc");
+          if (a1.status === "veto") continue;
+        }
         const r = btcRegimeAt(t);
         if (r && ((side === "LONG" && r === "chop") || (side === "SHORT" && r === "up") || r === "down")) continue;
         const idx = i + 1;
@@ -557,6 +561,26 @@ async function main(): Promise<void> {
   const rsh = removedL2.filter((t) => t.side === "SHORT");
   console.log(`\nE10·f3 removed cohort: ${rs.n}t · net ${(rs.net >= 0 ? "+" : "")}${rs.net.toFixed(1)}R · avg ${r3(rs.netPerT)}/t · WR ${rs.wr.toFixed(1)}% · null t = ${Number.isFinite(rnt) ? rnt.toFixed(2) : "—"}`);
   console.log(`  removed LONG  ${rl.length}t ${r3(stats(rl).netPerT)}/t · removed SHORT ${rsh.length}t ${r3(stats(rsh).netPerT)}/t`);
+
+  // ── Advisor ablation on the gated book (E10·f3): who earns the drawdown? ──
+  // Both advisors are ALWAYS in the shipped arm; this strips them one at a
+  // time to measure each one's marginal contribution to net and DD.
+  console.log(`\n── advisor ablation · E10·f3 book · EMA75 + regime + DOWN always on ──`);
+  console.log(`variant        |    n   |  net R  |  net/t  |   WR   |  Mar–May |  Jun–Jul |  Aug–Sep |   DD   | null t | OOS/IS`);
+  const ablArms: { name: string; adv4: boolean; adv1: boolean }[] = [
+    { name: "no advisors", adv4: false, adv1: false },
+    { name: "4H advisor only", adv4: true, adv1: false },
+    { name: "1H advisor only", adv4: false, adv1: true },
+    { name: "both (shipped)", adv4: true, adv1: true },
+  ];
+  for (const a of ablArms) {
+    const tr = l2Book(true, 10, 3, a.adv4, a.adv1);
+    const s = stats(tr);
+    const is = tr.filter((t) => t.t < IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t < IS_START).length);
+    const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
+    const nt = nullT(tr);
+    console.log(`${a.name.padEnd(14)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "−"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "—").padStart(6)} | ${r3(is)}→${r3(oos)}`);
+  }
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 }
