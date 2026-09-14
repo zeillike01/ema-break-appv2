@@ -89,6 +89,23 @@ function rsiWilder(src: number[], period: number): number[] {
   return out;
 }
 
+/** Wilder RSI(7) on closes (the layer2 RSI_MAX 78 stretch filter). */
+function rsi7Wilder(closes: number[]): number[] {
+  const out = new Array<number>(closes.length).fill(NaN);
+  if (closes.length < 8) return out;
+  let g = 0, l = 0;
+  for (let i = 1; i <= 7; i++) { const ch = closes[i] - closes[i - 1]; if (ch >= 0) g += ch; else l -= ch; }
+  g /= 7; l /= 7;
+  out[7] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+  for (let i = 8; i < closes.length; i++) {
+    const ch = closes[i] - closes[i - 1];
+    g = (g * 6 + Math.max(ch, 0)) / 7;
+    l = (l * 6 + Math.max(-ch, 0)) / 7;
+    out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+  }
+  return out;
+}
+
 interface Trade { pair: string; side: Side; t: number; exitTime: number; r: number }
 
 function exitBracket(kl: Kline[], start: number, entry: number, side: Side): { r: number; exitIdx: number } {
@@ -143,7 +160,7 @@ async function main(): Promise<void> {
   // div(close) for the lead/lag check, volume SMA20.
   interface PC {
     kl: Kline[]; e7: number[]; e30: number[]; e50: number[];
-    divO: number[]; divC: number[]; volSma: number[];
+    divO: number[]; divC: number[]; volSma: number[]; atr: number[]; rsi7: number[];
   }
   const S = new Map<string, PC>();
   for (const [p, raw] of k15) {
@@ -162,12 +179,27 @@ async function main(): Promise<void> {
     });
     const r5o = rsiWilder(opens, 5), r14o = rsiWilder(opens, 14);
     const r5c = rsiWilder(closes, 5), r14c = rsiWilder(closes, 14);
+    // Wilder ATR(14) + RSI(7) for the layer2-shipped comparison book.
+    const tr = new Array<number>(kl.length).fill(NaN);
+    for (let i = 1; i < kl.length; i++) {
+      const pc = kl[i - 1].close;
+      tr[i] = Math.max(kl[i].high - kl[i].low, Math.abs(kl[i].high - pc), Math.abs(kl[i].low - pc));
+    }
+    const atr = new Array<number>(kl.length).fill(NaN);
+    if (kl.length > 14) {
+      let s = 0;
+      for (let i = 1; i <= 14; i++) s += tr[i];
+      atr[14] = s / 14;
+      for (let i = 15; i < kl.length; i++) atr[i] = (atr[i - 1] * 13 + tr[i]) / 14;
+    }
     S.set(p, {
       kl,
       e7: ema(closes, 7), e30: ema(closes, 30), e50: ema(closes, 50),
       divO: r5o.map((v, i) => v - r14o[i]),
       divC: r5c.map((v, i) => v - r14c[i]),
       volSma,
+      atr,
+      rsi7: rsi7Wilder(closes),
     });
   }
 
@@ -358,6 +390,173 @@ async function main(): Promise<void> {
     const nt = nullT(tr);
     console.log(`${a.name.padEnd(15)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "−"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "—").padStart(6)} | ${r3(is)}→${r3(oos)}`);
   }
+
+  // ── PASS C · the contrarian extreme book (pre-registered last turn) ──
+  // LONG after div(open) has sat ≤ −EXT for SUS bars (capitulation) — fade the
+  // deep-red state; SHORT after ≥ +EXT for SUS bars — fade the deep-green.
+  // Freshness window: the extreme must have occurred within the last FRESH
+  // closed bars, else the exhaustion is stale. All arms under the full HTF
+  // wrapper. Sensitivity: EXT ∈ {10, 25} × SUS ∈ {1, 3} × FRESH ∈ {3, 6}.
+  const reversionBook = (ext: number, sus: number, fresh: number, volConfirm: boolean): Trade[] => {
+    const out: Trade[] = [];
+    for (const [p, pc] of S) {
+      const { kl, divO, volSma, atr, rsi7 } = pc;
+      let busy = -1, flatFrom = -Infinity;
+      for (let i = WARMUP; i < kl.length - 1; i++) {
+        const t = kl[i].closeTime;
+        if (t < ERA_START || t > ERA_END || !universeAt(p, t)) continue;
+        // Sustained extreme inside the lookback window, freshest bar last.
+        const countIn = (from: number, to: number, test: (v: number) => boolean): number => {
+          let c = 0;
+          for (let j = Math.max(0, from); j <= to; j++) { const v = divO[j]; if (Number.isFinite(v) && test(v)) c++; }
+          return c;
+        };
+        let side: Side | null = null;
+        if (countIn(i - fresh + 1, i, (v) => v <= -ext) >= sus) side = "LONG";
+        else if (countIn(i - fresh + 1, i, (v) => v >= ext) >= sus) side = "SHORT";
+        if (!side) continue;
+        if (side === "LONG" && Number.isFinite(rsi7[i]) && rsi7[i] > 78) continue;
+        if (volConfirm) {
+          const v = kl[i].volume ?? kl[i].quoteVolume ?? 0;
+          const sm = volSma[i];
+          if (!Number.isFinite(sm) || v <= sm) continue;
+        }
+        const g = lookup75(p, t);
+        if (g !== undefined && ((side === "LONG" && g === "down") || (side === "SHORT" && g === "up"))) continue;
+        const av = advisorVetoForMode(lookupVt(vt4h.get(p), t), undefined, side, side === "LONG" ? 2 : 1, "pair");
+        if (av.status === "veto") continue;
+        const a1 = advisorVetoForMode(undefined, lookupVt(vt1hBtc, t), side, side === "LONG" ? 3.5 : 2.5, "btc");
+        if (a1.status === "veto") continue;
+        const r = btcRegimeAt(t);
+        if (r && ((side === "LONG" && r === "chop") || (side === "SHORT" && r === "up") || r === "down")) continue;
+        // Spread/stretch sanity from the shipped book: skip if bar range is a
+        // volatility spike vs ATR (capitulation bar itself may be untradeable).
+        const a = atr[i];
+        if (Number.isFinite(a) && a > 0) {
+          const rangePct = ((kl[i].high - kl[i].low) / kl[i].open) * 100;
+          const atrPct = (a / kl[i].close) * 100;
+          if (rangePct / atrPct > 2.0) continue;
+        }
+        const idx = i + 1;
+        if (idx >= kl.length - 1 || idx <= busy || t < flatFrom) continue;
+        const ex = exitBracket(kl, idx, kl[idx].open, side);
+        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r });
+        busy = ex.exitIdx;
+        flatFrom = kl[ex.exitIdx].closeTime + COOLDOWN_MS;
+      }
+    }
+    return out;
+  };
+
+  console.log(`\n── PASS C · contrarian extreme book · fade div ≤−EXT / ≥+EXT, full HTF wrapper ──`);
+  console.log(`variant        |    n   |  net R  |  net/t  |   WR   |  Mar–May |  Jun–Jul |  Aug–Sep |   DD   | null t | OOS/IS`);
+  const rvArms: { name: string; ext: number; sus: number; fresh: number; vol: boolean }[] = [
+    { name: "E10·1b·f3", ext: 10, sus: 1, fresh: 3, vol: false },
+    { name: "E10·3b·f6", ext: 10, sus: 3, fresh: 6, vol: false },
+    { name: "E25·1b·f3", ext: 25, sus: 1, fresh: 3, vol: false },
+    { name: "E25·1b·f3+vol", ext: 25, sus: 1, fresh: 3, vol: true },
+    { name: "E25·3b·f6", ext: 25, sus: 3, fresh: 6, vol: false },
+  ];
+  for (const a of rvArms) {
+    const tr = reversionBook(a.ext, a.sus, a.fresh, a.vol);
+    const s = stats(tr);
+    const is = tr.filter((t) => t.t < IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t < IS_START).length);
+    const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
+    const nt = nullT(tr);
+    const longs = tr.filter((t) => t.side === "LONG");
+    const shorts = tr.filter((t) => t.side === "SHORT");
+    console.log(`${a.name.padEnd(14)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "−"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "—").padStart(6)} | ${r3(is)}→${r3(oos)}   L ${longs.length}t ${r3(stats(longs).netPerT)} · S ${shorts.length}t ${r3(stats(shorts).netPerT)}`);
+  }
+
+  // ── Layer2-exact comparison book (is the extreme a better TRIGGER?) ──
+  // Same generator as run-layer2-grind-fix-lab.ts bit-for-bit: EMA7/30 side,
+  // stretch ≤1.5% from e7, ATR-spike guard, RSI(7)≤78 — but triggered only
+  // when a fresh extreme exists. FULL HTF wrapper + DOWN-block.
+  const l2Book = (withExtreme: boolean, ext: number, fresh: number): Trade[] => {
+    const out: Trade[] = [];
+    for (const [p, pc] of S) {
+      const { kl, e7, e30, atr, rsi7, divO } = pc;
+      let busy = -1, flatFrom = -Infinity;
+      for (let i = WARMUP; i < kl.length - 1; i++) {
+        const t = kl[i].closeTime;
+        if (t < ERA_START || t > ERA_END || !universeAt(p, t)) continue;
+        const ef = e7[i], es = e30[i];
+        if (!Number.isFinite(ef) || !Number.isFinite(es)) continue;
+        const side: Side = ef > es ? "LONG" : "SHORT";
+        if (side === "LONG" && !(ef > es)) continue;
+        if (side === "SHORT" && !(ef < es)) continue;
+        const last = kl[i].close;
+        if (ef <= 0 || last <= 0) continue;
+        const stretch = side === "LONG" ? ((last - ef) / ef) * 100 : ((ef - last) / ef) * 100;
+        if (stretch > 1.5) continue;
+        const a = atr[i];
+        if (Number.isFinite(a) && a > 0) {
+          const rangePct = ((kl[i].high - kl[i].low) / kl[i].open) * 100;
+          const atrPct = (a / kl[i].close) * 100;
+          if (rangePct / atrPct > 2.0) continue;
+        }
+        if (side === "LONG" && Number.isFinite(rsi7[i]) && rsi7[i] > 78) continue;
+        if (withExtreme) {
+          let has = false;
+          for (let j = Math.max(0, i - fresh + 1); j <= i; j++) {
+            const v = divO[j];
+            if (!Number.isFinite(v)) continue;
+            if ((side === "LONG" && v <= -ext) || (side === "SHORT" && v >= ext)) { has = true; break; }
+          }
+          if (!has) continue;
+        }
+        const g = lookup75(p, t);
+        if (g !== undefined && ((side === "LONG" && g === "down") || (side === "SHORT" && g === "up"))) continue;
+        const av = advisorVetoForMode(lookupVt(vt4h.get(p), t), undefined, side, side === "LONG" ? 2 : 1, "pair");
+        if (av.status === "veto") continue;
+        const a1 = advisorVetoForMode(undefined, lookupVt(vt1hBtc, t), side, side === "LONG" ? 3.5 : 2.5, "btc");
+        if (a1.status === "veto") continue;
+        const r = btcRegimeAt(t);
+        if (r && ((side === "LONG" && r === "chop") || (side === "SHORT" && r === "up") || r === "down")) continue;
+        const idx = i + 1;
+        if (idx >= kl.length - 1 || idx <= busy || t < flatFrom) continue;
+        const ex = exitBracket(kl, idx, kl[idx].open, side);
+        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r });
+        busy = ex.exitIdx;
+        flatFrom = kl[ex.exitIdx].closeTime + COOLDOWN_MS;
+      }
+    }
+    return out;
+  };
+
+  console.log(`\n── layer2-exact generator, gated by a fresh div extreme (trigger swap test) ──`);
+  console.log(`variant        |    n   |  net R  |  net/t  |   WR   |  Mar–May |  Jun–Jul |  Aug–Sep |   DD   | null t | OOS/IS`);
+  const l2Arms: { name: string; ext: number; fresh: number }[] = [
+    { name: "L2 base (all)", ext: 0, fresh: 0 },
+    { name: "L2 × E10 f3", ext: 10, fresh: 3 },
+    { name: "L2 × E25 f3", ext: 25, fresh: 3 },
+    { name: "L2 × E25 f6", ext: 25, fresh: 6 },
+    // Sensitivity neighborhood for the E10 candidate (plateau or knife-edge?).
+    { name: "  E8·f3", ext: 8, fresh: 3 },
+    { name: "  E12·f3", ext: 12, fresh: 3 },
+    { name: "  E10·f2", ext: 10, fresh: 2 },
+    { name: "  E10·f4", ext: 10, fresh: 4 },
+  ];
+  for (const a of l2Arms) {
+    const tr = l2Book(a.ext > 0, a.ext, a.fresh);
+    const s = stats(tr);
+    const is = tr.filter((t) => t.t < IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t < IS_START).length);
+    const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
+    const nt = nullT(tr);
+    console.log(`${a.name.padEnd(14)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "−"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "—").padStart(6)} | ${r3(is)}→${r3(oos)}`);
+  }
+
+  // Removed cohort + day-clustered null for the primary candidate E10·f3.
+  const baseL2 = l2Book(false, 0, 0);
+  const cand = l2Book(true, 10, 3);
+  const keepKeys = new Set(cand.map((t) => `${t.pair}|${t.t}|${t.side}`));
+  const removedL2 = baseL2.filter((t) => !keepKeys.has(`${t.pair}|${t.t}|${t.side}`));
+  const rs = stats(removedL2);
+  const rnt = nullT(removedL2);
+  const rl = removedL2.filter((t) => t.side === "LONG");
+  const rsh = removedL2.filter((t) => t.side === "SHORT");
+  console.log(`\nE10·f3 removed cohort: ${rs.n}t · net ${(rs.net >= 0 ? "+" : "")}${rs.net.toFixed(1)}R · avg ${r3(rs.netPerT)}/t · WR ${rs.wr.toFixed(1)}% · null t = ${Number.isFinite(rnt) ? rnt.toFixed(2) : "—"}`);
+  console.log(`  removed LONG  ${rl.length}t ${r3(stats(rl).netPerT)}/t · removed SHORT ${rsh.length}t ${r3(stats(rsh).netPerT)}/t`);
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 }
