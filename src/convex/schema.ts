@@ -659,6 +659,34 @@ const schema = defineSchema(
       timestamp: v.number(),
     }).index("by_timestamp", ["timestamp"]),
 
+    // ── PROXY SIGNAL MONITOR (2026-09-14) ──
+    // One row per (pair, side, 15m signal bar) the proxy scanner evaluated,
+    // with the full verdict chain: which gate passed it, which one vetoed it
+    // and the gate's own words. Written by proxyTick only; read by the Signal
+    // Monitor panel; pruned to 48h on every scan so the table stays bounded.
+    proxyScanDiagnostics: defineTable({
+      pair: v.string(),
+      side: v.string(),                     // "LONG" | "SHORT"
+      signalBarClose: v.number(),           // closeTime of the signal 15m bar
+      histPrev: v.number(),
+      histCur: v.number(),
+      status: v.string(),                   // "ENTERED" | "BLOCKED" | "STALE" | "DEDUPE" | "SKIP"
+      vetoStage: v.optional(v.string()),    // advisor4h | advisor1h | tightAtr | ema75 | btcRegime | allowSide | session
+      vetoReason: v.optional(v.string()),   // the gate's own words
+      gateChecks: v.optional(
+        v.array(
+          v.object({
+            gate: v.string(),
+            result: v.string(),             // "pass" | "veto" | "off"
+            detail: v.optional(v.string()),
+          }),
+        ),
+      ),
+      scannedAt: v.number(),
+    })
+      .index("by_scannedAt", ["scannedAt"])
+      .index("by_signal", ["pair", "side", "signalBarClose"]),
+
     // ── HTF ADVISOR (2026-09-08) ──
     // One batched doc per advisor run (mirrors layer1Ticks): the 4H
     // divergence / volume-exhaustion verdict for every tracked pair,

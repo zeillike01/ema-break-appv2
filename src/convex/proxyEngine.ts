@@ -235,13 +235,25 @@ function atrPct15m(klines: Kline[]): number | undefined {
  * (per-side thresholds, per-layer input mode, fail-open on a missing/stale doc).
  * Returns a reason string when the side is blocked, else null.
  */
-function advisorBlock(
+/** Structured advisor verdict for the signal monitor (proxy-only surface). */
+interface AdvisorVerdict {
+  vetoed: boolean;
+  source: "4H advisor" | "1H advisor" | null;
+  votes: number;
+  threshold: number;
+  reasons: string[];
+}
+
+/** Same evaluation order/semantics as advisorBlock, but structured so the
+ *  Signal Monitor can show votes vs threshold and the gate's own reasons. */
+function advisorVerdict(
   pair: string,
   side: "LONG" | "SHORT",
   cfg: StrategyConfig,
   map4h: Record<string, any> | null,
   map1h: Record<string, any> | null,
-): string | null {
+): AdvisorVerdict {
+  const cfgAny = cfg as any;
   if (cfg.advisorEnabled) {
     const th = side === "LONG" ? cfg.advisorLongThreshold : cfg.advisorShortThreshold;
     const v = advisorVetoForMode(
@@ -251,9 +263,8 @@ function advisorBlock(
       th,
       cfg.advisorMode ?? "both",
     );
-    if (v.status === "veto") return `4H advisor ${v.votes}/${th}`;
+    return { vetoed: v.status === "veto", source: "4H advisor", votes: v.votes, threshold: th, reasons: v.reasons };
   }
-  const cfgAny = cfg as any;
   if (cfgAny.advisor1hEnabled) {
     const th1 =
       side === "LONG"
@@ -266,9 +277,20 @@ function advisorBlock(
       th1,
       cfgAny.advisor1hMode ?? cfg.advisorMode ?? "both",
     );
-    if (v.status === "veto") return `1H advisor ${v.votes}/${th1}`;
+    return { vetoed: v.status === "veto", source: "1H advisor", votes: v.votes, threshold: th1, reasons: v.reasons };
   }
-  return null;
+  return { vetoed: false, source: null, votes: 0, threshold: 0, reasons: ["advisors off"] };
+}
+
+function advisorBlock(
+  pair: string,
+  side: "LONG" | "SHORT",
+  cfg: StrategyConfig,
+  map4h: Record<string, any> | null,
+  map1h: Record<string, any> | null,
+): string | null {
+  const v = advisorVerdict(pair, side, cfg, map4h, map1h);
+  return v.vetoed ? `${v.source} ${v.votes}/${v.threshold}` : null;
 }
 
 function chunk<T>(items: T[], size: number): T[][] {
@@ -494,6 +516,96 @@ export const noteProxyScan = mutation({
   },
 });
 
+// ── Signal Monitor (proxy-only) ────────────────────────────────────────────
+
+/** Persist one scan tick's verdict rows + prune the 48h window. */
+export const recordProxyDiagnostics = mutation({
+  args: {
+    rows: v.array(
+      v.object({
+        pair: v.string(),
+        side: v.string(),
+        signalBarClose: v.number(),
+        histPrev: v.number(),
+        histCur: v.number(),
+        status: v.string(),
+        vetoStage: v.optional(v.string()),
+        vetoReason: v.optional(v.string()),
+        gateChecks: v.array(
+          v.object({
+            gate: v.string(),
+            result: v.string(),
+            detail: v.optional(v.string()),
+          }),
+        ),
+        scannedAt: v.number(),
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    for (const row of args.rows) {
+      // Idempotent per (pair, side, signal bar): a catch-up rescan of the same
+      // bar overwrites the earlier verdict instead of duplicating it.
+      const existing = await ctx.db
+        .query("proxyScanDiagnostics")
+        .withIndex("by_signal", (q) =>
+          q.eq("pair", row.pair).eq("side", row.side).eq("signalBarClose", row.signalBarClose),
+        )
+        .first();
+      if (existing) {
+        await ctx.db.replace(existing._id, row);
+        continue;
+      }
+      await ctx.db.insert("proxyScanDiagnostics", row);
+    }
+    // Retention: 48h, matching the advisor/layer1 tick docs.
+    const cutoff = Date.now() - 48 * 3_600_000;
+    const old = await ctx.db
+      .query("proxyScanDiagnostics")
+      .withIndex("by_scannedAt", (q) => q.lt("scannedAt", cutoff))
+      .take(500);
+    for (const row of old) await ctx.db.delete(row._id);
+    return args.rows.length;
+  },
+});
+
+/** Latest verdicts for the Signal Monitor panel, newest first. */
+export const getProxyScanDiagnostics = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(200, Math.max(1, args.limit ?? 60));
+    return await ctx.db
+      .query("proxyScanDiagnostics")
+      .withIndex("by_scannedAt")
+      .order("desc")
+      .take(limit);
+  },
+});
+
+/** 24h veto mix for the monitor's header strip. */
+export const getProxySignalStats = query({
+  args: {},
+  handler: async (ctx) => {
+    const since = Date.now() - 24 * 3_600_000;
+    const rows = await ctx.db
+      .query("proxyScanDiagnostics")
+      .withIndex("by_scannedAt", (q) => q.gte("scannedAt", since))
+      .collect();
+    const byStage: Record<string, number> = {};
+    let entered = 0, blocked = 0, stale = 0, other = 0;
+    for (const r of rows) {
+      if (r.status === "ENTERED") entered++;
+      else if (r.status === "BLOCKED") {
+        blocked++;
+        const stage = r.vetoStage ?? "other";
+        byStage[stage] = (byStage[stage] ?? 0) + 1;
+      } else if (r.status === "STALE") stale++;
+      else other++;
+    }
+    return { total: rows.length, entered, blocked, stale, other, byStage };
+  },
+});
+
 // ── Queries for the UI ──────────────────────────────────────────────────────
 
 /** Closed-trade summary doc for this book (balance header reads the account). */
@@ -664,6 +776,19 @@ export const proxyTick = action({
     let entries = 0;
     /** Flips found on a bar older than MAX_SIGNAL_AGE_MS (reported, not traded). */
     let stale = 0;
+    /** Signal Monitor rows (proxy-only): one per evaluated flip, verdict chain included. */
+    const diagnostics: {
+      pair: string;
+      side: string;
+      signalBarClose: number;
+      histPrev: number;
+      histCur: number;
+      status: "ENTERED" | "BLOCKED" | "STALE" | "DEDUPE" | "SKIP";
+      vetoStage?: string;
+      vetoReason?: string;
+      gateChecks: { gate: string; result: string; detail?: string }[];
+      scannedAt: number;
+    }[] = [];
 
     const scanPair = async (pair: string): Promise<void> => {
       try {
@@ -731,39 +856,97 @@ export const proxyTick = action({
         for (let i = from; i < klines.length; i++) {
           const sig = proxySignalAt(closes, i, { hist, emaFastArr, emaSlowArr });
           if (!sig) continue;
-          if (sig.side === "LONG" && !cfg.allowLong) continue;
-          if (sig.side === "SHORT" && !cfg.allowShort) continue;
+          // ── Signal Monitor row skeleton — gates append as they decide. ──
+          const gates: { gate: string; result: string; detail?: string }[] = [];
+          let vetoStage: string | undefined;
+          let vetoReason: string | undefined;
+          const finish = (status: "ENTERED" | "BLOCKED" | "STALE" | "DEDUPE" | "SKIP", extra?: { stage: string; reason: string }) => {
+            if (extra) { vetoStage = extra.stage; vetoReason = extra.reason; }
+            diagnostics.push({
+              pair,
+              side: sig.side,
+              signalBarClose: klines[i].closeTime,
+              histPrev: sig.histPrev,
+              histCur: sig.histCur,
+              status,
+              vetoStage,
+              vetoReason,
+              gateChecks: gates,
+              scannedAt: now,
+            });
+          };
+
+          if (sig.side === "LONG" && !cfg.allowLong) {
+            gates.push({ gate: "Side switch", result: "veto", detail: "allowLong off" });
+            finish("BLOCKED", { stage: "allowSide", reason: "allowLong is off" });
+            continue;
+          }
+          if (sig.side === "SHORT" && !cfg.allowShort) {
+            gates.push({ gate: "Side switch", result: "veto", detail: "allowShort off" });
+            finish("BLOCKED", { stage: "allowSide", reason: "allowShort is off" });
+            continue;
+          }
+          gates.push({ gate: "Side switch", result: "pass" });
+
           const session = sessionOf(klines[i].closeTime);
           const allowSessions = sig.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
-          if (allowSessions.length > 0 && !allowSessions.includes(session)) continue;
-          const blocked = advisorBlock(pair, sig.side, cfg, map4h, map1h);
-          if (blocked) {
-            results.push(`${pair}: ${sig.side} blocked — ${blocked}`);
+          if (allowSessions.length > 0 && !allowSessions.includes(session)) {
+            gates.push({ gate: "Session", result: "veto", detail: `bar in ${session} session, not allowed` });
+            finish("BLOCKED", { stage: "session", reason: `${session} session not allowed for ${sig.side}` });
             continue;
           }
+          if (allowSessions.length > 0) gates.push({ gate: "Session", result: "pass", detail: session });
+
+          const adv = advisorVerdict(pair, sig.side, cfg, map4h, map1h);
+          if (adv.vetoed) {
+            gates.push({
+              gate: adv.source ?? "Advisor",
+              result: "veto",
+              detail: `${adv.votes}/${adv.threshold} votes${adv.reasons.length ? ` — ${adv.reasons.join("; ")}` : ""}`,
+            });
+            finish("BLOCKED", { stage: adv.source === "1H advisor" ? "advisor1h" : "advisor4h", reason: `${adv.source} ${adv.votes}/${adv.threshold} votes${adv.reasons.length ? `: ${adv.reasons.join("; ")}` : ""}` });
+            continue;
+          }
+          gates.push({ gate: adv.source ?? "Advisor", result: "pass", detail: `${adv.votes}/${adv.threshold} votes` });
+
           if (tightAtr && !tightAtrGateAt(trSeries, atrSeries, i)) {
-            results.push(`${pair}: ${sig.side} blocked — tightATR veto (ATR≥SMA20)`);
+            gates.push({ gate: "Tight-ATR", result: "veto", detail: "ATR(14) ≥ SMA20 — volatility spike" });
+            finish("BLOCKED", { stage: "tightAtr", reason: "ATR(14) ≥ SMA20 on the signal bar" });
             continue;
           }
+          gates.push({ gate: "Tight-ATR", result: tightAtr ? "pass" : "off" });
+
           if (htf75Blocks(sig.side)) {
-            results.push(`${pair}: ${sig.side} blocked — 4H EMA75 regime`);
+            gates.push({ gate: "4H EMA75", result: "veto", detail: `close ${htf75Close.toFixed(4)} vs EMA75 ${htf75Ema.toFixed(4)} — wrong side` });
+            finish("BLOCKED", { stage: "ema75", reason: `4H close on wrong side of EMA75 (${htf75Close.toFixed(4)} vs ${htf75Ema.toFixed(4)})` });
             continue;
           }
+          gates.push({ gate: "4H EMA75", result: htfEma75On ? "pass" : "off", detail: htfEma75On ? `close ${htf75Close.toFixed(4)} ${sig.side === "LONG" ? "above" : "below"} EMA75 ${htf75Ema.toFixed(4)}` : undefined });
+
           // BTC regime side gate (proxy-v5): block LONG while BTC's 4h EMA75
           // slope is chop, SHORT while it is up. Causal — classified from the
           // last CLOSED 4h bar before the signal bar's entry. Fail-open.
           if (btcRegime && btcRegimeBlocks(btcRegime.regime, sig.side)) {
-            results.push(`${pair}: ${sig.side} blocked — BTC 4h regime ${btcRegime.regime} (slope ${btcRegime.slopePct.toFixed(2)}%)`);
+            gates.push({ gate: "BTC regime", result: "veto", detail: `${btcRegime.regime} (slope ${(100 * btcRegime.slopePct).toFixed(2)}%) blocks ${sig.side}` });
+            finish("BLOCKED", { stage: "btcRegime", reason: `BTC regime ${btcRegime.regime} (slope ${(100 * btcRegime.slopePct).toFixed(2)}%) blocks ${sig.side}` });
             continue;
           }
+          gates.push({
+            gate: "BTC regime",
+            result: btcRegime ? "pass" : "off",
+            detail: btcRegime ? `${btcRegime.regime} · slope ${(100 * btcRegime.slopePct).toFixed(2)}%` : "feed unavailable — fail-open",
+          });
+
           // Only the just-closed bar is tradeable — see MAX_SIGNAL_AGE_MS.
           if (!isTradeableSignalBar(klines[i].closeTime, now, MAX_SIGNAL_AGE_MS)) {
             stale++;
+            finish("STALE");
             continue;
           }
           const entryPrice = await fetchTickerPrice(pair);
           if (!entryPrice || entryPrice <= 0) {
             results.push(`${pair}: skip (no price)`);
+            finish("SKIP", { stage: "price", reason: "ticker unavailable" });
             continue;
           }
           const slPct = cfg.stopLossPct / 100;
@@ -807,8 +990,11 @@ export const proxyTick = action({
               time: now,
             });
             results.push(`${pair}: ENTERED ${sig.side} @ ${entryPrice.toFixed(4)} (MACD flip ${sig.histPrev.toFixed(5)}→${sig.histCur.toFixed(5)})`);
+            finish("ENTERED");
           } else {
             results.push(`${pair}: ${sig.side} rejected by dedupe/open-lock`);
+            gates.push({ gate: "Dedupe / open-lock", result: "veto", detail: "a trade with this (pair, signalTime) exists or a position is open" });
+            finish("DEDUPE", { stage: "dedupe", reason: "duplicate signal or open position on the pair" });
           }
         }
       } catch (e: any) {
@@ -818,6 +1004,13 @@ export const proxyTick = action({
 
     for (const batch of chunk(LAYER1_PAIRS, PARALLEL_BATCH_SIZE)) {
       await Promise.all(batch.map((p) => scanPair(p)));
+    }
+
+    // Signal Monitor (proxy-only): persist this tick's verdicts, then prune
+    // rows older than 48h so the table stays bounded (same retention as the
+    // advisor/layer1 tick docs).
+    if (diagnostics.length > 0) {
+      await ctx.runMutation(api.proxyEngine.recordProxyDiagnostics, { rows: diagnostics });
     }
 
     const summary =
