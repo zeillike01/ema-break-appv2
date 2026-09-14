@@ -185,11 +185,15 @@ const PROXY_CONFIG_SEED: Record<string, unknown> = {
   // Honest label: risk overlay, not proven edge (t=0.13 vs 0). Flag-gated so
   // it can be A/B'd off.
   tightAtrEnabled: true,
-  // MACD override fields (kept from proxy-v4 work): the 15/26/11 sweet spot
-  // is A/B-flippable live via setProxyMacd, but the shipped default stays
-  // 12/26/10 (trader call 2026-09-13 — Smart Volume MACD is advisor-side).
-  proxyMacdFast: 12,
-  proxyMacdSignal: 10,
+  // MACD override fields (proxy-v4 sweet spot, SHIPPED 2026-09-14): the
+  // 15/26/11 flip supersedes the 2026-09-13 trader call that kept 12/26/10.
+  // Evidence: the full armed stack measures +0.079/t (12/26/10) vs +0.140/t
+  // (15/26/11) on the FIXED live-exit arm, both exits positive, OOS ≥ IS,
+  // and every lab since the sweet-spot sweep (run-rsi-div-lab.ts,
+  // run-btc-regime-gate-lab.ts, run-smartvol-rsidiv-combined-lab.ts) runs on
+  // this arm. A/B-flippable live via setProxyMacd.
+  proxyMacdFast: 15,
+  proxyMacdSignal: 11,
   // 4H EMA75 regime gate (proxy-v3) — the original spec's HTF filter:
   // long only while the last CLOSED 4h close is above 4H EMA75, short only
   // while below. The only gate whose marginal value every ablation measured
