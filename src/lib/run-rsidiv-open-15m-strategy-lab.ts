@@ -1,8 +1,8 @@
 /**
- * RSI-DIV(OPEN) × 15m — relationship study + strategy arms. (2026-09-14)
+ * RSI-DIV(OPEN) × 15m - relationship study + strategy arms. (2026-09-14)
  *
- * The user's TradingView panel: div = RSI_fast(5) − RSI_slow(14), source =
- * OPEN, on the 15m — plotted around zero, green when positive, red negative,
+ * The user's TradingView panel: div = RSI_fast(5) - RSI_slow(14), source =
+ * OPEN, on the 15m - plotted around zero, green when positive, red negative,
  * over an EMA ribbon (7/30/50/200) + volume. This lab (a) measures how that
  * oscillator relates to price action, then (b) pre-registers trigger arms
  * built on the picture: ribbon-aligned entry on a div zero-cross, volume
@@ -10,9 +10,11 @@
  * regime + DOWN-block).
  *
  * Open-source property to verify: div(open) at bar i is known the moment bar
- * i opens (no repaint within the bar) — measure how much information it
+ * i opens (no repaint within the bar) - measure how much information it
  * carries vs div(close) lagged one bar (the closed-bars-only equivalent).
  *
+ * PASS E studies the panel's srcType=EMA (maLen=30): state gradient, lag
+ * structure vs divO/divC, scale compression, and an E·f3 gate-source swap.
  * Rails: bit-for-bit from run-layer2-grind-fix-lab.ts (same data, costs,
  * brackets, advisors, regime, DOWN-block, 400-bar hold, 60-min cooldown).
  * Usage: bun run src/lib/run-rsidiv-open-15m-strategy-lab.ts
@@ -49,7 +51,7 @@ const T_SEP03 = Date.parse("2026-09-03T00:00:00Z"), T_SEP07 = Date.parse("2026-0
 const universeAt = (p: string, t: number) => t < T_SEP03 ? PRE_0903.includes(p) : t < T_SEP07 ? SEP03_20.includes(p) : t < T_SEP11 ? SEP07_20.includes(p) : SEP11_25.includes(p);
 const toK = (b: any[]): Kline[] => b.map((x) => ({ ...x, quoteVolume: x.volume, trades: 0, isClosed: true } as Kline));
 type Side = "LONG" | "SHORT";
-const r3 = (v: number) => (Number.isFinite(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(3)}` : "   —  ");
+const r3 = (v: number) => (Number.isFinite(v) ? `${v >= 0 ? "+" : "-"}${Math.abs(v).toFixed(3)}` : "   -  ");
 
 const CFG_4H = {
   advisorVetoThreshold: 2, advisorDivergenceAgeBars: 4, advisorVwapExtremePct: 3, advisorRsiExtreme: 70,
@@ -107,6 +109,18 @@ function rsi7Wilder(closes: number[]): number[] {
   return out;
 }
 
+/** Pearson correlation of two equal-length arrays (NaN if degenerate). */
+function corrOf(xs: number[], ys: number[]): number {
+  const n = Math.min(xs.length, ys.length);
+  if (n < 100) return NaN;
+  let mx = 0, my = 0;
+  for (let i = 0; i < n; i++) { mx += xs[i]; my += ys[i]; }
+  mx /= n; my /= n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { const dx = xs[i] - mx, dy = ys[i] - my; sxy += dx * dy; sxx += dx * dx; syy += dy * dy; }
+  return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : NaN;
+}
+
 interface Trade { pair: string; side: Side; t: number; exitTime: number; r: number }
 
 function exitBracket(kl: Kline[], start: number, entry: number, side: Side): { r: number; exitIdx: number } {
@@ -147,7 +161,7 @@ const lookupVt = (v: Vt | undefined, time: number): StoredAdvisorMetrics | undef
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  console.log(`════════ RSI-DIV(OPEN) 15m — era 2026-03-01 → 2026-09-12 ════════\n`);
+  console.log(`════════ RSI-DIV(OPEN) 15m - era 2026-03-01 → 2026-09-12 ════════\n`);
 
   const k15 = new Map<string, Kline[]>(), k4h = new Map<string, Kline[]>();
   const since15 = ERA_START - (WARMUP + 60) * TF_MS;
@@ -157,12 +171,14 @@ async function main(): Promise<void> {
   }
   console.log(`loaded ${k15.size}×15m · ${k4h.size}×4h in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 
-  // Per-pair series: EMAs (7/30/50 ribbon), div(open) = RSI5(open)−RSI14(open),
+  // Per-pair series: EMAs (7/30/50 ribbon), div(open) = RSI5(open)-RSI14(open),
   // div(close) for the lead/lag check, volume SMA20.
   interface PC {
     kl: Kline[]; e7: number[]; e30: number[]; e50: number[];
     divO: number[]; divC: number[]; volSma: number[]; atr: number[]; rsi7: number[];
-    // MACD histograms keyed "f/s/g" (fast/slow/signal) — PASS D confluence sweep.
+    // PASS E: div with source = EMA30(close) - RSI5(EMA30) - RSI14(EMA30).
+    divE30: number[];
+    // MACD histograms keyed "f/s/g" (fast/slow/signal) - PASS D confluence sweep.
     macd: Map<string, number[]>;
   }
   const S = new Map<string, PC>();
@@ -195,17 +211,22 @@ async function main(): Promise<void> {
       atr[14] = s / 14;
       for (let i = 15; i < kl.length; i++) atr[i] = (atr[i - 1] * 13 + tr[i]) / 14;
     }
-    // PASS D grid — 20 (f,s,g) settings on closes, same emaSeeded convention as the engine.
+    // PASS D grid - 20 (f,s,g) settings on closes, same emaSeeded convention as the engine.
     const macd = new Map<string, number[]>();
     for (const f of [6, 8, 10, 12, 15])
       for (const s of [21, 26, 34])
         for (const g of [9, 10, 11])
           if (s > f) macd.set(`${f}/${s}/${g}`, macdHistogram(closes, f, s, g));
+    // PASS E source series: Pine ta.ema(close, 30) convention (SMA-seeded);
+    // pre-seed NaNs replaced with raw closes so Wilder RSI is never poisoned.
+    const e30src = emaSmaSeeded(closes, 30).map((v, i) => (Number.isFinite(v) ? v : closes[i]));
+    const r5e30 = rsiWilder(e30src, 5), r14e30 = rsiWilder(e30src, 14);
     S.set(p, {
       kl,
       e7: ema(closes, 7), e30: ema(closes, 30), e50: ema(closes, 50),
       divO: r5o.map((v, i) => v - r14o[i]),
       divC: r5c.map((v, i) => v - r14c[i]),
+      divE30: r5e30.map((v, i) => v - r14e30[i]),
       volSma,
       atr,
       rsi7: rsi7Wilder(closes),
@@ -218,7 +239,7 @@ async function main(): Promise<void> {
   // A1. forward returns conditioned on the div state at the last CLOSED bar.
   const buckets: Record<string, { n: number; fwd: number[]; up: number }> = {};
   const bk = (v: number): string =>
-    v <= -25 ? "≤−25 (deep red)" : v <= -10 ? "−25…−10" : v < 0 ? "−10…0" : v < 10 ? "0…10" : v < 25 ? "10…25" : "≥25 (deep green)";
+    v <= -25 ? "≤-25 (deep red)" : v <= -10 ? "-25...-10" : v < 0 ? "-10...0" : v < 10 ? "0...10" : v < 25 ? "10...25" : "≥25 (deep green)";
   for (const [, pc] of S) {
     const { kl, divO } = pc;
     for (let i = WARMUP; i < kl.length - 16; i++) {
@@ -236,7 +257,7 @@ async function main(): Promise<void> {
     }
   }
   console.log(`state at close → next-16-bar (4h) forward return:`);
-  for (const key of ["≤−25 (deep red)", "−25…−10", "−10…0", "0…10", "10…25", "≥25 (deep green)"]) {
+  for (const key of ["≤-25 (deep red)", "-25...-10", "-10...0", "0...10", "10...25", "≥25 (deep green)"]) {
     const b = buckets[key];
     if (!b) continue;
     const m = b.fwd.reduce((a, x) => a + x, 0) / b.fwd.length;
@@ -258,10 +279,10 @@ async function main(): Promise<void> {
     }
   }
   console.log(`\ndiv zero-cross at close → next-16-bar forward return:`);
-  console.log(`  cross UP    ${String(cross.upN).padStart(6)}×  fwd ${cross.upN ? (cross.upFwd / cross.upN >= 0 ? "+" : "") + (cross.upFwd / cross.upN).toFixed(3) : "—"}%  P(fwd>0) ${cross.upN ? ((100 * cross.upWin) / cross.upN).toFixed(1) : "—"}%`);
-  console.log(`  cross DOWN  ${String(cross.dnN).padStart(6)}×  fwd ${cross.dnN ? (cross.dnFwd / cross.dnN >= 0 ? "+" : "") + (cross.dnFwd / cross.dnN).toFixed(3) : "—"}%  P(fwd<0) ${cross.dnN ? ((100 * cross.dnWin) / cross.dnN).toFixed(1) : "—"}%`);
+  console.log(`  cross UP    ${String(cross.upN).padStart(6)}×  fwd ${cross.upN ? (cross.upFwd / cross.upN >= 0 ? "+" : "") + (cross.upFwd / cross.upN).toFixed(3) : "-"}%  P(fwd>0) ${cross.upN ? ((100 * cross.upWin) / cross.upN).toFixed(1) : "-"}%`);
+  console.log(`  cross DOWN  ${String(cross.dnN).padStart(6)}×  fwd ${cross.dnN ? (cross.dnFwd / cross.dnN >= 0 ? "+" : "") + (cross.dnFwd / cross.dnN).toFixed(3) : "-"}%  P(fwd<0) ${cross.dnN ? ((100 * cross.dnWin) / cross.dnN).toFixed(1) : "-"}%`);
 
-  // A3. open-vs-close source: is div(open,i) ≈ div(close,i−1)? (info-shift check)
+  // A3. open-vs-close source: is div(open,i) ≈ div(close,i-1)? (info-shift check)
   let nPair = 0, corrSum = 0, lag1Same = 0, lag1N = 0;
   for (const [, pc] of S) {
     const { divO, divC } = pc;
@@ -277,7 +298,7 @@ async function main(): Promise<void> {
       nPair++;
     }
   }
-  console.log(`\nopen-vs-close source: corr(div_open[i], div_close[i−1]) avg = ${(corrSum / nPair).toFixed(3)} · sign-match ${(100 * lag1Same) / lag1N}%  → open source ≈ one-bar-earlier information, known at bar OPEN (no intra-bar repaint).`);
+  console.log(`\nopen-vs-close source: corr(div_open[i], div_close[i-1]) avg = ${(corrSum / nPair).toFixed(3)} · sign-match ${(100 * lag1Same) / lag1N}%  → open source ≈ one-bar-earlier information, known at bar OPEN (no intra-bar repaint).`);
 
   // ── HTF wrapper timelines (shared by arms) ──
   const verdict75 = new Map<string, { t: number[]; v: ("up" | "down" | "flat")[] }>();
@@ -295,7 +316,7 @@ async function main(): Promise<void> {
     return best >= 0 ? m.v[best] : undefined;
   };
   const btcKl = k4h.get("BTC");
-  if (!btcKl) { console.log("BTC 4h klines missing — aborting."); return; }
+  if (!btcKl) { console.log("BTC 4h klines missing - aborting."); return; }
   const btcCloses = btcKl.map((k) => k.close);
   const btcE = emaSeeded(btcCloses, BTC_REGIME_EMA);
   const btcT = btcKl.map((k) => k.closeTime);
@@ -391,19 +412,19 @@ async function main(): Promise<void> {
     { name: "S4 full HTF+vol", htf: true, vol: true },
   ];
   console.log(`\n── PASS B · arms · trigger = ribbon 7/30/50 + div(open) zero-cross ≤${CROSS_AGE}b · brackets 1.5/2.5 ──`);
-  console.log(`arm             |    n   |  net R  |  net/t  |   WR   |  Mar–May |  Jun–Jul |  Aug–Sep |   DD   | null t | OOS/IS`);
+  console.log(`arm             |    n   |  net R  |  net/t  |   WR   |  Mar-May |  Jun-Jul |  Aug-Sep |   DD   | null t | OOS/IS`);
   for (const a of ARMS) {
     const tr = book(a.htf, a.vol);
     const s = stats(tr);
     const is = tr.filter((t) => t.t < IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t < IS_START).length);
     const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
     const nt = nullT(tr);
-    console.log(`${a.name.padEnd(15)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "−"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "—").padStart(6)} | ${r3(is)}→${r3(oos)}`);
+    console.log(`${a.name.padEnd(15)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "-"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "-").padStart(6)} | ${r3(is)}→${r3(oos)}`);
   }
 
   // ── PASS C · the contrarian extreme book (pre-registered last turn) ──
-  // LONG after div(open) has sat ≤ −EXT for SUS bars (capitulation) — fade the
-  // deep-red state; SHORT after ≥ +EXT for SUS bars — fade the deep-green.
+  // LONG after div(open) has sat ≤ -EXT for SUS bars (capitulation) - fade the
+  // deep-red state; SHORT after ≥ +EXT for SUS bars - fade the deep-green.
   // Freshness window: the extreme must have occurred within the last FRESH
   // closed bars, else the exhaustion is stale. All arms under the full HTF
   // wrapper. Sensitivity: EXT ∈ {10, 25} × SUS ∈ {1, 3} × FRESH ∈ {3, 6}.
@@ -458,8 +479,8 @@ async function main(): Promise<void> {
     return out;
   };
 
-  console.log(`\n── PASS C · contrarian extreme book · fade div ≤−EXT / ≥+EXT, full HTF wrapper ──`);
-  console.log(`variant        |    n   |  net R  |  net/t  |   WR   |  Mar–May |  Jun–Jul |  Aug–Sep |   DD   | null t | OOS/IS`);
+  console.log(`\n── PASS C · contrarian extreme book · fade div ≤-EXT / ≥+EXT, full HTF wrapper ──`);
+  console.log(`variant        |    n   |  net R  |  net/t  |   WR   |  Mar-May |  Jun-Jul |  Aug-Sep |   DD   | null t | OOS/IS`);
   const rvArms: { name: string; ext: number; sus: number; fresh: number; vol: boolean }[] = [
     { name: "E10·1b·f3", ext: 10, sus: 1, fresh: 3, vol: false },
     { name: "E10·3b·f6", ext: 10, sus: 3, fresh: 6, vol: false },
@@ -475,21 +496,24 @@ async function main(): Promise<void> {
     const nt = nullT(tr);
     const longs = tr.filter((t) => t.side === "LONG");
     const shorts = tr.filter((t) => t.side === "SHORT");
-    console.log(`${a.name.padEnd(14)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "−"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "—").padStart(6)} | ${r3(is)}→${r3(oos)}   L ${longs.length}t ${r3(stats(longs).netPerT)} · S ${shorts.length}t ${r3(stats(shorts).netPerT)}`);
+    console.log(`${a.name.padEnd(14)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "-"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "-").padStart(6)} | ${r3(is)}→${r3(oos)}   L ${longs.length}t ${r3(stats(longs).netPerT)} · S ${shorts.length}t ${r3(stats(shorts).netPerT)}`);
   }
 
   // ── Layer2-exact comparison book (is the extreme a better TRIGGER?) ──
   // Same generator as run-layer2-grind-fix-lab.ts bit-for-bit: EMA7/30 side,
-  // stretch ≤1.5% from e7, ATR-spike guard, RSI(7)≤78 — but triggered only
+  // stretch ≤1.5% from e7, ATR-spike guard, RSI(7)≤78 - but triggered only
   // when a fresh extreme exists. FULL HTF wrapper + DOWN-block.
   const l2Book = (
     withExtreme: boolean, ext: number, fresh: number, adv4 = true, adv1 = true,
     // PASS D: MACD confluence. mode "off" | "sign" (histogram side-agrees) | "cross" (fresh side-agreeing flip).
     macdKey = "", macdMode: "off" | "sign" | "cross" = "off",
+    // PASS E: which div series feeds the extreme gate ("open" = close-source reading is divC; here "open" = divO).
+    divSrc: "open" | "ema30" = "open",
   ): Trade[] => {
     const out: Trade[] = [];
     for (const [p, pc] of S) {
-      const { kl, e7, e30, atr, rsi7, divO } = pc;
+      const { kl, e7, e30, atr, rsi7, divO, divE30 } = pc;
+      const divSeries = divSrc === "ema30" ? divE30 : divO;
       let busy = -1, flatFrom = -Infinity;
       for (let i = WARMUP; i < kl.length - 1; i++) {
         const t = kl[i].closeTime;
@@ -525,7 +549,7 @@ async function main(): Promise<void> {
         if (withExtreme) {
           let has = false;
           for (let j = Math.max(0, i - fresh + 1); j <= i; j++) {
-            const v = divO[j];
+            const v = divSeries[j];
             if (!Number.isFinite(v)) continue;
             if ((side === "LONG" && v <= -ext) || (side === "SHORT" && v >= ext)) { has = true; break; }
           }
@@ -555,7 +579,7 @@ async function main(): Promise<void> {
   };
 
   console.log(`\n── layer2-exact generator, gated by a fresh div extreme (trigger swap test) ──`);
-  console.log(`variant        |    n   |  net R  |  net/t  |   WR   |  Mar–May |  Jun–Jul |  Aug–Sep |   DD   | null t | OOS/IS`);
+  console.log(`variant        |    n   |  net R  |  net/t  |   WR   |  Mar-May |  Jun-Jul |  Aug-Sep |   DD   | null t | OOS/IS`);
   const l2Arms: { name: string; ext: number; fresh: number }[] = [
     { name: "L2 base (all)", ext: 0, fresh: 0 },
     { name: "L2 × E10 f3", ext: 10, fresh: 3 },
@@ -573,7 +597,7 @@ async function main(): Promise<void> {
     const is = tr.filter((t) => t.t < IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t < IS_START).length);
     const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
     const nt = nullT(tr);
-    console.log(`${a.name.padEnd(14)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "−"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "—").padStart(6)} | ${r3(is)}→${r3(oos)}`);
+    console.log(`${a.name.padEnd(14)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "-"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "-").padStart(6)} | ${r3(is)}→${r3(oos)}`);
   }
 
   // Removed cohort + day-clustered null for the primary candidate E10·f3.
@@ -585,14 +609,14 @@ async function main(): Promise<void> {
   const rnt = nullT(removedL2);
   const rl = removedL2.filter((t) => t.side === "LONG");
   const rsh = removedL2.filter((t) => t.side === "SHORT");
-  console.log(`\nE10·f3 removed cohort: ${rs.n}t · net ${(rs.net >= 0 ? "+" : "")}${rs.net.toFixed(1)}R · avg ${r3(rs.netPerT)}/t · WR ${rs.wr.toFixed(1)}% · null t = ${Number.isFinite(rnt) ? rnt.toFixed(2) : "—"}`);
+  console.log(`\nE10·f3 removed cohort: ${rs.n}t · net ${(rs.net >= 0 ? "+" : "")}${rs.net.toFixed(1)}R · avg ${r3(rs.netPerT)}/t · WR ${rs.wr.toFixed(1)}% · null t = ${Number.isFinite(rnt) ? rnt.toFixed(2) : "-"}`);
   console.log(`  removed LONG  ${rl.length}t ${r3(stats(rl).netPerT)}/t · removed SHORT ${rsh.length}t ${r3(stats(rsh).netPerT)}/t`);
 
   // ── Advisor ablation on the gated book (E10·f3): who earns the drawdown? ──
   // Both advisors are ALWAYS in the shipped arm; this strips them one at a
   // time to measure each one's marginal contribution to net and DD.
   console.log(`\n── advisor ablation · E10·f3 book · EMA75 + regime + DOWN always on ──`);
-  console.log(`variant        |    n   |  net R  |  net/t  |   WR   |  Mar–May |  Jun–Jul |  Aug–Sep |   DD   | null t | OOS/IS`);
+  console.log(`variant        |    n   |  net R  |  net/t  |   WR   |  Mar-May |  Jun-Jul |  Aug-Sep |   DD   | null t | OOS/IS`);
   const ablArms: { name: string; adv4: boolean; adv1: boolean }[] = [
     { name: "no advisors", adv4: false, adv1: false },
     { name: "4H advisor only", adv4: true, adv1: false },
@@ -605,7 +629,7 @@ async function main(): Promise<void> {
     const is = tr.filter((t) => t.t < IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t < IS_START).length);
     const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
     const nt = nullT(tr);
-    console.log(`${a.name.padEnd(14)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "−"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "—").padStart(6)} | ${r3(is)}→${r3(oos)}`);
+    console.log(`${a.name.padEnd(14)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "-"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "-").padStart(6)} | ${r3(is)}→${r3(oos)}`);
   }
 
   // ── PASS D · MACD confluence sweep on the E10·f3 book ──
@@ -616,10 +640,10 @@ async function main(): Promise<void> {
   // 20 (fast,slow,signal) cells × 2 modes, all other rails identical. Anchor:
   // E10·f3 with the gate off must reproduce +161.0R bit-for-bit.
   console.log(`\n── PASS D · MACD confluence on E10·f3 · 20 settings × {sign, cross} ──`);
-  console.log(`setting      | mode  |    n   |  net R  |  net/t  |   WR   |  Mar–May |  Jun–Jul |  Aug–Sep |   DD   | null t | OOS/IS`);
+  console.log(`setting      | mode  |    n   |  net R  |  net/t  |   WR   |  Mar-May |  Jun-Jul |  Aug-Sep |   DD   | null t | OOS/IS`);
   const anchorD = l2Book(true, 10, 3);
   const sAnchor = stats(anchorD);
-  console.log(`${"(gate off)".padEnd(12)} |  —    | ${String(sAnchor.n).padStart(5)}t | ${sAnchor.net >= 0 ? "+" : "−"}${Math.abs(sAnchor.net).toFixed(1).padStart(6)} | ${r3(sAnchor.netPerT)} | ${sAnchor.wr.toFixed(1).padStart(5)}% | ${winNet(anchorD, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(anchorD, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(anchorD, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${sAnchor.maxDD.toFixed(0).padStart(5)}R |        |`);
+  console.log(`${"(gate off)".padEnd(12)} |  -    | ${String(sAnchor.n).padStart(5)}t | ${sAnchor.net >= 0 ? "+" : "-"}${Math.abs(sAnchor.net).toFixed(1).padStart(6)} | ${r3(sAnchor.netPerT)} | ${sAnchor.wr.toFixed(1).padStart(5)}% | ${winNet(anchorD, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(anchorD, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(anchorD, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${sAnchor.maxDD.toFixed(0).padStart(5)}R |        |`);
   const keysD: string[] = [];
   for (const f of [6, 8, 10, 12, 15]) for (const s of [21, 26, 34]) for (const g of [9, 10, 11]) if (s > f) keysD.push(`${f}/${s}/${g}`);
   for (const key of keysD) {
@@ -629,7 +653,7 @@ async function main(): Promise<void> {
       const is = tr.filter((t) => t.t < IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t < IS_START).length);
       const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
       const nt = nullT(tr);
-      console.log(`${key.padEnd(12)} | ${mode.padEnd(5)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "−"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "—").padStart(6)} | ${r3(is)}→${r3(oos)}`);
+      console.log(`${key.padEnd(12)} | ${mode.padEnd(5)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "-"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "-").padStart(6)} | ${r3(is)}→${r3(oos)}`);
     }
   }
 
@@ -642,8 +666,119 @@ async function main(): Promise<void> {
     const blocked = anchorD.filter((t) => !keepD.has(`${t.pair}|${t.t}|${t.side}`));
     const bs = stats(blocked), bnt = nullT(blocked);
     const bl = blocked.filter((t) => t.side === "LONG"), bsh = blocked.filter((t) => t.side === "SHORT");
-    console.log(`\n${bestKey} cross-mode blocked cohort: ${bs.n}t · net ${(bs.net >= 0 ? "+" : "")}${bs.net.toFixed(1)}R · avg ${r3(bs.netPerT)}/t · WR ${bs.wr.toFixed(1)}% · null t ${Number.isFinite(bnt) ? bnt.toFixed(2) : "—"}`);
+    console.log(`\n${bestKey} cross-mode blocked cohort: ${bs.n}t · net ${(bs.net >= 0 ? "+" : "")}${bs.net.toFixed(1)}R · avg ${r3(bs.netPerT)}/t · WR ${bs.wr.toFixed(1)}% · null t ${Number.isFinite(bnt) ? bnt.toFixed(2) : "-"}`);
     console.log(`  blocked LONG ${bl.length}t ${r3(stats(bl).netPerT)}/t · blocked SHORT ${bsh.length}t ${r3(stats(bsh).netPerT)}/t`);
+  }
+
+  // ── PASS E · source study: RSI-Div with source = EMA30, 15m ──
+  // Pine: srcType=EMA, maLen=30 → src = ta.ema(close,30), div = RSI5(src)-RSI14(src).
+  console.log(`\n── PASS E · div(source=EMA30) · state, lag, scale, and swap ──`);
+
+  // E1. State gradient - monotonicity + strength vs the close source.
+  const bkE = (v: number): string =>
+    v <= -2.5 ? "≤-2.5 (deep red)" : v <= -1 ? "-2.5...-1" : v < 0 ? "-1...0" : v < 1 ? "0...1" : v < 2.5 ? "1...2.5" : "≥2.5 (deep green)";
+  const bucketsE: Record<string, { n: number; fwd: number[]; up: number }> = {};
+  for (const [, pc] of S) {
+    const { kl, divE30 } = pc;
+    for (let i = WARMUP; i < kl.length - 16; i++) {
+      const t = kl[i].closeTime;
+      if (t < ERA_START || t > ERA_END) continue;
+      const d = divE30[i];
+      if (!Number.isFinite(d)) continue;
+      const fwd = (100 * (kl[i + 16].close - kl[i].close)) / kl[i].close;
+      const key = bkE(d);
+      (bucketsE[key] ??= { n: 0, fwd: [], up: 0 });
+      const b = bucketsE[key];
+      b.n++; b.fwd.push(fwd); if (fwd > 0) b.up++;
+    }
+  }
+
+  console.log(`\nE1. state at close → next-16-bar forward return (EMA30 source):`);
+  for (const key of ["≤-2.5 (deep red)", "-2.5...-1", "-1...0", "0...1", "1...2.5", "≥2.5 (deep green)"]) {
+    const b = bucketsE[key];
+    if (!b || b.n === 0) continue;
+    const m = b.fwd.reduce((a, x) => a + x, 0) / b.fwd.length;
+    console.log(`  ${key.padEnd(18)} ${String(b.n).padStart(7)} bars  fwd ${m >= 0 ? "+" : ""}${m.toFixed(3)}%  P(up) ${((100 * b.up) / b.n).toFixed(1)}%`);
+  }
+
+  // E2. Lag/correlation structure: same-bar / lag-1 / lag-2 vs the other sources.
+  console.log(`\nE2. cross-source correlation structure (avg across pairs):`);
+  {
+    let nP = 0, cE0 = 0, cE1 = 0, cE2 = 0, cOC = 0;
+    for (const [, pc] of S) {
+      const { divO, divC, divE30 } = pc;
+      const a0: number[] = [], b0: number[] = [], b1: number[] = [], b2: number[] = [];
+      for (let i = WARMUP; i < divO.length; i++) {
+        if (!Number.isFinite(divE30[i]) || !Number.isFinite(divO[i]) || !Number.isFinite(divC[i - 1])) continue;
+        a0.push(divE30[i]); b0.push(divO[i]); b1.push(divC[i - 1]); b2.push(divC[i - 2]);
+      }
+      cE0 += corrOf(a0, b0); cE1 += corrOf(a0, b1); cE2 += corrOf(a0, b2); cOC += corrOf(b0, b1);
+      nP++;
+    }
+    console.log(`  corr(divE30, divO same bar)     avg = ${(cE0 / nP).toFixed(3)}`);
+    console.log(`  corr(divE30[i], divC[i-1]) avg = ${(cE1 / nP).toFixed(3)} · corr(divE30[i], divC[i-2]) = ${(cE2 / nP).toFixed(3)} · corr(divO[i], divC[i-1]) = ${(cOC / nP).toFixed(3)}`);
+  }
+
+  // E3. Scale compression: p1/p99 of |div| per source (how flat the series is).
+  console.log(`\nE3. amplitude (p1/p99 of div):`);
+  {
+    const pct = (a: number[], q: number): number => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(q * (s.length - 1))] ?? NaN; };
+    let o1 = 0, o99 = 0, e1 = 0, e99 = 0, nP = 0;
+    for (const [, pc] of S) {
+      const o: number[] = [], e: number[] = [];
+      for (let i = WARMUP; i < pc.divO.length; i++) {
+        if (Number.isFinite(pc.divO[i])) o.push(pc.divO[i]);
+        if (Number.isFinite(pc.divE30[i])) e.push(pc.divE30[i]);
+      }
+      o1 += Math.abs(pct(o, 0.01)); o99 += pct(o, 0.99); e1 += Math.abs(pct(e, 0.01)); e99 += pct(e, 0.99); nP++;
+    }
+    const oBand = (o99 + o1) / nP, eBand = (e99 + e1) / nP;
+    console.log(`  divO  : p1 ${(-o1 / nP).toFixed(1)} ... p99 +${(o99 / nP).toFixed(1)}  (full band ~ ${oBand.toFixed(1)})`);
+    console.log(`  divE30: p1 ${(-e1 / nP).toFixed(1)} ... p99 +${(e99 / nP).toFixed(1)}  (full band ~ ${eBand.toFixed(1)} -> ${(oBand / eBand).toFixed(1)}x tighter than close-source)`);
+  }
+  console.log(`\nE4. unique-signal quadrants (sign of each source, era-wide counts + next-4h drift):`);
+  {
+    const q: Record<string, { n: number; fwd: number }> = {};
+    for (const [, pc] of S) {
+      const { kl, divO, divE30 } = pc;
+      for (let i = WARMUP; i < kl.length - 16; i++) {
+        const t = kl[i].closeTime;
+        if (t < ERA_START || t > ERA_END) continue;
+        const doo = divO[i], dee = divE30[i];
+        if (!Number.isFinite(dee) || !Number.isFinite(doo)) continue;
+        const fwd = (100 * (kl[i + 16].close - kl[i].close)) / kl[i].close;
+        const key = `${doo < 0 ? "O-" : "O+"}${dee < 0 ? "E-" : "E+"}`;
+        (q[key] ??= { n: 0, fwd: 0 });
+        q[key].n++; q[key].fwd += fwd;
+      }
+    }
+    for (const key of ["O-E-", "O-E+", "O+E-", "O+E+"]) {
+      const b = q[key]; if (!b || b.n === 0) continue;
+      console.log(`  ${key}  ${String(b.n).padStart(7)} bars · avg next-4h drift ${(b.fwd / b.n >= 0 ? "+" : "")}${(b.fwd / b.n).toFixed(3)}%`);
+  }
+  }
+  // E5. Gate-source swap: E10·f3 with the threshold applied to divE30.
+  //     Scales: EMA30-source band ≈ /10 of close-source (from E3) → sweep the
+  //     threshold in source-native units so both readings span the same band.
+  console.log(`\nE5. gate-source swap (E10-f3 with the threshold read from divE30, native scale):`);
+  console.log(`source        |    n   |  net R  |  net/t  |   WR   |  Mar-May |  Jun-Jul |  Aug-Sep |   DD   | null t | OOS/IS`);
+  const e5Arms: { name: string; run: () => Trade[] }[] = [
+    { name: "close E10-f3", run: () => l2Book(true, 10, 3) },
+    { name: "ema30 E0.8-f3", run: () => l2Book(true, 0.8, 3, true, true, "", "off", "ema30") },
+    { name: "ema30 E1.0-f3", run: () => l2Book(true, 1.0, 3, true, true, "", "off", "ema30") },
+    { name: "ema30 E1.5-f3", run: () => l2Book(true, 1.5, 3, true, true, "", "off", "ema30") },
+    { name: "ema30 E2.5-f3", run: () => l2Book(true, 2.5, 3, true, true, "", "off", "ema30") },
+    { name: "ema30 E4.0-f3", run: () => l2Book(true, 4.0, 3, true, true, "", "off", "ema30") },
+    { name: "ema30 E20-f3", run: () => l2Book(true, 20, 3, true, true, "", "off", "ema30") },
+    { name: "ema30 E40-f3", run: () => l2Book(true, 40, 3, true, true, "", "off", "ema30") },
+  ];
+  for (const arm of e5Arms) {
+    const tr = arm.run();
+    const s = stats(tr);
+    const is = tr.filter((t) => t.t < IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t < IS_START).length);
+    const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
+    const nt = nullT(tr);
+    console.log(`${arm.name.padEnd(13)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "-"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "-").padStart(6)} | ${r3(is)}->${r3(oos)}`);
   }
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
