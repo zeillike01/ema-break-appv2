@@ -2,12 +2,13 @@
  * RSI-DIV SOURCE=VOLUME — 15m correlation study + exact gate arms, both books. (2026-09-14)
  *
  * Question: "RSI Div source=volume — anything to benefit? Both books (layer2 +
- * proxy)? Study first how it correlates in 15m."
+ * proxy)? Study first how it correlates in 15m." Follow-up: "what's the best
+ * pair?" (PASS 0b partner-confluence).
  *
  * Prior work: run-rsi-div-lab.ts swept all 13 sources at the 4H ADVISOR level.
  * This lab is the 15m companion: the family (differential = RSI(5) − RSI(14)
  * of log10 volume — the shipped "volume" source definition) computed on 15m
- * CLOSED bars, studied two ways:
+ * CLOSED bars, studied three ways:
  *
  *   PASS 0 (the study): correlation against each book's shipped-entry trades.
  *     For every shipped gate-pass on both books, snapshot the 15m volume-source
@@ -16,15 +17,21 @@
  *                at a price high) within age → volume momentum fading INTO strength
  *       bullDiv: volume momentum fading INTO weakness
  *       xDown / xUp: fresh differential sign flip within the family's flip window
+ *   PASS 0b (best partner): candidates for splitting the poison cohort
+ *     (bearDiv×LONG) — the 4H advisor's PARTIAL votes (av, exhaustion evidence
+ *     below the veto threshold) and signal-bar rvol (thin candle). A partner
+ *     must kill losers and spare winners without amputating friendly profit.
  *   PASS 1 (the arms): additive gate arms exactly like the source sweep's
  *     armed-advisor construction, applied at 15m on both rails:
  *       proxy  : shipped rails (MACD 15/26/11 core, 4H EMA75, tight-ATR, regime P,
  *                armed 4H+1H advisors) — anchor 1,022t/+0.140.
  *       layer2 : full-stack surrogate rails (EMA 7/30 core, stretch/RSI7,
- *                4H EMA75, 4H advisor "pair", 1H advisor "btc", regime, SL 1.5% /
- *                TP 2.5% brackets, fee 0.04R) — FULL STACK surrogate.
- *     Plus entry-veto cohort anatomy (what the gate amputates) and straight
- *     trigger arms (enter ONLY with a fresh flag), covering filter AND trigger use.
+ *                4H EMA75, 4H advisor "pair" mode, 1H advisor "btc" mode over
+ *                720-bar windows (live parity), regime, SL 1.5% / TP 2.5%
+ *                brackets, fee 0.04R) — FULL STACK surrogate.
+ *     Arms: composite veto (any adverse flag), poison-only (bearDiv×LONG +
+ *     bullDiv×SHORT), LONG-only poison (bearDiv×LONG — the mirror is friendly
+ *     on the proxy so it stays), trigger (enter ONLY on friendly flag).
  *
  * KEY 15m difference: the differential's RSI periods (5/14 BARS) become a
  * ~1–3.5h mechanism on the entry TF itself — a 15m bearDiv is volume momentum
@@ -44,14 +51,26 @@
  *   PASS 1 (arms):
  *     proxy composite veto : n 401t, +0.175/t, DD 14.3R — but vetoes a
  *       +74.6R cohort (inverted signature; a different, much smaller book).
- *     proxy poison-only   : n 948t, +0.136/t (Δ−0.004), DD 35.5R — DD
+ *     proxy poison-only    : n 948t, +0.136/t (Δ−0.004), DD 35.5R — DD
  *       improves 6.6R for −13.9R net; FAILS the ship bar (net < 140, null
  *       negative, 40t cohort too small to trust).
+ *     proxy LONG-only      : keeps the friendly SHORT mirror intact.
  *     proxy trigger        : +0.096/t — worse than base.
  *     layer2 (all arms)    : vetoed cohorts +87…+121R — nothing to take.
- *   VERDICT: study-only, nothing shipped. Forward-watch: bearDiv×LONG
- *     poison-veto is the first re-examination candidate if the era extends
- *     and the cohort grows (same discipline as the E12 watch cell).
+ *   PASS 0b (best partner): the 4H advisor's PARTIAL votes are the natural
+ *     antidote — bearDiv×LONG with av ≥ 1 is NOT poison (+0.039/t, 13t);
+ *     the poison lives where the 4H is SILENT (av = 0: −0.563/t over 27t),
+ *     deepest cell av=0 AND rvol≥1: 11t at −0.862/t, WR 9.1%. rvol<1 is a
+ *     weak splitter (−0.292/t vs −0.368/t overall). But even the surgical
+ *     veto (bearDiv×LONG AND av=0 AND rvol≥1) amputates +10.2R of friendly
+ *     profit (213t) — a wash on an untrustworthy n; the composite partner
+ *     is far blunter (372 friendly longs, +41.9R).
+ *   VERDICT: study-only, nothing shipped. The best pair is ALREADY IN THE
+ *     STACK (4H advisor partial votes) and already does the job implicitly:
+ *     bearDiv longs only die when the 4H is silent. The residual poison is
+ *     too small to wire a new veto around. Forward-watch: the bearDiv×LONG
+ *     poison-veto stays the first re-examination candidate if the era
+ *     extends and the cohort grows (same discipline as the E12 watch cell).
  *
  * Usage: bun run src/lib/run-rsidiv-vol-15m-study-lab.ts
  */
@@ -88,6 +107,7 @@ const universeAt = (p: string, t: number) => (t < T_SEP03 ? PRE_0903.includes(p)
 const toK = (b: any[]): Kline[] => b.map((x) => ({ ...x, quoteVolume: x.volume, trades: 0, isClosed: true } as Kline));
 type Side = "LONG" | "SHORT";
 type Flags = { bearDiv: boolean; bullDiv: boolean; xDown: boolean; xUp: boolean };
+type Arm = "off" | "gate" | "gate2" | "gateL" | "trig";
 const r3 = (v: number) => (Number.isFinite(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(3)}` : "   —  ");
 const f2 = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`;
 
@@ -135,7 +155,7 @@ function exitFor(kl: Kline[], start: number, entry: number, side: Side, kind: "f
   const runR = ((isLong ? kl[j].close - entry : entry - kl[j].close) / entry) / SL_PCT;
   return { r: runR - (TAKER_ENTRY_R + STOP_COST_R + (j - start + 1) * FUNDING_PER_BAR_R), exitIdx: j };
 }
-interface BT { pair: string; side: Side; t: number; exitTime: number; r: number; fl?: Flags }
+interface BT { pair: string; side: Side; t: number; exitTime: number; r: number; fl?: Flags; av?: number; rv?: number }
 function stats(ts: BT[]) {
   const n = ts.length || 1;
   const net = ts.reduce((a, t) => a + t.r, 0);
@@ -166,6 +186,22 @@ function nullT(trades: BT[]): number {
   const sd = Math.sqrt(ds.reduce((a, x) => a + (x - m) ** 2, 0) / (ds.length - 1));
   return sd > 0 ? m / (sd / Math.sqrt(ds.length)) : NaN;
 }
+
+/** Gate arm semantics at 15m (applied identically on both rails).
+ *   off  : shipped gates only (arm = anchor)
+ *   gate : composite veto — any side-adverse flag (LONG: bearDiv|xDown, SHORT: bullDiv|xUp)
+ *   gate2: poison-only — LONG&bearDiv AND SHORT&bullDiv
+ *   gateL: LONG-only poison — bearDiv on longs (the SHORT mirror is friendly, stays)
+ *   trig : trigger — enter ONLY with a side-friendly flag (LONG: bullDiv|xUp, SHORT: bearDiv|xDown) */
+const vetoes = (arm: Arm, side: Side, f: Flags | undefined): boolean => {
+  if (!f) return false; // fail-open: no flags → no veto
+  if (arm === "gate") return side === "LONG" ? (f.bearDiv || f.xDown) : (f.bullDiv || f.xUp);
+  if (arm === "gate2") return (side === "LONG" && f.bearDiv) || (side === "SHORT" && f.bullDiv);
+  if (arm === "gateL") return side === "LONG" && f.bearDiv;
+  return false;
+};
+const triggerOk = (side: Side, f: Flags | undefined): boolean =>
+  !!f && (side === "LONG" ? (f.bullDiv || f.xUp) : (f.bearDiv || f.xDown));
 
 async function main(): Promise<void> {
   const t0 = Date.now();
@@ -243,7 +279,7 @@ async function main(): Promise<void> {
 
   // Per-pair 15m precompute — flags computed on the SAME filtered slice the
   // books iterate, so indices stay aligned.
-  interface PC { kl: Kline[]; hist: number[]; emaF: number[]; emaS: number[]; atr: number[]; atrSma: number[]; rsi7: number[]; eF: number[]; eS: number[]; fl: (Flags | undefined)[] }
+  interface PC { kl: Kline[]; hist: number[]; emaF: number[]; emaS: number[]; atr: number[]; atrSma: number[]; rsi7: number[]; eF: number[]; eS: number[]; fl: (Flags | undefined)[]; volMa: number[] }
   const S = new Map<string, PC>();
   for (const p of DATA_PAIRS) {
     const raw = k15.get(p); if (!raw) continue;
@@ -274,12 +310,13 @@ async function main(): Promise<void> {
     const sig = emaSeeded(line.map((v) => (Number.isFinite(v) ? v : 0)), 11);
     const fl: (Flags | undefined)[] = new Array(kl.length).fill(undefined);
     for (let i = ADV_WINDOW - 1; i < kl.length; i++) fl[i] = rsiDivFlagsAt(kl.slice(i - ADV_WINDOW + 1, i + 1), "volume", 5, 14, 4);
-    S.set(p, { kl, hist: line.map((v, i) => v - sig[i]), emaF: emaSeeded(closes, 7), emaS: emaSeeded(closes, 30), atr, atrSma, rsi7: rsi7Wilder(closes), eF: ema(closes, 7), eS: ema(closes, 30), fl });
+    const vol = kl.map((k) => k.volume);
+    const volMa = new Array<number>(kl.length).fill(NaN);
+    for (let i = 14; i < kl.length; i++) { let sv = 0; for (let j = i - 14; j < i; j++) sv += vol[j]; volMa[i] = sv / 14; }
+    S.set(p, { kl, hist: line.map((v, i) => v - sig[i]), emaF: emaSeeded(closes, 7), emaS: emaSeeded(closes, 30), atr, atrSma, rsi7: rsi7Wilder(closes), eF: ema(closes, 7), eS: ema(closes, 30), fl, volMa });
   }
   console.log(`pairs with data: ${S.size} · 15m vol-flags in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 
-  const friendly = (side: Side, f: Flags): boolean => (side === "LONG" ? f.bullDiv || f.xUp : f.bearDiv || f.xDown);
-  const adverse = (side: Side, f: Flags): boolean => (side === "LONG" ? f.bearDiv || f.xDown : f.bullDiv || f.xUp);
   const isOos = (ts: BT[]) => {
     const is = ts.filter((t) => t.t < IS_START), oos = ts.filter((t) => t.t >= IS_START);
     const mp = (a: BT[]) => (a.length ? a.reduce((x, t) => x + t.r, 0) / a.length : NaN);
@@ -287,10 +324,10 @@ async function main(): Promise<void> {
   };
 
   // ── PROXY rails (shipped) ──
-  const proxyBook = (arm: "off" | "gate" | "gate2" | "trig"): BT[] => {
+  const proxyBook = (arm: Arm): BT[] => {
     const out: BT[] = [];
     for (const [p, pc] of S) {
-      const { kl, hist, emaF, emaS, atr, atrSma, fl } = pc;
+      const { kl, hist, emaF, emaS, atr, atrSma, fl, volMa } = pc;
       let busy = -1, flatFrom = -Infinity;
       for (let i = WARMUP; i < kl.length - 1; i++) {
         const t = kl[i].closeTime;
@@ -312,16 +349,15 @@ async function main(): Promise<void> {
         const th1 = side === "LONG" ? 3.5 : 2.5;
         if (advisorVetoForMode(undefined, base1hBtcAt(t), side, th1, "btc").status === "veto") continue;
         const f = fl[i];
-        if (arm === "gate" && f && adverse(side, f)) continue;
-        // Minimal veto: only the specific poison flag per side — LONG&bearDiv
-        // (volume momentum fading INTO strength) / SHORT&bullDiv (fading INTO
-        // weakness). The flip flags (xUp/xDown) carry no information and stay.
-        if (arm === "gate2" && f && ((side === "LONG" && f.bearDiv) || (side === "SHORT" && f.bullDiv))) continue;
-        if (arm === "trig" && !(f && friendly(side, f))) continue;
+        if (arm !== "off" && arm !== "trig" && vetoes(arm, side, f)) continue;
+        if (arm === "trig" && !triggerOk(side, f)) continue;
         const idx = i + 1;
         if (idx >= kl.length - 1 || idx <= busy || t < flatFrom) continue;
         const ex = exitFor(kl, idx, kl[idx].open, side, "fixed");
-        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, fl: f });
+        const st4 = armed4hAt.get(p)?.(t);
+        const av = st4 ? (side === "LONG" ? (st4.longVotes ?? 0) : (st4.shortVotes ?? 0)) : NaN;
+        const rv = Number.isFinite(volMa[i]) && volMa[i] > 0 ? kl[i].volume / volMa[i] : NaN;
+        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, fl: f, av, rv });
         busy = ex.exitIdx;
         flatFrom = kl[ex.exitIdx].closeTime + COOLDOWN_MS;
       }
@@ -331,7 +367,7 @@ async function main(): Promise<void> {
 
   // ── LAYER2 rails (full-stack surrogate) ──
   const STRETCH_MAX = 1.5, RSI_MAX = 78, ATR_SPIKE_MULT = 2.0;
-  const l2Book = (arm: "off" | "gate" | "gate2" | "trig"): BT[] => {
+  const l2Book = (arm: Arm): BT[] => {
     const out: BT[] = [];
     for (const [p, pc] of S) {
       const { kl, eF, eS, atr, rsi7, fl } = pc;
@@ -373,9 +409,8 @@ async function main(): Promise<void> {
           if (rg && ((side === "LONG" && rg === "chop") || (side === "SHORT" && rg === "up"))) pass = false;
         }
         const f = fl[i];
-        if (pass && arm === "gate" && f && adverse(side, f)) pass = false;
-        if (pass && arm === "gate2" && f && ((side === "LONG" && f.bearDiv) || (side === "SHORT" && f.bullDiv))) pass = false;
-        if (pass && arm === "trig" && !(f && friendly(side, f))) pass = false;
+        if (pass && arm !== "off" && arm !== "trig" && vetoes(arm, side, f)) pass = false;
+        if (pass && arm === "trig" && !triggerOk(side, f)) pass = false;
         if (!pass) continue;
         const ex = exitFor(kl, idx, kl[idx].open, side, "l2bracket");
         out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, fl: f });
@@ -420,11 +455,46 @@ async function main(): Promise<void> {
     for (const sd of ["LONG", "SHORT"] as const) {
       const arr = hasFl.filter((t) => t.side === sd);
       const b0 = stats(arr);
-      const adv = arr.filter((t) => t.fl && adverse(sd, t.fl));
-      const fri = arr.filter((t) => t.fl && friendly(sd, t.fl));
+      const adverse = (f: Flags) => (sd === "LONG" ? f.bearDiv || f.xDown : f.bullDiv || f.xUp);
+      const friendly = (f: Flags) => (sd === "LONG" ? f.bullDiv || f.xUp : f.bearDiv || f.xDown);
+      const adv = arr.filter((t) => t.fl && adverse(t.fl));
+      const fri = arr.filter((t) => t.fl && friendly(t.fl));
       const sA = stats(adv), sF = stats(fri);
       console.log(`  ${sd}: all ${b0.n}t ${r3(b0.netPerT)}/t · adverse-flag ${sA.n}t ${r3(sA.netPerT)}/t · friendly-flag ${sF.n}t ${r3(sF.netPerT)}/t`);
     }
+    console.log("");
+  }
+
+  // ── PASS 0b: partner-confluence for the poison cohort (PROXY) ──
+  // bearDiv×LONG is the only poison (−0.368/t, WR 25.0%, 40t). A partner is
+  // only useful if it SPLITS the poison cohort (kills losers, spares winners)
+  // without amputating friendly profit. Candidates, all already live at
+  // signal time on the shipped stack:
+  //   av   : 4H advisor PARTIAL votes for the trade's side (≥1 = the 4H
+  //          already carries exhaustion evidence below the veto threshold)
+  //   rvol : signal-bar volume ÷ mean of prior 14 bars (<1 = thin candle;
+  //          the DD attribution found winners carry heavier signal volume)
+  {
+    const longs = pOff.filter((t) => t.side === "LONG" && t.fl && t.fl.bearDiv && Number.isFinite(t.rv));
+    console.log(`── PASS 0b · PROXY — partner confluence for bearDiv×LONG (${longs.length}t) ──`);
+    const cell = (lbl: string, pred: (t: BT) => boolean) => {
+      const arr = longs.filter(pred);
+      const s = stats(arr);
+      console.log(`  ${lbl.padEnd(34)} ${String(s.n).padStart(4)}t  ${r3(s.netPerT).padStart(8)}/t  net ${f2(s.net).padStart(7)}  WR ${s.wr.toFixed(1).padStart(5)}%`);
+    };
+    const avOn = (t: BT) => (t.av ?? NaN) >= 1;
+    const thin = (t: BT) => (t.rv ?? NaN) < 1;
+    cell("bearDiv×LONG, ALL", () => true);
+    cell("… AND av ≥ 1 (4H partial)", (t) => avOn(t));
+    cell("… AND rvol < 1 (thin bar)", (t) => thin(t));
+    cell("… AND av ≥ 1 OR rvol < 1", (t) => avOn(t) || thin(t));
+    cell("… AND av ≥ 1 AND rvol < 1", (t) => avOn(t) && thin(t));
+    cell("… AND av = 0 AND rvol ≥ 1", (t) => !avOn(t) && !thin(t));
+    // Bluntness check: friendly longs the partner would also veto.
+    const friends = pOff.filter((t) => t.side === "LONG" && t.fl && !t.fl.bearDiv && Number.isFinite(t.rv));
+    const sFW = stats(friends.filter((t) => avOn(t) || thin(t)));
+    const sFA = stats(friends);
+    console.log(`  friendly longs total: ${sFA.n}t ${f2(sFA.net)}R · partner would also veto ${sFW.n}t ${f2(sFW.net)}R (${r3(sFW.netPerT)}/t)`);
     console.log("");
   }
 
@@ -438,27 +508,31 @@ async function main(): Promise<void> {
     const keep = new Set(armArr.map((t) => `${t.pair}|${t.t}|${t.side}`));
     return fullArr.filter((t) => !keep.has(`${t.pair}|${t.t}|${t.side}`));
   };
-  const pGate = proxyBook("gate"), pGate2 = proxyBook("gate2"), pTrig = proxyBook("trig");
-  const lGate = l2Book("gate"), lGate2 = l2Book("gate2"), lTrig = l2Book("trig");
+  const pGate = proxyBook("gate"), pGate2 = proxyBook("gate2"), pGateL = proxyBook("gateL"), pTrig = proxyBook("trig");
+  const lGate = l2Book("gate"), lGate2 = l2Book("gate2"), lGateL = l2Book("gateL"), lTrig = l2Book("trig");
   console.log(`arm                       |    n   |   net R  |  net/t  |   WR   |   DD   | null t | IS/OOS`);
   console.log(`── PROXY ──`);
   row("off (anchor)", pOff);
   row("gate: veto adverse", pGate, pOff);
   row("gate2: poison-only", pGate2, pOff);
+  row("gateL: poison LONG-only", pGateL, pOff);
   row("trig: only friendly", pTrig);
-  const sP = stats(removedCohort(pOff, pGate));
-  console.log(`  vetoed cohort (composite): ${sP.n}t  ${f2(sP.net)}R  (${r3(sP.netPerT)}/t)  WR ${sP.wr.toFixed(1)}%`);
-  const sP2 = stats(removedCohort(pOff, pGate2));
-  console.log(`  vetoed cohort (poison-only): ${sP2.n}t  ${f2(sP2.net)}R  (${r3(sP2.netPerT)}/t)  WR ${sP2.wr.toFixed(1)}%`);
+  const cohortLine = (lbl: string, fullArr: BT[], armArr: BT[]) => {
+    const s = stats(removedCohort(fullArr, armArr));
+    console.log(`  ${lbl}: ${s.n}t  ${f2(s.net)}R  (${r3(s.netPerT)}/t)  WR ${s.wr.toFixed(1)}%`);
+  };
+  cohortLine("vetoed (composite)", pOff, pGate);
+  cohortLine("vetoed (poison-only)", pOff, pGate2);
+  cohortLine("vetoed (poison LONG-only)", pOff, pGateL);
   console.log(`── LAYER2 ──`);
   row("off (surrogate)", lOff);
   row("gate: veto adverse", lGate, lOff);
   row("gate2: poison-only", lGate2, lOff);
+  row("gateL: poison LONG-only", lGateL, lOff);
   row("trig: only friendly", lTrig);
-  const sL = stats(removedCohort(lOff, lGate));
-  console.log(`  vetoed cohort (composite): ${sL.n}t  ${f2(sL.net)}R  (${r3(sL.netPerT)}/t)  WR ${sL.wr.toFixed(1)}%`);
-  const sL2 = stats(removedCohort(lOff, lGate2));
-  console.log(`  vetoed cohort (poison-only): ${sL2.n}t  ${f2(sL2.net)}R  (${r3(sL2.netPerT)}/t)  WR ${sL2.wr.toFixed(1)}%`);
+  cohortLine("vetoed (composite)", lOff, lGate);
+  cohortLine("vetoed (poison-only)", lOff, lGate2);
+  cohortLine("vetoed (poison LONG-only)", lOff, lGateL);
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 }
