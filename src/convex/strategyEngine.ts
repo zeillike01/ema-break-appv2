@@ -19,6 +19,7 @@ import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { fetchKlines, fetchHtfTrend1h, fetchHtfTrend4h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import { btcRegimeBlocks, btcRegimeFromKlines, type BtcRegime } from "../lib/btc-regime";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
 import { computeBreakerState } from "../lib/circuit-breaker";
 import { advisorVetoForMode } from "../lib/htf-advisor";
@@ -39,7 +40,7 @@ import { buildTradeEnrichment } from "./paperTrading";
 // rows to the measured 4h EMA75 gate (run-layer2-4h-ema-sweep.ts: EMA75 tied-
 // best on the era-long surrogate, mid-plateau of the 60–90 band, best OOS
 // half; same plateau the proxy sweep found). Bump the variant to re-stamp.
-const LAYER2_VARIANT = "layer2-v2-4h-ema75";
+const LAYER2_VARIANT = "layer2-v3-btcregime";
 
 const LEVERAGE = 60; // 60x (2026-09-09): user config — liq ≈1.67% vs 1.5% stop
 // Risk per trade (2026-09-10): now a per-book config knob (cfg.riskPct,
@@ -164,11 +165,12 @@ export const ensureLayer2GateMigration = mutation({
         htfTf: "4h",
         htfGateShort: true,
         htfGateLong: true,
+        btcRegimeEnabled: true,
         layer2Variant: LAYER2_VARIANT,
         updatedAt: Date.now(),
-        updatedBy: "layer2-4h-ema75-migration",
+        updatedBy: "layer2-v3-btcregime-migration",
       } as any);
-      notes.push(`config[${name}]: HTF gate migrated → 4h EMA75 (both sides, gates ON) [${LAYER2_VARIANT}]`);
+      notes.push(`config[${name}]: HTF gate 4h EMA75 kept · BTC-regime side gate ON [${LAYER2_VARIANT}]`);
     }
     return notes;
   },
@@ -418,6 +420,9 @@ export const updateConfig = mutation({
     // ("close" | "open" | ... | "atr"). Unset = "close".
     advisorRsiDivSource: v.optional(v.string()),
     advisor1hRsiDivWeight: v.optional(v.number()),
+    // BTC regime side gate (2026-09-13, layer2-v3): block LONG while BTC's
+    // 4h EMA75 slope is chop, SHORT while up (±0.5% / 18 closed bars).
+    btcRegimeEnabled: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;
@@ -518,6 +523,7 @@ async function processPair(
   openCoinSet: Set<string>,
   ctx: any,
   advisor1h?: Record<string, any> | null, // 1H advisor verdicts (2026-09-12, optional layer)
+  btcRegime?: BtcRegime, // BTC 4h regime verdict (layer2-v3, computed once per tick; undefined = fail-open)
 ): Promise<{ pair: string; result: string }> {
   try {
     // Check cooldown — was there a recent trade on this pair?
@@ -689,6 +695,20 @@ async function processPair(
           result: `${pair}: ${signal.side} blocked — 1H advisor veto (${sideState1h.source === "btc" ? "BTC " : sideState1h.source === "pair+btc" ? "pair+BTC " : ""}${sideState1h.votes}/${sideThreshold1h} signals: ${sideState1h.reasons.join("; ")})`,
         };
       }
+    }
+
+    // BTC regime side gate (2026-09-13, layer2-v3): block LONG while BTC's
+    // 4h EMA75 slope is chop, SHORT while it is up (±0.5% over 18 closed
+    // bars). Layer2 surrogate gauntlet (run-layer2-btc-regime-gate-lab.ts):
+    // blocked cohort 3,386t at −422.9R (avg −0.125/t); every threshold/
+    // lookback arm lifted, OOS ≥ IS. BTC's verdict is computed ONCE per tick
+    // and passed in (btcRegime param) — fail-open on undefined (feed outage
+    // must not freeze the book).
+    if (btcRegime && btcRegimeBlocks(btcRegime.regime, signal.side)) {
+      return {
+        pair,
+        result: `${pair}: ${signal.side} blocked — BTC 4h regime ${btcRegime.regime} (slope ${btcRegime.slopePct.toFixed(2)}%)`,
+      };
     }
 
     // SHORT FLOW GATE (2026-09-09, paper + live share this rule): SHORT
@@ -1058,12 +1078,22 @@ export const strategyTick = action({
       );
     }
 
+    // BTC regime verdict (layer2-v3): BTC's 4h series fetched ONCE per tick
+    // and shared by every pair — zero extra per-entry MEXC calls. Fail-open:
+    // undefined verdict leaves the gate inactive.
+    let btcRegime: BtcRegime | undefined;
+    if ((cfg as any).btcRegimeEnabled !== false) {
+      try {
+        btcRegime = btcRegimeFromKlines(await fetchKlines("BTC", "4h", 240));
+      } catch { btcRegime = undefined; }
+    }
+
     // Process pairs in parallel batches (max PARALLEL_BATCH_SIZE concurrent)
     for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
       const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
       const batchResults = await Promise.all(
         batch.map((metrics: any) =>
-          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap)
+          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime)
         ),
       );
       for (const r of batchResults) {

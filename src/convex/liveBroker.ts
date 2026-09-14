@@ -49,6 +49,7 @@ import { action } from "./_generated/server";
 import { api } from "./_generated/api";
 import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEngine";
 import { fetchKlines, fetchHtfTrend1h, fetchHtfTrend4h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import { btcRegimeBlocks, btcRegimeFromKlines, type BtcRegime } from "../lib/btc-regime";
 import { buildTradeEnrichment } from "./paperTrading";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
 import {
@@ -593,6 +594,7 @@ async function processPairLive(
   },
   advisorMap: Record<string, any> | null, // HTF advisor verdicts (shared per tick, fails open)
   advisor1hMap?: Record<string, any> | null, // 1H advisor verdicts (2026-09-12, optional layer)
+  btcRegime?: BtcRegime, // BTC 4h regime verdict (layer2-v3, computed once per tick; undefined = fail-open)
 ): Promise<{ pair: string; result: string; entered: boolean }> {
   try {
     // Cooldown (1h per pair since last live entry on this coin).
@@ -751,6 +753,16 @@ async function processPairLive(
     }
     if (!(balanceUsd > 0)) {
       return { pair, result: `${pair}: skip — no USDT balance on exchange`, entered: false };
+    }
+    // BTC regime side gate (2026-09-13, layer2-v3): identical to paper —
+    // block LONG while BTC's 4h EMA75 slope is chop, SHORT while it is up.
+    // Verdict computed once per tick, causal (closed bars), fail-open.
+    if (btcRegime && btcRegimeBlocks(btcRegime.regime, signal.side)) {
+      return {
+        pair,
+        result: `${pair}: ${signal.side} blocked — BTC 4h regime ${btcRegime.regime} (slope ${btcRegime.slopePct.toFixed(2)}%)`,
+        entered: false,
+      };
     }
 
     const entryPrice = await fetchTickerPrice(pair);
@@ -1166,6 +1178,15 @@ export const liveEntryTick = action({
         advisor1hState && now - advisor1hState.timestamp < ADVISOR_MAX_AGE_MS
           ? advisor1hState.metrics
           : null;
+      // BTC regime verdict (layer2-v3): BTC's 4h series fetched ONCE per
+      // tick, shared by every pair — zero extra per-entry MEXC calls.
+      // Fail-open: undefined verdict leaves the gate inactive.
+      let btcRegime: BtcRegime | undefined;
+      if ((cfg as any).btcRegimeEnabled !== false) {
+        try {
+          btcRegime = btcRegimeFromKlines(await fetchKlines("BTC", "4h", 240));
+        } catch { btcRegime = undefined; }
+      }
 
       // FAIL OPEN (reverted 2026-09-11): mirror of the paper engine — a
       // missing/stale advisor doc must not blackout live entries. The earlier
@@ -1334,6 +1355,8 @@ export const liveEntryTick = action({
               cap,
               errors,
               advisorMap,
+              advisor1hMap,
+              btcRegime,
             ),
           ),
         );
