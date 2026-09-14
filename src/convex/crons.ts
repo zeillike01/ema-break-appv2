@@ -1,17 +1,25 @@
 /**
  * Convex cron jobs.
  *
- * Intervals:
- *   - layer1-market-data: 5 min (fetches MEXC data for 20 pairs)
- *   - layer2-strategy: 15m BAR-ALIGNED (fires 1 min after each 15m candle
- *     closes — :01/:16/:31/:46 UTC — so entries act on the just-closed candle
- *     instead of an arbitrary phase that could lag the close by up to ~14 min)
- *   - layer2-exit-tick: 5 min (checks SL/TP for open Layer 2 trades)
- *   - live-entry: SAME bar-aligned schedule as paper (:01/:16/:31/:46 UTC) —
- *     real MEXC orders, only when the live bot is armed from the /live page
- *     AND MEXC creds are configured
- *   - live-exit: 15m BAR-ALIGNED (:01/:16/:31/:46 — same slot as entries;
- *     exchange brackets do the real SL/TP work, this tick is the backstop)
+ * Intervals (re-optimized 2026-09-14 — the "staggered grid"):
+ *   - layer1-market-data: 5 min at :00/:05/:10/… (bar-aligned so the :03
+ *     entry cluster always reads a ≤3-min-old L1 snapshot; previously an
+ *     un-anchored interval with unknown phase, up to 5 min stale at entries)
+ *   - advisor-htf: 4H bar-aligned :01 of 00/04/08/12/16/20 UTC (unchanged)
+ *   - advisor-1h: hourly :02 — AFTER the 4H tick, BEFORE the entry cluster
+ *   - ENTRY CLUSTER :03/:18/:33/:48 — layer2-strategy + proxy-entry +
+ *     live-entry share the minute ON PURPOSE (same closed bar), but the
+ *     whole cluster moved :01 → :03 so the 4H/1H advisor docs are always
+ *     fresh at entry time. Previously the 4H advisor and the entries raced
+ *     on :01: a boundary-hour scan could finish before the advisor wrote
+ *     and gate on a 4-hour-old doc.
+ *   - layer2-exit-tick: 5 min (UNCHANGED — must stay: it polls the live
+ *     ticker per open pair, so cadence IS fill fidelity for its SL/TP)
+ *   - proxy-exit-tick: 15m bar-aligned :08/:23/:38/:53 (was 5 min — pure
+ *     waste: resolveProxyExit walks CLOSED bars, so the booked exit price,
+ *     time, and MFE/MAE are identical at any check cadence; 8,640 → 2,880
+ *     invocations/month for zero behavioral change)
+ *   - live-exit: same :03 cluster as live-entry (bracket backstop)
  *   - scalper-tick: DISABLED (paused)
  *
  * Removed: meanrev, ravs, session-spike, volume-spike, fibonacci (2026-09)
@@ -44,29 +52,30 @@ if (CRONS_ENABLED) {
   // Layer 1: Market Data Engine — fetches MEXC data, computes fast metrics
   // Layer 2: Strategy Engine — reads metrics, scores, qualifies signals
   //
-  // Layer 1 at 5min: the per-pair upsert loop was ~184K calls/month; since
-  // 2026-09 marketDataTick writes ONE layer1Ticks doc per tick instead (288
-  // writes/month — see marketData.recordLayer1Tick), which is what removed
-  // Layer 1 from the top of the function-call meter.
-
-  crons.interval(
+  // Layer 1 at 5 min, BAR-ALIGNED to :00/:05/:10/… so the :03 entry cluster
+  // always reads a snapshot ≤3 min old (the flow/spread/score gates are
+  // live-snapshot checks — an un-anchored interval could hand them a doc
+  // that was already 5 min stale at entry time).
+  crons.cron(
     "layer1-market-data",
-    { minutes: 5 },
+    "0,5,10,15,20,25,30,35,40,45,50,55 * * * *",
     api.marketData.marketDataTick,
     {},
   );
 
   // 2026-09-07 (Option A): the interval anchor drifted ~7 min past the 15m
   // candle grid, so live entries fired ~7 min after the signal bar closed
-  // (paper was faster by luck of its own anchor). Bar-aligned unix cron:
-  // fire 1 min after each 15m close (:00/:15/:30/:45 UTC + 1). NOT at the
-  // boundary itself — MEXC needs a few seconds to finalize the closed candle,
-  // and a scan at the exact close would read the PREVIOUS bar, dedupe the
-  // signal, and skip until the next fire (15 min late). ~60s margin makes
-  // every signal actionable on the first scan after its bar closes.
+  // (paper was faster by luck of its own anchor). Bar-aligned unix cron: fire
+  // a few minutes after each 15m close (:00/:15/:30/:45 UTC). 2026-09-14:
+  // moved :01 → :03 so the 4H/1H advisor ticks (:01/:02) always finish
+  // before the entry cluster — boundary-hour scans gated on a stale 4H doc
+  // before the re-grid. The extra 2 min of bar age is inside every book's
+  // signal-age and drift guards (0.5% max drift), and MEXC needs a few
+  // seconds anyway — a scan at the exact close would read the PREVIOUS bar,
+  // dedupe the signal, and skip until the next fire (15 min late).
   crons.cron(
     "layer2-strategy",
-    "1,16,31,46 * * * *",
+    "3,18,33,48 * * * *",
     api.strategyEngine.strategyTick,
     {},
   );
@@ -99,69 +108,75 @@ if (CRONS_ENABLED) {
 
   // ── 1H ADVISOR (2026-09-12) ──
   // The SAME detector on 1H bars (pass { interval: "1h" }): fires hourly at
-  // :03 — 1 min after each 1H close + 2 min clear of the 4H tick in the
-  // shared hours (00/04/08/12/16/20 UTC) so the two layers never race.
-  // Writes to the same advisorTicks table with interval="1h"; getAdvisorState
-  // filters per interval, and strategyTick/liveBroker only read the 1H doc
-  // when the book's advisor1hEnabled is on. 30-min dedupe guard in
-  // advisorTick makes a manual "Run now" right after the cron a no-op.
+  // :02 — after the 4H tick (:01, which it must never race for MEXC headroom
+  // in the shared boundary hours) and BEFORE the :03 entry cluster, so
+  // entries always read the CURRENT hour's verdict. Writes to the same
+  // advisorTicks table with interval="1h"; getAdvisorState filters per
+  // interval, and strategyTick/liveBroker only read the 1H doc when the
+  // book's advisor1hEnabled is on. 30-min dedupe guard in advisorTick makes
+  // a manual "Run now" right after the cron a no-op.
   crons.cron(
     "advisor-1h-tick",
-    "3 * * * *",
+    "2 * * * *",
     api.advisor.advisorTick,
     { interval: "1h" },
   );
 
   // ── PROXY BOOK (2026-09-12) ──
   // An INDEPENDENT paper book (book="proxy", its own paperAccount + config
-  // row) trading the proxy entry mechanic — 15m EMA7/30 + MACD 12/26/10
-  // histogram flip. See convex/proxyEngine.ts for why it exists and exactly
-  // which gates it does/doesn't share with layer2.
-  // Entries reuse the layer2 slot (:01/:16/:31/:46) so both books evaluate the
-  // SAME closed bar; exits run every 5 min like the layer2 exit tick.
+  // row) trading the proxy entry mechanic — 15m EMA7/30 + MACD 15/26/11
+  // (flipped from 12/26/10 on 2026-09-14). See convex/proxyEngine.ts for why
+  // it exists and exactly which gates it does/doesn't share with layer2.
+  // Entries share the :03/:18/:33/:48 slot with layer2 so both books evaluate
+  // the SAME closed bar (advisor docs fresh by :03 — see the cluster note).
   // I/O (corrected 2026-09-12 — the first number here was off by ~30×): one
   // MEXC kline request per pair per 15m tick = 25 × 96 × 30 ≈ 72K kline calls/
-  // month while the book is enabled, and it lands on the SAME minute as
-  // layer2's strategyTick, so the 15m-minute fetch volume doubles with it (not
-  // cached — lib/mexc/mexcFetchers.fetchKlines hits the exchange each call).
-  // It does its own fetches by design: folding it into strategyTick would have
-  // coupled this book to layer2's early-return gates, and a book that stops
-  // trading when another book's gates trip is not an independent record.
+  // month while the book is enabled. It does its own fetches by design:
+  // folding it into strategyTick would have coupled this book to layer2's
+  // early-return gates, and a book that stops trading when another book's
+  // gates trip is not an independent record.
   crons.cron(
     "proxy-entry-tick",
-    "1,16,31,46 * * * *",
+    "3,18,33,48 * * * *",
     api.proxyEngine.proxyTick,
     {},
   );
 
-  crons.interval(
+  // proxy-exit (2026-09-14): 5 min → 15m bar-aligned :08/:23/:38/:53.
+  // resolveProxyExit walks CLOSED bars (booking exit price/time/MFE/MAE from
+  // the bar data itself), so the check cadence cannot change any outcome —
+  // only when the close is BOOKED. Cutting 8,640 → 2,880 invocations/month
+  // is free. (layer2-exit stays at 5 min because IT polls the live ticker —
+  // its cadence changes the fill price. Different mechanics, different rules.)
+  crons.cron(
     "proxy-exit-tick",
-    { minutes: 5 },
+    "8,23,38,53 * * * *",
     api.proxyEngine.proxyExitTick,
     {},
   );
 
   // ── LIVE MEXC ENGINE (separate page/route, same Layer 2 auto-bot) ──
   // Entries mirror paper layer2-strategy (15m cadence, identical scoring
-  // inputs); exits mirror layer2-exit-tick (5m). Both early-return cheaply
-  // when the live bot is stopped or creds are absent — the tick body gates
-  // itself on liveAccount.enabled before any private API call.
+  // inputs, same :03 cluster — advisor docs fresh); exits mirror the entry
+  // cadence. Both early-return cheaply when the live bot is stopped or creds
+  // are absent — the tick body gates itself on liveAccount.enabled before
+  // any private API call.
   crons.cron(
     "live-entry",
-    "1,16,31,46 * * * *",
+    "3,18,33,48 * * * *",
     api.liveBroker.liveEntryTick,
     {},
   );
-  // live-exit (2026-09-09): 5 min → 15m BAR-ALIGNED (same :01/:16/:31/:46
-  // slot as entries). Safe because the SL/TP brackets are attached ON the
-  // exchange — this tick is the backstop (bracket-failure recovery + ledger
-  // settlement), not the primary protection, so checking at each 15m close
-  // cuts its reads 3x (288 → 96/day) with zero additional risk. Paper's
-  // exit tick stays at 5 min: it has NO exchange bracket, so it is the
-  // primary exit path there.
+  // live-exit (2026-09-09): 5 min → 15m BAR-ALIGNED (same slot as entries,
+  // moved to the :03 cluster on 2026-09-14). Safe because the SL/TP brackets
+  // are attached ON the exchange — this tick is the backstop (bracket-failure
+  // recovery + ledger settlement), not the primary protection, so checking at
+  // each 15m close cuts its reads 3x (288 → 96/day) with zero additional
+  // risk. Paper's layer2 exit tick stays at 5 min: it has NO exchange
+  // bracket, so it is the primary exit path there.
   crons.cron(
     "live-exit",
-    "1,16,31,46 * * * *",
+    "3,18,33,48 * * * *",
     api.liveBroker.liveExitTick,
     {},
   );
