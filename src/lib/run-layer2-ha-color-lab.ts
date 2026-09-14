@@ -73,7 +73,7 @@ const toStored = (s: NonNullable<ReturnType<typeof evaluateAdvisor>>): StoredAdv
   shortStatus: s.short.status, shortVotes: s.short.votes, shortReasons: s.short.reasons,
 });
 
-interface Trade { pair: string; side: Side; t: number; exitTime: number; r: number; mae: number; mfe: number }
+interface Trade { pair: string; side: Side; t: number; exitTime: number; r: number; mae: number; mfe: number; haAgree?: boolean; haAgree2?: boolean }
 
 /** Wilder RSI(7) on closes. */
 function rsi7Wilder(closes: number[]): number[] {
@@ -243,7 +243,7 @@ async function main(): Promise<void> {
   console.log(`advisor timelines ready (${((Date.now() - t0) / 1000).toFixed(0)}s)`);
 
   const book = (
-    cand: { down: boolean; ha1: boolean; ha2: boolean } | null,
+    cand: { down: boolean; ha1: boolean; ha2: boolean; ha1inv?: boolean; ha2inv?: boolean } | null,
   ): Trade[] => {
     const out: Trade[] = [];
     for (const [p, pc] of S) {
@@ -274,24 +274,30 @@ async function main(): Promise<void> {
           if (r && ((side === "LONG" && r === "chop") || (side === "SHORT" && r === "up") || (cand?.down && r === "down"))) pass = false;
         }
         // Candidate layer: 15m HA color agreement (state only, fail-open).
-        if (pass && cand && (cand.ha1 || cand.ha2)) {
+        // ha1/ha2 = require agreement; ha1inv/ha2inv = require DISagreement
+        // (the "inverse gate": keep only counter-HA trades).
+        if (pass && cand && (cand.ha1 || cand.ha2 || cand.ha1inv || cand.ha2inv)) {
           const green = (j: number): boolean | undefined =>
             j >= 0 && Number.isFinite(haO[j]) && Number.isFinite(haC[j]) ? haC[j] > haO[j] : undefined;
           const c0 = green(i);
-          if (cand.ha1 && c0 !== undefined) {
-            if ((side === "LONG" && !c0) || (side === "SHORT" && c0)) pass = false;
-          }
-          if (pass && cand.ha2) {
-            const c1 = green(i - 1);
-            if (c0 !== undefined && c1 !== undefined) {
-              const agree = side === "LONG" ? c0 && c1 : !c0 && !c1;
-              if (!agree) pass = false;
-            }
-          }
+          const agree1 = c0 === undefined ? undefined : side === "LONG" ? c0 : !c0;
+          if (cand.ha1 && agree1 === false) pass = false;
+          if (pass && cand.ha1inv && agree1 === true) pass = false;
+          const c1 = green(i - 1);
+          const agree2 = c0 === undefined || c1 === undefined ? undefined : (side === "LONG" ? c0 && c1 : !c0 && !c1);
+          if (pass && cand.ha2 && agree2 === false) pass = false;
+          if (pass && cand.ha2inv && agree2 === true) pass = false;
         }
         if (!pass) continue;
         const ex = exitBracket(kl, idx, kl[idx].open, side);
-        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, mae: ex.mae, mfe: ex.mfe });
+        // Stamp HA agreement for the static (path-free) split of the anchor.
+        const g0 = Number.isFinite(haO[i]) && Number.isFinite(haC[i]) ? haC[i] > haO[i] : undefined;
+        const g1 = i > 0 && Number.isFinite(haO[i - 1]) && Number.isFinite(haC[i - 1]) ? haC[i - 1] > haO[i - 1] : undefined;
+        out.push({
+          pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, mae: ex.mae, mfe: ex.mfe,
+          haAgree: g0 === undefined ? undefined : side === "LONG" ? g0 : !g0,
+          haAgree2: g0 === undefined || g1 === undefined ? undefined : side === "LONG" ? g0 && g1 : !g0 && !g1,
+        });
         busy = ex.exitIdx;
         flatFrom = kl[ex.exitIdx].closeTime + COOLDOWN_MS;
       }
@@ -321,10 +327,12 @@ async function main(): Promise<void> {
   console.log(`FULL+DOWN (shipped): ${as.n}t · ${as.net >= 0 ? "+" : ""}${as.net.toFixed(1)}R · ${r3(as.netPerT)}/t · WR ${as.wr.toFixed(1)}% · DD ${as.maxDD.toFixed(0)}R  (grind-lab arm: ~+156.3R)\n`);
 
   // ── Arms ──
-  const ARMS: { name: string; c: { down: boolean; ha1: boolean; ha2: boolean } | null }[] = [
+  const ARMS: { name: string; c: { down: boolean; ha1: boolean; ha2: boolean; ha1inv?: boolean; ha2inv?: boolean } | null }[] = [
     { name: "FULL+DOWN", c: { down: true, ha1: false, ha2: false } },
     { name: "+HA1 (1-bar)", c: { down: true, ha1: true, ha2: false } },
     { name: "+HA2 (2-bar)", c: { down: true, ha1: false, ha2: true } },
+    { name: "INV-HA1 only", c: { down: true, ha1: false, ha2: false, ha1inv: true } },
+    { name: "INV-HA2 only", c: { down: true, ha1: false, ha2: false, ha2inv: true } },
   ];
   console.log(`── ARMS · HA color agreement on the shipped stack ──`);
   console.log(`arm           |    n   |  net R  |  net/t  |  Mar–May |  Jun–Jul |  Aug–Sep |   DD`);
@@ -350,6 +358,18 @@ async function main(): Promise<void> {
     const sd = Math.sqrt(ds.reduce((x, v) => x + (v - m) ** 2, 0) / (ds.length - 1));
     const tstat = sd > 0 ? m / (sd / Math.sqrt(ds.length)) : NaN;
     console.log(`  ${a.name.padEnd(13)} ${String(s.n).padStart(5)}t  net ${(s.net >= 0 ? "+" : "") + s.net.toFixed(1).padStart(7)}R  avg ${r3(s.netPerT)}/t  WR ${s.wr.toFixed(1)}%  null t = ${Number.isFinite(tstat) ? tstat.toFixed(2) : "—"}`);
+  }
+
+  // ── Static split of the anchor path (no path dependence — the clean read):
+  // expectancy of HA-agreeing vs counter-HA trades, as actually taken. ──
+  console.log(`\nstatic split of the SHIPPED book by HA color at entry (path-free):`);
+  for (const [label, pick] of [["agree (green-L/red-S)", (t: Trade) => t.haAgree === true], ["counter-HA", (t: Trade) => t.haAgree === false], ["no HA data", (t: Trade) => t.haAgree === undefined]] as const) {
+    const s = stats(anchor.filter(pick));
+    console.log(`  ${label.padEnd(20)} ${String(s.n).padStart(5)}t  net ${(s.net >= 0 ? "+" : "") + s.net.toFixed(1).padStart(7)}R  avg ${r3(s.netPerT)}/t  WR ${s.wr.toFixed(1)}%`);
+  }
+  for (const [label, pick] of [["2-bar agree", (t: Trade) => t.haAgree2 === true], ["2-bar counter", (t: Trade) => t.haAgree2 === false]] as const) {
+    const s = stats(anchor.filter(pick));
+    console.log(`  ${label.padEnd(20)} ${String(s.n).padStart(5)}t  net ${(s.net >= 0 ? "+" : "") + s.net.toFixed(1).padStart(7)}R  avg ${r3(s.netPerT)}/t  WR ${s.wr.toFixed(1)}%`);
   }
 
   // Side split of the HA1 vetoed cohort — is it symmetric or one-sided?
