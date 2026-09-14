@@ -30,10 +30,13 @@ import { COSTS, BARS_PER_8H } from "./costs";
 
 const SL_PCT = 0.015, MAX_HOLD = 150, WARMUP = PROXY_WARMUP_BARS, ADV_WINDOW = 400;
 const COOLDOWN_MS = 60 * 60_000;
-const TAKER_ENTRY_R = (COSTS.takerFeePct + COSTS.entrySlipPct) / 100 / SL_PCT;
-const TARGET_COST_R = COSTS.makerFeePct / 100 / SL_PCT;
-const STOP_COST_R = (COSTS.takerFeePct + COSTS.exitSlipPct) / 100 / SL_PCT;
-const FUNDING_PER_BAR_R = (COSTS.fundingPctPer8h / 100 / SL_PCT) / BARS_PER_8H;
+// R-denominated costs, parametrized by SL distance (1R = one SL of risk).
+const rrCosts = (slPct: number) => ({
+  taker: (COSTS.takerFeePct + COSTS.entrySlipPct) / 100 / slPct,
+  tgt: COSTS.makerFeePct / 100 / slPct,
+  stop: (COSTS.takerFeePct + COSTS.exitSlipPct) / 100 / slPct,
+  fund: COSTS.fundingPctPer8h / 100 / slPct / BARS_PER_8H,
+});
 const ERA_START = Date.parse("2026-03-01T00:00:00Z"), ERA_END = Date.parse("2026-09-12T12:00:00Z");
 const IS_START = Date.parse("2026-06-01T00:00:00Z");
 const TF_MS: Record<string, number> = { "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000 };
@@ -67,37 +70,38 @@ const PARITY_ARMED: Record<string, { n: number; netPerT: number }> = {
   "15/26/11:lock": { n: 1323, netPerT: 0.055 },
 };
 
-function exitFor(kl: Kline[], start: number, entry: number, side: Side, kind: "lock" | "fixed") {
+function exitFor(kl: Kline[], start: number, entry: number, side: Side, kind: "lock" | "fixed", exo: { slPct: number; tpMult: number } = { slPct: SL_PCT, tpMult: 2 }) {
   const isLong = side === "LONG";
-  const slDist = entry * SL_PCT;
+  const c = rrCosts(exo.slPct);
+  const slDist = entry * exo.slPct;
   const stop = isLong ? entry - slDist : entry + slDist;
   const touch = isLong ? entry + 1.0 * slDist : entry - 1.0 * slDist;
-  const tp = isLong ? entry + 2.0 * slDist : entry - 2.0 * slDist;
+  const tp = isLong ? entry + exo.tpMult * slDist : entry - exo.tpMult * slDist;
   const lock = isLong ? entry + 0.8 * slDist : entry - 0.8 * slDist;
   let armed = false;
   for (let i = start; i < Math.min(kl.length, start + MAX_HOLD); i++) {
     const b = kl[i];
-    const fund = (i - start + 1) * FUNDING_PER_BAR_R;
+    const fund = (i - start + 1) * c.fund;
     const level = kind === "lock" && armed ? lock : stop;
     if (isLong ? b.low <= level : b.high >= level) {
-      const cost = TAKER_ENTRY_R + STOP_COST_R + fund;
-      return { r: (kind === "lock" && armed ? 0.8 : -1) - cost, exitIdx: i };
+      const cost = c.taker + c.stop + fund;
+      return { r: (kind === "lock" && armed ? 0.8 : -1) - cost, exitIdx: i, tag: kind === "lock" && armed ? "lock" : "sl" };
     }
     if (kind === "lock" && !armed && (isLong ? b.high >= touch : b.low <= touch)) armed = true;
     if (isLong ? b.high >= tp : b.low <= tp) {
-      const cost = TAKER_ENTRY_R + TARGET_COST_R + fund;
-      return { r: 2 - cost, exitIdx: i };
+      const cost = c.taker + c.tgt + fund;
+      return { r: exo.tpMult - cost, exitIdx: i, tag: "tp" };
     }
   }
   const j = Math.min(kl.length, start + MAX_HOLD) - 1;
-  const runR = ((isLong ? kl[j].close - entry : entry - kl[j].close) / entry) / SL_PCT;
+  const runR = ((isLong ? kl[j].close - entry : entry - kl[j].close) / entry) / exo.slPct;
   let armed2 = false;
   if (kind === "lock") for (let i = start; i <= j; i++) { const b = kl[i]; if (isLong ? b.high >= touch : b.low <= touch) { armed2 = true; break; } }
   const gr = kind === "lock" && armed2 ? Math.max(0.8, runR) : runR;
-  const cost = TAKER_ENTRY_R + STOP_COST_R + (j - start + 1) * FUNDING_PER_BAR_R;
-  return { r: gr - cost, exitIdx: j };
+  const cost = c.taker + c.stop + (j - start + 1) * c.fund;
+  return { r: gr - cost, exitIdx: j, tag: "to" };
 }
-interface BT { pair: string; side: Side; t: number; exitTime: number; r: number }
+interface BT { pair: string; side: Side; t: number; exitTime: number; r: number; tag?: string }
 function stats(ts: BT[]) {
   const n = ts.length || 1;
   const net = ts.reduce((a, t) => a + t.r, 0);
@@ -272,7 +276,7 @@ async function main(): Promise<void> {
     S.set(p, { kl, hist, emaF: emaSeeded(closes, 7), emaS: emaSeeded(closes, 30), atr, atrSma });
   }
 
-  const book = (f: number, slw: number, g: number, advisorOk: (pair: string, side: Side, t: number) => boolean, kind: "lock" | "fixed", regOk: (side: Side, t: number) => boolean) => {
+  const book = (f: number, slw: number, g: number, advisorOk: (pair: string, side: Side, t: number) => boolean, kind: "lock" | "fixed", regOk: (side: Side, t: number) => boolean, exo?: { slPct: number; tpMult: number }) => {
     const out: BT[] = [];
     for (const [p, pc] of S) {
       const { kl, hist, emaF, emaS, atr, atrSma } = pc;
@@ -295,8 +299,8 @@ async function main(): Promise<void> {
         if (!regOk(side, t)) continue;
         const idx = i + 1;
         if (idx >= kl.length - 1 || idx <= busy || t < flatFrom) continue;
-        const ex = exitFor(kl, idx, kl[idx].open, side, kind);
-        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r });
+        const ex = exitFor(kl, idx, kl[idx].open, side, kind, exo);
+        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, tag: ex.tag });
         busy = ex.exitIdx;
         flatFrom = kl[ex.exitIdx].closeTime + COOLDOWN_MS;
       }
@@ -394,6 +398,33 @@ async function main(): Promise<void> {
     sim(`half Kelly ${(100 * kelly / 2).toFixed(1)}%`, () => kelly / 2);
     sim(`quarter Kelly ${(100 * kelly / 4).toFixed(1)}%`, () => kelly / 4);
     sim("sqrt 1%·√(eq/50)", (eq) => 0.01 * Math.sqrt(Math.max(eq, 1) / 50));
+  }
+
+  // ── R:R sweep (2026-09-14): bracket geometry on the live arm. ──
+  // Identical signals + full stack (EMA75, tight-ATR, 4H/1H advisors, regime);
+  // only SL distance × TP multiple vary. Costs recomputed per SL distance:
+  // a tighter stop makes every cost MORE expensive in R terms, a wider one cheaper.
+  console.log("\n── R:R sweep · live arm (NEW 15/26/11 · fixed) · full stack ──");
+  {
+    const adv = makeAdvisorOk(0, true);
+    const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
+    for (const sl of [0.0075, 0.01, 0.015, 0.02]) {
+      const c = rrCosts(sl);
+      const beBase = (1 + c.taker + c.stop) / (1 + c.taker + c.stop + (2 - c.taker - c.tgt)) * 100;
+      console.log(`\n  SL ${(100 * sl).toFixed(2)}% = 1R · cost/roundtrip ${(c.taker + c.stop).toFixed(3)}R · shipped 2:1 BE WR ${beBase.toFixed(0)}%`);
+      console.log("  R:R    |    n   |  net R  |  net/t  |   WR   |  maxDD |  IS    |  OOS   | hold | exits tp/sl/to");
+      for (const tp of [1, 1.5, 2, 2.5, 3, 4]) {
+        const b = book(15, 26, 11, adv, "fixed", regimeOk, { slPct: sl, tpMult: tp });
+        const s = stats(b);
+        const holdH = mean(b.map((t) => (t.exitTime - t.t) / 3_600_000));
+        const is = mean(b.filter((t) => t.t < IS_START).map((t) => t.r));
+        const oos = mean(b.filter((t) => t.t >= IS_START).map((t) => t.r));
+        const mix = { tp: 0, sl: 0, to: 0 };
+        for (const t of b) mix[t.tag === "tp" ? "tp" : t.tag === "sl" ? "sl" : "to"]++;
+        const pct = (v: number) => (s.n ? ((100 * v) / s.n).toFixed(0) : "0");
+        console.log(`  ${tp.toFixed(1)}:1  | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "−"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${(s.n ? s.wr : 0).toFixed(1).padStart(5)}% | ${s.maxDD.toFixed(0).padStart(5)}R | ${r3(is)} | ${r3(oos)} | ${holdH.toFixed(1).padStart(4)}h | ${pct(mix.tp)}/${pct(mix.sl)}/${pct(mix.to)}%`);
+      }
+    }
   }
 
   console.log(`\n(${((Date.now() - t0) / 1000).toFixed(0)}s total)`);
