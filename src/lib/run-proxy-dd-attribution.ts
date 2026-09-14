@@ -84,7 +84,7 @@ function exitFor(kl: Kline[], start: number, entry: number, side: Side, kind: "l
   const cost = TAKER_ENTRY_R + STOP_COST_R + (j - start + 1) * FUNDING_PER_BAR_R;
   return { r: gr - cost, exitIdx: j };
 }
-interface BT { pair: string; side: Side; t: number; exitTime: number; r: number; reg: string }
+interface BT { pair: string; side: Side; t: number; exitTime: number; r: number; reg: string; rvol: number; atrR: number }
 function stats(ts: BT[]) {
   const n = ts.length || 1;
   const net = ts.reduce((a, t) => a + t.r, 0);
@@ -174,7 +174,7 @@ async function main(): Promise<void> {
     return side === "LONG" ? e.close[best] > e.ema[best] : e.close[best] < e.ema[best];
   };
 
-  interface PC { kl: Kline[]; hist: Map<string, number[]>; emaF: number[]; emaS: number[]; atr: number[]; atrSma: number[] }
+  interface PC { kl: Kline[]; hist: Map<string, number[]>; emaF: number[]; emaS: number[]; atr: number[]; atrSma: number[]; vol: number[]; volMa: number[] }
   const S = new Map<string, PC>();
   for (const p of DATA_PAIRS) {
     const raw = k15.get(p); if (!raw) continue;
@@ -200,6 +200,9 @@ async function main(): Promise<void> {
       for (let j = i - 19; j <= i; j++) { const v = atr[j]; if (!Number.isFinite(v)) { ok = false; break; } s += v; }
       if (ok) atrSma[i] = s / 20;
     }
+    const vol = kl.map((k) => k.volume);
+    const volMa = new Array<number>(kl.length).fill(NaN);
+    for (let i = 14; i < kl.length; i++) { let sv = 0; for (let j = i - 14; j < i; j++) sv += vol[j]; volMa[i] = sv / 14; }
     const hist = new Map<string, number[]>();
     for (const [f, slw, g] of [[12, 26, 10], [15, 26, 11], [6, 26, 10]] as const) {
       const fastArr = emaSeeded(closes, f), slowArr = emaSeeded(closes, slw);
@@ -207,14 +210,14 @@ async function main(): Promise<void> {
       const sig = emaSeeded(line.map((v) => (Number.isFinite(v) ? v : 0)), g);
       hist.set(`${f}/${slw}/${g}`, line.map((v, i) => v - sig[i]));
     }
-    S.set(p, { kl, hist, emaF: emaSeeded(closes, 7), emaS: emaSeeded(closes, 30), atr, atrSma });
+    S.set(p, { kl, hist, emaF: emaSeeded(closes, 7), emaS: emaSeeded(closes, 30), atr, atrSma, vol, volMa });
   }
   console.log(`pairs with data: ${S.size} · 4H states in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 
   const book = (): BT[] => {
     const out: BT[] = [];
     for (const [p, pc] of S) {
-      const { kl, hist, emaF, emaS, atr, atrSma } = pc;
+      const { kl, hist, emaF, emaS, atr, atrSma, vol, volMa } = pc;
       const h = hist.get(`15/26/11`)!;
       let busy = -1, flatFrom = -Infinity;
       for (let i = WARMUP; i < kl.length - 1; i++) {
@@ -235,8 +238,10 @@ async function main(): Promise<void> {
         const idx = i + 1;
         if (idx >= kl.length - 1 || idx <= busy || t < flatFrom) continue;
         const reg = regimeP(t);
+        const rvol = Number.isFinite(volMa[i]) && volMa[i] > 0 ? vol[i] / volMa[i] : NaN;
+        const atrR = Number.isFinite(atrSma[i]) && atrSma[i] > 0 ? atr[i] / atrSma[i] : NaN;
         const ex = exitFor(kl, idx, kl[idx].open, side, "fixed");
-        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, reg });
+        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, reg, rvol, atrR });
         busy = ex.exitIdx;
         flatFrom = kl[ex.exitIdx].closeTime + COOLDOWN_MS;
       }
@@ -320,6 +325,26 @@ async function main(): Promise<void> {
     else { streak = 0; curSum = 0; }
   }
   console.log(`\n  worst loss streak: ${bestStreak} consecutive losers · ${f2(streakSum)}R · ending ${dstr(streakEndT)}`);
+
+  // ── 5. Signal-candle volume: was the DD window quiet? ──
+  const med = (a: number[]) => { const b = a.filter(Number.isFinite).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : NaN; };
+  const rvolBucket = (rv: number) => (!Number.isFinite(rv) ? "n/a" : rv < 0.75 ? "<0.75×" : rv < 1.0 ? "0.75–1×" : rv < 1.5 ? "1–1.5×" : "≥1.5×");
+  const pctBelow = (arr: BT[], th: number) => { const vs = arr.map((t) => t.rvol).filter(Number.isFinite); return vs.length ? (100 * vs.filter((v) => v < th).length) / vs.length : NaN; };
+  const july = R0.filter((t) => ym(t.t) === "2026-07");
+  console.log(`\n── 5. Signal-candle volume (rvol = bar vol ÷ mean vol of prior 14 bars) ──`);
+  console.log(`  median rvol — era ${(med(R0.map((t) => t.rvol))).toFixed(2)}× · DD window ${(med(ddWin.map((t) => t.rvol))).toFixed(2)}× · July ${(med(july.map((t) => t.rvol))).toFixed(2)}×`);
+  const monthMed = new Map<string, number>();
+  for (const m of new Set(R0.map((t) => ym(t.t)))) monthMed.set(m, med(R0.filter((t) => ym(t.t) === m).map((t) => t.rvol)));
+  console.log(`  median rvol by month: ${[...monthMed.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([m, v]) => `${m} ${v.toFixed(2)}×`).join(" · ")}`);
+  console.log(`  share of signals below 1× : era ${pctBelow(R0, 1).toFixed(0)}% · DD window ${pctBelow(ddWin, 1).toFixed(0)}%`);
+  console.log(`  share below 1.5× (old veto line): era ${pctBelow(R0, 1.5).toFixed(0)}% · DD window ${pctBelow(ddWin, 1.5).toFixed(0)}%`);
+  printMap("  era net by rvol bucket:", byKey(R0, (t) => rvolBucket(t.rvol)));
+  printMap("  DD-window net by rvol bucket:", byKey(ddWin, (t) => rvolBucket(t.rvol)));
+  printMap("  DD-window SHORTS by rvol bucket:", byKey(ddWin.filter((t) => t.side === "SHORT"), (t) => rvolBucket(t.rvol)));
+  console.log(`  winners median rvol ${med(wins.map((t) => t.rvol)).toFixed(2)}× vs losers ${med(losses.map((t) => t.rvol)).toFixed(2)}× (era)`);
+  console.log(`  median atrR at entry — era ${med(R0.map((t) => t.atrR)).toFixed(2)} · DD window ${med(ddWin.map((t) => t.atrR)).toFixed(2)}`);
+  printMap("  July ex-post: with old 1.5× volume veto:", byKey(july, (t) => (Number.isFinite(t.rvol) && t.rvol < 1.5 ? "rvol<1.5 (vetoed)" : "rvol≥1.5 (kept)")));
+  printMap("  Jun28–Jul23 ex-post with 1.5× veto:", byKey(ddWin, (t) => (Number.isFinite(t.rvol) && t.rvol < 1.5 ? "rvol<1.5 (vetoed)" : "rvol≥1.5 (kept)")));
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 }
 
