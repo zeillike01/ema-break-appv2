@@ -178,6 +178,8 @@ async function main(): Promise<void> {
     divO: number[]; divC: number[]; volSma: number[]; atr: number[]; rsi7: number[];
     // PASS E: div with source = EMA30(close) - RSI5(EMA30) - RSI14(EMA30).
     divE30: number[];
+    // PASS F: divOp = divO shifted one bar earlier in eval time (opens incl. the entry bar's own open).
+    divOp: number[];
     // MACD histograms keyed "f/s/g" (fast/slow/signal) - PASS D confluence sweep.
     macd: Map<string, number[]>;
   }
@@ -221,12 +223,15 @@ async function main(): Promise<void> {
     // pre-seed NaNs replaced with raw closes so Wilder RSI is never poisoned.
     const e30src = emaSmaSeeded(closes, 30).map((v, i) => (Number.isFinite(v) ? v : closes[i]));
     const r5e30 = rsiWilder(e30src, 5), r14e30 = rsiWilder(e30src, 14);
+    // divOp[i] = RSI5/RSI14 on opens[0..i+1]: at bar-i close the next bar's open has just printed and never repaints. Identity: divOp[i] === divO[i+1].
+    const divOp: number[] = kl.map((_, i) => (i + 1 < kl.length && Number.isFinite(r5o[i + 1]) && Number.isFinite(r14o[i + 1])) ? r5o[i + 1] - r14o[i + 1] : NaN);
     S.set(p, {
       kl,
       e7: ema(closes, 7), e30: ema(closes, 30), e50: ema(closes, 50),
       divO: r5o.map((v, i) => v - r14o[i]),
       divC: r5c.map((v, i) => v - r14c[i]),
       divE30: r5e30.map((v, i) => v - r14e30[i]),
+      divOp,
       volSma,
       atr,
       rsi7: rsi7Wilder(closes),
@@ -508,12 +513,12 @@ async function main(): Promise<void> {
     // PASS D: MACD confluence. mode "off" | "sign" (histogram side-agrees) | "cross" (fresh side-agreeing flip).
     macdKey = "", macdMode: "off" | "sign" | "cross" = "off",
     // PASS E: which div series feeds the extreme gate ("open" = close-source reading is divC; here "open" = divO).
-    divSrc: "open" | "ema30" = "open",
+    divSrc: "open" | "openPlus" | "ema30" = "open",
   ): Trade[] => {
     const out: Trade[] = [];
     for (const [p, pc] of S) {
-      const { kl, e7, e30, atr, rsi7, divO, divE30 } = pc;
-      const divSeries = divSrc === "ema30" ? divE30 : divO;
+      const { kl, e7, e30, atr, rsi7, divO, divE30, divOp } = pc;
+      const divSeries = divSrc === "ema30" ? divE30 : divSrc === "openPlus" ? divOp : divO;
       let busy = -1, flatFrom = -Infinity;
       for (let i = WARMUP; i < kl.length - 1; i++) {
         const t = kl[i].closeTime;
@@ -779,6 +784,44 @@ async function main(): Promise<void> {
     const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
     const nt = nullT(tr);
     console.log(`${arm.name.padEnd(13)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "-"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "-").padStart(6)} | ${r3(is)}->${r3(oos)}`);
+  }
+
+  // PASS F - the zero-lag read. divOp[i] = divO[i+1] exactly: the gate can read
+  // the freshest legal price snapshot (the entry bar's own open, printed at the
+  // evaluation instant and never repainting) instead of waiting for bar i+1 to close.
+  console.log(`\nPASS F - zero-lag read: divOp (opens incl. the entry bar's own open) vs divO`);
+  {
+    let mismatch = 0, checked = 0, lead1 = 0, same = 0, divOonly = 0;
+    for (const [, pc] of S) {
+      const { divO, divOp } = pc;
+      for (let i = WARMUP; i < divO.length - 1; i++) {
+        const a = divOp[i], bNext = divO[i + 1], b = divO[i];
+        if (Number.isFinite(a) && Number.isFinite(bNext)) { checked++; if (a !== bNext) mismatch++; }
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        const aExt = Math.abs(a) >= 10, bExt = Math.abs(b) >= 10;
+        if (aExt && !bExt) { const nx = bNext; if (Number.isFinite(nx) && Math.abs(nx) >= 10) lead1++; }
+        else if (aExt && bExt) same++;
+        else if (bExt) divOonly++;
+      }
+    }
+    console.log(`  identity check divOp[i]==divO[i+1]: ${mismatch}/${checked} mismatches (0 expected)`);
+    console.log(`  events |div|>=10: divOp fires first ${lead1} - both ${same} - divO-only ${divOonly}`);
+  }
+  console.log(`\nF2. book swap on the zero-lag read (same thresholds):`);
+  console.log(`source          |    n   |  net R  |  net/t  |   WR   |  Mar-May |  Jun-Jul |  Aug-Sep |   DD   | null t | OOS/IS`);
+  const fArms: { name: string; run: () => Trade[] }[] = [
+    { name: "divO E10-f3", run: () => l2Book(true, 10, 3) },
+    { name: "divOp E10-f3", run: () => l2Book(true, 10, 3, true, true, "", "off", "openPlus") },
+    { name: "divO E10-f2", run: () => l2Book(true, 10, 2) },
+    { name: "divOp E10-f2", run: () => l2Book(true, 10, 2, true, true, "", "off", "openPlus") },
+  ];
+  for (const arm of fArms) {
+    const tr = arm.run();
+    const s = stats(tr);
+    const is = tr.filter((t) => t.t < IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t < IS_START).length);
+    const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
+    const nt = nullT(tr);
+    console.log(`${arm.name.padEnd(15)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "-"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "-").padStart(6)} | ${r3(is)}->${r3(oos)}`);
   }
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
