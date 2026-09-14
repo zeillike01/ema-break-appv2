@@ -126,6 +126,10 @@ const FIELDS: FieldDef[] = [
   // same-day/same-side veto does as well. Weight > 0 arms the family; the 1H
   // layer stays off unless advisor1hSmartVolWeight is set via API.
   { key: "advisorSmartVolWeight", label: "SmartVol MACD vote weight · 4H (0 = off)", type: "number", min: 0, max: 3, step: 0.5, group: "Advisor" },
+  // RSI-Div differential vote weight (2026-09-13, 4H advisor only): 0 = OFF
+  // (shipped). run-rsidiv-lab.ts: trigger arms lost badly; advisor w=1 a
+  // faint hint — operator A/B only. Weight > 0 arms it (Pine periods 5/14).
+  { key: "advisorRsiDivWeight", label: "RSI-Div vote weight · 4H (0 = off)", type: "number", min: 0, max: 3, step: 0.5, group: "Advisor" },
   { key: "advisor1hMacdWeight", label: "1H MACD flag weight (blank = shared)", type: "number", min: 0.1, max: 3, step: 0.1, group: "Advisor", emptyIsNull: true },
   { key: "advisor1hStochRsiRsiPeriod", label: "1H StochRSI · RSI period (blank = shared)", type: "number", min: 2, max: 50, step: 1, group: "Advisor", emptyIsNull: true },
   { key: "advisor1hStochRsiStochPeriod", label: "1H StochRSI · stoch period (blank = shared)", type: "number", min: 2, max: 50, step: 1, group: "Advisor", emptyIsNull: true },

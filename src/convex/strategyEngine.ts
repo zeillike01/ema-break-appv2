@@ -408,6 +408,16 @@ export const updateConfig = mutation({
     advisorSmartVolSlow: v.optional(v.number()),
     advisorSmartVolSignal: v.optional(v.number()),
     advisor1hSmartVolWeight: v.optional(v.number()),
+    // RSI-Div differential family (2026-09-13): 4H-advisor-only, ships OFF.
+    // Weight > 0 arms it; the 1H layer reads advisor1hRsiDivWeight (default 0).
+    advisorRsiDivEnabled: v.optional(v.boolean()),
+    advisorRsiDivWeight: v.optional(v.number()),
+    advisorRsiDivFast: v.optional(v.number()),
+    advisorRsiDivSlow: v.optional(v.number()),
+    // Source of the differential (2026-09-13): one of ADVISOR_RSIDIV_SOURCES
+    // ("close" | "open" | ... | "atr"). Unset = "close".
+    advisorRsiDivSource: v.optional(v.string()),
+    advisor1hRsiDivWeight: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;

@@ -129,6 +129,15 @@ export interface AdvisorConfig {
   advisorSmartVolFast: number;       // default 12 (Pine default)
   advisorSmartVolSlow: number;       // default 26
   advisorSmartVolSignal: number;     // default 9
+  // RSI Divergence family (2026-09-13, user's Pine "RSI Divergence"):
+  // rsiFast − rsiSlow momentum differential on Close. Default 0 = off.
+  advisorRsiDivEnabled: boolean;
+  advisorRsiDivWeight: number;       // vote weight per rsi-div flag (default 0 = off)
+  advisorRsiDivFast: number;         // default 5 (Pine "Length Fast RSI")
+  advisorRsiDivSlow: number;         // default 14 (Pine "Length Slow RSI")
+  // Source of the differential (2026-09-13): the Pine indicator's selectable
+  // source list, ported. Default "close" (the only source measured so far).
+  advisorRsiDivSource?: AdvisorRsiDivSource;
   // Stochastic RSI (2026-09-11): replaces the plain RSI(14) as the advisor's
   // momentum oscillator — divergence flags + the VWAP-exhaustion condition
   // now read StochRSI %K. false = legacy RSI(14) path (kill switch / A/B).
@@ -165,6 +174,8 @@ export interface AdvisorSignalWeights {
   // Smart Vol MACD family (2026-09-13) — off (0) by default; the sweep could
   // not beat the shipped anchor on the live-exit book.
   smartVolXDown: number; smartVolXUp: number;
+  // RSI Divergence differential family (2026-09-13) — off (0) by default.
+  rsiDivBearDiv: number; rsiDivBullDiv: number; rsiDivXDown: number; rsiDivXUp: number;
 }
 
 /**
@@ -178,11 +189,12 @@ export interface AdvisorSignalWeights {
  * replay showed thin-zone-near-highs is only a tell WITH confluence (20% WR
  * at 2 votes) and noise alone (38% WR as a single veto).
  */
-export function advisorSignalWeights(cfg: Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorMacdWeight"> & { advisorSmartVolWeight?: number }): AdvisorSignalWeights {
+export function advisorSignalWeights(cfg: Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorMacdWeight"> & { advisorSmartVolWeight?: number; advisorRsiDivWeight?: number }): AdvisorSignalWeights {
   const strong = cfg.advisorStrongWeight;
   const weak = cfg.advisorWeakWeight;
   const macdW = cfg.advisorMacdWeight;
   const svmW = cfg.advisorSmartVolWeight ?? 0;
+  const rdW = cfg.advisorRsiDivWeight ?? 0;
   return {
     // 2026-09-11: rsiBear/rsiBull are now STOCHRSI divergence flags (same
     // weight classes as the old RSI flags — both are momentum-oscillator
@@ -193,6 +205,7 @@ export function advisorSignalWeights(cfg: Pick<AdvisorConfig, "advisorStrongWeig
     thinZoneLong: 1, thinZoneShort: strong,
     macdBearDiv: macdW, macdBullDiv: macdW, histXDown: macdW, histXUp: macdW,
     smartVolXDown: svmW, smartVolXUp: svmW,
+    rsiDivBearDiv: rdW, rsiDivBullDiv: rdW, rsiDivXDown: rdW, rsiDivXUp: rdW,
   };
 }
 
@@ -232,6 +245,7 @@ export interface AdvisorPairState {
   // flow-weighted MACD (divergence flags fold into reasons only).
   smartVolXDown: boolean;
   smartVolXUp: boolean;
+  rsiDivBearDiv: boolean; rsiDivBullDiv: boolean; rsiDivXDown: boolean; rsiDivXUp: boolean;
   long: AdvisorSideVerdict;
   short: AdvisorSideVerdict;
 }
@@ -271,6 +285,7 @@ export interface StoredAdvisorMetrics {
   // flow-weighted MACD. Weight 0 by default = family off (no votes).
   smartVolXDown?: boolean;
   smartVolXUp?: boolean;
+  rsiDivBearDiv?: boolean; rsiDivBullDiv?: boolean; rsiDivXDown?: boolean; rsiDivXUp?: boolean;
 }
 
 /**
@@ -347,6 +362,20 @@ export const ADVISOR_MACD_DEFAULTS = { fast: 6, slow: 14, signal: 10 } as const;
 
 /** Default Smart Vol MACD params — the user's Pine v6 indicator defaults. */
 export const ADVISOR_SMARTVOL_DEFAULTS = { fast: 12, slow: 26, signal: 9 } as const;
+
+/** RSI Divergence differential periods (Pine defaults). */
+export const ADVISOR_RSIDIV_DEFAULTS = { fast: 5, slow: 14 } as const;
+
+/** RSI Divergence source list (2026-09-13) — the Pine indicator's 13
+ * selectable sources. "ema30"/"sma30" use the Pine default MA length 30;
+ * "macd" is MACD(12/26/9) line; "vwap" is the advisor's rolling VWAP.
+ * Unbounded series (volume/atr/macd) are log- or window-bounded by their
+ * builders so pivot math sees a stationary-ish input. */
+export const ADVISOR_RSIDIV_SOURCES = [
+  "close", "open", "high", "low", "hl2", "hlc3", "ohlc4",
+  "ema30", "sma30", "vwap", "macd", "volume", "atr",
+] as const;
+export type AdvisorRsiDivSource = (typeof ADVISOR_RSIDIV_SOURCES)[number];
 
 /** Default StochRSI params (classic 14/14/3/3) — the sweep's sweet spot is
  *  applied to the book config; these are the module fallbacks. */
@@ -453,6 +482,29 @@ function cmfSeries(k: Kline[], period = 20): number[] {
 }
 
 /** Rolling VWAP over the last `period` bars using typical price. */
+/** Wilder ATR (the RSI-Div "atr" source, Pine default length 14). NaN until
+ * the first `period` bars seeded; TR[0] = high − low. */
+function atrSeries(k: Kline[], period: number): number[] {
+  const out: number[] = new Array(k.length).fill(NaN);
+  let prevClose = NaN;
+  let atr = NaN;
+  let sum = 0;
+  for (let i = 0; i < k.length; i++) {
+    const tr = Number.isFinite(prevClose)
+      ? Math.max(k[i].high - k[i].low, Math.abs(k[i].high - prevClose), Math.abs(k[i].low - prevClose))
+      : k[i].high - k[i].low;
+    if (i < period) {
+      sum += tr;
+      if (i === period - 1) atr = sum / period;
+    } else {
+      atr = (atr * (period - 1) + tr) / period;
+    }
+    out[i] = atr;
+    prevClose = k[i].close;
+  }
+  return out;
+}
+
 function vwapSeries(k: Kline[], period: number): number[] {
   const out: number[] = new Array(k.length).fill(NaN);
   let pv = 0, vol = 0;
@@ -601,7 +653,7 @@ export function evaluateAdvisor(
   cfg: Pick<
     AdvisorConfig,
     "advisorVetoThreshold" | "advisorDivergenceAgeBars" | "advisorVwapExtremePct" | "advisorRsiExtreme"
-  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold" | "advisorMacdEnabled" | "advisorMacdWeight" | "advisorMacdFast" | "advisorMacdSlow" | "advisorMacdSignal" | "advisorSmartVolEnabled" | "advisorSmartVolWeight" | "advisorSmartVolFast" | "advisorSmartVolSlow" | "advisorSmartVolSignal" | "advisorStochRsiEnabled" | "advisorStochRsiRsiPeriod" | "advisorStochRsiStochPeriod" | "advisorStochRsiKSmooth" | "advisorStochRsiDSmooth" | "advisorStochRsiUseD" | "advisorTfLabel">>,
+  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold" | "advisorMacdEnabled" | "advisorMacdWeight" | "advisorMacdFast" | "advisorMacdSlow" | "advisorMacdSignal" | "advisorSmartVolEnabled" | "advisorSmartVolWeight" | "advisorSmartVolFast" | "advisorSmartVolSlow" | "advisorSmartVolSignal" |    "advisorRsiDivEnabled" | "advisorRsiDivWeight" | "advisorRsiDivFast" | "advisorRsiDivSlow" | "advisorRsiDivSource" | "advisorStochRsiEnabled" | "advisorStochRsiRsiPeriod" | "advisorStochRsiStochPeriod" | "advisorStochRsiKSmooth" | "advisorStochRsiDSmooth" | "advisorStochRsiUseD" | "advisorTfLabel">>,
 ): AdvisorPairState | undefined {
   if (!klines || klines.length < MIN_BARS) return undefined;
 
@@ -713,6 +765,58 @@ export function evaluateAdvisor(
     }
   }
 
+  // ── RSI Divergence differential family (2026-09-13) ──
+  // The user's Pine "RSI Divergence": divergence = RSI(fast) − RSI(slow) on
+  // Close. Same pivot machinery as the MACD families: line divergence + a
+  // fresh zero-cross of the differential. Disabled/misconfigured → all-false.
+  const rdFastDef = cfg.advisorRsiDivFast ?? ADVISOR_RSIDIV_DEFAULTS.fast;
+  const rdEnabled =
+    cfg.advisorRsiDivEnabled === true &&
+    (cfg.advisorRsiDivWeight ?? 0) > 0 &&
+    rdFastDef > 0 &&
+    (cfg.advisorRsiDivSlow ?? ADVISOR_RSIDIV_DEFAULTS.slow) > rdFastDef;
+  let rdBearDiv = false, rdBullDiv = false, rdXDown = false, rdXUp = false;
+  const rdFast = rdFastDef;
+  const rdSlow = cfg.advisorRsiDivSlow ?? ADVISOR_RSIDIV_DEFAULTS.slow;
+  if (rdEnabled) {
+    // Source selection (2026-09-13): the differential's input series. Built
+    // lazily (only when the family is armed) — the dormant default must not
+    // pay for 13-series construction. "volume" is log10-bounded so 2021-era
+    // volume explosions cannot dominate pivot geometry; "atr" uses Wilder
+    // ATR(14) (Pine default length).
+    const rdSrcName = cfg.advisorRsiDivSource ?? "close";
+    const rdSrc = (() => {
+      switch (rdSrcName) {
+        case "open": return klines.map((k) => k.open);
+        case "high": return klines.map((k) => k.high);
+        case "low": return klines.map((k) => k.low);
+        case "hl2": return klines.map((k) => (k.high + k.low) / 2);
+        case "hlc3": return klines.map((k) => (k.high + k.low + k.close) / 3);
+        case "ohlc4": return klines.map((k) => (k.open + k.high + k.low + k.close) / 4);
+        case "ema30": return emaSeries(closes, 30);
+        case "sma30": return smaSeries(closes, 30);
+        case "vwap": return vwapSeries(klines, VWAP_BARS);
+        case "macd": return macdSeries(closes, 12, 26, 9).line;
+        case "volume": return klines.map((k) => (k.volume > 0 ? Math.log10(k.volume) : 0));
+        case "atr": return atrSeries(klines, 14);
+        default: return closes;
+      }
+    })();
+    const rsiF = rsiSeries(rdSrc, rdFast);
+    const rsiS = rsiSeries(rdSrc, rdSlow);
+    const diff = rsiF.map((v, i) => v - rsiS[i]);
+    const rdBearFire = lastDivergence(highs, diff, "bearish");
+    const rdBullFire = lastDivergence(lows, diff, "bullish");
+    rdBearDiv = withinAge(rdBearFire, lastIdx, age);
+    rdBullDiv = withinAge(rdBullFire, lastIdx, age);
+    for (let i = Math.max(1, lastIdx - MACD_HIST_FLIP_BARS + 1); i <= lastIdx; i++) {
+      const a = diff[i - 1], b = diff[i];
+      if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+      if (a > 0 && b <= 0) rdXDown = true;
+      if (a < 0 && b >= 0) rdXUp = true;
+    }
+  }
+
   const rsiVal = rsi[lastIdx];
   const stochDVal = stoch ? stoch.d[lastIdx] : NaN;
   const stochKVal = stoch ? stoch.k[lastIdx] : NaN;
@@ -751,17 +855,19 @@ export function evaluateAdvisor(
   // advisorSignalWeights() classifies each flag: strong (thin zones, bullish
   // divergence), normal (A/D/CMF bearish, VWAP stretch), weak (RSI/OBV
   // bearish). Uniform weights (1/1) reproduce the original model.
-  const w = advisorSignalWeights({ advisorStrongWeight: strongWeight, advisorWeakWeight: weakWeight, advisorMacdWeight: cfg.advisorMacdWeight ?? 1, advisorSmartVolWeight: cfg.advisorSmartVolWeight ?? 0 });
+  const w = advisorSignalWeights({ advisorStrongWeight: strongWeight, advisorWeakWeight: weakWeight, advisorMacdWeight: cfg.advisorMacdWeight ?? 1, advisorSmartVolWeight: cfg.advisorSmartVolWeight ?? 0, advisorRsiDivWeight: cfg.advisorRsiDivWeight ?? 0 });
   const longVotes = (rsiBear ? w.rsiBear : 0) + (obvBear ? w.obvBear : 0) +
     (adBear ? w.adBear : 0) + (cmfBear ? w.cmfBear : 0) +
     (vwapExhaustLong ? w.vwapExhaustLong : 0) + (thin.long ? w.thinZoneLong : 0) +
     (macdBearDiv ? w.macdBearDiv : 0) + (histXDown ? w.histXDown : 0) +
-    (svmXDown ? w.smartVolXDown : 0);
+    (svmXDown ? w.smartVolXDown : 0) +
+    (rdBearDiv ? w.rsiDivBearDiv : 0) + (rdXDown ? w.rsiDivXDown : 0);
   const shortVotes = (rsiBull ? w.rsiBull : 0) + (obvBull ? w.obvBull : 0) +
     (adBull ? w.adBull : 0) + (cmfBull ? w.cmfBull : 0) +
     (vwapExhaustShort ? w.vwapExhaustShort : 0) + (thin.short ? w.thinZoneShort : 0) +
     (macdBullDiv ? w.macdBullDiv : 0) + (histXUp ? w.histXUp : 0) +
-    (svmXUp ? w.smartVolXUp : 0);
+    (svmXUp ? w.smartVolXUp : 0) +
+    (rdBullDiv ? w.rsiDivBullDiv : 0) + (rdXUp ? w.rsiDivXUp : 0);
 
   const longReasons: string[] = [];
   if (rsiBear) longReasons.push(`${tf} ${oscName} bearish divergence (price HH, oscillator LH)`);
@@ -774,6 +880,8 @@ export function evaluateAdvisor(
   if (histXDown) longReasons.push(`${tf} MACD histogram flipped down within ${MACD_HIST_FLIP_BARS} bars`);
   if (svmBearDiv) longReasons.push(`${tf} SmartVol MACD(${svmFast}/${svmSlow}/${svmSig}) bearish divergence (price HH, flow MACD LH)`);
   if (svmXDown) longReasons.push(`${tf} SmartVol MACD(${svmFast}/${svmSlow}/${svmSig}) histogram flipped down within ${MACD_HIST_FLIP_BARS} bars`);
+  if (rdBearDiv) longReasons.push(`${tf} RSI-Div(${rdFast}/${rdSlow}) bearish divergence (price HH, differential LH)`);
+  if (rdXDown) longReasons.push(`${tf} RSI-Div(${rdFast}/${rdSlow}) differential flipped down within ${MACD_HIST_FLIP_BARS} bars`);
 
   const shortReasons: string[] = [];
   if (rsiBull) shortReasons.push(`${tf} ${oscName} bullish divergence (price LL, oscillator HL)`);
@@ -786,6 +894,8 @@ export function evaluateAdvisor(
   if (histXUp) shortReasons.push(`${tf} MACD histogram flipped up within ${MACD_HIST_FLIP_BARS} bars`);
   if (svmBullDiv) shortReasons.push(`${tf} SmartVol MACD(${svmFast}/${svmSlow}/${svmSig}) bullish divergence (price LL, flow MACD HL)`);
   if (svmXUp) shortReasons.push(`${tf} SmartVol MACD(${svmFast}/${svmSlow}/${svmSig}) histogram flipped up within ${MACD_HIST_FLIP_BARS} bars`);
+  if (rdBullDiv) shortReasons.push(`${tf} RSI-Div(${rdFast}/${rdSlow}) bullish divergence (price LL, differential HL)`);
+  if (rdXUp) shortReasons.push(`${tf} RSI-Div(${rdFast}/${rdSlow}) differential flipped up within ${MACD_HIST_FLIP_BARS} bars`);
 
   return {
     price,
@@ -804,6 +914,7 @@ export function evaluateAdvisor(
     thinZoneShort: thin.short,
     macdBearDiv, macdBullDiv, histXDown, histXUp,
     smartVolXDown: svmXDown, smartVolXUp: svmXUp,
+    rsiDivBearDiv: rdBearDiv, rsiDivBullDiv: rdBullDiv, rsiDivXDown: rdXDown, rsiDivXUp: rdXUp,
     long: {
       status: longVotes >= longThreshold ? "veto" : "ok",
       votes: longVotes,

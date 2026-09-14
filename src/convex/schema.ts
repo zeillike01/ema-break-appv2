@@ -371,6 +371,22 @@ const schema = defineSchema(
       // 1H layer isolation for the same family: unset = OFF on the hourly
       // layer (the lab's tested scope). A number here would arm it on 1H too.
       advisor1hSmartVolWeight: v.optional(v.number()),
+      // RSI-Div differential family (2026-09-13, run-rsidiv-lab.ts): the user's
+      // Pine "RSI Divergence" (rsiFast − rsiSlow) as a 4H advisor vote family.
+      // Trigger arms lost badly (−0.04..−0.06 net/t, 2× churn); advisor w=1
+      // showed a faint all-exit-positive hint but no dose-response and nulls ~0
+      // — ships OFF, operator-reachable like smartVol.
+      advisorRsiDivEnabled: v.optional(v.boolean()),
+      advisorRsiDivWeight: v.optional(v.number()),
+      advisorRsiDivFast: v.optional(v.number()),
+      advisorRsiDivSlow: v.optional(v.number()),
+      // Source of the differential (2026-09-13): one of ADVISOR_RSIDIV_SOURCES
+      // ("close" | "open" | "high" | "low" | "hl2" | "hlc3" | "ohlc4" |
+      // "ema30" | "sma30" | "vwap" | "macd" | "volume" | "atr"). Unset =
+      // "close" — the only source the first lab measured; the source sweep
+      // (run-rsi-div-lab.ts) decides whether any other source promotes.
+      advisorRsiDivSource: v.optional(v.string()),
+      advisor1hRsiDivWeight: v.optional(v.number()),
       // 1H-only StochRSI periods (2026-09-12): unset = share the advisor-
       // StochRsi* fields. Sweep (15 settings, disk cache, audited method):
       // sweet spot 8/8/3/3 %D — +37.5R 1H marginal vs +26.0R at the shipped

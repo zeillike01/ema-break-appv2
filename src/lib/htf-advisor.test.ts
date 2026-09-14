@@ -293,7 +293,7 @@ describe("advisorSignalWeights (classification table behind the weighted model)"
       // smart-vol sweep found no promotable edge, so the family stays
       // dormant unless an operator explicitly sets a weight. Uniform 1/1
       // therefore restores the ORIGINAL (pre-smartVol) model exactly.
-      if (flag === "smartVolXDown" || flag === "smartVolXUp") {
+      if (flag === "smartVolXDown" || flag === "smartVolXUp" || flag.startsWith("rsiDiv")) {
         expect(weight).toBe(0);
       } else {
         expect(weight).toBe(1);

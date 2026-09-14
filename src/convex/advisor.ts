@@ -39,6 +39,8 @@ import {
   evaluateAdvisor,
   ADVISOR_MACD_DEFAULTS,
   ADVISOR_SMARTVOL_DEFAULTS,
+  ADVISOR_RSIDIV_DEFAULTS,
+  type AdvisorRsiDivSource,
   ADVISOR_STOCHRSI_DEFAULTS,
   type AdvisorPairState,
 } from "../lib/htf-advisor";
@@ -246,6 +248,36 @@ function advisorConfigFrom(config: any) {
       typeof config?.advisor1hSmartVolWeight === "number"
         ? config.advisor1hSmartVolWeight
         : 0,
+    // RSI-Div differential family (2026-09-13): defaults per the lab — 5/14
+    // (Pine), weight 0 = OFF, 1H isolation unset = 0 (never inherit the 4H
+    // weight; the lab tested 4H only).
+    advisorRsiDivEnabled:
+      typeof config?.advisorRsiDivEnabled === "boolean"
+        ? config.advisorRsiDivEnabled
+        : false,
+    advisorRsiDivWeight:
+      typeof config?.advisorRsiDivWeight === "number"
+        ? config.advisorRsiDivWeight
+        : 0,
+    advisorRsiDivFast:
+      typeof config?.advisorRsiDivFast === "number"
+        ? config.advisorRsiDivFast
+        : ADVISOR_RSIDIV_DEFAULTS.fast,
+    advisorRsiDivSlow:
+      typeof config?.advisorRsiDivSlow === "number"
+        ? config.advisorRsiDivSlow
+        : ADVISOR_RSIDIV_DEFAULTS.slow,
+    advisor1hRsiDivWeight:
+      typeof config?.advisor1hRsiDivWeight === "number"
+        ? config.advisor1hRsiDivWeight
+        : 0,
+    // Source of the RSI-Div differential (2026-09-13): the Pine indicator's
+    // selectable source list, ported (ADVISOR_RSIDIV_SOURCES). Unset = "close"
+    // (the Pine default and the only source measured so far).
+    advisorRsiDivSource:
+      typeof config?.advisorRsiDivSource === "string"
+        ? (config.advisorRsiDivSource as AdvisorRsiDivSource)
+        : "close",
     // 1H-only StochRSI periods (2026-09-12): unset = share the advisor-
     // StochRsi* fields. Same tick-time baking as the MACD weight — the
     // hourly tick reads these, the 4H tick and BTC backfill never do.
@@ -475,6 +507,14 @@ export const advisorTick = action({
             advisorSmartVolFast: cfg.advisorSmartVolFast,
             advisorSmartVolSlow: cfg.advisorSmartVolSlow,
             advisorSmartVolSignal: cfg.advisorSmartVolSignal,
+            // RSI-Div (2026-09-13): explicit forward + 1H isolation, same
+            // rule as the MACD/SmartVol families (omitted knobs silently
+            // fall back to module defaults and panel edits would do nothing).
+            advisorRsiDivEnabled: cfg.advisorRsiDivEnabled,
+            advisorRsiDivWeight: is1h ? cfg.advisor1hRsiDivWeight : cfg.advisorRsiDivWeight,
+            advisorRsiDivFast: cfg.advisorRsiDivFast,
+            advisorRsiDivSlow: cfg.advisorRsiDivSlow,
+            advisorRsiDivSource: cfg.advisorRsiDivSource,
             // StochRSI (2026-09-11): MUST be forwarded explicitly — this call
             // passes a hand-built subset, so any knob omitted here silently
             // falls back to the module default and panel edits do nothing.
