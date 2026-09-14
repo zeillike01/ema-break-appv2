@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Kline } from "./types";
-import { BTC_REGIME_MIN_BARS, btcRegimeBlocks, btcRegimeFromKlines } from "./btc-regime";
+import { BTC_REGIME_MIN_BARS, btcRegimeBlocks, btcRegimeDownBlocks, btcRegimeFromKlines } from "./btc-regime";
 
 const bar = (close: number): Kline =>
   ({
@@ -66,5 +66,13 @@ describe("btcRegimeBlocks (the pre-registered rule)", () => {
     expect(btcRegimeBlocks("up", "SHORT")).toBe(true);
     expect(btcRegimeBlocks("chop", "SHORT")).toBe(false);
     expect(btcRegimeBlocks("down", "SHORT")).toBe(false);
+  });
+});
+
+describe("btcRegimeDownBlocks (layer2-only DOWN-BLOCK)", () => {
+  it("blocks both sides in down, nothing else", () => {
+    expect(btcRegimeDownBlocks("down")).toBe(true);
+    expect(btcRegimeDownBlocks("up")).toBe(false);
+    expect(btcRegimeDownBlocks("chop")).toBe(false);
   });
 });

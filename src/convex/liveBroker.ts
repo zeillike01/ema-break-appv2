@@ -49,7 +49,7 @@ import { action } from "./_generated/server";
 import { api } from "./_generated/api";
 import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEngine";
 import { fetchKlines, fetchHtfTrend1h, fetchHtfTrend4h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
-import { btcRegimeBlocks, btcRegimeFromKlines, type BtcRegime } from "../lib/btc-regime";
+import { btcRegimeBlocks, btcRegimeDownBlocks, btcRegimeFromKlines, type BtcRegime } from "../lib/btc-regime";
 import { buildTradeEnrichment } from "./paperTrading";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
 import {
@@ -761,6 +761,15 @@ async function processPairLive(
       return {
         pair,
         result: `${pair}: ${signal.side} blocked — BTC 4h regime ${btcRegime.regime} (slope ${btcRegime.slopePct.toFixed(2)}%)`,
+        entered: false,
+      };
+    }
+    // DOWN-BLOCK (2026-09-14, layer2-v4): identical to paper — block BOTH
+    // sides in regime "down" (layer2-only; the proxy never reads this).
+    if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
+      return {
+        pair,
+        result: `${pair}: ${signal.side} blocked — BTC 4h regime DOWN-BLOCK (slope ${btcRegime.slopePct.toFixed(2)}%)`,
         entered: false,
       };
     }

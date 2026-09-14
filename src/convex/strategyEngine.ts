@@ -19,7 +19,7 @@ import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { fetchKlines, fetchHtfTrend1h, fetchHtfTrend4h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
-import { btcRegimeBlocks, btcRegimeFromKlines, type BtcRegime } from "../lib/btc-regime";
+import { btcRegimeBlocks, btcRegimeDownBlocks, btcRegimeFromKlines, type BtcRegime } from "../lib/btc-regime";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
 import { computeBreakerState } from "../lib/circuit-breaker";
 import { advisorVetoForMode } from "../lib/htf-advisor";
@@ -40,7 +40,7 @@ import { buildTradeEnrichment } from "./paperTrading";
 // rows to the measured 4h EMA75 gate (run-layer2-4h-ema-sweep.ts: EMA75 tied-
 // best on the era-long surrogate, mid-plateau of the 60–90 band, best OOS
 // half; same plateau the proxy sweep found). Bump the variant to re-stamp.
-const LAYER2_VARIANT = "layer2-v3-btcregime";
+const LAYER2_VARIANT = "layer2-v4-downblock";
 
 const LEVERAGE = 60; // 60x (2026-09-09): user config — liq ≈1.67% vs 1.5% stop
 // Risk per trade (2026-09-10): now a per-book config knob (cfg.riskPct,
@@ -166,11 +166,12 @@ export const ensureLayer2GateMigration = mutation({
         htfGateShort: true,
         htfGateLong: true,
         btcRegimeEnabled: true,
+        btcRegimeDownBlock: true,
         layer2Variant: LAYER2_VARIANT,
         updatedAt: Date.now(),
-        updatedBy: "layer2-v3-btcregime-migration",
+        updatedBy: "layer2-v4-downblock-migration",
       } as any);
-      notes.push(`config[${name}]: HTF gate 4h EMA75 kept · BTC-regime side gate ON [${LAYER2_VARIANT}]`);
+      notes.push(`config[${name}]: HTF gate 4h EMA75 kept · BTC-regime side gate ON · DOWN-BLOCK ON [${LAYER2_VARIANT}]`);
     }
     return notes;
   },
@@ -423,6 +424,9 @@ export const updateConfig = mutation({
     // BTC regime side gate (2026-09-13, layer2-v3): block LONG while BTC's
     // 4h EMA75 slope is chop, SHORT while up (±0.5% / 18 closed bars).
     btcRegimeEnabled: v.optional(v.boolean()),
+    // DOWN-BLOCK (2026-09-14, layer2-v4): additionally block BOTH sides in
+    // regime "down" (layer2-only — the proxy's best cohort lives in down).
+    btcRegimeDownBlock: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;
@@ -708,6 +712,20 @@ async function processPair(
       return {
         pair,
         result: `${pair}: ${signal.side} blocked — BTC 4h regime ${btcRegime.regime} (slope ${btcRegime.slopePct.toFixed(2)}%)`,
+      };
+    }
+
+    // DOWN-BLOCK (2026-09-14, layer2-v4): in regime "down", block BOTH
+    // sides. Grind-fix lab (run-layer2-grind-fix-lab.ts): the Jun–Jul grind
+    // bleed is LONG-in-up (−149.8R) + SHORT-in-down (−84.3R); vetoing all
+    // down-regime entries lifts the era +17.9 → +156.3R with the profitable
+    // windows intact. LAYER2-ONLY: the proxy's SHORT-in-down cohort is its
+    // best (+28.5R era), so the proxy engine never reads this knob. Fails
+    // open with the same undefined-verdict contract as above.
+    if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
+      return {
+        pair,
+        result: `${pair}: ${signal.side} blocked — BTC 4h regime DOWN-BLOCK (slope ${btcRegime.slopePct.toFixed(2)}%)`,
       };
     }
 

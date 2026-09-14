@@ -53,3 +53,16 @@ export function btcRegimeBlocks(regime: "up" | "down" | "chop", side: "LONG" | "
   if (side === "LONG") return regime === "chop";
   return regime === "up";
 }
+
+/** The DOWN-BLOCK extension (2026-09-14, layer2-only): in regime "down",
+ * block BOTH sides. Grind-fix lab (run-layer2-grind-fix-lab.ts): the Jun–Jul
+ * autopsy found LONG-in-up −149.8R and SHORT-in-down −84.3R as the bleeders;
+ * vetoing all down-regime entries lifts the layer2 full-stack surrogate era
+ * +17.9 → +156.3R with both profitable windows intact (Mar–May +73.5 →
+ * +91.8R, Aug–Sep +153.4 → +157.4R), cohort poison (2,303t at −137.2R,
+ * −0.060/t), and every threshold/lookback neighborhood era-positive.
+ * Layer2-only by measurement: the proxy's SHORT-in-down cohort is its best
+ * (+28.5R era), so the proxy engine never reads this rule. */
+export function btcRegimeDownBlocks(regime: "up" | "down" | "chop"): boolean {
+  return regime === "down";
+}

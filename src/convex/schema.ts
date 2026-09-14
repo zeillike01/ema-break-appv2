@@ -451,6 +451,9 @@ const schema = defineSchema(
       // BTC's 4h EMA75 slope is chop, SHORT while it is up (±0.5% over 18
       // closed bars). Raw row flag, `!== false` fail-safe default ON.
       btcRegimeEnabled: v.optional(v.boolean()),
+      // DOWN-BLOCK (2026-09-14, layer2-v4, layer2 rows only): also block
+      // BOTH sides while regime is "down" (grind-fix lab cohort −137.2R).
+      btcRegimeDownBlock: v.optional(v.boolean()),
       // Weighted-vote model (2026-09-08): strong tells (thin zones, bullish
       // divergence) weigh advisorStrongWeight; weak tells (RSI/OBV bearish
       // divergence) weigh advisorWeakWeight. Both = 1 = uniform.
