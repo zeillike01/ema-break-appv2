@@ -54,7 +54,13 @@
  *     proxy poison-only    : n 948t, +0.136/t (Δ−0.004), DD 35.5R — DD
  *       improves 6.6R for −13.9R net; FAILS the ship bar (net < 140, null
  *       negative, 40t cohort too small to trust).
- *     proxy LONG-only      : keeps the friendly SHORT mirror intact.
+ *     proxy LONG-only      : n 989t, +0.152/t, net +150.00R, DD 39.8R —
+ *       vetoes EXACTLY the 40 poison trades (−14.70R cohort) and touches
+ *       nothing else; all three headline metrics improve (net +6.7R, DD
+ *       −2.3R). BUT: 40t in-sample cohort, null t −1.38 (fails the ≥ +0.90
+ *       bar), no neighborhood/holdout yet → WATCH, not shipped. First arm
+ *       in the project's history to improve net AND DD simultaneously on
+ *       the proxy rails.
  *     proxy trigger        : +0.096/t — worse than base.
  *     layer2 (all arms)    : vetoed cohorts +87…+121R — nothing to take.
  *   PASS 0b (best partner): the 4H advisor's PARTIAL votes are the natural
@@ -68,9 +74,11 @@
  *   VERDICT: study-only, nothing shipped. The best pair is ALREADY IN THE
  *     STACK (4H advisor partial votes) and already does the job implicitly:
  *     bearDiv longs only die when the 4H is silent. The residual poison is
- *     too small to wire a new veto around. Forward-watch: the bearDiv×LONG
- *     poison-veto stays the first re-examination candidate if the era
- *     extends and the cohort grows (same discipline as the E12 watch cell).
+ *     too small to wire a new veto around. Forward-watch: gateL (the
+ *     LONG-only bearDiv veto) is the first re-examination candidate —
+ *     pre-registered next steps before it could ever ship: neighborhood
+ *     stability (age 3/5, window 300/500) and the one-shot holdout, same
+ *     discipline as the E12 watch cell.
  *
  * Usage: bun run src/lib/run-rsidiv-vol-15m-study-lab.ts
  */
