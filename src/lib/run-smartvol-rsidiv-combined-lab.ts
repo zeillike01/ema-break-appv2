@@ -363,6 +363,26 @@ async function main(): Promise<void> {
     console.log(`\nw${w} blocked cohort: ${s.n}t · net ${s.net >= 0 ? "+" : ""}${s.net.toFixed(1)}R · avg ${r3(s.netPerT)}/t · WR ${s.wr.toFixed(1)}%   (path-added: ${sa.n}t ${sa.net >= 0 ? "+" : ""}${sa.net.toFixed(1)}R)`);
   }
 
+  // ── Compounding projection (2026-09-14): risk 1% of CURRENT equity per
+  // trade, starting $50 — chronological ENTRY order, equity multiplied by
+  // (1 + 0.01×r) per trade. Path-dependent, so this uses the real sequence,
+  // not the arithmetic mean. The R values are already net of all costs.
+  console.log("\n── compounding · risk 1% of equity · start $50 ──");
+  for (const bk of ["NEW:fixed", "NEW:lock"] as const) {
+    for (const w of [0, 1] as const) {
+      const src = w === 0 ? baseBooks.get(bk)! : comboBooks.get(`${bk}:w${w}`)!;
+      const seq = [...src].sort((a, b) => a.t - b.t);
+      let eq = 50, pk = 50, dd = 0, losses = 0, maxLossStreak = 0;
+      for (const t of seq) {
+        eq *= 1 + 0.01 * t.r;
+        if (eq > pk) { pk = eq; losses = 0; } else { losses++; if (losses > maxLossStreak) maxLossStreak = losses; }
+        if (pk > 0 && (pk - eq) / pk > dd) dd = (pk - eq) / pk;
+      }
+      console.log(`  ${bk} svm w${w}: $50 → $${eq.toFixed(2)}  (${(eq / 50).toFixed(2)}×) · max equity DD ${(100 * dd).toFixed(1)}% · worst loss streak ${maxLossStreak}`);
+    }
+  }
+  console.log(`  (non-compounded reference: 143.3R × $0.50 first-trade risk = +$71.65 → $121.65)`);
+
   console.log(`\n(${((Date.now() - t0) / 1000).toFixed(0)}s total)`);
 }
 
