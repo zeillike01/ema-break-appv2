@@ -180,6 +180,8 @@ async function main(): Promise<void> {
     divE30: number[];
     // PASS F: divOp = divO shifted one bar earlier in eval time (opens incl. the entry bar's own open).
     divOp: number[];
+    // PASS G: RSI length grid on opens, keyed "f/s" (fast/slow).
+    divRsi: Map<string, number[]>;
     // MACD histograms keyed "f/s/g" (fast/slow/signal) - PASS D confluence sweep.
     macd: Map<string, number[]>;
   }
@@ -225,6 +227,12 @@ async function main(): Promise<void> {
     const r5e30 = rsiWilder(e30src, 5), r14e30 = rsiWilder(e30src, 14);
     // divOp[i] = RSI5/RSI14 on opens[0..i+1]: at bar-i close the next bar's open has just printed and never repaints. Identity: divOp[i] === divO[i+1].
     const divOp: number[] = kl.map((_, i) => (i + 1 < kl.length && Number.isFinite(r5o[i + 1]) && Number.isFinite(r14o[i + 1])) ? r5o[i + 1] - r14o[i + 1] : NaN);
+    // PASS G: RSI(f) - RSI(s) on opens for the length grid.
+    const divRsi = new Map<string, number[]>();
+    for (const rf of [3, 4, 5, 6, 8]) for (const rs of [10, 14, 21, 28]) if (rs > rf) {
+      const a = rsiWilder(opens, rf), b = rsiWilder(opens, rs);
+      divRsi.set(`${rf}/${rs}`, a.map((v, i) => v - b[i]));
+    }
     S.set(p, {
       kl,
       e7: ema(closes, 7), e30: ema(closes, 30), e50: ema(closes, 50),
@@ -232,6 +240,7 @@ async function main(): Promise<void> {
       divC: r5c.map((v, i) => v - r14c[i]),
       divE30: r5e30.map((v, i) => v - r14e30[i]),
       divOp,
+      divRsi,
       volSma,
       atr,
       rsi7: rsi7Wilder(closes),
@@ -514,11 +523,14 @@ async function main(): Promise<void> {
     macdKey = "", macdMode: "off" | "sign" | "cross" = "off",
     // PASS E: which div series feeds the extreme gate ("open" = close-source reading is divC; here "open" = divO).
     divSrc: "open" | "openPlus" | "ema30" = "open",
+    // PASS G: RSI length override, keyed "f/s" in pc.divRsi ("" = use divSrc).
+    rsiKey = "",
   ): Trade[] => {
     const out: Trade[] = [];
     for (const [p, pc] of S) {
       const { kl, e7, e30, atr, rsi7, divO, divE30, divOp } = pc;
       const divSeries = divSrc === "ema30" ? divE30 : divSrc === "openPlus" ? divOp : divO;
+      const gate = rsiKey ? pc.divRsi.get(rsiKey) : divSeries;
       let busy = -1, flatFrom = -Infinity;
       for (let i = WARMUP; i < kl.length - 1; i++) {
         const t = kl[i].closeTime;
@@ -554,7 +566,7 @@ async function main(): Promise<void> {
         if (withExtreme) {
           let has = false;
           for (let j = Math.max(0, i - fresh + 1); j <= i; j++) {
-            const v = divSeries[j];
+            const v = gate ? gate[j] : NaN;
             if (!Number.isFinite(v)) continue;
             if ((side === "LONG" && v <= -ext) || (side === "SHORT" && v >= ext)) { has = true; break; }
           }
@@ -824,6 +836,60 @@ async function main(): Promise<void> {
     console.log(`${arm.name.padEnd(15)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "-"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, ERA_START, T_JUN).toFixed(1).padStart(8)} | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${winNet(tr, T_AUG, ERA_END).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "-").padStart(6)} | ${r3(is)}->${r3(oos)}`);
   }
 
+  // PASS G - RSI length grid. Gate oscillator = RSI_fast(opens) - RSI_slow(opens);
+  // shipped lengths 5/14. Scale is length-dependent, so ext is swept per cell in
+  // native units. Anchor: 5/14 @ E10 f3 must reproduce +161.0R inside the grid.
+  console.log(`\nPASS G - RSI length grid (opens source, fresh=3, ext per cell):`);
+  console.log(`cell      |  p99 | ext |    n   |  net R  |  net/t  |   WR   |  Jun-Jul |   DD   | null t | OOS/IS`);
+  const extG = [4, 6, 8, 10, 12, 14, 18, 24];
+  let bestG: { key: string; ext: number; net: number } | null = null;
+  for (const rf of [3, 4, 5, 6, 8]) {
+    for (const rs of [10, 14, 21, 28]) {
+      if (rs <= rf) continue;
+      const key = `${rf}/${rs}`;
+      const vals: number[] = [];
+      for (const [, pc] of S) { const a = pc.divRsi.get(key); if (!a) continue; for (let i = WARMUP; i < a.length; i += 5) { const v = a[i]; if (Number.isFinite(v)) vals.push(Math.abs(v)); } }
+      vals.sort((x, y) => x - y);
+      const p99 = vals.length > 0 ? vals[Math.floor(0.99 * (vals.length - 1))] ?? NaN : NaN;
+      for (const ext of extG) {
+        const tr = l2Book(true, ext, 3, true, true, "", "off", "open", key);
+        const s = stats(tr);
+        const is = tr.filter((t) => t.t < IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t < IS_START).length);
+        const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
+        const nt = nullT(tr);
+        if (!bestG || s.net > bestG.net) bestG = { key, ext, net: s.net };
+        console.log(`${key.padEnd(9)} | ${p99.toFixed(1).padStart(4)} | ${String(ext).padStart(3)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "-"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "-").padStart(6)} | ${r3(is)}->${r3(oos)}`);
+      }
+    }
+  }
+  const bg = bestG;
+  if (bg) {
+    console.log(`\nbest: ${bg.key} @ E${bg.ext} (${bg.net.toFixed(1)}R) - neighborhood + cohorts vs shipped 5/14:`);
+    console.log(`arm              |    n   |  net R  |  net/t  |   WR   |  Jun-Jul |   DD   | null t | OOS/IS`);
+    const nb: { name: string; run: () => Trade[] }[] = [
+      { name: `${bg.key} E${bg.ext} f3`, run: () => l2Book(true, bg.ext, 3, true, true, "", "off", "open", bg.key) },
+      { name: `${bg.key} E${bg.ext} f2`, run: () => l2Book(true, bg.ext, 2, true, true, "", "off", "open", bg.key) },
+      { name: `${bg.key} E${bg.ext} f4`, run: () => l2Book(true, bg.ext, 4, true, true, "", "off", "open", bg.key) },
+      { name: `${bg.key} E${bg.ext - 2} f3`, run: () => l2Book(true, bg.ext - 2, 3, true, true, "", "off", "open", bg.key) },
+      { name: `${bg.key} E${bg.ext + 2} f3`, run: () => l2Book(true, bg.ext + 2, 3, true, true, "", "off", "open", bg.key) },
+    ];
+    for (const arm of nb) {
+      const tr = arm.run();
+      const s = stats(tr);
+      const is = tr.filter((t) => t.t < IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t < IS_START).length);
+      const oos = tr.filter((t) => t.t >= IS_START).reduce((x, t) => x + t.r, 0) / Math.max(1, tr.filter((t) => t.t >= IS_START).length);
+      const nt = nullT(tr);
+      console.log(`${arm.name.padEnd(16)} | ${String(s.n).padStart(5)}t | ${s.net >= 0 ? "+" : "-"}${Math.abs(s.net).toFixed(1).padStart(6)} | ${r3(s.netPerT)} | ${s.wr.toFixed(1).padStart(5)}% | ${winNet(tr, T_JUN, T_AUG).toFixed(1).padStart(8)} | ${s.maxDD.toFixed(0).padStart(5)}R | ${(Number.isFinite(nt) ? (nt >= 0 ? "+" : "") + nt.toFixed(2) : "-").padStart(6)} | ${r3(is)}->${r3(oos)}`);
+    }
+    const candG = l2Book(true, bg.ext, 3, true, true, "", "off", "open", bg.key);
+    const baseG = l2Book(true, 10, 3);
+    const keepG = new Set(candG.map((t) => `${t.pair}|${t.t}|${t.side}`));
+    const baseKG = new Set(baseG.map((t) => `${t.pair}|${t.t}|${t.side}`));
+    const droppedG = baseG.filter((t) => !keepG.has(`${t.pair}|${t.t}|${t.side}`));
+    const addedG = candG.filter((t) => !baseKG.has(`${t.pair}|${t.t}|${t.side}`));
+    const dsG = stats(droppedG), asG = stats(addedG);
+    console.log(`dropped by ${bg.key}: ${dsG.n}t ${r3(dsG.netPerT)}/t (net ${(dsG.net >= 0 ? "+" : "")}${dsG.net.toFixed(1)}R) / added: ${asG.n}t ${r3(asG.netPerT)}/t (net ${(asG.net >= 0 ? "+" : "")}${asG.net.toFixed(1)}R)`);
+  }
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 }
 
