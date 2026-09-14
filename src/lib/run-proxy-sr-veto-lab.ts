@@ -65,6 +65,21 @@
  *     the forward-watch candidate if a future era grows the no-wall LONG
  *     cohort (pre-registered next steps: neighborhood stability + one-shot
  *     holdout, same discipline as the E12/gateL watch cells).
+ *   EXT=1 EXTENDED era (2025-10-01 → 2026-02-27, LAYER1 universe):
+ *     the near-wall correlation FLIPS — <1% ALL −0.093/t, LONGs −0.517/t
+ *     WR 20.8%; no-wall LONGs +0.161/t. "Maybe in this era" confirmed:
+ *     near-wall profitability is regime-conditional, not structural.
+ *   PASS D (stop-hunt theory, both eras): the hunt signature EXISTS in the
+ *     tape — 69–71% of <1% near-wall losers swept THROUGH the wall before
+ *     their own stop hit (identical both eras) — but the theory FAILS its
+ *     causal test: (D1) winner MAE is FLAT across wall distances (med
+ *     0.31R near vs 0.40–0.56R no-wall; shipped era identical) — near-wall
+ *     winners carry NO flush-survival premium, which the hunt mechanism
+ *     requires; (D2) 100% winner breach is definitional (TP sits beyond a
+ *     <1–2% wall). The sweep behavior is tape-invariant microstructure;
+ *     the PnL is not. The hunt is not the engine — regime direction
+ *     persistence decides whether a swept level runs or snaps back.
+ *     Near-wall win-rate premium is a REGIME fact, not an MM-stop fact.
  * Usage: bun run src/lib/run-proxy-sr-veto-lab.ts
  */
 import type { Kline } from "./types";
@@ -80,8 +95,10 @@ const TAKER_ENTRY_R = (COSTS.takerFeePct + COSTS.entrySlipPct) / 100 / SL_PCT;
 const TARGET_COST_R = COSTS.makerFeePct / 100 / SL_PCT;
 const STOP_COST_R = (COSTS.takerFeePct + COSTS.exitSlipPct) / 100 / SL_PCT;
 const FUNDING_PER_BAR_R = (COSTS.fundingPctPer8h / 100 / SL_PCT) / BARS_PER_8H;
-const ERA_START = Date.parse("2026-03-01T00:00:00Z"), ERA_END = Date.parse("2026-09-12T12:00:00Z");
-const IS_START = Date.parse("2026-06-01T00:00:00Z");
+const EXT = process.env.EXT === "1";
+const ERA_START = EXT ? Date.parse("2025-10-01T00:00:00Z") : Date.parse("2026-03-01T00:00:00Z");
+const ERA_END = EXT ? Date.parse("2026-02-27T12:00:00Z") : Date.parse("2026-09-12T12:00:00Z");
+const IS_START = EXT ? Date.parse("2025-12-15T00:00:00Z") : Date.parse("2026-06-01T00:00:00Z");
 const TF_MS = 900_000, H4 = 14_400_000, H1 = 3_600_000;
 const CFG_4H = { advisorVetoThreshold: 2, advisorDivergenceAgeBars: 4, advisorVwapExtremePct: 3, advisorRsiExtreme: 70, advisorStrongWeight: 2, advisorWeakWeight: 0.5, advisorMacdEnabled: true, advisorMacdWeight: 1, advisorMacdFast: 6, advisorMacdSlow: 14, advisorMacdSignal: 10, advisorStochRsiEnabled: true, advisorStochRsiRsiPeriod: 14, advisorStochRsiStochPeriod: 14, advisorStochRsiKSmooth: 3, advisorStochRsiDSmooth: 3, advisorStochRsiUseD: true, advisorTfLabel: "4H", advisorRsiDivEnabled: true, advisorRsiDivWeight: 1 } as const;
 const CFG_1H = { ...CFG_4H, advisorDivergenceAgeBars: 12, advisorMacdWeight: 0.5, advisorStochRsiRsiPeriod: 8, advisorStochRsiStochPeriod: 8, advisorTfLabel: "1H", advisorRsiDivEnabled: false, advisorRsiDivWeight: 0 };
@@ -91,9 +108,9 @@ const PRE_0903 = [...CORE_18, "SUI", "JTO", ...REMOVED_0903];
 const SEP03_20 = [...CORE_18, "SUI", "JTO"];
 const SEP07_20 = [...CORE_18, "ONDO", "ZEC"];
 const SEP11_25 = LAYER1_PAIRS;
-const DATA_PAIRS = [...new Set([...PRE_0903, ...SEP07_20, ...SEP11_25])];
+const DATA_PAIRS = EXT ? LAYER1_PAIRS : [...new Set([...PRE_0903, ...SEP07_20, ...SEP11_25])];
 const T_SEP03 = Date.parse("2026-09-03T00:00:00Z"), T_SEP07 = Date.parse("2026-09-07T00:00:00Z"), T_SEP11 = Date.parse("2026-09-11T00:00:00Z");
-const universeAt = (p: string, t: number) => (t < T_SEP03 ? PRE_0903.includes(p) : t < T_SEP07 ? SEP03_20.includes(p) : t < T_SEP11 ? SEP07_20.includes(p) : SEP11_25.includes(p));
+const universeAt = (p: string, t: number) => (EXT ? true : (t < T_SEP03 ? PRE_0903.includes(p) : t < T_SEP07 ? SEP03_20.includes(p) : t < T_SEP11 ? SEP07_20.includes(p) : SEP11_25.includes(p)));
 const toK = (b: any[]): Kline[] => b.map((x) => ({ ...x, quoteVolume: x.volume, trades: 0, isClosed: true } as Kline));
 type Side = "LONG" | "SHORT";
 interface Cell { th: number; lr: number; win: number; mode: "near" | "stretch" }
@@ -115,7 +132,7 @@ function exitFor(kl: Kline[], start: number, entry: number, side: Side) {
   const runR = ((isLong ? kl[j].close - entry : entry - kl[j].close) / entry) / SL_PCT;
   return { r: runR - (TAKER_ENTRY_R + STOP_COST_R + (j - start + 1) * FUNDING_PER_BAR_R), exitIdx: j };
 }
-interface BT { pair: string; side: Side; t: number; exitTime: number; r: number; dist: number }
+interface BT { pair: string; side: Side; t: number; exitTime: number; r: number; dist: number; entry: number; ei: number; xi: number; lvl: number }
 function stats(ts: BT[]) {
   const n = ts.length || 1;
   const net = ts.reduce((a, t) => a + t.r, 0);
@@ -167,7 +184,7 @@ function pivots(kl: Kline[], lr: number): { highs: number[]; lows: number[] } {
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  console.log(`════════ S/R ROOM-TO-MOVE VETO — era 2026-03-01 → 2026-09-12 — proxy rails ════════`);
+  console.log(`════════ S/R ROOM-TO-MOVE VETO — ${EXT ? "EXTENDED era 2025-10-01 → 2026-02-27 (LAYER1 universe)" : "era 2026-03-01 → 2026-09-12"} — proxy rails ════════`);
 
   const k15 = new Map<string, Kline[]>(), k1h = new Map<string, Kline[]>(), k4h = new Map<string, Kline[]>();
   const since15 = ERA_START - (WARMUP + 60) * TF_MS;
@@ -333,7 +350,8 @@ async function main(): Promise<void> {
         const idx = i + 1;
         if (idx >= kl.length - 1 || idx <= busy || t < flatFrom) continue;
         const ex = exitFor(kl, idx, kl[idx].open, side);
-        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, dist });
+        const lvl = Number.isFinite(dist) ? (side === "LONG" ? kl[i].close * (1 + dist) : kl[i].close * (1 - dist)) : NaN;
+        out.push({ pair: p, side, t, exitTime: kl[ex.exitIdx].closeTime, r: ex.r, dist, entry: kl[idx].open, ei: idx, xi: ex.exitIdx, lvl });
         busy = ex.exitIdx;
         flatFrom = kl[ex.exitIdx].closeTime + COOLDOWN_MS;
       }
@@ -345,9 +363,13 @@ async function main(): Promise<void> {
   const ANCHOR: Cell = { th: Infinity, lr: 2, win: 25, mode: "near" };
   const anchor = book(ANCHOR);
   const a0 = stats(anchor);
-  const parityOk = a0.n === 1022 && Math.abs(a0.netPerT - 0.140) <= 0.0006 + 1e-9;
-  console.log(`  PARITY anchor got ${a0.n}t/${a0.netPerT.toFixed(3)} exp 1022t/0.140 ${parityOk ? "✓" : "✗"}`);
-  if (!parityOk) { console.log("PARITY FAILED — aborting."); return; }
+  if (!EXT) {
+    const parityOk = a0.n === 1022 && Math.abs(a0.netPerT - 0.140) <= 0.0006 + 1e-9;
+    console.log(`  PARITY anchor got ${a0.n}t/${a0.netPerT.toFixed(3)} exp 1022t/0.140 ${parityOk ? "✓" : "✗"}`);
+    if (!parityOk) { console.log("PARITY FAILED — aborting."); return; }
+  } else {
+    console.log(`  EXT mode: extended era — correlation replication only (no era parity anchor, no parameter fits).`);
+  }
   const r0 = a0.netPerT;
 
   const isOos = (ts: BT[]) => {
@@ -375,6 +397,76 @@ async function main(): Promise<void> {
     console.log(`  ${"no wall".padEnd(14)} ${String(sN.n).padStart(5)}t  ${r3(sN.netPerT).padStart(8)}/t  net ${f2(sN.net).padStart(8)}  WR ${sN.wr.toFixed(1).padStart(5)}%`);
   }
 
+  // ── PASS D: the stop-hunt theory — "market makers hunt the stops resting
+  // beyond near walls, which is why near-wall entries win." Two falsifiable
+  // predictions, both measurable from closed 15m bars already in memory:
+  //   D1 MAE: near-wall WINNERS should survive DEEPER adverse excursions
+  //      (the stop-flush) than far/no-wall winners. If walls merely mark
+  //      "good levels", winner MAE should be flat or shallower nearby.
+  //   D2 breach: the wall level should get CROSSED during near-wall trades
+  //      (break-and-run for winners; sweep-then-reverse for losers that
+  //      breach the wall BEFORE their own stop is hit — the hunt signature).
+  //      A wall that simply rejects would show low breach rates.
+  {
+    const klOf = (tr: BT) => S.get(tr.pair)!.kl;
+    const mae = (tr: BT): number => {
+      let worst = 0;
+      const kl = klOf(tr);
+      for (let k = tr.ei; k <= tr.xi; k++) {
+        const b = kl[k];
+        const adverse = tr.side === "LONG" ? (tr.entry - b.low) / tr.entry : (b.high - tr.entry) / tr.entry;
+        if (adverse > worst) worst = adverse;
+      }
+      return worst / SL_PCT;
+    };
+    const breached = (tr: BT): boolean => {
+      if (!Number.isFinite(tr.lvl)) return false;
+      const kl = klOf(tr);
+      for (let k = tr.ei; k <= tr.xi; k++) {
+        const b = kl[k];
+        if (tr.side === "LONG" ? b.high >= tr.lvl : b.low <= tr.lvl) return true;
+      }
+      return false;
+    };
+    const breachBeforeStop = (tr: BT): boolean => {
+      if (!Number.isFinite(tr.lvl)) return false;
+      const kl = klOf(tr);
+      const isLong = tr.side === "LONG";
+      const stop = isLong ? tr.entry * (1 - SL_PCT) : tr.entry * (1 + SL_PCT);
+      for (let k = tr.ei; k <= tr.xi; k++) {
+        const b = kl[k];
+        if (isLong ? b.high >= tr.lvl : b.low <= tr.lvl) return true;
+        if (isLong ? b.low <= stop : b.high >= stop) return false;
+      }
+      return false;
+    };
+    const med = (a: number[]) => { const b = a.filter(Number.isFinite).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : NaN; };
+    const p90 = (a: number[]) => { const b = a.filter(Number.isFinite).sort((x, y) => x - y); return b.length ? b[Math.floor(0.9 * (b.length - 1))] : NaN; };
+    console.log(`\n── PASS D · stop-hunt anatomy${EXT ? " (EXTENDED era)" : ""} ──`);
+    const winners = anchor.filter((t) => t.r > 0);
+    console.log(`  D1 · winner MAE (max adverse excursion, R) by wall distance — hunt theory: deeper near the wall`);
+    for (const [lbl, lo, hi] of [["<0.5%", 0, 0.005], ["0.5–1%", 0.005, 0.01], ["1–2%", 0.01, 0.02], ["2–3%", 0.02, 0.03], ["≥3%", 0.03, 0.999], ["no wall", 0.999, Infinity]] as const) {
+      const arr = hi === Infinity ? winners.filter((t) => t.dist >= lo) : winners.filter((t) => t.dist >= lo && t.dist < hi);
+      if (!arr.length) { console.log(`    ${lbl.padEnd(8)} 0t`); continue; }
+      const maes = arr.map(mae);
+      console.log(`    ${lbl.padEnd(8)} ${String(arr.length).padStart(5)}t  med MAE ${med(maes).toFixed(2).padStart(5)}R  p90 ${p90(maes).toFixed(2).padStart(5)}R  net/t ${r3(stats(arr).netPerT)}`);
+    }
+    console.log(`  D2 · wall BREACH during trade (level crossed at least once) — break-and-run vs rejection`);
+    for (const [lbl, lo, hi] of [["<1%", 0, 0.01], ["1–2%", 0.01, 0.02], ["2–3%", 0.02, 0.03]] as const) {
+      const near = anchor.filter((t) => Number.isFinite(t.dist) && t.dist >= lo && t.dist < hi);
+      const w = near.filter((t) => t.r > 0), l = near.filter((t) => t.r <= 0);
+      const pct = (a: BT[]) => (a.length ? (100 * a.filter(breached).length) / a.length : NaN);
+      console.log(`    ${lbl.padEnd(8)} winners ${String(w.length).padStart(4)}t breached ${(Number.isFinite(pct(w)) ? pct(w).toFixed(0) : "—").padStart(3)}%  ·  losers ${String(l.length).padStart(4)}t breached ${(Number.isFinite(pct(l)) ? pct(l).toFixed(0) : "—").padStart(3)}%`);
+    }
+    console.log(`  D2b · near-wall LOSERS that swept THROUGH the wall BEFORE their own stop (hunt signature)`);
+    for (const [lbl, lo, hi] of [["<1%", 0, 0.01], ["1–2%", 0.01, 0.02], ["2–3%", 0.02, 0.03]] as const) {
+      const l = anchor.filter((t) => t.r <= 0 && Number.isFinite(t.dist) && t.dist >= lo && t.dist < hi);
+      const pct = l.length ? (100 * l.filter(breachBeforeStop).length) / l.length : NaN;
+      console.log(`    ${lbl.padEnd(8)} losers ${String(l.length).padStart(4)}t sweep-first ${Number.isFinite(pct) ? pct.toFixed(0) : "—"}%`);
+    }
+  }
+
+  if (!EXT) {
   // ── PASS B: the near-wall grid (the user's hypothesis) ──
   const rows: { c: Cell; s: ReturnType<typeof stats>; nt: number }[] = [];
   for (const th of [0.02, 0.025, 0.03]) {
@@ -432,6 +524,7 @@ async function main(): Promise<void> {
   if (invPick) cohort(`INVERSE th=${(invPick.c.th * 100).toFixed(1)}% lr=${invPick.c.lr} win=${invPick.c.win}`, book(invPick.c));
 
   console.log(`\nelapsed ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+  }
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
