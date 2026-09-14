@@ -532,7 +532,9 @@ export const getProxyClosedTrades = query({
  * Destructive — wipes the forward record for a clean A/B start under the
  * flipped MACD 15/26/11 trigger. The config row, gates, and variant stamps
  * are untouched; lastScanBarClose is kept so the first tick doesn't rescan
- * history (cooldowns are cleared so no stale re-entry blocks). */
+ * history (cooldowns are cleared so no stale re-entry blocks). The wipe is
+ * recorded in lastScanResult — an erased forward record with no trace would
+ * make later P&L attribution unverifiable. */
 export const resetProxyBook = mutation({
   args: {},
   handler: async (ctx) => {
@@ -555,6 +557,9 @@ export const resetProxyBook = mutation({
         startBalance: PROXY_START_BALANCE,
         lastSignalTimes: {},
         totalScans: 0,
+        scansToday: 0,
+        scansDate: new Date().toISOString().slice(0, 10),
+        lastScanResult: `book reset: ${closed.length} closed + ${open.length} open trades wiped, balance restored to ${PROXY_START_BALANCE} (config untouched)`,
       });
     }
     const stats = await ctx.db
