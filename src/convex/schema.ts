@@ -447,6 +447,10 @@ const schema = defineSchema(
       // legacy rows run the sweet spot without a migration.
       proxyMacdFast: v.optional(v.number()),
       proxyMacdSignal: v.optional(v.number()),
+      // BTC regime side gate (proxy-v5, proxy book only): block LONG while
+      // BTC's 4h EMA75 slope is chop, SHORT while it is up (±0.5% over 18
+      // closed bars). Raw row flag, `!== false` fail-safe default ON.
+      btcRegimeEnabled: v.optional(v.boolean()),
       // Weighted-vote model (2026-09-08): strong tells (thin zones, bullish
       // divergence) weigh advisorStrongWeight; weak tells (RSI/OBV bearish
       // divergence) weigh advisorWeakWeight. Both = 1 = uniform.

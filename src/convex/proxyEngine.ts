@@ -49,6 +49,7 @@ import type { Kline } from "../lib/types";
 import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
 import { advisorVetoForMode } from "../lib/htf-advisor";
+import { btcRegimeBlocks, btcRegimeFromKlines, type BtcRegime } from "../lib/btc-regime";
 import {
   DEFAULT_CONFIG,
   resolveConfig,
@@ -85,7 +86,7 @@ const PROXY_CONFIG_NAME = PROXY_BOOK;
  * the book WITH this gate, so the live record was not comparable. tight-ATR
  * arrived in proxy-v2. Variant bumps keep the forward record segmentable.
  */
-const PROXY_VARIANT = "proxy-v3-ema75";
+const PROXY_VARIANT = "proxy-v5-btcregime";
 
 // ── Sizing / risk (mirrors the layer2 engine so books are comparable) ──
 const LEVERAGE = 60; // same as strategyEngine.LEVERAGE
@@ -115,6 +116,11 @@ const MAX_SIGNAL_AGE_MS = PROXY_BAR_MS;
  */
 const EMA75_BARS = 240;
 const EMA75_PERIOD = 75;
+
+// BTC regime side gate (proxy-v5): classification + blocking rule live in
+// ../lib/btc-regime.ts (shared with the labs so shipped code and backtest
+// can never drift). Wired at the pre-registered primary: ±0.5% over 18
+// closed bars; see the module doc for the gauntlet verdict.
 
 /**
  * Seed for this book's OWN strategyConfig row.
@@ -189,6 +195,8 @@ const PROXY_CONFIG_SEED: Record<string, unknown> = {
   // while below. The only gate whose marginal value every ablation measured
   // positive; ON by default, flippable for A/B.
   htfEma75Enabled: true,
+  // BTC regime side gate (proxy-v5): ON — the gauntlet verdict.
+  btcRegimeEnabled: true,
 };
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -316,11 +324,12 @@ export const ensureProxyBook = mutation({
       await ctx.db.patch(config._id, {
         tightAtrEnabled: PROXY_CONFIG_SEED.tightAtrEnabled as boolean,
         htfEma75Enabled: PROXY_CONFIG_SEED.htfEma75Enabled as boolean,
+        btcRegimeEnabled: PROXY_CONFIG_SEED.btcRegimeEnabled as boolean,
         proxyMacdFast: PROXY_CONFIG_SEED.proxyMacdFast as number,
         proxyMacdSignal: PROXY_CONFIG_SEED.proxyMacdSignal as number,
         proxyVariant: PROXY_VARIANT,
         updatedAt: Date.now(),
-        updatedBy: "proxy-v3-restore",
+        updatedBy: "proxy-v5-btcregime",
       } as any);
     }
     return account;
@@ -381,6 +390,24 @@ export const setProxyHtfEma75 = mutation({
       htfEma75Enabled: args.enabled,
       updatedAt: Date.now(),
       updatedBy: "setProxyHtfEma75",
+    });
+    return true;
+  },
+});
+
+/** Flip the proxy book's BTC-regime side gate (proxy-v5). */
+export const setProxyBtcRegime = mutation({
+  args: { enabled: v.boolean() },
+  handler: async (ctx, args) => {
+    const config = await ctx.db
+      .query("strategyConfig")
+      .withIndex("by_name", (q) => q.eq("name", PROXY_CONFIG_NAME))
+      .first();
+    if (!config) return false;
+    await ctx.db.patch(config._id, {
+      btcRegimeEnabled: args.enabled,
+      updatedAt: Date.now(),
+      updatedBy: "setProxyBtcRegime",
     });
     return true;
   },
@@ -529,6 +556,7 @@ export const proxyTick = action({
     // setting a field false on the row is the explicit off switch.
     const tightAtr = cfgRow?.tightAtrEnabled !== false;
     const htfEma75On = cfgRow?.htfEma75Enabled !== false;
+    const btcRegimeOn = cfgRow?.btcRegimeEnabled !== false;
     // MACD override (proxy-v4): raw row fields with the proxy-signal defaults
     // as fallback — a legacy row without the fields runs the new sweet spot.
     const macdF = typeof cfgRow?.proxyMacdFast === "number" && cfgRow.proxyMacdFast > 0 ? cfgRow.proxyMacdFast : PROXY_MACD_FAST;
@@ -553,6 +581,17 @@ export const proxyTick = action({
       advisor1h && Date.now() - advisor1h.timestamp < ADVISOR_MAX_AGE_MS
         ? advisor1h.metrics
         : null;
+
+    // BTC regime gate (proxy-v5): BTC's 4h series fetched ONCE per tick and
+    // shared by every pair — zero extra per-entry MEXC calls. Fail-open:
+    // a short/failed BTC feed leaves the gate inactive (matching the labs'
+    // fail-open semantics for missing data).
+    let btcRegime: BtcRegime | undefined;
+    if (btcRegimeOn) {
+      try {
+        btcRegime = btcRegimeFromKlines(await fetchKlines("BTC", "4h", EMA75_BARS));
+      } catch { btcRegime = undefined; }
+    }
 
     const openTrades: any[] = await ctx.runQuery(api.proxyEngine.getProxyOpenTrades, {});
     const openCoins = new Set<string>(openTrades.map((t) => t.coin));
@@ -652,6 +691,13 @@ export const proxyTick = action({
           }
           if (htf75Blocks(sig.side)) {
             results.push(`${pair}: ${sig.side} blocked — 4H EMA75 regime`);
+            continue;
+          }
+          // BTC regime side gate (proxy-v5): block LONG while BTC's 4h EMA75
+          // slope is chop, SHORT while it is up. Causal — classified from the
+          // last CLOSED 4h bar before the signal bar's entry. Fail-open.
+          if (btcRegime && btcRegimeBlocks(btcRegime.regime, sig.side)) {
+            results.push(`${pair}: ${sig.side} blocked — BTC 4h regime ${btcRegime.regime} (slope ${btcRegime.slopePct.toFixed(2)}%)`);
             continue;
           }
           // Only the just-closed bar is tradeable — see MAX_SIGNAL_AGE_MS.
