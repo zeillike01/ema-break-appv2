@@ -178,7 +178,7 @@ export const ensureLayer2GateMigration = mutation({
         updatedAt: Date.now(),
         updatedBy: "layer2-v4-downblock-migration",
       } as any);
-      notes.push(`config[${name}]: HTF gate 4h EMA75 kept · BTC-regime side gate ON · DOWN-BLOCK ON [${LAYER2_VARIANT}]`);
+      notes.push(`config[${name}]: HTF gate 4h EMA75 kept · BTC-regime side gate ON · DOWN-BLOCK ON · long-slope min ON (paper exp) [${LAYER2_VARIANT}]`);
     }
     return notes;
   },
@@ -434,6 +434,15 @@ export const updateConfig = mutation({
     // DOWN-BLOCK (2026-09-14, layer2-v4): additionally block BOTH sides in
     // regime "down" (layer2-only — the proxy's best cohort lives in down).
     btcRegimeDownBlock: v.optional(v.boolean()),
+    // LONG-SLOPE MIN (2026-09-16, PAPER-ONLY quality experiment): LONG also
+    // requires BTC's 4h EMA75 slope ≥ this % (0/undefined = off, fail-open).
+    // Quality lab (run-layer2-quality-lab.ts, 11.8 months, parity exact):
+    // poison longs live where BTC rises but feeble (slope 0→+1%) — removing
+    // them (≥ +1.0%) flips the book −69.1 → +172.6R, cohort negative in all
+    // four quarters. SHORT deliberately untouched (fading feeble BTC is the
+    // good short cohort — every short-side arm removed WINNERS). Live engine
+    // does not read this knob until the paper forward record confirms.
+    btcRegimeLongSlopeMin: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;
@@ -733,6 +742,22 @@ async function processPair(
       return {
         pair,
         result: `${pair}: ${signal.side} blocked — BTC 4h regime DOWN-BLOCK (slope ${btcRegime.slopePct.toFixed(2)}%)`,
+      };
+    }
+
+    // LONG-SLOPE MIN (2026-09-16, PAPER ONLY — quality lab, 11.8 months,
+    // parity exact): residual poison = LONGs while BTC's 4h EMA75 slope is
+    // up but feeble (0→+1% over 18 bars). Cohort −0.199/t across 1,217 trades,
+    // negative in ALL FOUR quarters; removing it flips the 11.8-month book
+    // −69.1 → +172.6R. SHORT stays untouched by measurement. PAPER-ONLY by
+    // user decision: liveBroker never reads this knob — the variant string
+    // stays layer2-v4 until the forward record earns the live bump.
+    // 0/undefined = off; fail-open when the regime verdict is missing.
+    const longSlopeMin = (cfg as any).btcRegimeLongSlopeMin as number | undefined;
+    if (longSlopeMin && longSlopeMin > 0 && btcRegime && signal.side === "LONG" && btcRegime.slopePct < longSlopeMin) {
+      return {
+        pair,
+        result: `${pair}: LONG blocked — BTC 4h slope ${btcRegime.slopePct.toFixed(2)}% < +${longSlopeMin}% (long-slope minimum, paper experiment)`,
       };
     }
 
