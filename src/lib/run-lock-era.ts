@@ -50,7 +50,7 @@
 import type { Kline } from "./types";
 import { getCachedKlines } from "./kline-cache";
 import { evaluateAdvisor, advisorVetoForMode, type StoredAdvisorMetrics } from "./htf-advisor";
-import { LAYER1_PAIRS } from "./tracked-pairs";
+import { LAYER1_PAIRS, SEP11_25_SNAPSHOT } from "./tracked-pairs";
 import { PROXY_WARMUP_BARS, emaSeeded, macdHistogram, proxySignalAt, PROXY_EMA_FAST, PROXY_EMA_SLOW } from "./proxy-signal";
 
 /** Accepts either epoch ms or an ISO date — `Number("2026-03-01")` is NaN and
@@ -100,7 +100,7 @@ const REMOVED_0903 = ["ARB", "ENA", "PEPE", "NEAR", "FET", "FLOKI", "OP", "GRASS
 const PRE_0903 = [...CORE_18, "SUI", "JTO", ...REMOVED_0903]; // 29
 const SEP03_20 = [...CORE_18, "SUI", "JTO"];                  // 20
 const SEP07_20 = [...CORE_18, "ONDO", "ZEC"];                 // 20
-const SEP11_25 = LAYER1_PAIRS;                                // 25 today
+const SEP11_25 = SEP11_25_SNAPSHOT;                                // 25 today
 const T_SEP03 = Date.parse("2026-09-03T00:00:00.000Z");
 const T_SEP07 = Date.parse("2026-09-07T00:00:00.000Z");
 const T_SEP11 = Date.parse("2026-09-11T00:00:00.000Z");

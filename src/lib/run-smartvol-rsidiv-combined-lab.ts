@@ -24,7 +24,7 @@
 import type { Kline } from "./types";
 import { getCachedKlines } from "./kline-cache";
 import { evaluateAdvisor, advisorVetoForMode, type StoredAdvisorMetrics } from "./htf-advisor";
-import { LAYER1_PAIRS } from "./tracked-pairs";
+import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 import { emaSeeded, PROXY_WARMUP_BARS } from "./proxy-signal";
 import { COSTS, BARS_PER_8H } from "./costs";
 
@@ -51,7 +51,7 @@ const REMOVED_0903 = ["ARB", "ENA", "PEPE", "NEAR", "FET", "FLOKI", "OP", "GRASS
 const PRE_0903 = [...CORE_18, "SUI", "JTO", ...REMOVED_0903];
 const SEP03_20 = [...CORE_18, "SUI", "JTO"];
 const SEP07_20 = [...CORE_18, "ONDO", "ZEC"];
-const SEP11_25 = LAYER1_PAIRS;
+const SEP11_25 = SEP11_25_SNAPSHOT;
 const DATA_PAIRS = [...new Set([...PRE_0903, ...SEP07_20, ...SEP11_25])];
 const T_SEP03 = Date.parse("2026-09-03T00:00:00Z"), T_SEP07 = Date.parse("2026-09-07T00:00:00Z"), T_SEP11 = Date.parse("2026-09-11T00:00:00Z");
 const universeAt = (p: string, t: number) => t < T_SEP03 ? PRE_0903.includes(p) : t < T_SEP07 ? SEP03_20.includes(p) : t < T_SEP11 ? SEP07_20.includes(p) : SEP11_25.includes(p);

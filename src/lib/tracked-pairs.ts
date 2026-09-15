@@ -25,8 +25,45 @@
  * On 2026-09-11 PONS + PUMP added (25 total) — user request. MEXC symbols are
  * PONS_USDT and PUMPFUN_USDT ("PUMP_USDT" does not exist on MEXC futures).
  * Both verified serving continuous 15m klines (400+ bar requirement ok).
+ *
+ * On 2026-09-15 USOIL + XAU + TESLA added (28 total) — user request: MEXC's
+ * NON-CRYPTO perpetuals (WTI crude oil, spot gold, Tesla stock), all listed
+ * and trading on MEXC futures. API symbols verified against contract/ticker
+ * (the authoritative list): USOIL_USDT (display "OIL(WTI)"), XAU_USDT
+ * (display "GOLD(XAU)"), TESLA_USDT (app display "TSLAUSDT" — the contract
+ * symbol is TESLA, not TSLA; "TSLA_USDT" does NOT exist on the API).
+ * Coin ids adopt the API base symbols so the naive `${coin}_USDT` resolution
+ * works with NO alias entries. Kline depth (measured 2026-09-15, NOT the
+ * listing dates the app shows): USOIL 15m from 2026-01-30 (~30k bars),
+ * XAU from 2026-05-27, TESLA 15m from 2025-09-20 — deep enough to pass era
+ * warmups, which is exactly why SEP11_25_SNAPSHOT exists below: era labs
+ * must never re-derive their universe from this mutable list (the live-list
+ * alias silently added the three coins to the 2026-03→09 era and shifted
+ * the layer2 parity anchor 6450→6451t before the fix).
+ * Liquidity caveat while the listings mature (TESLA flagged "Low Liquidity
+ * Period" in-app): tune slippage overrides only from measured spreadPct,
+ * not preemptively.
  */
 export const LAYER1_PAIRS: string[] = [
+  "SOL", "ADA", "INJ", "JASMY", "PYTH", "WIF", "PENDLE",
+  "AVAX", "DOT", "DOGE", "LINK", "HYPE", "XRP",
+  "RENDER", "TIA", "APT", "SEI", "WLD",
+  "ONDO", "ZEC",
+  "ARB", "TAO", "SUI",
+  "PONS", "PUMP",
+  // Non-crypto MEXC futures (2026-09-15, user request): WTI oil, gold, Tesla.
+  // API base symbols — see the header note for verification and caveats.
+  "USOIL", "XAU", "TESLA",
+];
+
+/**
+ * ERA UNIVERSE FREEZE — the 25 tracked pairs exactly as of the 2026-09-11
+ * boundary (SEP03_20 + ARB/TAO/SUI re-add + PONS/PUMP). Era labs must import
+ * THIS, never LAYER1_PAIRS: the live list is mutable (user adds like the
+ * 2026-09-15 non-crypto trio), and a live-list alias retroactively rewrites
+ * every era cohort and parity anchor. Add new pairs ONLY to LAYER1_PAIRS.
+ */
+export const SEP11_25_SNAPSHOT: readonly string[] = [
   "SOL", "ADA", "INJ", "JASMY", "PYTH", "WIF", "PENDLE",
   "AVAX", "DOT", "DOGE", "LINK", "HYPE", "XRP",
   "RENDER", "TIA", "APT", "SEI", "WLD",
