@@ -13,8 +13,10 @@
  *     fresh at entry time. Previously the 4H advisor and the entries raced
  *     on :01: a boundary-hour scan could finish before the advisor wrote
  *     and gate on a 4-hour-old doc.
- *   - layer2-exit-tick: 5 min (UNCHANGED — must stay: it polls the live
- *     ticker per open pair, so cadence IS fill fidelity for its SL/TP)
+ *   - layer2-exit-tick: 5 min (UNCHANGED — it is the paper book's ONLY exit
+ *     path, so cadence IS fill fidelity for its SL/TP; its per-pair ticker
+ *     polling collapsed to ONE batched universe fetch per tick 2026-09-16,
+ *     see resolveLayer2Exits)
  *   - proxy-exit-tick: 15m bar-aligned :08/:23/:38/:53 (was 5 min — pure
  *     waste: resolveProxyExit walks CLOSED bars, so the booked exit price,
  *     time, and MFE/MAE are identical at any check cadence; 8,640 → 2,880
@@ -102,7 +104,9 @@ if (CRONS_ENABLED) {
   );
 
   // Layer 2 Exit Scanner — checks SL/TP for all open Layer 2 trades every 5 min
-  // strategyTick enters; this exits. Separate cron so exits resolve faster.
+  // strategyTick enters; this exits. Prices now come from ONE batched universe
+  // request (fetchAllTickers) instead of one per-pair ticker per open pair
+  // (2026-09-16) — see resolveLayer2Exits for the fallback semantics. Separate cron so exits resolve faster.
   crons.interval(
     "layer2-exit-tick",
     { minutes: 5 },

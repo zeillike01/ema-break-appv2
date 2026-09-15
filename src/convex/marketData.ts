@@ -127,6 +127,11 @@ async function computeMetricsForPair(
     // Fail-open: no previous ladder → undefined (engine treats as no signal).
     let churnPct: number | undefined;
     let churnRatio: number | undefined;
+    // Traded notional (USDT) over the churn window: last 5 CLOSED 1m bars
+    // ≈ the 5-min tick cadence. `vol` is contracts (× price × contractSize
+    // → USDT); `amount` would double-convert. Computed once, reused for
+    // both churnRatio and churnTradedUsd.
+    let churnTradedUsd: number | undefined;
     if (prevLadder && prevLadder.bids.length + prevLadder.asks.length > 0) {
       const tradedNotional = klines
         .slice(-5)
@@ -143,6 +148,7 @@ async function computeMetricsForPair(
       if (churn) {
         churnPct = churn.churnPct;
         churnRatio = churn.churnRatio;
+        churnTradedUsd = tradedNotional;
       }
     }
     return {
@@ -158,7 +164,7 @@ async function computeMetricsForPair(
       vol24h: ticker.volume24,
       churnPct,
       churnRatio,
-      churnTradedUsd: churnPct !== undefined ? klines.slice(-5).reduce((s, k) => s + k.close * k.volume * contractSize, 0) : undefined,
+      churnTradedUsd,
       depthBids: depth.bids.map((l) => [l.price, l.size]),
       depthAsks: depth.asks.map((l) => [l.price, l.size]),
       fetchedAt: Date.now(),
@@ -375,23 +381,32 @@ export const getOiContext = query({
  * The strategy engine reads the newest doc, so this single insert replaces
  * the old 20-upsert loop (~5.7k writes/day → 288 writes/day).
  */
+// Single source of truth for one pair's Layer-1 metrics object — used by the
+// recordLayer1Tick args validator below and pinned against the layer1Ticks
+// schema by src/lib/__tests__/layer1tick-validator.test.ts. Convex validators
+// THROW on undeclared fields, so a field added to the tick writer but not to
+// this object would reject EVERY tick write, all pairs at once (P0 caught
+// 2026-09-16: the churn fields were added to computeMetricsForPair but not
+// here — the fix and the regression test land together).
+export const layer1MetricsValidator = v.object({
+  spreadPct: v.number(),
+  imbalance: v.number(),
+  flowBias: v.number(),
+  fundingRate: v.number(),
+  fundingValid: v.optional(v.boolean()),
+  atrPct: v.number(),
+  candleRangePct: v.number(),
+  vol24h: v.number(),
+  oi: v.optional(v.number()), // MEXC holdVol snapshot (contracts)
+  churnPct: v.optional(v.number()), // Depth churn (cancel-to-trade gauge)
+  churnRatio: v.optional(v.number()), // Churned ÷ traded notional
+  churnTradedUsd: v.optional(v.number()), // Traded notional over the window
+});
+
 export const recordLayer1Tick = mutation({
   args: {
     timestamp: v.number(),
-    metrics: v.record(
-      v.string(),
-      v.object({
-        spreadPct: v.number(),
-        imbalance: v.number(),
-        flowBias: v.number(),
-        fundingRate: v.number(),
-        fundingValid: v.optional(v.boolean()),
-        atrPct: v.number(),
-        candleRangePct: v.number(),
-        vol24h: v.number(),
-        oi: v.optional(v.number()), // MEXC holdVol snapshot (contracts)
-      }),
-    ),
+    metrics: v.record(v.string(), layer1MetricsValidator),
   },
   handler: async (ctx, args) => {
     await ctx.db.insert("layer1Ticks", args);

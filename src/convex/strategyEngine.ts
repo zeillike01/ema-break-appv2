@@ -24,6 +24,7 @@ import {
   fetchHtfTrend4hRaw,
   htfVerdictOf,
   fetchTickerPrice,
+  fetchAllTickers,
 } from "../lib/mexc/mexcFetchers";
 import { newestClosedBarOpen } from "./htfCache";
 import { btcRegimeBlocks, btcRegimeDownBlocks, btcRegimeFromKlines, type BtcRegime } from "../lib/btc-regime";
@@ -1278,14 +1279,39 @@ export const resolveLayer2Exits = action({
     // pair actually closes — holding ticks pay for zero kline calls.
     const pairs = [...new Set(openTrades.map((t: any) => t.coin))];
     const priceMap = new Map<string, number>();
+    // I/O (2026-09-16): one batched universe request (fetchAllTickers — the
+    // same unauthenticated /contract/ticker call marketDataTick uses)
+    // replaces the per-pair ticker fetch: N open pairs ≈ N → 1 request per
+    // tick (~2,800 MEXC calls/day saved at a steady ~10 open pairs). Pairs
+    // missing from the universe response (e.g. non-crypto tokens) fall back
+    // to the per-pair fetch, so a batched-fetch failure can never strand an
+    // open trade with "no price".
+    let tickerMap: Awaited<ReturnType<typeof fetchAllTickers>> | undefined;
+    try {
+      tickerMap = await fetchAllTickers();
+    } catch {
+      tickerMap = undefined; // per-pair fallback below
+    }
+    const missing = tickerMap
+      ? pairs.filter((pair) => !((tickerMap!.get(pair)?.last ?? 0) > 0))
+      : pairs;
     await Promise.all(
-      pairs.map(async (pair) => {
+      missing.map(async (pair) => {
         try {
           const price = await fetchTickerPrice(pair);
           if (price && price > 0) priceMap.set(pair, price);
         } catch { /* skip */ }
       }),
     );
+    if (tickerMap) {
+      // Batched prices go in after the fallback pass — they never overwrite
+      // a per-pair fetch, and a pair present in both keeps the batched read
+      // (same endpoint, one request fresher on average).
+      for (const pair of pairs) {
+        const last = tickerMap.get(pair)?.last;
+        if (last && last > 0) priceMap.set(pair, last);
+      }
+    }
 
     const now = Date.now();
     const TAKER_FEE = 0.0006; // 0.06% taker fee
