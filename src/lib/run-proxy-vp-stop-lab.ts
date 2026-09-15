@@ -36,6 +36,9 @@
  * read — otherwise the lab prints the miss and refuses to report.
  *
  * Usage: bun run src/lib/run-proxy-vp-stop-lab.ts
+ * 12-MONTH UPDATE (run-proxy-vp-longera-lab.ts): SHORT F1 FAILED out-of-sample
+ * on the Sep-2025→Mar-2026 fresh window — the CANDIDATE above was
+ * window-specific and is killed. See the long-era lab header for verdicts.
  */
 import type { Kline } from "./types";
 import { getCachedKlines } from "./kline-cache";
