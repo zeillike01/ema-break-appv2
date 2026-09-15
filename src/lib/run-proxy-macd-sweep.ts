@@ -58,7 +58,7 @@ import {
   advisorVetoForMode,
   type StoredAdvisorMetrics,
 } from "./htf-advisor";
-import { LAYER1_PAIRS } from "./tracked-pairs";
+import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 import {
   PROXY_BAR_MS,
   PROXY_WARMUP_BARS,
@@ -278,7 +278,7 @@ const r0 = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}R`;
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  const pairs = LAYER1_PAIRS;
+  const pairs = SEP11_25_SNAPSHOT;
   const globalStart = Math.min(...WINDOWS.map((w) => w.start)) - PROXY_WARMUP_BARS * TF_MS["15m"];
   const sinceAdv = (tf: string) => Math.min(...WINDOWS.map((w) => w.start)) - ADV_WINDOW * TF_MS[tf];
 

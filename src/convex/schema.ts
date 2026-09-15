@@ -245,6 +245,23 @@ const schema = defineSchema(
       ),
     }),
 
+    // ── HTF (1h/4h) EMA cache — bar-guarded (2026-09-16, cron I/O opt) ──
+    // Both books' HTF trend gate depends ONLY on the newest CLOSED HTF bar,
+    // yet each engine re-fetched the whole series per pair on every 15m tick
+    // (2,976 requests/day/book for 4h values that change 6×/day). Engines read
+    // this cache while `barOpenTime` is current for the timeframe and fall
+    // back to the fetch (previous behavior) otherwise. One doc per coin; see
+    // convex/htfCache.ts for the contract and the worst-case guarantee.
+    htfCache: defineTable({
+      coin: v.string(),
+      tf: v.string(),          // "1h" | "4h"
+      period: v.number(),      // EMA period the stored values were computed with
+      barOpenTime: v.number(), // newest CLOSED HTF bar the values came from
+      ema: v.number(),
+      close: v.number(),
+      fetchedAt: v.number(),
+    }).index("by_coin", ["coin"]),
+
     // ── Layer 2 cooldown tracker (I/O optimization, 2026-09) ──
     // Exactly ONE document in this table. Per-pair last-signal time lives in
     // a single record<string, ...> field, so the 15-min strategy tick reads

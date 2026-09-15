@@ -4,7 +4,7 @@
  */
 
 import type { Kline } from "../types";
-import { htfTrendFromCloses } from "../layer2-signal";
+import { htfTrendFromCloses, htfTrendRawFromCloses } from "../layer2-signal";
 import { toMexcSymbol, fromMexcSymbol } from "../tracked-pairs";
 
 const MEXC_BASE = "https://contract.mexc.com";
@@ -118,18 +118,45 @@ export async function fetchKlines(
  * EMA(period), fail-open (undefined = allow) when history is short or the
  * fetch fails.
  */
-export async function fetchHtfTrend1h(
+/** Values behind an HTF trend verdict — the bar-guarded cache (2026-09-16)
+ *  stores exactly these, and the verdict comes from `htfVerdictOf`, so a cache
+ *  hit and a fresh fetch can never disagree. `barOpenTime` is the newest
+ *  CLOSED HTF bar the values were computed from (the cache's freshness key). */
+export interface HtfTrendRaw {
+  ema: number;
+  close: number;
+  barOpenTime: number;
+}
+
+/** up = close ABOVE the EMA (longs ok, shorts vetoed), down = below, flat = equal. */
+export function htfVerdictOf(raw: HtfTrendRaw): "up" | "down" | "flat" {
+  return raw.ema > raw.close ? "down" : raw.ema < raw.close ? "up" : "flat";
+}
+
+export async function fetchHtfTrend1hRaw(
   coin: string,
   period: number,
-): Promise<"up" | "down" | "flat" | undefined> {
+): Promise<HtfTrendRaw | undefined> {
   try {
     const klines = await fetchKlines(coin, "1h", 60);
     if (!klines || klines.length < 20) return undefined;
     const closes = klines.map((k) => k.close);
-    return htfTrendFromCloses(closes, period);
+    const raw = htfTrendRawFromCloses(closes, period);
+    if (!raw) return undefined;
+    // fetchKlines drops the forming candle — the last element IS the newest
+    // closed bar, and its openTime is the cache key.
+    return { ...raw, barOpenTime: klines[klines.length - 1].openTime };
   } catch {
     return undefined;
   }
+}
+
+export async function fetchHtfTrend1h(
+  coin: string,
+  period: number,
+): Promise<"up" | "down" | "flat" | undefined> {
+  const raw = await fetchHtfTrend1hRaw(coin, period);
+  return raw ? htfVerdictOf(raw) : undefined;
 }
 
 /**
@@ -155,10 +182,10 @@ export function emaSmaSeeded(values: number[], period: number): number[] {
   return out;
 }
 
-export async function fetchHtfTrend4h(
+export async function fetchHtfTrend4hRaw(
   coin: string,
   period: number,
-): Promise<"up" | "down" | "flat" | undefined> {
+): Promise<HtfTrendRaw | undefined> {
   try {
     // Exactly 240 closed 4h bars — the analyzer's window (pre.slice(-240)).
     const klines = await fetchKlines(coin, "4h", 240);
@@ -168,10 +195,18 @@ export async function fetchHtfTrend4h(
     const emaVal = e[e.length - 1];
     const lastClose = closes[closes.length - 1];
     if (!Number.isFinite(emaVal) || lastClose == null) return undefined;
-    return emaVal > lastClose ? "down" : emaVal < lastClose ? "up" : "flat";
+    return { ema: emaVal, close: lastClose, barOpenTime: klines[klines.length - 1].openTime };
   } catch {
     return undefined;
   }
+}
+
+export async function fetchHtfTrend4h(
+  coin: string,
+  period: number,
+): Promise<"up" | "down" | "flat" | undefined> {
+  const raw = await fetchHtfTrend4hRaw(coin, period);
+  return raw ? htfVerdictOf(raw) : undefined;
 }
 
 /** Fetch current price from MEXC futures ticker. */

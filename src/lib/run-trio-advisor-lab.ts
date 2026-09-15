@@ -48,7 +48,7 @@ import {
   type AdvisorPairState,
   type StoredAdvisorMetrics,
 } from "./htf-advisor";
-import { LAYER1_PAIRS } from "./tracked-pairs";
+import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 
 // Window. Both ends are overridable so a configuration found on the sweep
 // window can be re-checked OUT OF SAMPLE (e.g. TRIO_START_MS=2026-08-20
@@ -348,7 +348,7 @@ const MODE_GRID: Mode[] = ["btc", "both", "pair"];
 // ── Main ────────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
   const t0 = Date.now();
-  const pairs = LAYER1_PAIRS;
+  const pairs = SEP11_25_SNAPSHOT;
   const sweepLayer = (process.env.TRIO_SWEEP_LAYER as Tf | undefined) ?? "15m";
   const shard = process.env.TRIO_SHARD ?? "";
   const [shardIdx, shardCount] = shard.includes("/")

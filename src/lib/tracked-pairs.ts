@@ -43,6 +43,25 @@
  * Liquidity caveat while the listings mature (TESLA flagged "Low Liquidity
  * Period" in-app): tune slippage overrides only from measured spreadPct,
  * not preemptively.
+ *
+ * On 2026-09-16 SPCX + NVDA + XAG added (31 total) — user request: MEXC's
+ * tokenized STOCK/SILVER perpetuals (SpaceX, NVIDIA, silver). ⚠ NAMING: MEXC
+ * stock perps are `{TICKER}STOCK_USDT`, and two of these do NOT follow their
+ * display name — verified against the ticker list (1,205 symbols):
+ *   SPCX -> SPCXSTOCK_USDT   ("SPCX_USDT" does not exist)
+ *   NVDA -> NVIDIA_USDT      (NOT "NVDASTOCK_USDT" — NVIDIA is the odd one)
+ *   XAG  -> SILVER_USDT      ("XAG_USDT" does not exist)
+ * Coin ids adopt the SHORT advertised tickers (SPCX/NVDA/XAG, as the user
+ * named them and as the app displays) — the first tracked pairs that need
+ * aliases beyond PUMP, because here the API base is the ungainly one.
+ * Kline depth (measured 2026-09-16 from the SEEDED CACHE — a single capped
+ * MEXC kline request reports only its own window and understates depth; do
+ * not trust it): SPCX 15m from 2026-05-21 (11.2k bars), NVDA + XAG from
+ * 2026-05-15 (11.8k). All three clear every live warmup (layer2 200-bar,
+ * proxy 400-bar) AND would clear the 210-bar era warmup inside the
+ * 2026-03→09 tail — which is precisely why era labs must stay on
+ * SEP11_25_SNAPSHOT (a live-list alias would rewrite every parity anchor).
+ * Expect wide spreads while these listings mature.
  */
 export const LAYER1_PAIRS: string[] = [
   "SOL", "ADA", "INJ", "JASMY", "PYTH", "WIF", "PENDLE",
@@ -54,6 +73,9 @@ export const LAYER1_PAIRS: string[] = [
   // Non-crypto MEXC futures (2026-09-15, user request): WTI oil, gold, Tesla.
   // API base symbols — see the header note for verification and caveats.
   "USOIL", "XAU", "TESLA",
+  // Tokenized stocks / metals (2026-09-16, user request): SpaceX, NVIDIA, silver.
+  // Short tickers as ids; the API base differs — see MEXC_SYMBOL_ALIASES.
+  "SPCX", "NVDA", "XAG",
 ];
 
 /**
@@ -75,6 +97,10 @@ export const SEP11_25_SNAPSHOT: readonly string[] = [
 /** Coin -> MEXC futures symbol when it differs from `${coin}_USDT`. */
 export const MEXC_SYMBOL_ALIASES: Record<string, string> = {
   PUMP: "PUMPFUN_USDT",
+  // Tokenized stock/metal perps (2026-09-16): the API base is not `${id}_USDT`.
+  SPCX: "SPCXSTOCK_USDT",
+  NVDA: "NVIDIA_USDT",
+  XAG: "SILVER_USDT",
 };
 
 /** Coin -> MEXC futures symbol (alias-aware). */

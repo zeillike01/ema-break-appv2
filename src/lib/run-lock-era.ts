@@ -26,7 +26,8 @@
  *                    NEAR, FET, FLOKI, OP, GRASS, FARTCOIN
  *     2026-09-03     trimmed to 20 — those last 9 removed
  *     2026-09-07     JTO, SUI out · ONDO, ZEC in
- *     2026-09-11     ARB, TAO, SUI in · PONS, PUMP in (25 today)
+ *     2026-09-11     ARB, TAO, SUI in · PONS, PUMP in (25) — era FROZEN here;
+ *                    later live adds (non-crypto/stocks) never join the era
  * So the era backtest (1) traded ONDO/ZEC — added on 09-07 from a 90-day
  * backtest check, i.e. selected using the very period being tested — before
  * they were ever tracked, and (2) silently OMITTED the 9 pairs that were
@@ -100,7 +101,7 @@ const REMOVED_0903 = ["ARB", "ENA", "PEPE", "NEAR", "FET", "FLOKI", "OP", "GRASS
 const PRE_0903 = [...CORE_18, "SUI", "JTO", ...REMOVED_0903]; // 29
 const SEP03_20 = [...CORE_18, "SUI", "JTO"];                  // 20
 const SEP07_20 = [...CORE_18, "ONDO", "ZEC"];                 // 20
-const SEP11_25 = SEP11_25_SNAPSHOT;                                // 25 today
+const SEP11_25 = SEP11_25_SNAPSHOT;                                // frozen at the 09-11 boundary
 const T_SEP03 = Date.parse("2026-09-03T00:00:00.000Z");
 const T_SEP07 = Date.parse("2026-09-07T00:00:00.000Z");
 const T_SEP11 = Date.parse("2026-09-11T00:00:00.000Z");
@@ -245,7 +246,7 @@ async function main(): Promise<void> {
   const t0 = Date.now();
   console.log("════════ LOCK ERA — continuous book + point-in-time universe ════════");
   console.log(`era ${new Date(START_MS).toISOString().slice(0, 10)} → ${new Date(END_MS).toISOString().slice(0, 10)} · gates ${GATES.join("+")}`);
-  console.log(`data pairs ${DATA_PAIRS.length} (25 today + ${REMOVED_0903.length} removed: ${REMOVED_0903.join(" ")})`);
+  console.log(`data pairs ${DATA_PAIRS.length} (25 in the 09-11 era + ${REMOVED_0903.length} removed: ${REMOVED_0903.join(" ")})`);
   console.log(`frozen config: PROXY flip + advisor + EMA75(4H) · PURE LOCK touch ${TOUCH_R}R → lock ${LOCK_R}R → TP 2R\n`);
 
   // ── load ────────────────────────────────────────────────────────────────

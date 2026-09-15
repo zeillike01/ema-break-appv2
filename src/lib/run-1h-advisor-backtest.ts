@@ -34,7 +34,7 @@ import {
   type AdvisorPairState,
   type StoredAdvisorMetrics,
 } from "./htf-advisor";
-import { LAYER1_PAIRS } from "./tracked-pairs";
+import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 import { toMexcSymbol } from "./tracked-pairs";
 
 const START_MS = process.argv[2] ? Date.parse(`${process.argv[2]}T00:00:00.000Z`) : Date.parse("2026-09-01T00:00:00.000Z");
@@ -263,7 +263,7 @@ async function loadKlines(pair: string, interval: "15m" | "1h" | "4h"): Promise<
 }
 
 async function main(): Promise<void> {
-  const pairs = LAYER1_PAIRS;
+  const pairs = SEP11_25_SNAPSHOT;
   const days = ((END_MS - START_MS) / 86400000).toFixed(1);
   console.log("════════════════ 1H ADVISOR BACKTEST (disk cache) ════════════════");
   console.log(

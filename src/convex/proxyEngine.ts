@@ -56,6 +56,7 @@ import {
   type StrategyConfig,
 } from "../lib/layer2-signal";
 import { buildTradeEnrichment } from "./paperTrading";
+import { newestClosedBarOpen } from "./htfCache";
 import { PROXY_BOOK } from "../lib/books";
 import { LAYER1_PAIRS } from "../lib/tracked-pairs";
 import {
@@ -102,6 +103,8 @@ const PARALLEL_BATCH_SIZE = 6;
 const MAX_BARS_PER_SCAN = 8;
 const ADVISOR_MAX_AGE_MS = 5 * 60 * 60 * 1000;
 const TF_MS = 15 * 60_000;
+/** 4h in ms — the HTF gate's timeframe (bar-guard arithmetic only). */
+const H4_MS = 4 * 60 * 60_000;
 /**
  * A flip is only tradeable on the bar that just closed — see
  * `isTradeableSignalBar` in proxy-signal.ts for why, and for the seed trades
@@ -832,13 +835,47 @@ export const proxyTick = action({
         let htf75Ready = false, htf75Close = NaN, htf75Ema = NaN;
         if (htfEma75On) {
           try {
-            const htfKl = await fetchKlines(pair, "4h", EMA75_BARS);
-            if (htfKl.length >= EMA75_PERIOD + 2) {
-              const htfCloses = htfKl.map((k) => k.close);
-              const htfEma = emaSeeded(htfCloses, EMA75_PERIOD);
-              htf75Close = htfKl[htfKl.length - 2].close;
-              htf75Ema = htfEma[htfKl.length - 2];
-              htf75Ready = Number.isFinite(htf75Ema);
+            // Bar-guarded cache (2026-09-16): the verdict depends only on the
+            // newest CLOSED 4h bar, so re-fetching 240 bars on every 15m tick
+            // was pure waste (~2,976 → ~186 requests/day/book). Miss, stale
+            // entry, or read error falls through to the SAME fetch as before,
+            // so the worst case equals the old behavior.
+            const expectedBar = newestClosedBarOpen(H4_MS, Date.now());
+            const cached = await ctx
+              .runQuery(api.htfCache.getHtf, { coin: pair, tf: "4h", period: EMA75_PERIOD })
+              .catch(() => null);
+            if (cached && cached.barOpenTime >= expectedBar) {
+              htf75Close = cached.close;
+              htf75Ema = cached.ema;
+              htf75Ready = true;
+            } else {
+              const htfKl = await fetchKlines(pair, "4h", EMA75_BARS);
+              if (htfKl.length >= EMA75_PERIOD + 2) {
+                const htfCloses = htfKl.map((k) => k.close);
+                const htfEma = emaSeeded(htfCloses, EMA75_PERIOD);
+                // OFF-BY-ONE FIX (2026-09-16, audit): fetchKlines DROPS the
+                // forming candle, so the LAST element IS the newest closed 4h
+                // bar. The gate read `length - 2` — one 4h bar stale — which
+                // contradicted both its own documented rule ("the last CLOSED
+                // 4h close") and the audited rail (run-proxy-*-lab's allowed75
+                // picks the newest bar with closeTime <= t). Live now matches
+                // the rail it was validated against.
+                htf75Close = htfKl[htfKl.length - 1].close;
+                htf75Ema = htfEma[htfKl.length - 1];
+                htf75Ready = Number.isFinite(htf75Ema);
+                if (htf75Ready) {
+                  await ctx
+                    .runMutation(api.htfCache.putHtf, {
+                      coin: pair,
+                      tf: "4h",
+                      period: EMA75_PERIOD,
+                      barOpenTime: htfKl[htfKl.length - 1].openTime,
+                      ema: htf75Ema,
+                      close: htf75Close,
+                    })
+                    .catch(() => {});
+                }
+              }
             }
           } catch { /* fail open */ }
         }

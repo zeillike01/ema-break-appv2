@@ -87,7 +87,7 @@ import {
   advisorVetoForMode,
   type StoredAdvisorMetrics,
 } from "./htf-advisor";
-import { LAYER1_PAIRS } from "./tracked-pairs";
+import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 import {
   PROXY_WARMUP_BARS,
   emaSeeded,
@@ -398,7 +398,7 @@ function factorial(n: number): number { let r = 1; for (let i = 2; i <= n; i++) 
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  const pairs = LAYER1_PAIRS;
+  const pairs = SEP11_25_SNAPSHOT;
   const unionStart = Math.min(...WINDOWS.map((w) => w.start));
   const globalStart = unionStart - WARMUP * TF_MS["15m"];
   const sinceAdv = (tf: string) => unionStart - ADV_WINDOW * TF_MS[tf];

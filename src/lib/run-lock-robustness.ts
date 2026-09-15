@@ -32,7 +32,7 @@
 import type { Kline } from "./types";
 import { getCachedKlines, CACHE_START_MS } from "./kline-cache";
 import { evaluateAdvisor, advisorVetoForMode, type StoredAdvisorMetrics } from "./htf-advisor";
-import { LAYER1_PAIRS } from "./tracked-pairs";
+import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 import { PROXY_WARMUP_BARS, emaSeeded, macdHistogram, proxySignalAt, PROXY_EMA_FAST, PROXY_EMA_SLOW } from "./proxy-signal";
 
 const END_MS = Number(process.env.ROB_END_MS) || Date.parse("2026-09-12T12:00:00.000Z");
@@ -172,7 +172,7 @@ const pct1 = (v: number) => (Number.isNaN(v) ? " — " : `${v.toFixed(0)}%`);
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  const pairs = LAYER1_PAIRS;
+  const pairs = SEP11_25_SNAPSHOT;
 
   console.log("════════ LOCK ROBUSTNESS — frozen config over the whole cached era ════════");
   console.log(`cache era starts ${new Date(CACHE_START_MS).toISOString().slice(0, 10)} · trading span ${new Date(START_MS).toISOString().slice(0, 10)} → ${new Date(END_MS).toISOString().slice(0, 16)}Z · rolling ${WINDOW_DAYS}d windows · gate ${GATES.join("+")}`);

@@ -18,7 +18,14 @@ import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
-import { fetchKlines, fetchHtfTrend1h, fetchHtfTrend4h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import {
+  fetchKlines,
+  fetchHtfTrend1hRaw,
+  fetchHtfTrend4hRaw,
+  htfVerdictOf,
+  fetchTickerPrice,
+} from "../lib/mexc/mexcFetchers";
+import { newestClosedBarOpen } from "./htfCache";
 import { btcRegimeBlocks, btcRegimeDownBlocks, btcRegimeFromKlines, type BtcRegime } from "../lib/btc-regime";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
 import { computeBreakerState } from "../lib/circuit-breaker";
@@ -767,7 +774,39 @@ async function processPair(
     // EMA(htfEma). up = close above (longs ok, shorts vetoed), down = close
     // below (shorts ok, longs vetoed), flat/missing = allow.
     if (htfGateOn) {
-      const htf = htfTf === "1h" ? await fetchHtfTrend1h(pair, htfEma) : await fetchHtfTrend4h(pair, htfEma);
+      // Bar-guarded cache (2026-09-16, cron I/O opt): the verdict depends only
+      // on the newest CLOSED bar of the gate's timeframe, so refetching the
+      // series per pair on every 15m tick was pure waste. Hit = deterministic
+      // value from that bar (same shared verdict helper as the fetch path);
+      // miss / stale / read error = the exact pre-cache fetch. Worst case
+      // therefore equals the old behavior, never a changed verdict.
+      const tfMs = htfTf === "1h" ? 60 * 60_000 : 4 * 60 * 60_000;
+      const expectedBar = newestClosedBarOpen(tfMs, Date.now());
+      const cached = await ctx
+        .runQuery(api.htfCache.getHtf, { coin: pair, tf: htfTf, period: htfEma })
+        .catch(() => null);
+      let htf: "up" | "down" | "flat" | undefined;
+      if (cached && cached.barOpenTime >= expectedBar) {
+        htf = htfVerdictOf({ ema: cached.ema, close: cached.close, barOpenTime: cached.barOpenTime });
+      } else {
+        const raw =
+          htfTf === "1h"
+            ? await fetchHtfTrend1hRaw(pair, htfEma)
+            : await fetchHtfTrend4hRaw(pair, htfEma);
+        htf = raw ? htfVerdictOf(raw) : undefined;
+        if (raw) {
+          await ctx
+            .runMutation(api.htfCache.putHtf, {
+              coin: pair,
+              tf: htfTf,
+              period: htfEma,
+              barOpenTime: raw.barOpenTime,
+              ema: raw.ema,
+              close: raw.close,
+            })
+            .catch(() => {});
+        }
+      }
       const tfLabel = htfTf === "1h" ? "1H" : "4H";
       if (signal.side === "SHORT" && htf === "up") {
         return {

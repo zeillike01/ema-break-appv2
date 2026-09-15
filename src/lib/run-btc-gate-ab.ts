@@ -47,7 +47,7 @@ import {
   type AdvisorPairState,
   type StoredAdvisorMetrics,
 } from "./htf-advisor";
-import { LAYER1_PAIRS } from "./tracked-pairs";
+import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 
 const START_MS = Date.parse("2026-09-01T00:00:00.000Z");
 const END_MS = Number(process.env.AB_END_MS) || Date.now();
@@ -227,7 +227,7 @@ function phaseOf(t: number): "rally" | "downtrend" | "chop" {
 
 // ── Main ────────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
-  const pairs = LAYER1_PAIRS;
+  const pairs = SEP11_25_SNAPSHOT;
   const t0 = Date.now();
   console.log("════════ BTC-GATE A/B — does removing BTC from the 4H advisor hurt? ════════");
   console.log(

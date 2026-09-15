@@ -24,9 +24,30 @@
  *
  * Removed: meanrev, ravs, session-spike, volume-spike, fibonacci (2026-09)
  *
+ * ── HTF CACHE (2026-09-16) — the biggest avoidable MEXC load ──
+ * Both entry ticks re-fetched their HTF series per pair on EVERY 15m fire:
+ * proxy's 4h EMA75 (240 bars) and layer2's 4h/1h gate (240/60 bars). The
+ * verdict depends only on the newest CLOSED bar of that timeframe, so at 31
+ * pairs × 96 ticks that was ~2,976 requests/day/book for values that change
+ * 6×/day (4h) or 24×/day (1h) — ≈167K wasted requests/month across both
+ * books (default 4h gates), and it scaled up 24% with the 2026-09-15/16
+ * universe adds. convex/htfCache.ts now stores the fetched values keyed by
+ * the bar they came from; engines use the entry while it is current for the
+ * timeframe and otherwise fetch exactly as before. Bar-guarded, so worst
+ * case = the old behavior; see the module header for the contract.
+ *
+ * ── UNIVERSE (drives every per-pair cost) ──
+ * 20 pairs → 25 (2026-09-11) → 28 (2026-09-15 non-crypto: USOIL/XAU/TESLA)
+ * → 31 (2026-09-16 tokenized: SPCX/NVDA/XAG). Every per-pair line below is
+ * quoted AT 31 PAIRS — re-derive before re-tuning cadences.
+ *
  * Free tier: 1M calls/month. Rough monthly estimate (see the 2026-09 I/O
- * audit in the git history / conversation): L1 at 5 min × 20 pairs ≈ 184K
- * function calls, strategy tick ≈ 15K, exit tick ≈ 18K.
+ * audit in the git history / conversation): L1 at 5 min × 31 pairs ≈ 285K
+ * function calls, strategy tick ≈ 15K, exit tick ≈ 18K. Per-pair MEXC load
+ * is the number that actually matters: L1 ≈ 31 × 288 ≈ 8.9K pair-ticks/day
+ * (≈ 3 requests each: depth + trades + 1m klines), proxy entries ≈ 31 × 96
+ * kline fetches/day minus the HTF saving above (it already skips pairs with
+ * an open position / cooldown / blocklist BEFORE fetching).
  *
  * I/O: exit tick slowed from 2 min → 5 min (2026-09) because re-reading
  * ~25 open trades every 2 min was ~650MB/month of Database I/O — the single

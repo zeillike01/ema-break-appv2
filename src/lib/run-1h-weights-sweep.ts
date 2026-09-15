@@ -25,7 +25,7 @@ import {
   type AdvisorPairState,
   type StoredAdvisorMetrics,
 } from "./htf-advisor";
-import { LAYER1_PAIRS } from "./tracked-pairs";
+import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 
 const START_MS = Date.parse("2026-09-01T00:00:00.000Z");
 const END_MS = Number(process.env.SWEEP_END_MS) || Date.now();
@@ -150,7 +150,7 @@ function buildEntries(kl: Kline[], pair: string): Entry[] {
 }
 
 async function main(): Promise<void> {
-  const pairs = LAYER1_PAIRS;
+  const pairs = SEP11_25_SNAPSHOT;
   const t0 = Date.now();
   console.log("════════ 1H ADVISOR VOTE-WEIGHTS SWEEP (disk cache) ════════");
   console.log(`window ${new Date(START_MS).toISOString().slice(0, 10)} → ${new Date(END_MS).toISOString().slice(0, 10)} · ${pairs.length} pairs · ${STRONGS.length * WEAKS.length} weight combos × ${THRESHOLDS.length} thresholds`);

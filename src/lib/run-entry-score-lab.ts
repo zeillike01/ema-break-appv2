@@ -47,7 +47,7 @@ import {
   advisorVetoForMode,
   type StoredAdvisorMetrics,
 } from "./htf-advisor";
-import { LAYER1_PAIRS } from "./tracked-pairs";
+import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 import {
   PROXY_WARMUP_BARS,
   emaSeeded,
@@ -326,7 +326,7 @@ const pct = (v: number) => (Number.isNaN(v) ? "  —  " : `${v.toFixed(1)}%`);
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  const pairs = LAYER1_PAIRS;
+  const pairs = SEP11_25_SNAPSHOT;
 
   const storedCfg: Record<string, any> | null = process.env.ENGINE_CFG_JSON
     ? JSON.parse(process.env.ENGINE_CFG_JSON)

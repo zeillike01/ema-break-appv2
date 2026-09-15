@@ -488,7 +488,13 @@ export function resolveFundingRate(rate: unknown, valid: unknown): number | unde
  * EMA seeds on win[0], so periods approaching the 60-bar window carry seed
  * lag (fades as (1-k)^n); the EMA-30 convergence test pins <0.05% error.
  */
-export function htfTrendFromCloses(closes: number[], period: number): "up" | "down" | "flat" | undefined {
+/** Raw HTF inputs: the EMA value and the newest close it is compared with.
+ *  Split out so the bar-guarded cache (convex/htfCache.ts) can persist exactly
+ *  what the verdict is derived from — one comparison, no chance of drift. */
+export function htfTrendRawFromCloses(
+  closes: number[],
+  period: number,
+): { ema: number; close: number } | undefined {
   const win = closes.length > 60 ? closes.slice(-60) : closes;
   if (win.length < 20) return undefined;
   const k = 2 / (period + 1);
@@ -496,7 +502,13 @@ export function htfTrendFromCloses(closes: number[], period: number): "up" | "do
   for (let i = 1; i < win.length; i++) value = win[i] * k + value * (1 - k);
   const lastClose = win[win.length - 1];
   if (lastClose == null) return undefined;
-  return value > lastClose ? "down" : value < lastClose ? "up" : "flat";
+  return { ema: value, close: lastClose };
+}
+
+export function htfTrendFromCloses(closes: number[], period: number): "up" | "down" | "flat" | undefined {
+  const raw = htfTrendRawFromCloses(closes, period);
+  if (!raw) return undefined;
+  return raw.ema > raw.close ? "down" : raw.ema < raw.close ? "up" : "flat";
 }
 
 // ── EMA (kept local so this module is fully self-contained) ──

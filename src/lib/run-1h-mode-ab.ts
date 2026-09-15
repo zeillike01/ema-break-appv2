@@ -38,7 +38,7 @@ import {
   type AdvisorPairState,
   type StoredAdvisorMetrics,
 } from "./htf-advisor";
-import { LAYER1_PAIRS } from "./tracked-pairs";
+import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 
 const START_MS = Date.parse("2026-09-01T00:00:00.000Z");
 const END_MS = Number(process.env.AB_END_MS) || Date.now();
@@ -201,7 +201,7 @@ const pct = (v: number) => (Number.isNaN(v) ? "  —  " : `${v.toFixed(1)}%`);
 
 // ── Main ────────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
-  const pairs = LAYER1_PAIRS;
+  const pairs = SEP11_25_SNAPSHOT;
   const t0 = Date.now();
   console.log("════════ 1H LAYER MODE A/B — does the 1H advisor need BTC removed? ════════");
   console.log(`window ${new Date(START_MS).toISOString().slice(0, 10)} → ${new Date(END_MS).toISOString().slice(0, 16).replace("T", " ")}Z · ${pairs.length} pairs`);

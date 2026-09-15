@@ -68,7 +68,7 @@ import {
   advisorVetoForMode,
   type StoredAdvisorMetrics,
 } from "./htf-advisor";
-import { LAYER1_PAIRS } from "./tracked-pairs";
+import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 // The proxy mechanic is now a SHARED pure module (src/lib/proxy-signal.ts) —
 // the same code the proxy paper book runs. This lab uses it directly so the
 // research and the live book can never drift apart; the audited anchors below
@@ -311,7 +311,7 @@ const pct = (v: number) => (Number.isNaN(v) ? "  —  " : `${v.toFixed(1)}%`);
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  const pairs = LAYER1_PAIRS;
+  const pairs = SEP11_25_SNAPSHOT;
 
   const storedCfg: Record<string, any> | null = process.env.ENGINE_CFG_JSON
     ? JSON.parse(process.env.ENGINE_CFG_JSON)
