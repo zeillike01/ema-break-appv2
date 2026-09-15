@@ -66,6 +66,7 @@ export function ProxyBookPanel() {
   const openTradesQuery = useQuery((api as any).proxyEngine.getProxyOpenTrades);
   const closedQuery = useQuery((api as any).proxyEngine.getProxyClosedTrades, { limit: 40 });
   const configQuery = useQuery((api as any).proxyEngine.getProxyConfig);
+  const getOpenPnl = useAction((api as any).proxyPnl.getProxyOpenPnl);
 
   // ensureBookStats is a MUTATION (it seeds the doc) — calling it through
   // useAction fails server-side whenever the doc is missing.
@@ -82,6 +83,7 @@ export function ProxyBookPanel() {
   const [probePair, setProbePair] = useState("BTC");
   const [probeResult, setProbeResult] = useState<any>(null);
   const [probeAt, setProbeAt] = useState<number | null>(null);
+  const [livePnl, setLivePnl] = useState<any>(null);
   const ensuredRef = useRef(false);
 
   const stats = statsQuery ?? null;
@@ -115,6 +117,35 @@ export function ProxyBookPanel() {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Poll live unrealized PnL for the open table (60s — view only; the book's
+  // real exits still fire on the 5m exit cron against closed-bar first-touch).
+  // Mirrors Layer2TradesView's poll pattern incl. the hidden-tab guard.
+  useEffect(() => {
+    const hasOpen = openTrades.length > 0;
+    if (!hasOpen) {
+      setLivePnl(null);
+      return;
+    }
+    let active = true;
+    const poll = async () => {
+      try {
+        const data = await getOpenPnl({});
+        if (active) setLivePnl(data);
+      } catch {}
+    };
+    if (!document.hidden) void poll();
+    const id = window.setInterval(() => {
+      if (!document.hidden) void poll();
+    }, 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [openTrades.length, getOpenPnl]);
+
+  const pnlFor = (id: string) => livePnl?.positions?.find((p: any) => p.id === id);
+  const totalOpenR = livePnl?.totalUnrealizedR ?? 0;
 
   const runProbe = async (pair: string) => {
     setBusy(`probe:${pair}`);
@@ -387,6 +418,13 @@ export function ProxyBookPanel() {
         icon={<Activity className="size-4" />}
         title={`Open positions (${openTrades.length})`}
         subtitle="SL / TP first-touch · SL wins if one bar spans both · 150-bar time stop"
+        action={
+          livePnl && openTrades.length > 0 ? (
+            <Chip tone={totalOpenR >= 0 ? "up" : "down"}>
+              open {totalOpenR >= 0 ? "+" : ""}{totalOpenR.toFixed(2)}R
+            </Chip>
+          ) : undefined
+        }
       >
         {openTradesQuery === undefined ? (
           <p className="flex items-center justify-center gap-2 py-8 text-xs text-slate-400">
@@ -403,8 +441,10 @@ export function ProxyBookPanel() {
                 <Th>Coin</Th>
                 <Th>Side</Th>
                 <Th right>Entry</Th>
+                <Th right>Mark</Th>
                 <Th right>SL</Th>
                 <Th right>TP</Th>
+                <Th right>Live PnL</Th>
                 <Th>Entry (PHT)</Th>
                 <Th>Hold</Th>
                 <Th right>Risk</Th>
@@ -420,6 +460,10 @@ export function ProxyBookPanel() {
                   // stores no riskUsd field — deriving it avoids a schema change).
                   const riskUsd =
                     Number(t.sizeCoin ?? 0) * Math.abs(Number(t.entryPrice ?? 0) - Number(t.slPrice ?? 0));
+                  const live = pnlFor(t._id);
+                  const liveWinning = live?.winning ?? false;
+                  const liveR = Number(live?.pnlR ?? 0);
+                  const liveUsd = Number(live?.pnlUsd ?? 0);
                   return (
                     <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/20", "transition-colors hover:bg-white/40")}>
                       <Td className="font-bold tracking-tight text-slate-900">{t.coin ?? "Unknown"}</Td>
@@ -427,8 +471,23 @@ export function ProxyBookPanel() {
                         <SidePill side={t.type ?? "SHORT"} />
                       </Td>
                       <Td right className="font-mono font-medium">{price(t.entryPrice)}</Td>
+                      <Td right className="font-mono font-semibold text-slate-700">{live?.currentPrice ? price(live.currentPrice) : "—"}</Td>
                       <Td right className="font-mono font-semibold text-rose-600">{price(t.slPrice, 6)}</Td>
                       <Td right className="font-mono font-semibold text-emerald-600">{price(t.tpPrice, 6)}</Td>
+                      <Td right>
+                        {live && live.currentPrice > 0 ? (
+                          <div className="flex flex-col items-end gap-0.5">
+                            <span className={cn("font-mono text-[11px] font-bold tabular-nums", liveWinning ? "text-emerald-600" : "text-rose-500")}>
+                              {liveR >= 0 ? "+" : ""}{liveR.toFixed(2)}R
+                            </span>
+                            <span className={cn("font-mono text-[10px] tabular-nums", liveWinning ? "text-emerald-500/80" : "text-rose-400/80")}>
+                              {signedUsd(liveUsd)}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">—</span>
+                        )}
+                      </Td>
                       <Td className="font-mono text-[11px] text-slate-500">{t.entryTime ? pht(t.entryTime) : "—"}</Td>
                       <Td className="font-mono text-[11px] text-slate-500">{dur(holdMs)}</Td>
                       <Td right>
