@@ -32,6 +32,7 @@ import {
 } from "../lib/mexc/mexcFetchers";
 import {
   computeBookMetrics,
+  computeDepthChurn,
   computeFlowMetrics,
   computeAtrPct,
   computeCandleRangePct,
@@ -73,6 +74,7 @@ async function computeMetricsForPair(
   cachedFunding: number | undefined,
   cachedContractSize: number | undefined,
   cachedTicker: { last: number; volume24: number } | undefined,
+  prevLadder: { bids: number[][]; asks: number[][] } | undefined,
 ): Promise<{
   pair: string;
   spreadPct: number;
@@ -84,6 +86,11 @@ async function computeMetricsForPair(
   atrPct: number;
   candleRangePct: number;
   vol24h: number;
+  churnPct: number | undefined;
+  churnRatio: number | undefined;
+  churnTradedUsd: number | undefined;
+  depthBids: number[][];
+  depthAsks: number[][];
   fetchedAt: number;
 } | null> {
   try {
@@ -115,6 +122,29 @@ async function computeMetricsForPair(
     // fields (bestBid/ask, depths, 5s buy/sell, lastPrice, klineCount) are
     // still computed in-memory to derive spread/imbalance/flowBias, but
     // storing them just bloated every doc read+write by ~25% for zero use.
+    // DEPTH CHURN (2026-09-16): diff vs the previous tick's ladder ÷ the
+    // 1m traded notional (last 5 × 1m bars ≈ the 5-min tick cadence).
+    // Fail-open: no previous ladder → undefined (engine treats as no signal).
+    let churnPct: number | undefined;
+    let churnRatio: number | undefined;
+    if (prevLadder && prevLadder.bids.length + prevLadder.asks.length > 0) {
+      const tradedNotional = klines
+        .slice(-5)
+        .reduce((s, k) => s + k.close * k.volume * contractSize, 0);
+      const churn = computeDepthChurn(
+        {
+          bids: prevLadder.bids.map(([price, size]) => ({ price, size })),
+          asks: prevLadder.asks.map(([price, size]) => ({ price, size })),
+        },
+        depth,
+        contractSize,
+        tradedNotional,
+      );
+      if (churn) {
+        churnPct = churn.churnPct;
+        churnRatio = churn.churnRatio;
+      }
+    }
     return {
       pair: coin,
       spreadPct: book.spreadPct,
@@ -126,6 +156,11 @@ async function computeMetricsForPair(
       atrPct: atrPctVal,
       candleRangePct: rangePct,
       vol24h: ticker.volume24,
+      churnPct,
+      churnRatio,
+      churnTradedUsd: churnPct !== undefined ? klines.slice(-5).reduce((s, k) => s + k.close * k.volume * contractSize, 0) : undefined,
+      depthBids: depth.bids.map((l) => [l.price, l.size]),
+      depthAsks: depth.asks.map((l) => [l.price, l.size]),
       fetchedAt: Date.now(),
     };
   } catch {
@@ -425,19 +460,34 @@ export const saveLayer1Cache = mutation({
     contractSize: v.optional(
       v.record(v.string(), v.object({ size: v.number(), fetchedAt: v.number() })),
     ),
+    // Previous tick's depth ladders (the churn gauge's "before" snapshots).
+    depthLadder: v.optional(
+      v.record(
+        v.string(),
+        v.object({
+          bids: v.array(v.array(v.number())),
+          asks: v.array(v.array(v.number())),
+          fetchedAt: v.number(),
+        }),
+      ),
+    ),
   },
   handler: async (ctx, args) => {
     const doc = await ctx.db.query("layer1Cache").first();
     const patch: {
       funding?: Record<string, { rate: number; fetchedAt: number; version?: number }>;
       contractSize?: Record<string, { size: number; fetchedAt: number }>;
+      depthLadder?: Record<string, { bids: number[][]; asks: number[][]; fetchedAt: number }>;
     } = {};
     if (args.funding) {
       patch.funding = { ...doc?.funding, ...args.funding };
     }
     if (args.contractSize) patch.contractSize = { ...doc?.contractSize, ...args.contractSize };
+    // Ladders REPLACE (not merge) — each tick's ladders supersede the last
+    // entirely; merging stale pairs would create false multi-window diffs.
+    if (args.depthLadder) patch.depthLadder = args.depthLadder;
     if (doc) {
-      if (patch.funding || patch.contractSize) await ctx.db.patch(doc._id, patch);
+      if (patch.funding || patch.contractSize || patch.depthLadder) await ctx.db.patch(doc._id, patch);
     } else {
       await ctx.db.insert("layer1Cache", patch);
     }
@@ -504,6 +554,9 @@ export const marketDataTick = action({
           atrPct: number;
           candleRangePct: number;
           vol24h: number;
+          churnPct?: number;
+          churnRatio?: number;
+          churnTradedUsd?: number;
         }
       > = {};
 
@@ -513,6 +566,9 @@ export const marketDataTick = action({
         cache?.funding ?? {};
       const contractCache: Record<string, { size: number; fetchedAt: number }> =
         cache?.contractSize ?? {};
+      // Previous tick's depth ladders — the churn gauge's "before" snapshot.
+      const prevLadders: Record<string, { bids: number[][]; asks: number[][] }> = cache?.depthLadder ?? {};
+      const newLadders: Record<string, { bids: number[][]; asks: number[][]; fetchedAt: number }> = {};
       const newFunding: Record<string, { rate: number; fetchedAt: number; version: number }> = {};
       const newContract: Record<string, { size: number; fetchedAt: number }> = {};
 
@@ -538,6 +594,7 @@ export const marketDataTick = action({
                 fundingFresh ? funding.rate : undefined,
                 contractFresh ? contract.size : undefined,
                 tickerMap[pair],
+                prevLadders?.[pair],
               );
               if (metrics) {
                 metricsMap[metrics.pair] = {
@@ -549,8 +606,13 @@ export const marketDataTick = action({
                   atrPct: metrics.atrPct,
                   candleRangePct: metrics.candleRangePct,
                   vol24h: metrics.vol24h,
+                  ...(metrics.churnPct !== undefined ? { churnPct: metrics.churnPct } : {}),
+                  ...(metrics.churnRatio !== undefined ? { churnRatio: metrics.churnRatio } : {}),
+                  ...(metrics.churnTradedUsd !== undefined ? { churnTradedUsd: metrics.churnTradedUsd } : {}),
                   ...(oiMap[metrics.pair] != null ? { oi: oiMap[metrics.pair] } : {}),
                 };
+                // Keep this tick's ladder as the next churn "before" snapshot.
+                newLadders[pair] = { bids: metrics.depthBids, asks: metrics.depthAsks, fetchedAt: metrics.fetchedAt };
                 // Record refetches so they're persisted once, after the loop.
                 if (!fundingFresh && metrics.fundingValid) {
                   newFunding[pair] = {
@@ -582,11 +644,17 @@ export const marketDataTick = action({
         }
       }
 
-      // Persist refetched slow variables in ONE write (if any).
-      if (Object.keys(newFunding).length > 0 || Object.keys(newContract).length > 0) {
+      // Persist refetched slow variables + this tick's depth ladders in ONE
+      // write (ladders always write — every tick supersedes the last).
+      if (
+        Object.keys(newFunding).length > 0 ||
+        Object.keys(newContract).length > 0 ||
+        Object.keys(newLadders).length > 0
+      ) {
         await ctx.runMutation(api.marketData.saveLayer1Cache, {
           funding: Object.keys(newFunding).length > 0 ? newFunding : undefined,
           contractSize: Object.keys(newContract).length > 0 ? newContract : undefined,
+          depthLadder: Object.keys(newLadders).length > 0 ? newLadders : undefined,
         });
       }
 

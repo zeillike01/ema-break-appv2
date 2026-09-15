@@ -1047,6 +1047,11 @@ export const insertTrade = mutation({
     openInterestDelta: v.optional(v.number()),
     oiAtEntry: v.optional(v.number()),
     bidAskImbalance: v.optional(v.number()),
+    // Depth churn at entry (2026-09-16, cancel-to-trade stress gauge) — see
+    // schema note. Absent until the pair has two consecutive L1 snapshots.
+    churnPctAtEntry: v.optional(v.number()),
+    churnRatioAtEntry: v.optional(v.number()),
+    churnTradedUsdAtEntry: v.optional(v.number()),
     consecutiveStreak: v.optional(v.number()),
     rollingWr20: v.optional(v.number()),
     drawdownPct: v.optional(v.number()),

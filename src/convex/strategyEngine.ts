@@ -910,6 +910,12 @@ async function processPair(
       dayOfWeek: new Date(now).getUTCDay(),
       longScore: signal.longScore,
       shortScore: signal.shortScore,
+      // Depth churn at entry (2026-09-16): the stress gauge readings from
+      // this tick's Layer-1 snapshot. Undefined before the second tick —
+      // journals treat missing as "no reading", never as zero.
+      ...(metrics.churnPct !== undefined ? { churnPctAtEntry: metrics.churnPct } : {}),
+      ...(metrics.churnRatio !== undefined ? { churnRatioAtEntry: metrics.churnRatio } : {}),
+      ...(metrics.churnTradedUsd !== undefined ? { churnTradedUsdAtEntry: metrics.churnTradedUsd } : {}),
     });
 
     // Log the signal

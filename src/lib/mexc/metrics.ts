@@ -86,6 +86,62 @@ export function computeFlowMetrics(
   return { buyVol, sellVol, bias };
 }
 
+// ── Depth Churn (cancel-to-trade stress gauge) ──
+
+export interface DepthChurn {
+  churnPct: number;    // fraction of the resting book notional that changed, 0..∞ (can exceed 1)
+  churnRatio: number;  // churned notional ÷ traded notional in the window (the cancel/trade cousin)
+}
+
+/**
+ * Depth churn between two order-book snapshots + the notional that actually
+ * traded in between. Cancels are not reported by MEXC's public REST, so this
+ * INFERS them: the book was rewritten by (churned notional) while only
+ * (traded notional) executed — a high ratio means the visible book is mostly
+ * theater (quote flicker / spoof-style repainting) rather than resting intent.
+ *
+ * churnPct    = churnedNotional / prevBookNotional — how much of the book was
+ *               replaced. ~1.0 = fully rewritten in one window.
+ * churnRatio  = churnedNotional / max(tradedNotional, 1 USDT) — book rewriting
+ *               per unit traded. ~1 = book exists to trade; ≫1 = book exists
+ *               to be seen. Windows are ~5 min (the L1 cadence).
+ *
+ * Levels are matched by exact price (MEXC ladders are discrete price points);
+ * a level present in only one snapshot counts its full size as churned.
+ * Returns undefined when either snapshot or the mid price is unusable —
+ * fail-open, callers treat undefined as "no reading this window".
+ */
+export function computeDepthChurn(
+  prev: { bids: { price: number; size: number }[]; asks: { price: number; size: number }[] },
+  curr: { bids: { price: number; size: number }[]; asks: { price: number; size: number }[] },
+  contractSize: number,
+  tradedNotional: number,
+): DepthChurn | undefined {
+  const notional = (l: { price: number; size: number }) => l.price * l.size * contractSize;
+  if (!(notional(prev.bids[0] ?? { price: 0, size: 0 }) >= 0) || prev.bids.length === 0 && prev.asks.length === 0) return undefined;
+  if (curr.bids.length === 0 && curr.asks.length === 0) return undefined;
+  let prevBook = 0;
+  for (const l of prev.bids) prevBook += notional(l);
+  for (const l of prev.asks) prevBook += notional(l);
+  if (!(prevBook > 0)) return undefined;
+  const churnOf = (a: { price: number; size: number }[], b: { price: number; size: number }[]) => {
+    const map = new Map<number, number>();
+    for (const l of b) map.set(l.price, notional(l));
+    let churned = 0;
+    for (const l of a) {
+      const prevN = notional(l);
+      const nextN = map.get(l.price) ?? 0;
+      churned += Math.abs(prevN - nextN);
+      map.delete(l.price);
+    }
+    for (const [, n] of map) churned += n; // brand-new levels
+    return churned;
+  };
+  const churned = churnOf(prev.bids, curr.bids) + churnOf(prev.asks, curr.asks);
+  const traded = Math.max(tradedNotional, 1); // 1 USDT floor: an empty tape must read as maximal churn, not Infinity
+  return { churnPct: churned / prevBook, churnRatio: churned / traded };
+}
+
 // ── Volatility Metrics ──
 
 /**

@@ -134,6 +134,13 @@ const schema = defineSchema(
       oiAtEntry: v.optional(v.number()),
       bidAskImbalance: v.optional(v.number()),    // bid volume / (bid+ask) ratio 0-1
       liquidationProx: v.optional(v.number()),    // distance % to nearest liquidation cluster
+      // DEPTH CHURN at entry (2026-09-16, cancel-to-trade stress gauge):
+      // book rewritten-fraction + churned÷traded in the ~5-min window before
+      // the entry, and the traded notional that window (context: thin-tape
+      // churn is normal; churn on heavy tape is the stress signal).
+      churnPctAtEntry: v.optional(v.number()),
+      churnRatioAtEntry: v.optional(v.number()),
+      churnTradedUsdAtEntry: v.optional(v.number()),
       // ── Tier 4: portfolio risk (logged at entry) ──
       consecutiveStreak: v.optional(v.number()),  // +N = N consecutive wins, -N = N losses
       drawdownPct: v.optional(v.number()),        // current drawdown % from equity peak
@@ -210,6 +217,17 @@ const schema = defineSchema(
           // entries use for their 4h delta. Optional: only present when the
           // universe fetch succeeded.
           oi: v.optional(v.number()),
+          // DEPTH CHURN (2026-09-16, cancel-to-trade stress gauge): fraction
+          // of the resting book notional rewritten since the previous tick,
+          // and the churned÷traded ratio (cancels are not reported by MEXC —
+          // inferred from consecutive depth snapshots vs the 1m traded
+          // notional). Optional: absent until the pair has two consecutive
+          // usable snapshots (fail-open, missing reading = no stress signal).
+          churnPct: v.optional(v.number()),
+          churnRatio: v.optional(v.number()),
+          // Traded notional (USDT) over the churn window — kept so journal
+          // arms can separate "quiet tape" from "busy tape" at equal churn.
+          churnTradedUsd: v.optional(v.number()),
         }),
       ),
     }).index("by_timestamp", ["timestamp"]),
@@ -225,6 +243,19 @@ const schema = defineSchema(
     // slow tick can't self-overlap and double-fetch everything).
     layer1Cache: defineTable({
       scanLockUntil: v.optional(v.number()), // run-guard lease expiry (ms epoch)
+      // Previous tick's top-20 depth ladder per pair ([price, size] pairs) —
+      // the "before" snapshot the churn gauge diffs against. Compact arrays,
+      // not objects, to keep the single-doc write small.
+      depthLadder: v.optional(
+        v.record(
+          v.string(),
+          v.object({
+            bids: v.array(v.array(v.number())),
+            asks: v.array(v.array(v.number())),
+            fetchedAt: v.number(),
+          }),
+        ),
+      ),
       funding: v.optional(
         v.record(
           v.string(),
