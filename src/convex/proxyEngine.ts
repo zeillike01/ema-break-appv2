@@ -49,7 +49,8 @@ import type { Kline } from "../lib/types";
 import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
 import { advisorVetoForMode } from "../lib/htf-advisor";
-import { btcRegimeBlocks, btcRegimeFromKlines, type BtcRegime } from "../lib/btc-regime";
+import { btcRegimeBlocks, type BtcRegime } from "../lib/btc-regime";
+import { getBtcRegimeCached } from "./btcRegimeCache";
 import {
   DEFAULT_CONFIG,
   resolveConfig,
@@ -753,15 +754,17 @@ export const proxyTick = action({
         ? advisor1h.metrics
         : null;
 
-    // BTC regime gate (proxy-v5): BTC's 4h series fetched ONCE per tick and
-    // shared by every pair — zero extra per-entry MEXC calls. Fail-open:
-    // a short/failed BTC feed leaves the gate inactive (matching the labs'
-    // fail-open semantics for missing data).
+    // BTC regime gate (proxy-v5): the bar-guarded shared cache (same verdict
+    // as layer2/live), read ONCE per tick and shared by every pair — one 4h
+    // fetch per bar instead of one per tick. Fail-open: a short/failed BTC
+    // feed leaves the gate inactive (matching the labs' fail-open semantics
+    // for missing data). See convex/btcRegimeCache.ts.
     let btcRegime: BtcRegime | undefined;
     if (btcRegimeOn) {
-      try {
-        btcRegime = btcRegimeFromKlines(await fetchKlines("BTC", "4h", EMA75_BARS));
-      } catch { btcRegime = undefined; }
+      // Bar-guarded cache (2026-09-16, cron I/O opt): same shared verdict as
+      // layer2/live, so re-fetching 240×4h bars every 15m tick was waste.
+      // Hit = the fetched value; miss/error = the exact pre-cache fetch.
+      btcRegime = await getBtcRegimeCached(ctx);
     }
 
     const openTrades: any[] = await ctx.runQuery(api.proxyEngine.getProxyOpenTrades, {});

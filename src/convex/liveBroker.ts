@@ -48,8 +48,17 @@ import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { api } from "./_generated/api";
 import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEngine";
-import { fetchKlines, fetchHtfTrend1h, fetchHtfTrend4h, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
-import { btcRegimeBlocks, btcRegimeDownBlocks, btcRegimeFromKlines, type BtcRegime } from "../lib/btc-regime";
+import {
+  fetchKlines,
+  fetchHtfTrend1hRaw,
+  fetchHtfTrend4hRaw,
+  htfVerdictOf,
+  fetchTickerPrice,
+  fetchAllTickers,
+} from "../lib/mexc/mexcFetchers";
+import { newestClosedBarOpen } from "./htfCache";
+import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
+import { getBtcRegimeCached } from "./btcRegimeCache";
 import { buildTradeEnrichment } from "./paperTrading";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
 import {
@@ -737,7 +746,44 @@ async function processPairLive(
     const htfEma = signal.side === "SHORT" ? cfg.htfShortEma : cfg.htfLongEma;
     const htfTf = cfg.htfTf === "1h" ? "1h" : "4h";
     if (htfGateOn) {
-      const htf = htfTf === "1h" ? await fetchHtfTrend1h(pair, htfEma) : await fetchHtfTrend4h(pair, htfEma);
+      // Bar-guarded cache (2026-09-16, cron I/O opt) — the same wiring the
+      // paper/proxy engines already use: the verdict depends ONLY on the
+      // newest CLOSED bar of the gate's timeframe, so re-fetching the series
+      // per pair on every 15m tick was pure waste. Hit = deterministic value
+      // from that bar (same htfVerdictOf); miss/stale/read error = the exact
+      // pre-cache fetch. Worst case therefore equals the old behavior, never
+      // a changed verdict.
+      const htfTfMs = htfTf === "1h" ? 60 * 60_000 : 4 * 60 * 60_000;
+      const htfExpectedBar = newestClosedBarOpen(htfTfMs, Date.now());
+      const htfCached: any = await ctx
+        .runQuery(api.htfCache.getHtf, { coin: pair, tf: htfTf, period: htfEma })
+        .catch(() => null);
+      let htf: "up" | "down" | "flat" | undefined;
+      if (htfCached && htfCached.barOpenTime >= htfExpectedBar) {
+        htf = htfVerdictOf({
+          ema: htfCached.ema,
+          close: htfCached.close,
+          barOpenTime: htfCached.barOpenTime,
+        });
+      } else {
+        const htfRaw =
+          htfTf === "1h"
+            ? await fetchHtfTrend1hRaw(pair, htfEma)
+            : await fetchHtfTrend4hRaw(pair, htfEma);
+        htf = htfRaw ? htfVerdictOf(htfRaw) : undefined;
+        if (htfRaw) {
+          await ctx
+            .runMutation(api.htfCache.putHtf, {
+              coin: pair,
+              tf: htfTf,
+              period: htfEma,
+              barOpenTime: htfRaw.barOpenTime,
+              ema: htfRaw.ema,
+              close: htfRaw.close,
+            })
+            .catch(() => {});
+        }
+      }
       const tfLabel = htfTf === "1h" ? "1H" : "4H";
       if (signal.side === "SHORT" && htf === "up") {
         return { pair, result: `${pair}: SHORT blocked — last ${tfLabel} close ABOVE ${tfLabel} EMA ${htfEma} (HTF gate, price-vs-EMA)`, entered: false };
@@ -1193,9 +1239,9 @@ export const liveEntryTick = action({
       // Fail-open: undefined verdict leaves the gate inactive.
       let btcRegime: BtcRegime | undefined;
       if ((cfg as any).btcRegimeEnabled !== false) {
-        try {
-          btcRegime = btcRegimeFromKlines(await fetchKlines("BTC", "4h", 240));
-        } catch { btcRegime = undefined; }
+        // Bar-guarded cache (2026-09-16, cron I/O opt): shared with the
+        // paper/proxy engines — same verdict, one fetch per 4h bar.
+        btcRegime = await getBtcRegimeCached(ctx);
       }
 
       // FAIL OPEN (reverted 2026-09-11): mirror of the paper engine — a
@@ -1458,14 +1504,35 @@ export const liveExitTick = action({
 
     const pairs = [...new Set(openTrades.map((t: any) => t.coin))];
     const priceMap = new Map<string, number>();
+    // I/O (2026-09-16): ONE batched universe request (fetchAllTickers, the
+    // same unauthenticated /contract/ticker call the paper exit tick uses)
+    // replaces the per-pair ticker fetch. Positions missing from the universe
+    // response (non-crypto symbols like XAU/TESLA) fall back to the per-pair
+    // fetch, so a batched-fetch failure can never strand a real position with
+    // "no price".
+    let liveTickerMap: Awaited<ReturnType<typeof fetchAllTickers>> | undefined;
+    try {
+      liveTickerMap = await fetchAllTickers();
+    } catch {
+      liveTickerMap = undefined; // per-pair fallback below
+    }
+    const missingLivePrice = liveTickerMap
+      ? pairs.filter((pair) => !((liveTickerMap!.get(pair)?.last ?? 0) > 0))
+      : pairs;
     await Promise.all(
-      pairs.map(async (pair) => {
+      missingLivePrice.map(async (pair) => {
         try {
           const p = await fetchTickerPrice(pair);
           if (p && p > 0) priceMap.set(pair, p);
         } catch { /* keep going */ }
       }),
     );
+    if (liveTickerMap) {
+      for (const pair of pairs) {
+        const last = liveTickerMap.get(pair)?.last;
+        if (last && last > 0) priceMap.set(pair, last);
+      }
+    }
 
     for (const trade of openTrades) {
       const isLong = trade.type === "LONG";

@@ -27,7 +27,8 @@ import {
   fetchAllTickers,
 } from "../lib/mexc/mexcFetchers";
 import { newestClosedBarOpen } from "./htfCache";
-import { btcRegimeBlocks, btcRegimeDownBlocks, btcRegimeFromKlines, type BtcRegime } from "../lib/btc-regime";
+import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
+import { getBtcRegimeCached } from "./btcRegimeCache";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
 import { computeBreakerState } from "../lib/circuit-breaker";
 import { advisorVetoForMode } from "../lib/htf-advisor";
@@ -1167,14 +1168,20 @@ export const strategyTick = action({
       );
     }
 
-    // BTC regime verdict (layer2-v3): BTC's 4h series fetched ONCE per tick
-    // and shared by every pair — zero extra per-entry MEXC calls. Fail-open:
-    // undefined verdict leaves the gate inactive.
+    // BTC regime verdict (layer2-v3): the bar-guarded shared cache, read
+    // ONCE per tick and shared by every pair — one 4h fetch per bar across
+    // ALL THREE books instead of one per book per tick, and zero extra
+    // per-entry MEXC calls. Fail-open: undefined verdict leaves the gate
+    // inactive (see convex/btcRegimeCache.ts).
     let btcRegime: BtcRegime | undefined;
     if ((cfg as any).btcRegimeEnabled !== false) {
-      try {
-        btcRegime = btcRegimeFromKlines(await fetchKlines("BTC", "4h", 240));
-      } catch { btcRegime = undefined; }
+      // Bar-guarded cache (2026-09-16, cron I/O opt): the verdict is a pure
+      // function of the newest CLOSED 4h bar and is SHARED with the proxy and
+      // live engines, so re-fetching 240x4h bars every 15m tick was ~186
+      // wasted MEXC requests/day. Hit = the value a fetch would have produced
+      // (same helper, same 240 bars); miss/error = the exact pre-cache fetch.
+      // See convex/btcRegimeCache.ts for the contract.
+      btcRegime = await getBtcRegimeCached(ctx);
     }
 
     // Process pairs in parallel batches (max PARALLEL_BATCH_SIZE concurrent)

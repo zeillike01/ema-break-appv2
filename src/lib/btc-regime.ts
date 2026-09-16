@@ -48,6 +48,30 @@ export function btcRegimeFromKlines(kl: Kline[]): BtcRegime | undefined {
   return { ema: now, slopePct, regime };
 }
 
+export const BTC_REGIME_TF_MS = 4 * 60 * 60 * 1000;
+
+/**
+ * Cache-validity rule for the bar-guarded regime cache (2026-09-16).
+ *
+ * The verdict is a PURE function of the closed 4h series, and that series only
+ * advances when a 4h bar closes — so a cached verdict is reusable exactly
+ * while `now` sits in the same 4h bucket (i.e. while the newest CLOSED bar is
+ * still the one the fetch saw). `cachedBarOpenTime` is the newest CLOSED bar
+ * openTime at the time of the fetch (the same quantity `newestClosedBarOpen`
+ * derives), so `>=` is the whole rule: a cache entry from the current or a
+ * newer bucket is valid, anything older is a miss → fetch (old behavior).
+ *
+ * Kept pure and separate from Convex so the invariant is unit-testable.
+ */
+export function btcRegimeCacheValid(
+  cachedBarOpenTime: number,
+  now: number,
+  tfMs: number = BTC_REGIME_TF_MS,
+): boolean {
+  const newestClosed = Math.floor(now / tfMs) * tfMs - tfMs;
+  return cachedBarOpenTime >= newestClosed;
+}
+
 /** The pre-registered blocking rule: LONG dies in chop, SHORT dies in up. */
 export function btcRegimeBlocks(regime: "up" | "down" | "chop", side: "LONG" | "SHORT"): boolean {
   if (side === "LONG") return regime === "chop";

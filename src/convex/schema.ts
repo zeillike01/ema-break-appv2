@@ -293,6 +293,24 @@ const schema = defineSchema(
       fetchedAt: v.number(),
     }).index("by_coin", ["coin"]),
 
+    // ── BTC 4h regime verdict cache — bar-guarded (2026-09-16, cron I/O opt) ──
+    // The layer2 / proxy / live entry gates all classify BTC's macro regime
+    // from the SAME 4h EMA75 slope, and each engine re-fetched 240×4h bars on
+    // every 15m tick to do it: 3 books × 96 ticks = ~288 requests/day for a
+    // verdict that only changes when a 4h bar closes (6×/day) — ~186 wasted
+    // requests/day, the largest remaining avoidable MEXC line after the
+    // htfCache. EXACTLY ONE document holds the verdict for the newest CLOSED
+    // 4h bar; engines read it while the bar is current and otherwise fetch
+    // exactly as before (worst case = the old behavior, never a changed
+    // verdict — the value comes from the same shared btcRegimeFromKlines).
+    btcRegimeCache: defineTable({
+      barOpenTime: v.number(), // newest CLOSED 4h bar at fetch time (cache-validity key)
+      ema: v.number(),         // BTC 4h EMA75 at that bar
+      slopePct: v.number(),    // EMA75 slope over 18 bars (%)
+      regime: v.string(),      // "up" | "down" | "chop"
+      fetchedAt: v.number(),
+    }),
+
     // ── Layer 2 cooldown tracker (I/O optimization, 2026-09) ──
     // Exactly ONE document in this table. Per-pair last-signal time lives in
     // a single record<string, ...> field, so the 15-min strategy tick reads

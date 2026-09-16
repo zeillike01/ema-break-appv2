@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Kline } from "./types";
-import { BTC_REGIME_MIN_BARS, btcRegimeBlocks, btcRegimeDownBlocks, btcRegimeFromKlines } from "./btc-regime";
+import {
+  BTC_REGIME_MIN_BARS,
+  BTC_REGIME_TF_MS,
+  btcRegimeBlocks,
+  btcRegimeCacheValid,
+  btcRegimeDownBlocks,
+  btcRegimeFromKlines,
+} from "./btc-regime";
 
 const bar = (close: number): Kline =>
   ({
@@ -52,6 +59,50 @@ describe("btcRegimeFromKlines", () => {
     const r = btcRegimeFromKlines(kl);
     expect(r).toBeDefined();
     expect(r!.regime).toBe("up");
+  });
+});
+
+/**
+ * The bar-guard contract behind convex/btcRegimeCache.ts: the cached verdict is
+ * reusable exactly while the newest CLOSED 4h bar has not advanced. A wrong
+ * rule here means the shared cache could serve a verdict computed BEFORE the
+ * newest 4h bar existed — i.e. a changed gate decision — which is the one
+ * thing the optimisation must never do.
+ */
+describe("btcRegimeCacheValid (bar-guard for the shared verdict cache)", () => {
+  const TF = BTC_REGIME_TF_MS; // 4h
+  // A bucket boundary, and the newest closed bar at that instant.
+  const boundary = TF * 1000;
+  const newestClosed = boundary - TF;
+
+  it("is valid for the whole bucket the value was computed in", () => {
+    expect(btcRegimeCacheValid(newestClosed, boundary)).toBe(true);
+    expect(btcRegimeCacheValid(newestClosed, boundary + 1)).toBe(true);
+    expect(btcRegimeCacheValid(newestClosed, boundary + TF - 1)).toBe(true);
+  });
+
+  it("expires the instant the next bar closes", () => {
+    // One more 4h bar closes at the next boundary → the stored verdict (which
+    // never saw it) must be a miss so the engine refetches.
+    expect(btcRegimeCacheValid(newestClosed, boundary + TF)).toBe(false);
+  });
+
+  it("rejects an entry from an older bucket (multi-bar staleness)", () => {
+    expect(btcRegimeCacheValid(newestClosed - TF, boundary)).toBe(false);
+    expect(btcRegimeCacheValid(0, boundary)).toBe(false);
+  });
+
+  it("accepts an entry from a NEWER bucket (clock skew / another engine wrote first)", () => {
+    expect(btcRegimeCacheValid(newestClosed + TF, boundary)).toBe(true);
+  });
+
+  it("agrees with a naive re-derivation of the newest closed bar", () => {
+    const naiveNewestClosed = (now: number) => Math.floor(now / TF) * TF - TF;
+    for (const now of [boundary - 1, boundary, boundary + 12345, boundary + TF - 1, boundary + TF]) {
+      // Valid ⇔ the cached bar is the newest closed bar (or newer).
+      expect(btcRegimeCacheValid(naiveNewestClosed(now), now)).toBe(true);
+      expect(btcRegimeCacheValid(naiveNewestClosed(now) - TF, now)).toBe(false);
+    }
   });
 });
 

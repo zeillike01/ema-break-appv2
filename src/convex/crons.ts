@@ -38,6 +38,28 @@
  * timeframe and otherwise fetch exactly as before. Bar-guarded, so worst
  * case = the old behavior; see the module header for the contract.
  *
+ * ── BTC REGIME CACHE (2026-09-16) — the last big avoidable per-tick fetch ──
+ * All THREE entry engines (layer2, proxy, live) classify BTC's macro regime
+ * from the same 4h EMA75 slope, and each re-fetched 240×4h bars on EVERY 15m
+ * tick: 3 books × 96 ticks = ~288 requests/day for a verdict that only changes
+ * when a 4h bar closes (6×/day) — ~186 wasted, the largest remaining line
+ * after the HTF cache below. convex/btcRegimeCache.ts now holds the verdict
+ * for the newest CLOSED 4h bar; every engine reads it while that bar is
+ * current and otherwise fetches exactly as before (bar-guarded, worst case =
+ * old behavior). Same file also closed two smaller loops on the LIVE book:
+ * its HTF gate now reads the same htfCache the paper/proxy books use (it was
+ * still fetching the HTF series per pair per tick — ~2,976 requests/day while
+ * the live bot is armed), and live-exit's per-position ticker fetch collapsed
+ * to ONE batched universe request, mirroring resolveLayer2Exits.
+ *
+ * AUDIT NOTE (2026-09-16, NOT changed — behavior): btcRegimeFromKlines reads
+ * `kl.length - 2`. fetchKlines already drops the forming candle, so that is
+ * ONE 4h bar behind the newest closed bar — the same off-by-one that was
+ * fixed in the proxy HTF gate on 2026-09-16. The regime verdict is therefore
+ * 4h lagged relative to the gate that shares its convention. The wired
+ * blocked-cohort stats came from the SAME function (the lab imports it), so
+ * flipping it is a behavior change that needs a lab re-run first.
+ *
  * ── UNIVERSE (drives every per-pair cost) ──
  * 20 pairs → 25 (2026-09-11) → 28 (2026-09-15 non-crypto: USOIL/XAU/TESLA)
  * → 31 (2026-09-16 tokenized: SPCX/NVDA/XAG). Every per-pair line below is
