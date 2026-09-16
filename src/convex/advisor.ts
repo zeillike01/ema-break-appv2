@@ -622,30 +622,47 @@ export const advisorTick = action({
 
 /**
  * Newest advisor tick of ONE interval + a compact veto summary for the panel.
- * 2026-09-12: pass { interval: "1h" } for the hourly layer. The stored
- * `interval` field is optional (legacy 4H rows predate it), so the filter is
- * a doc-scan over the pruned ≤48h table that treats unset as "4h" — the
- * table holds at most ~24 rows (6×4h + 18×1h per day), so this stays cheap.
- * The two intervals write in disjoint cron hours, so "newest of my interval"
- * can never pick up the other layer's doc.
+ * 2026-09-12: pass { interval: "1h" } for the hourly layer.
+ *
+ * 2026-09-16 (Database I/O audit) — this query was the project's #1 Database
+ * I/O consumer (~400 MB/day measured). It runs ~24×/hour (two intervals × four
+ * entry ticks across paper/proxy/live) and re-runs once per UI subscription
+ * whenever a tick lands, so ~600 calls/day. The old shape scanned
+ * `by_timestamp` newest-first and filtered `interval` in JS, reading EVERY
+ * pruned row (up to ~30 large multi-pair docs) on each of those calls to find
+ * one. The `by_interval_timestamp` index makes "newest row of my interval" a
+ * SINGLE-document read.
+ *
+ * `interval` is optional in the schema (legacy 4H rows predate the field), but
+ * `recordAdvisorTick` ALWAYS writes it (defaulting to "4h"), so every live row
+ * is inside the compound index. The scan fallback below exists solely for rows
+ * written before 2026-09-12 and is unreachable in steady state.
  */
 export const getAdvisorState = query({
   args: { interval: v.optional(v.union(v.literal("4h"), v.literal("1h"))) },
   handler: async (ctx, args) => {
     const want = args.interval ?? "4h";
-    const ivOf = (doc: { interval?: string } | undefined) => doc?.interval ?? "4h";
+
     let tick:
       | { timestamp: number; interval?: string; metrics: Record<string, any> }
-      | null = null;
-    for (const doc of await ctx.db
+      | null = (await ctx.db
       .query("advisorTicks")
-      .withIndex("by_timestamp")
+      .withIndex("by_interval_timestamp", (q) => q.eq("interval", want))
       .order("desc")
-      .take(48)) {
-      if (ivOf(doc as any) === want) {
-        tick = doc as any;
-        break;
-      }
+      .first()) as any;
+
+    if (!tick) {
+      // Legacy-only path: pre-2026-09-12 rows have `interval` UNSET and are
+      // therefore absent from the compound index (treat unset as "4h"). Only
+      // reachable on a table with no interval-tagged row at all, so it never
+      // runs on a live table. Bounded hard so this fallback can never
+      // reintroduce the full-table scan it replaced.
+      const legacy = await ctx.db
+        .query("advisorTicks")
+        .withIndex("by_timestamp")
+        .order("desc")
+        .take(8);
+      tick = (legacy.find((d: any) => (d.interval ?? "4h") === want) as any) ?? null;
     }
     if (!tick) return null;
 
