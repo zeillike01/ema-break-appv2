@@ -414,10 +414,9 @@ export const recordLayer1Tick = mutation({
 });
 
 // ── Layer 1 slow-variable cache + run-guard lease (2026-09) ──
-// Singleton layer1Cache doc (see schema). The tick reads it once, re-fetches
-// only stale funding/contract entries, patches the maps in one write, and
-// uses scanLockUntil the same way strategyTick uses the layer2 account's
-// scanLockUntil: exactly one tick at a time, lease auto-expires on crash.
+// Singleton layer1Cache doc (see schema). The tick reads it once and re-fetches
+// only stale funding/contract entries, then patches the maps in one write.
+// (The run-guard lease used to live here too — see layer1Lock below.)
 
 export const getLayer1Cache = query({
   args: {},
@@ -426,21 +425,31 @@ export const getLayer1Cache = query({
   },
 });
 
-/** Run-guard lease for marketDataTick (pure rule in strategy-utils). */
+/**
+ * Run-guard lease for marketDataTick (the pure rule is in strategy-utils).
+ *
+ * 2026-09-16 (Database I/O audit): this lease used to be a field ON the
+ * layer1Cache singleton, so every acquire/release loaded that entire document
+ * — ~26 KB, of which ~22 KB is the 31-pair depth ladder — purely to read or
+ * clear ONE number. Both mutations were in the deployment's top-6 Database I/O
+ * consumers despite doing nothing but a `first()` read (~450 MB/month
+ * combined, the two biggest purely-recurring lines after the tick's own work).
+ * The lease now has its own single-field document; `tryAcquireLease` semantics
+ * are unchanged, so the lease still guarantees exactly one tick at a time and
+ * still auto-expires if a tick crashes mid-run.
+ */
 export const acquireLayer1TickLock = mutation({
   args: { leaseMs: v.number() },
   handler: async (ctx, args): Promise<{ locked: boolean; reason?: string }> => {
-    const doc = await ctx.db.query("layer1Cache").first();
+    const doc = await ctx.db.query("layer1Lock").first();
     if (!doc) {
       // First tick ever — create the singleton already holding the lease.
-      await ctx.db.insert("layer1Cache", {
-        scanLockUntil: Date.now() + args.leaseMs,
-      });
+      await ctx.db.insert("layer1Lock", { lockedUntil: Date.now() + args.leaseMs });
       return { locked: true };
     }
-    const expiry = tryAcquireLease(doc.scanLockUntil, Date.now(), args.leaseMs);
+    const expiry = tryAcquireLease(doc.lockedUntil, Date.now(), args.leaseMs);
     if (expiry == null) return { locked: false, reason: "in-flight" };
-    await ctx.db.patch(doc._id, { scanLockUntil: expiry });
+    await ctx.db.patch(doc._id, { lockedUntil: expiry });
     return { locked: true };
   },
 });
@@ -449,8 +458,8 @@ export const acquireLayer1TickLock = mutation({
 export const releaseLayer1TickLock = mutation({
   args: {},
   handler: async (ctx) => {
-    const doc = await ctx.db.query("layer1Cache").first();
-    if (doc) await ctx.db.patch(doc._id, { scanLockUntil: 0 });
+    const doc = await ctx.db.query("layer1Lock").first();
+    if (doc) await ctx.db.patch(doc._id, { lockedUntil: 0 });
   },
 });
 
@@ -459,9 +468,16 @@ export const releaseLayer1TickLock = mutation({
  * write for the whole tick. Only called when a tick actually re-fetched
  * something; maps are merged (spread), never replaced, so concurrent ticks
  * can't drop each other's entries (not that the lease allows concurrency).
+ *
+ * 2026-09-16 (Database I/O audit): the tick passes BOTH the doc `_id` and the
+ * already-merged maps, because it read this singleton earlier in the same run.
+ * That turns the old read-merge-patch into a bare patch, removing a ~26 KB
+ * document read from every tick. The read-then-merge path is retained for
+ * callers that don't have the id (and for the very first tick, which inserts).
  */
 export const saveLayer1Cache = mutation({
   args: {
+    id: v.optional(v.id("layer1Cache")),
     funding: v.optional(
       v.record(
         v.string(),
@@ -488,21 +504,34 @@ export const saveLayer1Cache = mutation({
     ),
   },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.query("layer1Cache").first();
     const patch: {
       funding?: Record<string, { rate: number; fetchedAt: number; version?: number }>;
       contractSize?: Record<string, { size: number; fetchedAt: number }>;
       depthLadder?: Record<string, { bids: number[][]; asks: number[][]; fetchedAt: number }>;
     } = {};
-    if (args.funding) {
-      patch.funding = { ...doc?.funding, ...args.funding };
-    }
-    if (args.contractSize) patch.contractSize = { ...doc?.contractSize, ...args.contractSize };
+    if (args.funding) patch.funding = args.funding;
+    if (args.contractSize) patch.contractSize = args.contractSize;
     // Ladders REPLACE (not merge) — each tick's ladders supersede the last
     // entirely; merging stale pairs would create false multi-window diffs.
     if (args.depthLadder) patch.depthLadder = args.depthLadder;
+
+    // Fast path: caller already read the singleton, so patch straight in.
+    if (args.id) {
+      if (patch.funding || patch.contractSize || patch.depthLadder) {
+        await ctx.db.patch(args.id, patch);
+      }
+      return;
+    }
+
+    const doc = await ctx.db.query("layer1Cache").first();
     if (doc) {
-      if (patch.funding || patch.contractSize || patch.depthLadder) await ctx.db.patch(doc._id, patch);
+      const merged: typeof patch = {};
+      if (patch.funding) merged.funding = { ...doc.funding, ...patch.funding };
+      if (patch.contractSize) merged.contractSize = { ...doc.contractSize, ...patch.contractSize };
+      if (patch.depthLadder) merged.depthLadder = patch.depthLadder;
+      if (merged.funding || merged.contractSize || merged.depthLadder) {
+        await ctx.db.patch(doc._id, merged);
+      }
     } else {
       await ctx.db.insert("layer1Cache", patch);
     }

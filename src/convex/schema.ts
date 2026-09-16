@@ -242,7 +242,12 @@ const schema = defineSchema(
     // run-guard lease (mirrors strategyEngine.acquireStrategyTickLock, so a
     // slow tick can't self-overlap and double-fetch everything).
     layer1Cache: defineTable({
-      scanLockUntil: v.optional(v.number()), // run-guard lease expiry (ms epoch)
+      // DEPRECATED (2026-09-16, Database I/O audit): the run-guard lease now
+      // lives in the `layer1Lock` table. This field is kept optional ONLY so
+      // pre-split documents still validate — nothing reads or writes it.
+      // It used to share this document, which meant every acquire/release had
+      // to load the whole ~26 KB depth-ladder map just to read one number.
+      scanLockUntil: v.optional(v.number()),
       // Previous tick's top-20 depth ladder per pair ([price, size] pairs) —
       // the "before" snapshot the churn gauge diffs against. Compact arrays,
       // not objects, to keep the single-doc write small.
@@ -275,6 +280,30 @@ const schema = defineSchema(
         ),
       ),
     }),
+
+    // ── Layer 1 run-guard lease (2026-09-16, Database I/O audit) ──
+    // The lease was a field on the layer1Cache singleton, so acquire/release
+    // each loaded that entire document (~26 KB, mostly the 31-pair depth
+    // ladder) twice per 5-min tick to read and clear ONE number — two of the
+    // deployment's top-6 Database I/O consumers, ~450 MB/month together, from
+    // functions whose only work is a `first()` read. It now lives alone.
+    layer1Lock: defineTable({
+      lockedUntil: v.number(), // lease expiry (ms epoch); 0 = free
+    }),
+
+    // ── COMPACT OI SERIES (2026-09-16, Database I/O audit) ──
+    // One small doc per Layer-1 tick carrying ONLY per-pair open interest
+    // (~0.6 KB vs ~6 KB for a full layer1Ticks doc), written inside
+    // recordLayer1Tick so it costs zero extra mutations. The 4h-OI delta an
+    // entry records used to page the whole 4h window of `layer1Ticks` (48 docs
+    // ≈ 290 KB per entry) to read a single number out of each; it now reads
+    // the same window at roughly a tenth of the bytes. Semantics are
+    // IDENTICAL — same timestamps, same values, same window rules. `oi` is
+    // still recorded on layer1Ticks for lab replay; this is a read-side copy.
+    oiTicks: defineTable({
+      timestamp: v.number(),
+      oi: v.record(v.string(), v.number()),
+    }).index("by_timestamp", ["timestamp"]),
 
     // ── HTF (1h/4h) EMA cache — bar-guarded (2026-09-16, cron I/O opt) ──
     // Both books' HTF trend gate depends ONLY on the newest CLOSED HTF bar,
@@ -794,7 +823,18 @@ const schema = defineSchema(
           btcChange1h: v.optional(v.number()),
         }),
       ),
-    }).index("by_timestamp", ["timestamp"]),
+    })
+      .index("by_timestamp", ["timestamp"])
+      // 2026-09-16 (Database I/O audit): the #1 I/O consumer was
+      // getAdvisorState, which served a per-interval verdict by scanning
+      // `by_timestamp` newest-first and filtering `interval` in JS — reading
+      // up to 4 large (multi-pair) docs to find the 1 matching row, on every
+      // entry tick of all three books plus the UI subscriptions. The compound
+      // index makes "newest doc of MY interval" a single-document read.
+      // `interval` is written explicitly on every insert (recordAdvisorTick
+      // defaults it to "4h"), so no live row is missing from this index; the
+      // reader keeps a scan fallback for pre-2026-09-12 legacy rows only.
+      .index("by_interval_timestamp", ["interval", "timestamp"]),
 
     // ── BTC ADVISOR HISTORY (2026-09-08) ──
     // Per-4H-bar advisor readings for BTC ONLY — the charting data behind the
