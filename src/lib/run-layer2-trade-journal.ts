@@ -81,6 +81,25 @@
  *       cluster was bad because of the tape, not the clustering.
  *   VERDICT: fix the regime-gate wiring FIRST (integrity finding), then the
  *   stretch-band tightening is the book's one earned next experiment.
+ *
+ * ── 2026-09-16 EXTENSION — the 09-15 cohort (trades #7–10, all SHORT) ──
+ *   Journal facts: a single-shape cluster — "dead-tape drift-down" shorts.
+ *   · ALL FOUR entered with the pair's 1H EMA20 running AGAINST the short
+ *     (10/10 stop-outs now share the counter-1h fingerprint).
+ *   · ALL FOUR had the advisor layer SILENT at decision time (4H pair-mode
+ *     0 votes vs 1, 1H BTC-mode 0 vs 2.5) — nothing to veto with. The same
+ *     shape that slipped through on 09-15 now draws 6.5-vote BTC 1H
+ *     advisor vetoes live (verified 2026-09-16 tick: 12 shorts blocked).
+ *   · 3 of 4 in BTC regime "chop" (chop blocks LONGs only, by design),
+ *     MFE ≤ 0.17R — these never paid at all (vs 4/6 of the original six
+ *     MFE-first-then-reverse). Near-zero-MFE + counter-1h + advisor-silent
+ *     is the fingerprint to grade when the churn journal has data.
+ *   · The split verdict on the stops themselves: 3 of 4 saw TP print AFTER
+ *     the stop (+1.67R × 3 left behind); but #10 ARB never reached TP and
+ *     ran +11.06R against after the stop — that stop SAVED ~11R (ARB
+ *     squeezed violently; its state gap +0.18% was the weakest conviction
+ *     of all ten). Stop-timing is NOT the book's problem; entry selection
+ *     is. No new gate earned from this cohort — keep measuring.
  * Usage:  bun run src/lib/run-layer2-trade-journal.ts          (journal only)
  *         ERA=1 bun run src/lib/run-layer2-trade-journal.ts    (+ cohort pass)
  */
@@ -114,6 +133,11 @@ const LIVE: LiveTrade[] = [
   { id: "k973d06a8yw7hjs5x4605dew458edbgp", coin: "PYTH", side: "LONG", signalTime: 1789359300000, entryTime: 1789359398112, entryPrice: 0.05709, slPrice: 0.05623365, tpPrice: 0.05851725, exitTime: 1789374730909, exitPrice: 0.05621677990500001, mfeR: 1.5063934139078663, maeR: 1.2027792374613238, realizedR: -1.0196999999999956, barsHeld: 17, session: "asia", spreadPct: 0.03505696757230357, distToSwingSr: 1.5072, atrPctAtEntry: 0.9769827370527885, regime: "trend-up", btcTrendAtEntry: "up", htfTrend1h: "down", btcMoveDuringTrade: 0.9917 },
   { id: "k972n1771p55gkwsr3xbv463198ecqh4", coin: "WLD", side: "SHORT", signalTime: 1789369200000, entryTime: 1789369385092, entryPrice: 0.3837, slPrice: 0.38945549999999995, tpPrice: 0.3741075, exitTime: 1789406830886, exitPrice: 0.38957233664999996, mfeR: 0.8339848840239765, maeR: 0.7471114586048213, realizedR: -1.0203000000000013, barsHeld: 42, session: "london", spreadPct: 0.02607222004953435, distToSwingSr: 2.268, atrPctAtEntry: 0.5066120320357599, regime: "trend-down", btcTrendAtEntry: "up", htfTrend1h: "up", btcMoveDuringTrade: 1.3969 },
   { id: "k973wg2v75930jv2b0587wbbe18ec40r", coin: "ZEC", side: "LONG", control: true, signalTime: 1789360200000, entryTime: 1789360298095, entryPrice: 1117.94, slPrice: 1101.1709, tpPrice: 1145.8885, exitTime: 1789392730944, exitPrice: 1145.8885, mfeR: 2.458688898032695, maeR: 0.3512412711475337, realizedR: 1.6666666666666667, barsHeld: 36, session: "asia", spreadPct: 0.008050269460401006, distToSwingSr: 6.8054, atrPctAtEntry: 1.0331016684978422, regime: "trend-down", btcTrendAtEntry: "up", htfTrend1h: "down", btcMoveDuringTrade: 0.7448 },
+  // ── 2026-09-16 extension: the 09-15 stop-outs (verbatim from the DB) ──
+  { id: "k97ek7r1mxcqke4w0j15ztxdex8eetcp", coin: "ADA", side: "SHORT", signalTime: 1789449300000, entryTime: 1789449485080, entryPrice: 0.2031, slPrice: 0.20614649999999998, tpPrice: 0.1980225, exitTime: 1789477631365, exitPrice: 0.20620834394999998, mfeR: 0.06564910553093946, maeR: 1.0175611357295298, realizedR: -1.0203000000000004, barsHeld: 31, session: "asia", spreadPct: 0.04924895345973355, distToSwingSr: 0.4924, atrPctAtEntry: 0.4141804141804163, regime: "chop", btcTrendAtEntry: "down", htfTrend1h: "up", btcMoveDuringTrade: -0.9423 },
+  { id: "k97ayea8jwk3fb7qz9x7t19jd58eexs7", coin: "ONDO", side: "SHORT", signalTime: 1789459200000, entryTime: 1789459385089, entryPrice: 0.346, slPrice: 0.35118999999999995, tpPrice: 0.33735, exitTime: 1789477930982, exitPrice: 0.3512953569999999, mfeR: 0.11560693641618355, maeR: 0.8092485549133063, realizedR: -1.0202999999999949, barsHeld: 21, session: "london", spreadPct: 0.028897558156348653, distToSwingSr: 1.9942, atrPctAtEntry: 0.4820965017100022, regime: "chop", btcTrendAtEntry: "down", htfTrend1h: "up", btcMoveDuringTrade: -0.8626 },
+  { id: "k97a8qx7d465mgbmfkj5w69tr58ee7yn", coin: "AVAX", side: "SHORT", signalTime: 1789461000000, entryTime: 1789461185086, entryPrice: 7.47, slPrice: 7.582049999999999, tpPrice: 7.28325, exitTime: 1789478530924, exitPrice: 7.584324614999999, mfeR: 0.13386880856760197, maeR: 1.1423471664435623, realizedR: -1.0203000000000015, barsHeld: 19, session: "london", spreadPct: 0.013387776959628431, distToSwingSr: 2.9451, atrPctAtEntry: 0.3836439478014608, regime: "chop", btcTrendAtEntry: "down", htfTrend1h: "up", btcMoveDuringTrade: -0.4274 },
+  { id: "k971rykvcxy8ph8w851ch4sj4x8eedkx", coin: "ARB", side: "SHORT", signalTime: 1789464600000, entryTime: 1789464785094, entryPrice: 0.1339, slPrice: 0.1359085, tpPrice: 0.1305525, exitTime: 1789470731411, exitPrice: 0.13594927254999997, mfeR: 0.16928055763006214, maeR: 0.9957679860592509, realizedR: -1.0202999999999922, barsHeld: 7, session: "london", spreadPct: 0.007467981031335649, distToSwingSr: 2.0463, atrPctAtEntry: 0.5697609783212898, regime: "trend-down", btcTrendAtEntry: "down", htfTrend1h: "up", btcMoveDuringTrade: 0.1588 },
 ];
 
 // ── the audited full-stack surrogate rails (run-layer2-fullstack-lab.ts) ──
@@ -264,14 +288,14 @@ const phaseLbl = (p: number) => (p <= 1 ? "fresh 0–30m" : p <= 3 ? "early 0.5�
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  console.log(`════════ LAYER2 BOOK TRADE JOURNAL — 6 stop-outs + 1 control, 2026-09-13/14 (variant layer2-v1) ════════`);
+  console.log(`════════ LAYER2 BOOK TRADE JOURNAL — 10 stop-outs + 1 control, 2026-09-13/15 (variant layer2-v1) ════════`);
 
   // Journal windows (the seven pairs + BTC) always load; ERA mode adds the era universe.
   const k15 = new Map<string, Kline[]>(), k1h = new Map<string, Kline[]>(), k4h = new Map<string, Kline[]>();
   {
-    const from15 = Date.parse("2026-09-11T00:00:00Z"), end = Date.parse("2026-09-15T04:00:00Z");
+    const from15 = Date.parse("2026-09-11T00:00:00Z"), end = Date.parse("2026-09-20T00:00:00Z"); // end covers the 09-15 stops + their 400-bar post-mortem
     const from1h = Date.parse("2026-08-01T00:00:00Z"), from4h = Date.parse("2026-06-01T00:00:00Z");
-    for (const p of ["XRP", "ADA", "INJ", "DOT", "PYTH", "WLD", "ZEC", "BTC"]) {
+    for (const p of ["XRP", "ADA", "INJ", "DOT", "PYTH", "WLD", "ZEC", "ONDO", "AVAX", "ARB", "BTC"]) {
       try { k15.set(p, toK(await getCachedKlines(p, "15m", { startMs: from15, endMs: end }))); } catch { /* */ }
       try { k1h.set(p, toK(await getCachedKlines(p, "1h", { startMs: from1h, endMs: end }))); } catch { /* */ }
       try { k4h.set(p, toK(await getCachedKlines(p, "4h", { startMs: from4h, endMs: end }))); } catch { /* */ }
