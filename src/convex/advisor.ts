@@ -14,8 +14,12 @@
  *     → skip guard: a run within the last 30 min is a no-op (4H inputs only
  *       change at bar closes — 3 of 4 hourly runs would recompute identical
  *       results, so the cron is aligned to the 4H close instead: 6 runs/day
- *       instead of 24, i.e. 4x fewer MEXC kline fetches and doc writes) *   → fetchKlines(pair, "4h", 400) per tracked pair (ADVISOR_PAIRS = the 20
- *     entry pairs + BTC — BTC is the regime leader, scored so the next bleed
+ *       instead of 24, i.e. 4x fewer MEXC kline fetches and doc writes)
+ *   → fetchKlines(pair, interval, 400) per tracked pair (ADVISOR_PAIRS = the
+ *     LAYER1 pairs + BTC). COST RE-MEASURED 2026-09-16 at 32 pairs: the 1H run
+ *     is 32 klines × 24/day = 768/day (~23.0k/month) and the 4H run is
+ *     (32 + 1 BTC-1H) × 6/day = 198/day (~5.9k/month) → ~29k MEXC calls/month
+ *     while the 1H layer is enabled. BTC is the regime leader, scored so the next bleed
  *     gets a divergence/exhaustion read on the leader too) + ONE extra BTC
  *     1H fetch per run for the live regime label (btcRegime on the BTC row)
  *     → evaluateAdvisor()  (pure logic, src/lib/htf-advisor.ts)
@@ -54,7 +58,9 @@ const TICK_MAX_AGE_MS = 48 * 60 * 60 * 1000; // keep advisor ticks < 48h (pruned
 const HISTORY_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000; // keep ~90 days of readings
 const BACKFILL_4H_BARS = 600; // ~100 days — enough for the 90-day window + warm-up
 
-// Advisor-scored universe: the 20 LAYER1 entry pairs PLUS BTC. BTC is NOT in
+// Advisor-scored universe: the LAYER1 entry pairs PLUS BTC — 32 at the
+// 2026-09-16 universe (31 LAYER1 + BTC), not the 20 this comment used to say.
+// BTC is NOT in
 // the entry universe (LAYER1_PAIRS) on purpose — it is the regime LEADER, and
 // 2026-09-07/08 showed it rolling over ~8h before the alt book bled. The
 // advisor now runs its full divergence/exhaustion detector on BTC's 4H klines
@@ -417,8 +423,10 @@ export const advisorTick = action({
     }
 
     // I/O gate (2026-09-12): the 1H layer is optional (default OFF). When
-    // NEITHER book enables it, the hourly tick would burn ~26 kline fetches
-    // (~18.7k MEXC calls/month) producing a doc nobody reads — skip early.
+    // NEITHER book enables it, the hourly tick would burn 32 kline fetches
+    // (~23.0k MEXC calls/month at the 2026-09-16 universe) producing a doc
+    // nobody reads — skip early. (Old figure here was ~26 fetches / 18.7k at
+    // 25 pairs; the universe grew to 31 LAYER1 + BTC.)
     // Cheap: two config-row reads, zero market I/O. Re-enabling from the
     // panel takes effect at the next hourly fire (≤60 min); until that doc
     // exists the engine's freshness gate fails OPEN (no 1H veto, never blocks).
@@ -635,8 +643,26 @@ export const advisorTick = action({
  *
  * `interval` is optional in the schema (legacy 4H rows predate the field), but
  * `recordAdvisorTick` ALWAYS writes it (defaulting to "4h"), so every live row
- * is inside the compound index. The scan fallback below exists solely for rows
- * written before 2026-09-12 and is unreachable in steady state.
+ * is inside the compound index. The scan fallback below is 4H-only and covers
+ * only rows written before 2026-09-12; it is unreachable in steady state.
+ *
+ * STILL THE #1 DB I/O LINE — measured 2026-09-16, and the index fix does NOT
+ * cover this part. Response bytes per call: 4H ≈ 45 KB, 1H ≈ 50 KB (compact
+ * JSON, CLI pretty-printing excluded). Callers ≈ 610/day (three books × 96
+ * ticks × two intervals, + the advisorTick dedupe guard, + two UI
+ * subscriptions that re-run on every advisorTicks write) → roughly
+ * **480 MB/month**, i.e. about half the 1 GB free tier.
+ *
+ * The reason is the STORED doc, not the returned shape: each `metrics` row is
+ * ~25 KB because it carries 31 fields per pair, while the SET OF FIELDS ANY
+ * CONSUMER ACTUALLY READS is tiny — the engines take timestamp + the six
+ * veto fields per pair (~7.5 KB / 17% of the response), the panel takes
+ * ageMs/pairs/vetoLong/vetoShort plus ≤10 vetoed rows, and BtcRegimeCard takes
+ * metrics.BTC.btcRegime/btcChange1h. Nothing reads rsi, cmf, stochK/D,
+ * vwapDistPct, price, barTime, or the 16 boolean flags — ~70% of the stored
+ * bytes. Trimming the RESPONSE would save nothing (Convex meters the document
+ * read, not the egress); the lever is writing a COMPACT veto-only doc that the
+ * hot engine path reads instead. See the pipeline audit for the split design.
  */
 export const getAdvisorState = query({
   args: { interval: v.optional(v.union(v.literal("4h"), v.literal("1h"))) },
@@ -651,12 +677,20 @@ export const getAdvisorState = query({
       .order("desc")
       .first()) as any;
 
-    if (!tick) {
-      // Legacy-only path: pre-2026-09-12 rows have `interval` UNSET and are
-      // therefore absent from the compound index (treat unset as "4h"). Only
-      // reachable on a table with no interval-tagged row at all, so it never
-      // runs on a live table. Bounded hard so this fallback can never
-      // reintroduce the full-table scan it replaced.
+    if (!tick && want === "4h") {
+      // Legacy-only path — 4H INTERVAL ONLY (fixed 2026-09-16).
+      //
+      // Pre-2026-09-12 rows have `interval` UNSET and are read as "4h", so for
+      // want === "1h" this scan could never match anything: a miss on the
+      // compound index PROVES no 1H row exists, because every row written
+      // since 2026-09-12 carries the tag. The old unconditional version was
+      // therefore a guaranteed-miss scan of up to 8 large (~25 KB) docs on
+      // EVERY 1H read — and the 1H layer defaults OFF, so once its rows aged
+      // out of the 48h prune this fired on every panel 1H subscription
+      // re-evaluation for ~200 KB of pure DB I/O per call. 4H keeps the
+      // fallback because legacy rows genuinely are 4H. Still bounded at 8 so
+      // it can never reintroduce the full-table scan the compound index
+      // replaced.
       const legacy = await ctx.db
         .query("advisorTicks")
         .withIndex("by_timestamp")
