@@ -24,7 +24,7 @@ export const BTC_REGIME_LOOKBACK = 18;
 export const BTC_REGIME_TH_PCT = 0.5;
 
 /** Minimum bars for a valid classification: EMA seed + lookback + the
- * forming bar excluded (read at length−2). */
+ * trailing forming slot the series must carry (read at length−2). */
 export const BTC_REGIME_MIN_BARS = BTC_REGIME_EMA + BTC_REGIME_LOOKBACK + 2;
 
 export interface BtcRegime {
@@ -33,9 +33,22 @@ export interface BtcRegime {
   regime: "up" | "down" | "chop";
 }
 
-/** Classify BTC's macro regime from a 4h kline series (closed bars only —
- * reads index length−2, the last CLOSED bar, matching the EMA75 gate's
- * convention). Undefined = insufficient/invalid data → caller fails open. */
+/** Classify BTC's macro regime from a 4h kline series.
+ *
+ * CONTRACT (2026-09-16, now enforced): the series must END WITH THE FORMING
+ * BAR — the read is at `length − 2`, so the last CLOSED bar is at `length − 2`
+ * only when a trailing forming slot is present. Every historical caller obeyed
+ * this: the tests append a crashing bar to prove it is ignored, and all three
+ * labs pass `slice(0, i + 2)` so their verdict for bar `i` is computed from
+ * bars ≤ `i` (no lookahead).
+ *
+ * The LIVE path is the exception worth knowing about: `fetchKlines` already
+ * strips the forming candle (it ends one full candle back and marks every bar
+ * `isClosed: true`), so feeding its output straight in read the bar BEFORE the
+ * newest closed one — a silent, permanent 4h lag that the labs did not share.
+ * Live callers must therefore route through `padFormingBar`.
+ *
+ * Undefined = insufficient/invalid data → caller fails open. */
 export function btcRegimeFromKlines(kl: Kline[]): BtcRegime | undefined {
   if (!kl || kl.length < BTC_REGIME_MIN_BARS) return undefined;
   const closes = kl.map((k) => k.close);
@@ -70,6 +83,36 @@ export function btcRegimeCacheValid(
 ): boolean {
   const newestClosed = Math.floor(now / tfMs) * tfMs - tfMs;
   return cachedBarOpenTime >= newestClosed;
+}
+
+/**
+ * LIVE-PATH ADAPTER for the `length − 2` contract above (2026-09-16).
+ *
+ * `fetchKlines` returns CLOSED bars only, so its last element IS the newest
+ * closed bar and passing it straight to `btcRegimeFromKlines` classified one
+ * 4h bar stale. This appends a single placeholder so the newest closed bar
+ * lands at `length − 2`, exactly as the labs' `slice(0, i + 2)` padding does.
+ *
+ * The placeholder's own OHLC is never read (the verdict indexes `length − 2`
+ * and the EMA is causal), so only its PRESENCE matters — which is why its
+ * values are derived, not meaningful.
+ */
+export function padFormingBar(kl: Kline[]): Kline[] {
+  const last = kl[kl.length - 1];
+  if (!last) return kl;
+  const step = last.closeTime - last.openTime;
+  return [
+    ...kl,
+    {
+      ...last,
+      openTime: last.closeTime,
+      closeTime: last.closeTime + step,
+      isClosed: false,
+      volume: 0,
+      quoteVolume: 0,
+      trades: 0,
+    },
+  ];
 }
 
 /** The pre-registered blocking rule: LONG dies in chop, SHORT dies in up. */

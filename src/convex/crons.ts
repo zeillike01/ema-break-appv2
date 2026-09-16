@@ -52,13 +52,17 @@
  * the live bot is armed), and live-exit's per-position ticker fetch collapsed
  * to ONE batched universe request, mirroring resolveLayer2Exits.
  *
- * AUDIT NOTE (2026-09-16, NOT changed — behavior): btcRegimeFromKlines reads
- * `kl.length - 2`. fetchKlines already drops the forming candle, so that is
- * ONE 4h bar behind the newest closed bar — the same off-by-one that was
- * fixed in the proxy HTF gate on 2026-09-16. The regime verdict is therefore
- * 4h lagged relative to the gate that shares its convention. The wired
- * blocked-cohort stats came from the SAME function (the lab imports it), so
- * flipping it is a behavior change that needs a lab re-run first.
+ * BTC REGIME LAG — FIXED 2026-09-16 (was: audit note, not changed).
+ * btcRegimeFromKlines reads `kl.length - 2` because its contract is "the last
+ * element is the forming bar". The three labs honour that (`slice(0, i + 2)`,
+ * so their verdict for bar i uses bars <= i — the newest closed bar at that
+ * moment). The LIVE path did not: it passed fetchKlines output, which already
+ * drops the forming candle, so it classified the bar BEFORE the newest closed
+ * one — a permanent 4h lag the labs never had. The wired blocked-cohort stats
+ * therefore described a verdict the engine was not computing. Live now routes
+ * through padFormingBar (btc-regime.ts), restoring agreement with the labs.
+ * No lab re-run needed: the labs' indexing is unchanged, so their numbers
+ * stand and the shipped gate now matches them.
  *
  * ── UNIVERSE (drives every per-pair cost) ──
  * 20 pairs → 25 (2026-09-11) → 28 (2026-09-15 non-crypto: USOIL/XAU/TESLA)

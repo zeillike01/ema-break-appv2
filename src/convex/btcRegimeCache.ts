@@ -35,6 +35,7 @@ import {
   BTC_REGIME_TF_MS,
   btcRegimeCacheValid,
   btcRegimeFromKlines,
+  padFormingBar,
   type BtcRegime,
 } from "../lib/btc-regime";
 
@@ -94,7 +95,13 @@ export async function getBtcRegimeCached(ctx: any): Promise<BtcRegime | undefine
 
   let regime: BtcRegime | undefined;
   try {
-    regime = btcRegimeFromKlines(await fetchKlines("BTC", "4h", BTC_REGIME_BARS));
+    // padFormingBar is REQUIRED (2026-09-16): fetchKlines strips the forming
+    // candle, so without it the verdict read the bar BEFORE the newest closed
+    // one — 4h stale, and out of step with the labs that produced the wired
+    // blocked-cohort stats (they pad via `slice(0, i + 2)`). With it, this
+    // fetch classifies the newest closed bar, which is also what the cache key
+    // below claims the stored verdict is for.
+    regime = btcRegimeFromKlines(padFormingBar(await fetchKlines("BTC", "4h", BTC_REGIME_BARS)));
   } catch {
     regime = undefined;
   }

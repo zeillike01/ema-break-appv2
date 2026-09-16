@@ -7,6 +7,7 @@ import {
   btcRegimeCacheValid,
   btcRegimeDownBlocks,
   btcRegimeFromKlines,
+  padFormingBar,
 } from "./btc-regime";
 
 const bar = (close: number): Kline =>
@@ -59,6 +60,64 @@ describe("btcRegimeFromKlines", () => {
     const r = btcRegimeFromKlines(kl);
     expect(r).toBeDefined();
     expect(r!.regime).toBe("up");
+  });
+});
+
+/**
+ * The live path's half of the `length − 2` contract. `fetchKlines` returns
+ * CLOSED bars only, so its last element is the newest closed bar; feeding that
+ * straight in made the live gate classify the PREVIOUS bar — a permanent 4h
+ * lag — while the labs (which pad via `slice(0, i + 2)`) evaluated the newest
+ * closed bar. These pin the adapter that closes that gap.
+ */
+describe("padFormingBar (live-path adapter for the length−2 contract)", () => {
+  it("appends exactly one placeholder and leaves the caller's array untouched", () => {
+    const kl = series(120, () => 100);
+    const padded = padFormingBar(kl);
+    expect(padded.length).toBe(121);
+    expect(kl.length).toBe(120); // no mutation of the fetched series
+    expect(padded[120].isClosed).toBe(false);
+  });
+
+  it("empty series is returned as-is (fail-open stays reachable)", () => {
+    expect(padFormingBar([]).length).toBe(0);
+  });
+
+  it("without the adapter the verdict is one bar STALE — the bug it fixes", () => {
+    // A long rise, then a violent reversal on the newest closed bar.
+    const rise = series(BTC_REGIME_MIN_BARS + 25, (i) => 100 * Math.pow(1.005, i));
+    const kl = [...rise, bar(1)];
+    // Unpadded, `bar(1)` sits at length−1 and is NEVER read: the verdict is
+    // therefore identical to classifying without that bar at all (stale).
+    const stale = btcRegimeFromKlines(kl)!;
+    const withoutNewest = btcRegimeFromKlines(padFormingBar(rise))!;
+    expect(stale.slopePct).toBeCloseTo(withoutNewest.slopePct, 12);
+    expect(stale.ema).toBeCloseTo(withoutNewest.ema, 12);
+    // Padded, `bar(1)` lands at length−2 and genuinely moves the verdict.
+    const live = btcRegimeFromKlines(padFormingBar(kl))!;
+    expect(live.slopePct).toBeLessThan(stale.slopePct);
+    expect(Math.abs(live.slopePct - stale.slopePct)).toBeGreaterThan(0.5);
+  });
+
+  it("the placeholder's own values never influence the verdict", () => {
+    const kl = series(200, (i) => 100 * Math.pow(1.005, i));
+    const viaAdapter = btcRegimeFromKlines(padFormingBar(kl))!;
+    const viaCrashPlaceholder = btcRegimeFromKlines([...kl, bar(0.0001)])!;
+    expect(viaAdapter.slopePct).toBeCloseTo(viaCrashPlaceholder.slopePct, 12);
+    expect(viaAdapter.regime).toBe(viaCrashPlaceholder.regime);
+  });
+
+  it("agrees with the labs' slice(0, i + 2) indexing convention", () => {
+    // Labs: verdict attributed to btcKl[i], computed as slice(0, i + 2).
+    // Live: the same bar is the newest closed one, so fetched-bars-so-far are
+    // slice(0, i + 1) and the adapter supplies the trailing slot.
+    const kl = series(140, (i) => 100 * Math.pow(1.004, i + Math.sin(i / 5) * 3));
+    const i = 120;
+    const labVerdict = btcRegimeFromKlines(kl.slice(0, i + 2))!;
+    const liveVerdict = btcRegimeFromKlines(padFormingBar(kl.slice(0, i + 1)))!;
+    expect(liveVerdict.slopePct).toBeCloseTo(labVerdict.slopePct, 12);
+    expect(liveVerdict.regime).toBe(labVerdict.regime);
+    expect(liveVerdict.ema).toBeCloseTo(labVerdict.ema, 12);
   });
 });
 
