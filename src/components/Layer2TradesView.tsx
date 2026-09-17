@@ -219,10 +219,15 @@ export function Layer2TradesView() {
     (latest: number, state: any) => Math.max(latest, Number(state?.fetchedAt ?? 0)),
     0,
   ) || undefined;
-  const latestSignalAt = signals?.reduce(
-    (latest: number, signal: any) => Math.max(latest, Number(signal?.timestamp ?? 0)),
-    0,
-  ) || undefined;
+  // Veto rows (side="VETO") are journal entries, not signals — exclude from
+  // the "Latest signal" health readout so a blocked-only stretch doesn't
+  // report a fresh signal that never traded.
+  const latestSignalAt = signals
+    ?.filter((s: any) => s?.side !== "VETO")
+    .reduce(
+      (latest: number, signal: any) => Math.max(latest, Number(signal?.timestamp ?? 0)),
+      0,
+    ) || undefined;
   const latestTradeAt = [...openTrades, ...pageRows].reduce(
     (latest: number, trade: any) =>
       Math.max(latest, Number(trade?.exitTime ?? trade?.entryTime ?? 0)),
@@ -711,11 +716,13 @@ export function Layer2TradesView() {
                     </Td>
                     <Td className="text-[11px] text-slate-500">{pht(s.timestamp)}</Td>
                     <Td className="max-w-[240px] truncate text-[11px] text-slate-400">
-                      {(s.reasons ?? []).length > 0
-                        ? (s.reasons ?? []).join(", ")
-                        : (s.blockers ?? []).length > 0
-                          ? (s.blockers ?? []).join(", ")
-                          : "—"}
+                      {s.side === "VETO"
+                        ? (s.blockers ?? []).join(" | ") || "—"
+                        : (s.reasons ?? []).length > 0
+                          ? (s.reasons ?? []).join(", ")
+                          : (s.blockers ?? []).length > 0
+                            ? (s.blockers ?? []).join(", ")
+                            : "—"}
                     </Td>
                   </tr>
                 ))}

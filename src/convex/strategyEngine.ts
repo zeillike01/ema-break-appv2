@@ -510,6 +510,47 @@ export const resetConfig = mutation({
 
 // ── Signal Logging Query ──
 
+/**
+ * Veto journal (2026-09-17): log every candidate a gate BLOCKED so quiet
+ * stretches are auditable - strategySignals previously recorded entries only
+ * (see cleanup.ts note). ONE batched doc per tick (side="VETO", entered=false
+ * per the schema's boolean) carries all blocked candidates in `blockers`;
+ * cost is ~1 small doc per 15m tick, pruned by pruneStrategySignals like
+ * every other row. Empty tick -> no write.
+ */
+export const logVeto = mutation({
+  args: {
+    vetoes: v.array(v.object({ pair: v.string(), side: v.string(), reason: v.string() })),
+    timestamp: v.number(),
+  },
+  handler: async (ctx, args) => {
+    if (args.vetoes.length === 0) return;
+    await ctx.db.insert("strategySignals", {
+      // Batched doc: pair/side/price/scores are per-entry fields, so the veto
+      // row carries the tick's veto list in `blockers` and neutral values for
+      // the rest. `entered: false` keeps every existing consumer correct.
+      pair: `VETO x${args.vetoes.length}`,
+      side: "VETO",
+      entryPrice: 0,
+      longScore: 0,
+      shortScore: 0,
+      reasons: [],
+      blockers: args.vetoes.map((v) => `${v.pair} ${v.side}: ${v.reason}`),
+      emaFast: 0,
+      emaSlow: 0,
+      imbalance: 0,
+      flowBias: 0,
+      fundingRate: 0,
+      spreadPct: 0,
+      atrPct: 0,
+      entered: false,
+      timestamp: args.timestamp,
+    });
+  },
+});
+
+// Signal Logging Query
+
 export const getRecentSignals = query({
   args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
@@ -1001,6 +1042,8 @@ export const strategyTick = action({
     const results: string[] = [];
     let signalCount = 0;
     let entryCount = 0;
+    // Veto journal accumulator: qualified candidates blocked by a gate.
+    const vetoes: { pair: string; side: string; reason: string }[] = [];
 
     // One-time variant migration for the HTF gate era (idempotent; runs once
     // per variant bump). The user request wired the 4H timeframe on 09-13;
@@ -1197,7 +1240,17 @@ export const strategyTick = action({
         if (r.result.includes("ENTERED")) entryCount++;
         // Count QUALIFIED signals, not silent pairs (see NO_SIGNAL_RE).
         if (!NO_SIGNAL_RE.test(r.result)) signalCount++;
+        // Veto journal: qualified candidate blocked by a gate.
+        const vm = r.result.match(/^(\S+): (LONG|SHORT) blocked — (.+)$/);
+        if (vm) vetoes.push({ pair: vm[1], side: vm[2], reason: vm[3] });
       }
+    }
+
+    // One batched veto-journal write per tick (no-op when nothing blocked).
+    if (vetoes.length > 0) {
+      await ctx
+        .runMutation(api.strategyEngine.logVeto, { vetoes, timestamp: now })
+        .catch(() => {});
     }
 
     // Release the run-guard lease so the next cron fire can proceed. (On a

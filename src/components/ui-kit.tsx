@@ -89,6 +89,19 @@ export function Chip({
 }
 
 export function SidePill({ side }: { side: string }) {
+  if (side === "VETO") {
+    // Batched veto-journal row (one per tick): amber "why blocked" tag.
+    return (
+      <span
+        className={cn(
+          "inline-flex w-14 justify-center items-center rounded-lg border px-1.5 py-0.5 text-[10px] font-bold tracking-wider backdrop-blur-md shadow-xs",
+          "border-amber-500/30 bg-amber-500/10 text-amber-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]",
+        )}
+      >
+        VETO
+      </span>
+    );
+  }
   const long = side === "LONG";
   return (
     <span
