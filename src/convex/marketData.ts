@@ -471,9 +471,10 @@ export const releaseLayer1TickLock = mutation({
  *
  * 2026-09-16 (Database I/O audit): the tick passes BOTH the doc `_id` and the
  * already-merged maps, because it read this singleton earlier in the same run.
- * That turns the old read-merge-patch into a bare patch, removing a ~26 KB
- * document read from every tick. The read-then-merge path is retained for
- * callers that don't have the id (and for the very first tick, which inserts).
+ * Passing the id skips this mutation's own `first()` read — the saving is
+ * caller-side (58.5 KB → 29.3 KB per tick measured). The id path requires ALL
+ * three sections (see the guard) so a partial call can never drop state; the
+ * read-then-merge path is retained for partial callers and the first tick.
  */
 export const saveLayer1Cache = mutation({
   args: {
@@ -515,18 +516,22 @@ export const saveLayer1Cache = mutation({
     // entirely; merging stale pairs would create false multi-window diffs.
     if (args.depthLadder) patch.depthLadder = args.depthLadder;
 
-    // Fast path: caller already read the singleton and passes the FULL merged
-    // maps, so replace the document outright — measured 2026-09-17: patch()
-    // meters a full ~26 KB document READ (it merges into the stored value),
-    // while replace() writes the new version without loading the old fields,
-    // halving this mutation's read cost (29 KB → 0 per tick).
-    if (args.id) {
+    // Fast path: caller already read the singleton earlier in the same run and
+    // passes the FULL merged maps. Measured 2026-09-17: the saving is entirely
+    // caller-side — passing `id` skips the mutation's own `first()` read, so
+    // this mutation meters ONE 29 KB read instead of two (58.5 KB → 29.3 KB
+    // per tick). replace() vs patch() meter IDENTICALLY here (both load the
+    // stored doc to version the write — verified on live logs), so this uses
+    // patch(): same bytes, and it can never delete a section a caller failed
+    // to pass. GUARD: the id path only runs when all three sections arrived;
+    // a partial call falls through to the read-merge path below, so a future
+    // caller can never wipe funding/contract/ladder state by omission.
+
+    if (args.id && args.funding !== undefined && args.contractSize !== undefined && args.depthLadder !== undefined) {
+      // All three sections arrived → the maps ARE the full document state;
+      // patch verbatim (same metered bytes as replace, cannot delete a field).
       if (patch.funding || patch.contractSize || patch.depthLadder) {
-        await ctx.db.replace(args.id, {
-          funding: args.funding ?? {},
-          contractSize: args.contractSize ?? {},
-          depthLadder: args.depthLadder,
-        });
+        await ctx.db.patch(args.id, patch);
       }
       return;
     }
@@ -699,21 +704,20 @@ export const marketDataTick = action({
       // Persist refetched slow variables + this tick's depth ladders in ONE
       // write (ladders always write — every tick supersedes the last).
       //
-      // 2026-09-16 (I/O re-audit): the fast path is now genuinely used. The
-      // tick read this singleton at the top of the run (cache/fundingCache/
+      // 2026-09-16/17 (I/O re-audit): the fast path is now genuinely used.
+      // The tick read this singleton at the top of the run (fundingCache/
       // contractCache/prevLadders), so it already holds the OLD maps — it
-      // merges the fresh entries into them in memory and passes the FULL
-      // merged maps plus the doc id. saveLayer1Cache then takes the bare-patch
-      // path: zero extra document reads (the pre-fix call re-read the whole
-      // ~26 KB depth-ladder doc inside the mutation because partial maps were
-      // unsafe to replace with). Ladders replace by design (each tick
-      // supersedes the last); funding/contract merge per pair.
+      // spreads them over the fresh entries in memory and passes the FULL
+      // merged maps plus the doc id. That skips the mutation's own `first()`
+      // read (the actual saving: 2 doc reads per tick → 1; 58.5 KB → 29.3 KB).
+      // Patch semantics: the maps merge over stored state — the spreads keep
+      // every stored funding/contract entry alive across ladder-only ticks
+      // AND satisfy the mutation's all-three-sections guard. Ladders replace
+      // by design (each tick supersedes the last); funding/contract merge per
+      // pair. Only marketDataTick writes this doc (lease-gated, single
+      // writer), so the in-memory snapshot cannot be stale.
       const cacheId = cache?._id as import("./_generated/dataModel").Id<"layer1Cache"> | undefined;
       if (cacheId && (Object.keys(newFunding).length > 0 || Object.keys(newContract).length > 0 || Object.keys(newLadders).length > 0)) {
-        // Replace semantics: the mutation swaps the whole document, so EVERY
-        // section must be the fully merged map — even when this tick refetched
-        // nothing for it (spreading the old in-memory map costs nothing and
-        // keeps funding/contract entries alive across ladder-only ticks).
         await ctx.runMutation(api.marketData.saveLayer1Cache, {
           id: cacheId,
           funding: { ...fundingCache, ...newFunding },
