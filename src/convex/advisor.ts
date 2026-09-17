@@ -646,23 +646,24 @@ export const advisorTick = action({
  * is inside the compound index. The scan fallback below is 4H-only and covers
  * only rows written before 2026-09-12; it is unreachable in steady state.
  *
- * STILL THE #1 DB I/O LINE — measured 2026-09-16, and the index fix does NOT
- * cover this part. Response bytes per call: 4H ≈ 45 KB, 1H ≈ 50 KB (compact
- * JSON, CLI pretty-printing excluded). Callers ≈ 610/day (three books × 96
- * ticks × two intervals, + the advisorTick dedupe guard, + two UI
- * subscriptions that re-run on every advisorTicks write) → roughly
- * **480 MB/month**, i.e. about half the 1 GB free tier.
+ * RESOLVED 2026-09-16 (deployment verified): the query above now reads
+ * EXACTLY ONE document per call — convex logs show 17–20 KB / 1 doc per
+ * completion, both intervals, across engine (Action), UI (SyncWorker) and
+ * manual (HttpApi) callers. Before the push, every call scanned the whole
+ * 48h `by_timestamp` partition (21–48 docs, up to 914 KB) because the
+ * compound index existed on disk but had never been pushed — the interrupted
+ * deploy left the OLD code running, which is what put this query at ~281
+ * MB/day (79% of the deployment's total measured 357 MB/day). With the index
+ * live and ~770 calls/day, this line is now ~14 MB/day and no longer the
+ * meter leader (saveLayer1Cache/getLayer1Cache are).
  *
- * The reason is the STORED doc, not the returned shape: each `metrics` row is
- * ~25 KB because it carries 31 fields per pair, while the SET OF FIELDS ANY
- * CONSUMER ACTUALLY READS is tiny — the engines take timestamp + the six
- * veto fields per pair (~7.5 KB / 17% of the response), the panel takes
- * ageMs/pairs/vetoLong/vetoShort plus ≤10 vetoed rows, and BtcRegimeCard takes
- * metrics.BTC.btcRegime/btcChange1h. Nothing reads rsi, cmf, stochK/D,
- * vwapDistPct, price, barTime, or the 16 boolean flags — ~70% of the stored
- * bytes. Trimming the RESPONSE would save nothing (Convex meters the document
- * read, not the egress); the lever is writing a COMPACT veto-only doc that the
- * hot engine path reads instead. See the pipeline audit for the split design.
+ * The COMPACT veto-only doc split sketched earlier (trim `metrics` to the six
+ * veto fields the engines read) was re-evaluated against the post-fix
+ * measurements and dropped: Convex meters the DOCUMENT read, and the whole
+ * stored doc is only ~17 KB, so per-call cost is already at the floor. The
+ * remaining lever would be call VOLUME (three books × 96 ticks × 2 intervals
+ * + UI subscriptions), not per-call bytes — not worth a second table and a
+ * dual-write path for ~7 MB/day.
  */
 export const getAdvisorState = query({
   args: { interval: v.optional(v.union(v.literal("4h"), v.literal("1h"))) },
