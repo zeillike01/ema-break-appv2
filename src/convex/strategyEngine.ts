@@ -1433,6 +1433,23 @@ export const resolveLayer2Exits = action({
     if (shadowUpdated) results.push(`shadow: ${shadowUpdated} leg(s) advanced`);
     const EXIT_SLIP_BPS = 3; // 3 bps exit slippage on SL
 
+    // Depth churn AT EXIT (2026-09-18). marketDataTick already computes the
+    // gauge every 5 minutes; this only READS the newest L1 tick, and only
+    // when something actually closes — holding ticks pay nothing and no
+    // exchange call is added. Memoised across the close loop within a tick.
+    let l1Pairs: Map<string, any> | undefined;
+    const latestL1For = async (pair: string): Promise<any | null> => {
+      if (!l1Pairs) {
+        const m = new Map<string, any>();
+        try {
+          const states: any[] = await ctx.runQuery(api.strategyEngine.getAllStrategyStates, {});
+          for (const s of states) m.set(s.pair, s);
+        } catch { /* fail-open: no exit reading, same rule as entry */ }
+        l1Pairs = m;
+      }
+      return l1Pairs.get(pair) ?? null;
+    };
+
     // Full-life 15m history cache, filled lazily ONLY when a trade closes.
     // Deep fetch is sized to the oldest OPEN trade on the pair (+20 bars
     // slack ≈ 5h), so all of that pair's closing trades share one request and
@@ -1602,6 +1619,12 @@ export const resolveLayer2Exits = action({
         const FUNDING_COST_PER_8H = 0.0001; // 0.01% per 8h
         const fundingCostUsd = held8hWindows * FUNDING_COST_PER_8H * notional;
 
+        // Depth churn at the moment of exit. Pairs with churnPctAtEntry so
+        // the delta across the trade's life is derivable — which is the
+        // whole reason for recording it (does the book pull away BEFORE the
+        // move that kills the trade?).
+        const exitChurn = await latestL1For(trade.coin);
+
         await ctx.runMutation(api.paperTrading.closeTrade, {
           id: trade._id,
           exitPrice,
@@ -1625,6 +1648,9 @@ export const resolveLayer2Exits = action({
           volDelta,
           btcMoveDuringTrade,
           ethMoveDuringTrade,
+          churnPctAtExit: exitChurn?.churnPct,
+          churnRatioAtExit: exitChurn?.churnRatio,
+          churnTradedUsdAtExit: exitChurn?.churnTradedUsd,
         });
 
         closedCount++;

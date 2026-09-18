@@ -159,6 +159,17 @@ const schema = defineSchema(
       churnPctAtEntry: v.optional(v.number()),
       churnRatioAtEntry: v.optional(v.number()),
       churnTradedUsdAtEntry: v.optional(v.number()),
+      // ── Depth churn at EXIT (2026-09-18) ──
+      // The ENTRY reading alone cannot answer the interesting question: does
+      // the book degrade AHEAD of the move that kills the trade? That needs
+      // the same gauge sampled again at the close, so a trade carries both
+      // endpoints and the delta is derivable (exit − entry). The value is
+      // read from the newest L1 tick when the position closes, so it costs one
+      // index read per closing tick — nothing on holding ticks, and no extra
+      // exchange call (marketDataTick already computed it).
+      churnPctAtExit: v.optional(v.number()),
+      churnRatioAtExit: v.optional(v.number()),
+      churnTradedUsdAtExit: v.optional(v.number()),
       // ── Tier 4: portfolio risk (logged at entry) ──
       consecutiveStreak: v.optional(v.number()),  // +N = N consecutive wins, -N = N losses
       drawdownPct: v.optional(v.number()),        // current drawdown % from equity peak

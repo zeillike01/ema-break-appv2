@@ -1255,6 +1255,12 @@ export const closeTrade = mutation({
     btcMoveDuringTrade: v.optional(v.number()),
     ethMoveDuringTrade: v.optional(v.number()),
     pairVsBtc1h: v.optional(v.number()),
+    // Depth churn at exit (2026-09-18) — pairs with churnPctAtEntry so the
+    // delta across the trade's life is computable. Undefined when the L1 tick
+    // has no reading for the pair (same fail-open rule as entry).
+    churnPctAtExit: v.optional(v.number()),
+    churnRatioAtExit: v.optional(v.number()),
+    churnTradedUsdAtExit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
@@ -1306,6 +1312,9 @@ export const closeTrade = mutation({
       btcMoveDuringTrade: args.btcMoveDuringTrade,
       ethMoveDuringTrade: args.ethMoveDuringTrade,
       pairVsBtc1h: args.pairVsBtc1h,
+      churnPctAtExit: args.churnPctAtExit,
+      churnRatioAtExit: args.churnRatioAtExit,
+      churnTradedUsdAtExit: args.churnTradedUsdAtExit,
     });
     // BUGFIX: patch the trade's OWN book's balance — previously every close
     // patched the MAIN account, leaking all books' P&L into the main balance.
