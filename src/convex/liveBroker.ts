@@ -614,6 +614,13 @@ async function processPairLive(
       return { pair, result: `${pair}: cooldown (${left}m left)`, entered: false };
     }
 
+    // Blocklist BEFORE the kline fetch (parity with paper's free pre-check):
+    // a live-only restriction list must not pay for its blocked pairs' 15m
+    // candles (~2,000 MEXC calls/day saved at a 21-coin list).
+    if ((cfg.blocklist ?? []).includes(pair)) {
+      return { pair, result: `${pair}: blocked — on config blocklist`, entered: false };
+    }
+
     // Fetch 15m candles for EMA scoring (identical to paper Layer 2).
     const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
     if (!klines || klines.length < EMA_MIN_BARS) {
@@ -791,9 +798,6 @@ async function processPairLive(
       if (signal.side === "LONG" && htf === "down") {
         return { pair, result: `${pair}: LONG blocked — last ${tfLabel} close BELOW ${tfLabel} EMA ${htfEma} (HTF gate, price-vs-EMA)`, entered: false };
       }
-    }
-    if ((cfg.blocklist ?? []).includes(pair)) {
-      return { pair, result: `${pair}: blocked — on config blocklist`, entered: false };
     }
     if (openCoinSet.has(pair)) {
       return { pair, result: `${pair}: skip — open live position already exists`, entered: false };
