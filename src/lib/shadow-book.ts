@@ -275,6 +275,113 @@ export function simulateShadowTrade(
   };
 }
 
+// ── Live (tick-driven) shadow ───────────────────────────────────────────────
+//
+// The offline replay above resolves a policy against closed 15m BARS. A live
+// shadow instead sees whatever price the existing 5-minute exit cron happens to
+// sample, so it needs a state machine that can advance one observation at a
+// time and be resumed from persisted state. Same policy, same arithmetic —
+// only the observation source differs.
+//
+// Trade-off worth knowing: the bar replay is conservative (a bar spanning the
+// stop and a target is scored as a stop) while the live tick is *sampled* (it
+// can miss an intrabar spike entirely). They answer the same question from
+// opposite sides and will not agree to the cent.
+
+export type ShadowLiveState = {
+  /** Has the scaled-out portion already been banked? */
+  tp1Filled: boolean;
+  /** R already banked by the scaled-out portion (0 until the first target). */
+  bankedR: number;
+};
+
+export const EMPTY_SHADOW_LIVE_STATE: ShadowLiveState = { tp1Filled: false, bankedR: 0 };
+
+export type ShadowLiveOutcome = {
+  /** The state to persist (unchanged when `changed` is false). */
+  state: ShadowLiveState;
+  /** Set when the shadow leg finishes on this observation. */
+  resolved: null | { reason: ShadowExitReason; totalR: number };
+  /** True when the caller must persist `state` because it moved. */
+  changed: boolean;
+};
+
+/**
+ * Advance one live shadow leg by a single price observation.
+ *
+ * Expressed in R rather than prices throughout, so the long and short cases
+ * collapse to one set of comparisons. The stop is always exactly -1R by
+ * construction (the risk unit IS the entry-to-stop distance).
+ */
+export function advanceShadowLive(
+  trade: { side: "LONG" | "SHORT"; entryPrice: number; slPrice: number; entryTime: number },
+  state: ShadowLiveState,
+  price: number,
+  now: number,
+  policy: ShadowPolicy,
+): ShadowLiveOutcome {
+  const risk = Math.abs(trade.entryPrice - trade.slPrice);
+  const flat: ShadowLiveOutcome = { state, resolved: null, changed: false };
+  if (!(risk > 0) || !(price > 0)) return flat;
+
+  const rNow = rMultiple(trade.entryPrice, risk, trade.side, price);
+  const runnerWeight = 1 - policy.firstFraction;
+
+  // Horizon first: a stale leg is closed at market regardless of price.
+  if (now - trade.entryTime >= policy.horizonBars * 15 * 60 * 1000) {
+    const openWeight = state.tp1Filled ? runnerWeight : 1;
+    return {
+      state,
+      resolved: {
+        reason: state.tp1Filled ? "tp1+timeout" : "timeout",
+        totalR: state.bankedR + openWeight * rNow,
+      },
+      changed: false,
+    };
+  }
+
+  const runnerStopR = policy.breakEvenAfterFirst ? 0 : -1;
+  const runnerStopReason: ShadowExitReason = policy.breakEvenAfterFirst ? "tp1+breakeven" : "tp1+stop";
+
+  if (!state.tp1Filled) {
+    // Stop is checked BEFORE any target — the same conservative ordering the
+    // bar replay uses.
+    if (rNow <= -1) return { state, resolved: { reason: "stop", totalR: -1 }, changed: false };
+
+    if (rNow >= policy.firstTargetR) {
+      const bankedR = policy.firstFraction * policy.firstTargetR;
+      const next: ShadowLiveState = { tp1Filled: true, bankedR };
+      // A single observation can be far enough to fill the runner too.
+      if (rNow >= policy.runnerTargetR) {
+        return {
+          state: next,
+          resolved: { reason: "tp1+tp2", totalR: bankedR + runnerWeight * policy.runnerTargetR },
+          changed: true,
+        };
+      }
+      return { state: next, resolved: null, changed: true };
+    }
+    return flat;
+  }
+
+  // First target already banked — only the runner is live.
+  if (rNow <= runnerStopR) {
+    return {
+      state,
+      resolved: { reason: runnerStopReason, totalR: state.bankedR + runnerWeight * runnerStopR },
+      changed: false,
+    };
+  }
+  if (rNow >= policy.runnerTargetR) {
+    return {
+      state,
+      resolved: { reason: "tp1+tp2", totalR: state.bankedR + runnerWeight * policy.runnerTargetR },
+      changed: false,
+    };
+  }
+  return flat;
+}
+
 export type ShadowSummary = {
   policy: string;
   trades: number;

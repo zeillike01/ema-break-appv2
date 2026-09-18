@@ -1099,6 +1099,11 @@ export const insertTrade = mutation({
       status: "open",
       trailPeakR: 0,
       trailLockPrice: 0,
+      // Enrol the Layer 2 book's entries in the shadow leg (see schema note).
+      // Costs nothing here: the flag rides on a row being written anyway, and
+      // the shadow itself is advanced by the EXISTING 5-minute exit tick, so
+      // there is no second cron and no extra price fetch.
+      ...(book === "layer2" ? { shadowOpen: 1, shadowBankedR: 0 } : {}),
       confirmedAt: Date.now(),
       dayOfWeek: args.dayOfWeek ?? new Date(args.entryTime).getUTCDay(),
     });
@@ -1108,6 +1113,100 @@ export const insertTrade = mutation({
       await noteCooldown(ctx, args.coin, args.entryTime, args.type);
     }
     return true;
+  },
+});
+
+/**
+ * SHADOW BOOK (see schema note + lib/shadow-book.ts) — the pending legs.
+ *
+ * Index-scoped to book + shadowOpen so this never walks trade history. Docs
+ * whose shadowOpen was removed on resolution drop out of the index entirely,
+ * so "in the index" and "pending" are the same set by construction.
+ */
+export const getShadowPendingTrades = query({
+  args: { book: v.string() },
+  handler: async (ctx, args) => {
+    return await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_shadowOpen", (q) => q.eq("book", args.book).eq("shadowOpen", 1))
+      .collect();
+  },
+});
+
+/**
+ * Persist a shadow leg's progress. Called by resolveLayer2Exits ONLY when the
+ * leg moved (first target filled) or finished, so the steady-state write cost
+ * is ~2 small patches per trade across its whole life — not one per tick.
+ * Passing `resolved` clears shadowOpen, dropping the row out of the pending
+ * index.
+ */
+export const patchShadowState = mutation({
+  args: {
+    tradeId: v.id("paperTrades"),
+    /** True when the first target is filled as of this write. */
+    tp1Filled: v.boolean(),
+    bankedR: v.number(),
+    resolved: v.optional(
+      v.object({
+        at: v.number(),
+        reason: v.string(),
+        totalR: v.number(),
+        tp1At: v.optional(v.number()),
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    if (args.resolved) {
+      await ctx.db.patch(args.tradeId, {
+        shadowOpen: undefined, // leaves the pending index
+        shadowBankedR: args.bankedR,
+        shadowTp1At: args.resolved.tp1At,
+        shadowResolvedAt: args.resolved.at,
+        shadowExitReason: args.resolved.reason,
+        shadowR: args.resolved.totalR,
+      });
+      return;
+    }
+    await ctx.db.patch(args.tradeId, {
+      shadowBankedR: args.bankedR,
+      // Stamped only when this write IS the first-target fill. The caller only
+      // reaches this branch on a move that does not resolve the leg, and the
+      // only such move is the first target — but asserting it here keeps the
+      // two files from silently disagreeing about what that means.
+      shadowTp1At: args.tp1Filled ? Date.now() : undefined,
+    });
+  },
+});
+
+/**
+ * One-off migration: enrol trades that predate the `shadowOpen` flag.
+ *
+ * Trades inserted before the shadow book existed carry no flag, so they are
+ * invisible to getShadowPendingTrades and would never be tracked. Run once
+ * after deploying; safe to re-run (it only touches rows missing the flag).
+ *
+ * CAVEAT, deliberately accepted: a leg enrolled MID-FLIGHT starts from the
+ * live tick, not from some earlier replay, so for such a leg `shadowTp1At`
+ * records when THIS process noticed the first target rather than when price
+ * truly crossed it. R outcomes stay correct; only that timestamp is late. The
+ * offline runner (bun run shadow:book) is the right tool for exact history —
+ * this exists so live positions are not simply ignored.
+ */
+export const backfillShadowOpen = mutation({
+  args: { book: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const book = args.book ?? "layer2";
+    const rows = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status", (q) => q.eq("book", book).eq("status", "open"))
+      .collect();
+    let enrolled = 0;
+    for (const t of rows) {
+      if (t.shadowOpen === 1) continue;
+      await ctx.db.patch(t._id, { shadowOpen: 1, shadowBankedR: t.shadowBankedR ?? 0 });
+      enrolled++;
+    }
+    return { book, scanned: rows.length, enrolled };
   },
 });
 

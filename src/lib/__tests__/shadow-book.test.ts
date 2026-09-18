@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  EMPTY_SHADOW_LIVE_STATE,
   LIVE_BRACKET_POLICY,
   SCALE_OUT_POLICY,
+  advanceShadowLive,
   simulateShadowTrade,
   summarizeShadow,
   type ShadowBar,
@@ -130,6 +132,81 @@ describe("LIVE_BRACKET_POLICY reproduces the live bracket", () => {
   it("stop exits at -1R", () => {
     const r = simulateShadowTrade(trade(), [bar(100.5, 97, 98)], LIVE_BRACKET_POLICY);
     expect(r.shadowR).toBeCloseTo(-1, 6);
+  });
+});
+
+describe("advanceShadowLive — the tick-driven shadow", () => {
+  // entry 100, stop 98 → risk 2. First target 2.5R = 105, runner 5R = 110.
+  const leg = { side: "LONG" as const, entryPrice: 100, slPrice: 98, entryTime: 0 };
+  const at = (price: number, now = 0) => advanceShadowLive(leg, EMPTY_SHADOW_LIVE_STATE, price, now, policy());
+
+  it("does nothing while price sits between the stop and the first target", () => {
+    const r = at(102);
+    expect(r.resolved).toBeNull();
+    expect(r.changed).toBe(false);
+    expect(r.state.tp1Filled).toBe(false);
+  });
+
+  it("stops out for a full -1R before the first target", () => {
+    const r = at(98);
+    expect(r.resolved).toEqual({ reason: "stop", totalR: -1 });
+  });
+
+  it("banks the first target and asks to be persisted, without resolving", () => {
+    const r = at(105);
+    expect(r.changed).toBe(true);
+    expect(r.state).toEqual({ tp1Filled: true, bankedR: 1.25 });
+    expect(r.resolved).toBeNull();
+  });
+
+  it("resolves the runner at the second target for 3.75R total", () => {
+    const first = at(105);
+    const r = advanceShadowLive(leg, first.state, 110, 0, policy());
+    expect(r.resolved).toEqual({ reason: "tp1+tp2", totalR: 3.75 });
+  });
+
+  it("scratches the runner at breakeven for 1.25R", () => {
+    const first = at(105);
+    const r = advanceShadowLive(leg, first.state, 100, 0, policy());
+    expect(r.resolved).toEqual({ reason: "tp1+breakeven", totalR: 1.25 });
+  });
+
+  it("a single observation far enough fills both targets", () => {
+    const r = at(112);
+    expect(r.resolved).toEqual({ reason: "tp1+tp2", totalR: 3.75 });
+    expect(r.state.tp1Filled).toBe(true);
+  });
+
+  it("without breakeven the runner keeps the original stop: 1.25 - 0.5 = 0.75R", () => {
+    const p = policy({ breakEvenAfterFirst: false });
+    const first = advanceShadowLive(leg, EMPTY_SHADOW_LIVE_STATE, 105, 0, p);
+    const r = advanceShadowLive(leg, first.state, 98, 0, p);
+    expect(r.resolved).toEqual({ reason: "tp1+stop", totalR: 0.75 });
+  });
+
+  it("the horizon closes a leg that never reached the first target", () => {
+    const r = at(102, SCALE_OUT_POLICY.horizonBars * 15 * 60 * 1000);
+    expect(r.resolved).toEqual({ reason: "timeout", totalR: 1 }); // full weight at +1R
+  });
+
+  it("the horizon closes a post-first-target leg at reduced weight", () => {
+    const first = at(105);
+    const r = advanceShadowLive(leg, first.state, 104, SCALE_OUT_POLICY.horizonBars * 15 * 60 * 1000, policy());
+    expect(r.resolved).toEqual({ reason: "tp1+timeout", totalR: 1.25 + 0.5 * 2 });
+  });
+
+  it("is symmetric for a short", () => {
+    const shortLeg = { side: "SHORT" as const, entryPrice: 100, slPrice: 102, entryTime: 0 };
+    const first = advanceShadowLive(shortLeg, EMPTY_SHADOW_LIVE_STATE, 95, 0, policy());
+    expect(first.state).toEqual({ tp1Filled: true, bankedR: 1.25 });
+    const r = advanceShadowLive(shortLeg, first.state, 90, 0, policy());
+    expect(r.resolved).toEqual({ reason: "tp1+tp2", totalR: 3.75 });
+  });
+
+  it("ignores a zero price rather than resolving on it", () => {
+    const r = at(0);
+    expect(r.resolved).toBeNull();
+    expect(r.changed).toBe(false);
   });
 });
 

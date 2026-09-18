@@ -103,6 +103,24 @@ const schema = defineSchema(
       // Excursion profile at close (retrace tuning data):
       mfeR: v.optional(v.number()),      // max favorable excursion in R (best R reached)
       maeR: v.optional(v.number()),      // max adverse excursion in R (worst pullback)
+      // ── Shadow leg (alternative EXIT policy, tracked on this same row) ──
+      // The live book runs one fixed bracket. A shadow leg replays a different
+      // exit policy over the SAME entry so the two can be compared without a
+      // second engine, a second cron, or a second row: the existing 5-minute
+      // exit tick already has the price in hand when it checks the real SL/TP.
+      //
+      // `shadowOpen` is the ONLY indexed field and it is DELETED once the leg
+      // resolves, so `by_book_shadowOpen` contains exactly the pending set that
+      // survives its real trade's close (the shadow's first target sits beyond
+      // the real TP, so a leg legitimately outlives the position it shadows).
+      // Convex omits docs lacking an indexed field, which is what makes the
+      // index double as the "pending" filter. See lib/shadow-book.ts.
+      shadowOpen: v.optional(v.number()),          // 1 while pending; removed on resolution
+      shadowTp1At: v.optional(v.number()),         // ms the first target filled
+      shadowBankedR: v.optional(v.number()),       // R banked by the scaled-out portion
+      shadowResolvedAt: v.optional(v.number()),
+      shadowExitReason: v.optional(v.string()),    // see ShadowExitReason
+      shadowR: v.optional(v.number()),             // final total R for the policy
       // ── Tier 1 enrichment (logged at entry for mining) ──
       volRatioAtEntry: v.optional(v.number()),   // volume spike magnitude (bar vol / 20-SMA)
       atrPctAtEntry: v.optional(v.number()),     // ATR(14) as % of price at entry (raw volatility)
@@ -167,6 +185,9 @@ const schema = defineSchema(
       // read the last 20 by entryTime, so a busy day (>20 closes) hid losses
       // from the daily-loss cap and long-held losers looked out of window.
       .index("by_book_status_exitTime", ["book", "status", "exitTime"])
+      // Pending shadow legs ONLY (see the shadowOpen schema note). Cheap: a
+      // handful of docs, and it keeps the shadow scan off the trade history.
+      .index("by_book_shadowOpen", ["book", "shadowOpen"])
       .index("by_book_status_coin", ["book", "status", "coin"]) // O(1) open-duplicate check
       // Idempotency-key dedupe (2026-09): (book, coin, signalTime) is the
       // natural key of one strategy signal — the close of the 15m bar the

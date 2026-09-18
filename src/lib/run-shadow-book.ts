@@ -208,6 +208,41 @@ async function main() {
   row("win rate", pct(shadowSum.realWinRate), pct(shadowSum.winRate));
   row("avg hold", hours(shadowSum.avgBarsHeld), hours(shadowSum.avgBarsHeld));
 
+  // ── live shadow (persisted by the existing exit tick) ───────────────
+  // This half comes from the database rather than the replay: resolveLayer2Exits
+  // advances one leg per Layer 2 entry and patches these fields. Reading them
+  // here costs nothing extra — the snapshot was already in hand.
+  const liveRows = bookRows.filter((r) => r.shadowOpen === 1 || r.shadowResolvedAt != null);
+  if (liveRows.length) {
+    const pending = liveRows.filter((r) => r.shadowOpen === 1);
+    const done = liveRows.filter((r) => r.shadowResolvedAt != null);
+    const doneR = done.reduce((s, r) => s + (r.shadowR ?? 0), 0);
+    const banked = pending.filter((r) => r.shadowTp1At != null);
+    const liveExits: Record<string, number> = {};
+    for (const r of done) liveExits[r.shadowExitReason ?? "?"] = (liveExits[r.shadowExitReason ?? "?"] ?? 0) + 1;
+    console.log(`\n${line}`);
+    console.log("LIVE SHADOW BOOK — persisted by the existing 5-minute exit tick");
+    console.log(line);
+    console.log(`  no cron of its own   the exit tick prices the legs from the batch it already fetches`);
+    console.log(`  legs pending         ${pending.length}${banked.length ? `  (${banked.length} already banked the first target)` : ""}`);
+    console.log(`  legs resolved        ${done.length}   total ${f2(doneR)}R   ${Object.entries(liveExits).map(([k, v]) => `${k}:${v}`).join(" ") || "—"}`);
+    if (done.length) {
+      console.log(`\n  ${pad("coin", 9)}${pad("side", 6)}${padL("shadow R", 10)}  ${pad("exit", 16)}resolved`);
+      for (const r of done.slice(-10)) {
+        console.log(
+          `  ${pad(r.coin, 9)}${pad(r.type, 6)}${padL(f2(r.shadowR ?? 0), 10)}  ${pad(r.shadowExitReason ?? "?", 16)}${new Date(
+            r.shadowResolvedAt,
+          )
+            .toISOString()
+            .slice(5, 16)
+            .replace("T", " ")}`,
+        );
+      }
+    }
+    console.log(`\n  A pending leg can outlive its real trade: the policy's first target sits`);
+    console.log(`  beyond the book's take-profit, so the position closes first.`);
+  }
+
   // ── unbiased subset ─────────────────────────────────────────────────
   const ur = shadow.closedCovered.map((s) => s.realR);
   const us = shadow.closedCovered.map((s) => s.shadowR);

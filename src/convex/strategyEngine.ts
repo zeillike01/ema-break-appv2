@@ -31,6 +31,7 @@ import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
 import { computeBreakerState } from "../lib/circuit-breaker";
+import { SCALE_OUT_POLICY, advanceShadowLive } from "../lib/shadow-book";
 import { advisorVetoForMode } from "../lib/htf-advisor";
 import {
   DEFAULT_CONFIG,
@@ -1321,7 +1322,20 @@ export const resolveLayer2Exits = action({
     // every 2 minutes — the single biggest driver of the Database I/O meter.
     const openTrades: any[] = await ctx.runQuery(api.paperTrading.getOpenLayer2Trades);
 
-    if (openTrades.length === 0) {
+    // Shadow legs (see lib/shadow-book.ts + the schema note on `shadowOpen`).
+    // Advanced by THIS tick, which is the whole point: the existing 5-minute
+    // cron and the batched universe fetch below are reused, so the shadow book
+    // adds no cron job and no extra price request. Read even when the real
+    // trade already closed, because the policy's first target sits BEYOND the
+    // real take-profit and so legitimately outlives the position.
+    // Fetched exactly once — the pending set feeds both the guard and the scan.
+    const shadowTrades: any[] = await ctx
+      .runQuery(api.paperTrading.getShadowPendingTrades, { book: "layer2" })
+      .catch(() => []);
+
+    // A pending leg can outlive every real position, so an empty open book
+    // does not mean there is no shadow work to do.
+    if (openTrades.length === 0 && shadowTrades.length === 0) {
       return { status: "ok", checked: 0, closed: 0, results: ["No open Layer 2 trades"] };
     }
 
@@ -1337,7 +1351,9 @@ export const resolveLayer2Exits = action({
     // steady-state kline load this restructure removes). Full-life 15m
     // history is fetched lazily, once per pair, only when a trade on that
     // pair actually closes — holding ticks pay for zero kline calls.
-    const pairs = [...new Set(openTrades.map((t: any) => t.coin))];
+    const pairs = [
+      ...new Set([...openTrades.map((t: any) => t.coin), ...shadowTrades.map((t: any) => t.coin)]),
+    ];
     const priceMap = new Map<string, number>();
     // I/O (2026-09-16): one batched universe request (fetchAllTickers — the
     // same unauthenticated /contract/ticker call marketDataTick uses)
@@ -1376,6 +1392,45 @@ export const resolveLayer2Exits = action({
     const now = Date.now();
     const TAKER_FEE = 0.0006; // 0.06% taker fee
     const MAKER_FEE = 0.0002; // 0.02% maker fee
+
+    // ── Shadow book advance ──
+    // Pure state machine, priced off the SAME ticker map the real exits use.
+    // A write happens only when a leg banks its first target or resolves, so a
+    // trade costs ~2 small patches across its whole life rather than one per
+    // tick. Failures are swallowed: a shadow leg must never break a real exit.
+    let shadowUpdated = 0;
+    for (const trade of shadowTrades) {
+      const price = priceMap.get(trade.coin);
+      if (!price || price <= 0) continue;
+      const prior = { tp1Filled: trade.shadowTp1At != null, bankedR: trade.shadowBankedR ?? 0 };
+      const outcome = advanceShadowLive(
+        { side: trade.type, entryPrice: trade.entryPrice, slPrice: trade.slPrice, entryTime: trade.entryTime },
+        prior,
+        price,
+        now,
+        SCALE_OUT_POLICY,
+      );
+      if (!outcome.resolved && !outcome.changed) continue;
+      try {
+        await ctx.runMutation(api.paperTrading.patchShadowState, {
+          tradeId: trade._id,
+          tp1Filled: outcome.state.tp1Filled,
+          bankedR: outcome.state.bankedR,
+          resolved: outcome.resolved
+            ? {
+                at: now,
+                reason: outcome.resolved.reason,
+                totalR: outcome.resolved.totalR,
+                // Preserve the original first-target stamp; only set it when
+                // this very tick is what filled it.
+                tp1At: outcome.state.tp1Filled && !prior.tp1Filled ? now : trade.shadowTp1At,
+              }
+            : undefined,
+        });
+        shadowUpdated++;
+      } catch { /* shadow must never break a real exit */ }
+    }
+    if (shadowUpdated) results.push(`shadow: ${shadowUpdated} leg(s) advanced`);
     const EXIT_SLIP_BPS = 3; // 3 bps exit slippage on SL
 
     // Full-life 15m history cache, filled lazily ONLY when a trade closes.
