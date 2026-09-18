@@ -188,6 +188,13 @@ export type CacheOptions = {
   closedOnly?: boolean;
   /** Never write to disk (pure read). */
   readOnly?: boolean;
+  /**
+   * Serve from disk ONLY — never touch MEXC, even to widen the window. Used by
+   * the offline shadow book (run-shadow-book.ts), whose whole point is that it
+   * costs nothing: no cron, no Convex, no exchange traffic. Callers that want a
+   * fresh dataset should refresh with `bun run cache:update` instead.
+   */
+  localOnly?: boolean;
 };
 
 /**
@@ -200,7 +207,7 @@ export async function getCachedKlines(
   interval: string,
   opts: CacheOptions = {},
 ): Promise<CachedKline[]> {
-  const { closedOnly = true, readOnly = false } = opts;
+  const { closedOnly = true, readOnly = false, localOnly = false } = opts;
   const startMs = opts.startMs ?? CACHE_START_MS;
   const endMs = opts.endMs ?? Date.now();
   const step = INTERVAL_SEC[interval] ?? 900;
@@ -233,7 +240,7 @@ export async function getCachedKlines(
   // OVERLAPS the first held bar (fetched wins the dedupe) so a partial first
   // row can also be healed.
   const heldStart = bars.length ? bars[0].openTime : Infinity;
-  if (startMs < heldStart - step * 1000) {
+  if (!localOnly && startMs < heldStart - step * 1000) {
     const headEnd = bars.length ? bars[0].openTime : endMs;
     const head = await fetchMexcRange(pair, interval, Math.floor(startMs / 1000), Math.floor(headEnd / 1000));
     bars = merge(head, bars);
@@ -244,7 +251,7 @@ export async function getCachedKlines(
   // dedupe) so the just-closed bar is always refetched with its FINAL OHLC —
   // a partial copy stored earlier can never survive.
   const heldEnd = bars.length ? bars[bars.length - 1].openTime : -Infinity;
-  if (endMs > heldEnd + step * 1000) {
+  if (!localOnly && endMs > heldEnd + step * 1000) {
     const tailStart = bars.length ? bars[bars.length - 1].openTime : startMs;
     const tail = await fetchMexcRange(pair, interval, Math.floor(tailStart / 1000), Math.floor(endMs / 1000));
     bars = merge(tail, bars);
