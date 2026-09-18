@@ -196,9 +196,12 @@ const schema = defineSchema(
       // read the last 20 by entryTime, so a busy day (>20 closes) hid losses
       // from the daily-loss cap and long-held losers looked out of window.
       .index("by_book_status_exitTime", ["book", "status", "exitTime"])
-      // Pending shadow legs ONLY (see the shadowOpen schema note). Cheap: a
-      // handful of docs, and it keeps the shadow scan off the trade history.
-      .index("by_book_shadowOpen", ["book", "shadowOpen"])
+      // Pending shadow legs (see the shadowOpen schema note). `status` is
+      // part of the key so the exit tick can ask for ONLY the legs that
+      // outlived their position: an OPEN trade is already in the tick's own
+      // open-trades read, and re-fetching it here duplicated ~19 KB of
+      // enrichment payload every 5 min (≈5.4 MB/day) for data in hand.
+      .index("by_book_shadowOpen", ["book", "shadowOpen", "status"])
       .index("by_book_status_coin", ["book", "status", "coin"]) // O(1) open-duplicate check
       // Idempotency-key dedupe (2026-09): (book, coin, signalTime) is the
       // natural key of one strategy signal — the close of the 15m bar the

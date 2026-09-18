@@ -1325,13 +1325,21 @@ export const resolveLayer2Exits = action({
     // Shadow legs (see lib/shadow-book.ts + the schema note on `shadowOpen`).
     // Advanced by THIS tick, which is the whole point: the existing 5-minute
     // cron and the batched universe fetch below are reused, so the shadow book
-    // adds no cron job and no extra price request. Read even when the real
-    // trade already closed, because the policy's first target sits BEYOND the
-    // real take-profit and so legitimately outlives the position.
-    // Fetched exactly once — the pending set feeds both the guard and the scan.
-    const shadowTrades: any[] = await ctx
-      .runQuery(api.paperTrading.getShadowPendingTrades, { book: "layer2" })
+    // adds no cron job and no extra price request.
+    //
+    // I/O: the leg set is assembled from data ALREADY IN HAND. A leg on an
+    // open trade is the open trade; only a leg that outlived its position
+    // needs a fetch, and that set is usually empty. Asking the database for
+    // all pending legs instead re-read the open rows the tick had just
+    // loaded — ~19 KB of enrichment, 288 times a day (~5.4 MB/day, measured)
+    // for nothing.
+    const orphanedShadow: any[] = await ctx
+      .runQuery(api.paperTrading.getShadowPendingClosedTrades, { book: "layer2" })
       .catch(() => []);
+    const shadowTrades: any[] = [
+      ...openTrades.filter((t: any) => t.shadowOpen === 1),
+      ...orphanedShadow,
+    ];
 
     // A pending leg can outlive every real position, so an empty open book
     // does not mean there is no shadow work to do.

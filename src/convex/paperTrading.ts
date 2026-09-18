@@ -1117,18 +1117,27 @@ export const insertTrade = mutation({
 });
 
 /**
- * SHADOW BOOK (see schema note + lib/shadow-book.ts) — the pending legs.
+ * SHADOW BOOK (see schema note + lib/shadow-book.ts) — legs that OUTLIVED
+ * their position.
  *
- * Index-scoped to book + shadowOpen so this never walks trade history. Docs
- * whose shadowOpen was removed on resolution drop out of the index entirely,
- * so "in the index" and "pending" are the same set by construction.
+ * Deliberately NOT the whole pending set. A leg on an OPEN trade is already
+ * in the exit tick's open-trades read, so returning it here made the tick
+ * pay for the same ~19 KB of enrichment twice every 5 minutes (~5.4 MB/day,
+ * measured) to learn nothing. Only a CLOSED trade can carry an orphaned leg
+ * — the policy's first target sits beyond the real take-profit, so the
+ * position closes first — and there are usually zero or one of those.
+ *
+ * Docs whose shadowOpen was removed on resolution drop out of the index
+ * entirely, so "in the index" and "pending" are the same set by construction.
  */
-export const getShadowPendingTrades = query({
+export const getShadowPendingClosedTrades = query({
   args: { book: v.string() },
   handler: async (ctx, args) => {
     return await ctx.db
       .query("paperTrades")
-      .withIndex("by_book_shadowOpen", (q) => q.eq("book", args.book).eq("shadowOpen", 1))
+      .withIndex("by_book_shadowOpen", (q) =>
+        q.eq("book", args.book).eq("shadowOpen", 1).eq("status", "closed"),
+      )
       .collect();
   },
 });
@@ -1182,7 +1191,7 @@ export const patchShadowState = mutation({
  * One-off migration: enrol trades that predate the `shadowOpen` flag.
  *
  * Trades inserted before the shadow book existed carry no flag, so they are
- * invisible to getShadowPendingTrades and would never be tracked. Run once
+ * invisible to the shadow scan and would never be tracked. Run once
  * after deploying; safe to re-run (it only touches rows missing the flag).
  *
  * CAVEAT, deliberately accepted: a leg enrolled MID-FLIGHT starts from the
