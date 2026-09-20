@@ -23,6 +23,21 @@
  * across a PLATEAU of parameters (start 1.0-2.0R, either step size, any max
  * from 3R to 12R) rather than a single tuned value.
  *
+ * 6-MONTH RE-RUN (2026-09-20, src/lib/run-6m-rlock-backtest.ts): the same
+ * measurement over 2026-03-20 → 09-19 (25 era-frozen pairs, 3,071/3,212
+ * trades) reproduces the window above almost exactly — sub-window parity
+ * −0.064 R/t vs the documented −0.062, +0.032 vs +0.038 — and holds for the
+ * full six months: fixed 2R −0.065 R/t (−199.8R) vs the shipped lock
+ * 1.5R/0.25/6R +0.026 R/t (+82.9R). The lock beat FIXED in all 7 months, both
+ * sides, 20 of 25 pairs, and every member of the fixed-TP family (1.0R −0.070
+ * … 3.0R −0.090); paired-day test t = 5.62. The edge is somewhat smaller over
+ * the longer window (lock +0.026 R/t vs the documented +0.038; Δ vs fixed
+ * +0.091 vs +0.100) and the step-size arm of the plateau is not uniform
+ * (step 0.25R is the good end at +0.026, step 0.5R +0.011, step 1R ~flat to
+ * slightly negative) — so treat 0.25R as load-bearing, not arbitrary. Note the
+ * lock does not make a losing month profitable (April 2026 stays −0.311 R/t):
+ * it reduces the loss.
+ *
  * SEMANTICS — deliberately identical to `src/lib/backtest.ts` (tpMode
  * "rlock"), which is where the numbers above were measured:
  *   0. if this sample already breached the ORIGINAL stop, stand down and let
