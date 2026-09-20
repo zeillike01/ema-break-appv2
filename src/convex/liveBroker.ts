@@ -886,11 +886,18 @@ async function processPairLive(
     // tick.
     const externalOid = `lv${signalBarTime}-${pair.toLowerCase()}`;
     const sideNum = signal.side === "LONG" ? 1 : 3;
-    if (cap.used >= cap.max) {
-      // CHASE GUARD (2026-09-07): a cap-blocked candidate records its FIRST
-      // signal anchor here (ticker price at this scan — the same price the
-      // guard compares against when a slot frees). mergePendingSignal keeps
-      // the earliest anchor of the current side.
+    // CHASE GUARD (2026-09-07) — DISABLED by default (2026-09-20). The guard
+    // is now behind `cfg.chaseGuardEnabled` (default false). It was observed
+    // making live fills worse: a cap-blocked pair was skipped, then let in
+    // later — at a worse price — once the anchor aged out, so the guard added
+    // delay without improving the fill. Parked until re-measured; flip the
+    // panel switch to re-enable. While OFF, nothing is recorded and nothing is
+    // blocked — cap-blocked candidates simply wait for a free slot.
+    if (cfg.chaseGuardEnabled && cap.used >= cap.max) {
+      // A cap-blocked candidate records its FIRST signal anchor here (ticker
+      // price at this scan — the same price the guard compares against when a
+      // slot frees). mergePendingSignal keeps the earliest anchor of the
+      // current side.
       mergePendingSignal(
         pendingSignals,
         pair,
@@ -904,26 +911,35 @@ async function processPairLive(
         entered: false,
       };
     }
+    if (cap.used >= cap.max) {
+      return {
+        pair,
+        result: `${pair}: skip — position cap reached (${cap.used}/${cap.max}) · chase guard off`,
+        entered: false,
+      };
+    }
     // CHASE GUARD verdict — only reached when a slot is actually free, so a
     // blocked tick never churns the anchor. Skips entries whose price has run
     // more than maxSignalDriftPct from the pair's FIRST signal, or whose
     // first signal is older than signalMaxAgeMin (live-only; paper has no
     // pending anchors).
-    const anchor = pendingSignals.get(pair);
-    const guard = evaluateChaseGuard(anchor, signal.side, entryPrice, now, cfg);
-    if (!guard.allow) {
-      // DRIFT blocks KEEP the anchor: they must keep blocking every tick until
-      // price comes back inside tolerance or the anchor ages out. Deleting it
-      // here would let the pair re-enter UNGUARDED on the very next scan at an
-      // equally bad price — the exact chase the guard exists to stop.
-      // STALE blocks DELETE it: the setup is dead, so a genuinely fresh signal
-      // (new anchor, new price) may enter normally.
-      if (guard.reason === "stale") pendingSignals.delete(pair);
-      const why =
-        guard.reason === "stale"
-          ? `first ${signal.side} signal stale (${guard.ageMin?.toFixed(0)}m > ${cfg.signalMaxAgeMin}m)`
-          : `price ${guard.driftPct?.toFixed(2)}% away from first ${signal.side} signal @ ${anchor?.price} (max ${cfg.maxSignalDriftPct}%)`;
-      return { pair, result: `${pair}: ${signal.side} skipped — chase guard: ${why}`, entered: false };
+    if (cfg.chaseGuardEnabled) {
+      const anchor = pendingSignals.get(pair);
+      const guard = evaluateChaseGuard(anchor, signal.side, entryPrice, now, cfg);
+      if (!guard.allow) {
+        // DRIFT blocks KEEP the anchor: they must keep blocking every tick
+        // until price comes back inside tolerance or the anchor ages out.
+        // Deleting it here would let the pair re-enter UNGUARDED on the very
+        // next scan at an equally bad price — the exact chase the guard exists
+        // to stop. STALE blocks DELETE it: the setup is dead, so a genuinely
+        // fresh signal (new anchor, new price) may enter normally.
+        if (guard.reason === "stale") pendingSignals.delete(pair);
+        const why =
+          guard.reason === "stale"
+            ? `first ${signal.side} signal stale (${guard.ageMin?.toFixed(0)}m > ${cfg.signalMaxAgeMin}m)`
+            : `price ${guard.driftPct?.toFixed(2)}% away from first ${signal.side} signal @ ${anchor?.price} (max ${cfg.maxSignalDriftPct}%)`;
+        return { pair, result: `${pair}: ${signal.side} skipped — chase guard: ${why}`, entered: false };
+      }
     }
     cap.used++;
     let order: any;
@@ -1131,6 +1147,10 @@ async function recordPendingAnchor(
   openCoinSet: Set<string>,
   recentTimes: Map<string, number>,
 ): Promise<{ result: string; pending: PendingSignal | null }> {
+  // Chase guard OFF (2026-09-20): the dry scan exists only to feed the guard's
+  // anchors, so when the guard is disabled this returns before ANY I/O — the
+  // capped path can never pay for a klines sweep nothing reads.
+  if (!cfg.chaseGuardEnabled) return { result: `${pair}: chase guard off`, pending: null };
   const lastTime = recentTimes.get(pair);
   if (lastTime && now - lastTime < COOLDOWN_MS) return { result: `${pair}: cooldown`, pending: null };
   if (openCoinSet.has(pair)) return { result: `${pair}: open position`, pending: null };

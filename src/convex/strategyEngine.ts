@@ -296,7 +296,10 @@ export const updateConfig = mutation({
     riskPct: v.optional(v.number()),
     // Chase guard (2026-09-07, live only): skip cap-delayed entries that
     // drifted past maxSignalDriftPct from the first signal, or whose first
-    // signal is older than signalMaxAgeMin.
+    // signal is older than signalMaxAgeMin. `chaseGuardEnabled` (2026-09-20)
+    // is the master switch — ships false (guard parked; it was making fills
+    // worse), so setting the numeric knobs alone no longer arms it.
+    chaseGuardEnabled: v.optional(v.boolean()),
     maxSignalDriftPct: v.optional(v.number()),
     signalMaxAgeMin: v.optional(v.number()),
     // EMA-stretch veto (2026-09-09): max % price may run from the fast EMA

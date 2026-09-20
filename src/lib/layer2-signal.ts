@@ -93,6 +93,13 @@ export interface StrategyConfig {
   // refuses to enter later if price has drifted too far from that setup
   // (maxSignalDriftPct) or the setup has gone stale (signalMaxAgeMin). Paper
   // ignores these fields — it never queues pending signals.
+  // KILL SWITCH (2026-09-20): `chaseGuardEnabled` gates the whole guard. It
+  // ships OFF — the guard was observed making live fills WORSE (it blocked
+  // prompt entries and then let the pair in later, at a worse price, once the
+  // anchor aged out), so it is parked until it is re-measured. When off, no
+  // anchors are recorded and nothing is blocked; the numeric knobs below are
+  // ignored. Flip it back on from the config panel to re-enable.
+  chaseGuardEnabled: boolean;
   maxSignalDriftPct: number;
   signalMaxAgeMin: number;
   // EMA-STRETCH VETO (2026-09-09, both books): blocks a side when price has
@@ -285,6 +292,12 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // extending the anchor window from 30 → 120 min removes net-losing chases
   // (the 30-120 min anchor-age bucket is net-negative), with total blocked PnL
   // ≈ neutral. Live-only; paper has no anchors.
+  //
+  // DISABLED (2026-09-20): chaseGuardEnabled = false ships the guard OFF for
+  // both books. The measured effect on the live book was negative — see the
+  // kill-switch note on the interface field. The numeric defaults stay here so
+  // re-enabling needs no further edits.
+  chaseGuardEnabled: false,
   maxSignalDriftPct: 0.5,
   signalMaxAgeMin: 120,
   // EMA-stretch veto (2026-09-09): 1.5% chase cap vs the fast EMA on the
@@ -398,6 +411,7 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     htfLongEma: c.htfLongEma ?? DEFAULT_CONFIG.htfLongEma,
     htfGateShort: c.htfGateShort ?? DEFAULT_CONFIG.htfGateShort,
     htfGateLong: c.htfGateLong ?? DEFAULT_CONFIG.htfGateLong,
+    chaseGuardEnabled: c.chaseGuardEnabled ?? DEFAULT_CONFIG.chaseGuardEnabled,
     maxSignalDriftPct: c.maxSignalDriftPct ?? DEFAULT_CONFIG.maxSignalDriftPct,
     signalMaxAgeMin: c.signalMaxAgeMin ?? DEFAULT_CONFIG.signalMaxAgeMin,
     maxEmaStretchPct: c.maxEmaStretchPct ?? DEFAULT_CONFIG.maxEmaStretchPct,

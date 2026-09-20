@@ -156,4 +156,16 @@ describe("chase guard config defaults", () => {
     expect(DEFAULT_CONFIG.maxSignalDriftPct).toBe(0.5);
     expect(DEFAULT_CONFIG.signalMaxAgeMin).toBe(120);
   });
+
+  it("ships DISABLED (2026-09-20: the guard was making live fills worse)", () => {
+    expect(DEFAULT_CONFIG.chaseGuardEnabled).toBe(false);
+    // A row that predates the switch, or omits it, keeps it OFF — the numeric
+    // knobs alone must never re-arm a parked guard.
+    expect(resolveConfig({}).chaseGuardEnabled).toBe(false);
+    expect(resolveConfig({ maxSignalDriftPct: 0.2, signalMaxAgeMin: 10 }).chaseGuardEnabled).toBe(
+      false,
+    );
+    // An explicit true (panel switch / stored row) turns it back on.
+    expect(resolveConfig({ chaseGuardEnabled: true }).chaseGuardEnabled).toBe(true);
+  });
 });

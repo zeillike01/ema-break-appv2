@@ -218,6 +218,12 @@ export function StrategyConfigPanel() {
   // LIVE circuit breaker (2026-09-10): loss-streak cooldown state comes from
   // the liveAccount doc the useQuery below already subscribes to.
   const [liveBreakerEnabled, setLiveBreakerEnabled] = useState(true);
+  // CHASE GUARD (2026-09-07, live only) — master switch, ships OFF
+  // (2026-09-20): the guard was making live fills worse, so it is parked until
+  // re-measured. Off = no anchors recorded, nothing blocked, no capped dry scan.
+  const [chaseGuardEnabled, setChaseGuardEnabled] = useState(false);
+  const [chaseSaving, setChaseSaving] = useState(false);
+  const [chaseFlash, setChaseFlash] = useState<string | null>(null);
   const liveBreaker = {
     enabled: liveBreakerEnabled,
     pausedUntil: (liveAccount as any)?.liveBreakerPausedUntil ?? null,
@@ -284,6 +290,7 @@ export function StrategyConfigPanel() {
     setShortTrendGate((config as any).shortTrendGate !== false);
     setBreakerEnabled((config as any).breakerEnabled !== false);
     setLiveBreakerEnabled((config as any).liveBreakerEnabled !== false);
+    setChaseGuardEnabled((config as any).chaseGuardEnabled === true);
     setAdvisorEnabled((config as any).advisorEnabled === true);
     setAdvisorMode((config as any).advisorMode ?? "both");
     setAdvisor1hEnabled((config as any).advisor1hEnabled === true);
@@ -378,6 +385,21 @@ export function StrategyConfigPanel() {
       setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setSessionSaving(false);
+    }
+  };
+
+  const toggleChaseGuard = async () => {
+    const next = !chaseGuardEnabled;
+    setChaseGuardEnabled(next);
+    setChaseSaving(true);
+    try {
+      await updateConfig({ book, chaseGuardEnabled: next } as any);
+      setChaseFlash(`chase guard ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setChaseGuardEnabled(!next);
+      setChaseFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setChaseSaving(false);
     }
   };
 
@@ -668,6 +690,7 @@ export function StrategyConfigPanel() {
       setShortTrendGate(result.config.shortTrendGate !== false);
       setBreakerEnabled(result.config.breakerEnabled !== false);
       setLiveBreakerEnabled(result.config.liveBreakerEnabled !== false);
+      setChaseGuardEnabled(result.config.chaseGuardEnabled === true);
       setAdvisorEnabled(result.config.advisorEnabled === true);
       setAdvisorMode(result.config.advisorMode ?? "both");
       setAdvisor1hMode(result.config.advisor1hMode ?? "");
@@ -876,6 +899,40 @@ export function StrategyConfigPanel() {
             onToggle={() => toggleSide("SHORT")}
           />
         </div>
+
+        {/* ── CHASE GUARD (live only) — shipped OFF 2026-09-20 ── */}
+        <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+          <div className="mb-1.5 flex items-center justify-between">
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Chase guard <span className="text-slate-300">· live only</span>
+            </h4>
+            {chaseSaving ? (
+              <span className="text-[10px] text-slate-400">saving…</span>
+            ) : chaseFlash ? (
+              <span className={cn("text-[10px] font-medium", chaseFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
+                {chaseFlash}
+              </span>
+            ) : null}
+          </div>
+          <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
+            When the position cap delays an entry, the bot remembers the pair&apos;s FIRST signal and can refuse to enter
+            later if price drifted past the max drift below — or if the setup went stale. It ships{" "}
+            <strong className="font-semibold text-slate-500">OFF</strong> (2026-09-20): on the live book it blocked
+            prompt entries and then let the pair in later at a worse price, so it is parked until re-measured. Off = no
+            anchors, no blocking, no capped dry scan.
+          </p>
+          <GateRow
+            title="Enable chase guard"
+            blurb={
+              chaseGuardEnabled
+                ? "cap-delayed entries are drift + age checked"
+                : "cap-delayed entries are allowed (guard off)"
+            }
+            on={chaseGuardEnabled}
+            disabled={chaseSaving}
+            onToggle={toggleChaseGuard}
+          />
+        </section>
 
         {/* ── HTF 1H trend gates ── */}
         <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
