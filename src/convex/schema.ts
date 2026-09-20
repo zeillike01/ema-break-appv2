@@ -727,7 +727,7 @@ const schema = defineSchema(
       externalOid: v.optional(v.string()),  // idempotency external id sent with the order
       // R-lock trailing exit (2026-09-20) — same semantics as paperTrades.
       // The exchange SL stays attached as the crash floor; the lock is
-      // enforced bot-side on the 15m exit tick (see r-lock.ts).
+      // enforced bot-side on its own 5-min tick (see r-lock.ts).
       trailStartR: v.optional(v.number()),
       trailStepR: v.optional(v.number()),
       trailMaxR: v.optional(v.number()),

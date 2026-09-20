@@ -377,7 +377,10 @@ export function LiveAdvancedView() {
               key={r.reason}
               className={cn(
                 "rounded-lg border px-3 py-2",
-                r.reason === "Take Profit" || r.reason === "Exchange TP/SL"
+                r.reason === "Take Profit" ||
+                r.reason === "Exchange TP/SL" ||
+                r.reason === "Trail Lock" ||
+                r.reason === "R-Lock Max"
                   ? "bg-emerald-50/50 border-emerald-200/40"
                   : r.reason === "Stop Loss"
                   ? "bg-red-50/50 border-red-200/40"

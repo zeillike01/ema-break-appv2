@@ -580,7 +580,9 @@ export function Layer2TradesView() {
                         <Td>
                           <Chip
                             tone={
-                              (t.reason ?? "").includes("Take Profit")
+                              (t.reason ?? "").includes("Take Profit") ||
+                              (t.reason ?? "").includes("Trail Lock") ||
+                              (t.reason ?? "").includes("R-Lock Max")
                                 ? "up"
                                 : (t.reason ?? "").includes("Stop Loss")
                                   ? "down"

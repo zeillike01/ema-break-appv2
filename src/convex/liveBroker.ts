@@ -1007,6 +1007,22 @@ async function processPairLive(
       bracketNote = ` · bracket attach error: ${e?.message ?? e}`;
     }
 
+    // R-LOCK parity fix (2026-09-20 audit): when the lock is armed the
+    // MONITOR-managed TP must sit at the lock's MAX target too — not just the
+    // exchange bracket's. bracketTp already carries the max target, but it is
+    // only populated inside the `pos && avgPrice > 0` branch above; if the
+    // bracket attach FAILED (or the position was never visible) the row
+    // previously stored computeOrderSize's FIXED takeProfitPct price, so
+    // liveExitTick's monitor path would close an armed winner at 2R — the
+    // exact early truncation the lock exists to remove, and a silent divergence
+    // from the paper book (whose stored tpPrice is always the lock max target).
+    // Anchor the fallback to entryPx so it matches the bracket's own anchor.
+    const monitorTp = lockOn
+      ? signal.side === "LONG"
+        ? entryPx * (1 + (cfg.stopLossPct / 100) * lockMaxR)
+        : entryPx * (1 - (cfg.stopLossPct / 100) * lockMaxR)
+      : tpPrice;
+
     const rec = await ctx.runMutation(api.liveEngine.recordLiveEntry, {
       coin: pair,
       type: signal.side,
@@ -1015,7 +1031,7 @@ async function processPairLive(
       signalPrice: entryPrice,
       entryPrice: entryPx,
       slPrice: exchangeStop ? bracketSl : slPrice,
-      tpPrice: exchangeStop ? bracketTp : tpPrice,
+      tpPrice: exchangeStop ? bracketTp : monitorTp,
       // R-lock policy this position closes under (2026-09-20). Left undefined
       // when the lock is off so the row keeps meaning "fixed TP".
       trailStartR: lockOn ? cfg.trailLockStartR : undefined,

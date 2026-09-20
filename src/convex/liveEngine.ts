@@ -722,7 +722,7 @@ async function recomputeLiveStats(ctx: MutationCtx) {
 /** Mark a live trade closed after the exchange close order was accepted. */
 /**
  * Persist R-lock trailing state (2026-09-20) — the live twin of
- * paperTrading.setTrailState. The 15m exit tick sees ONE price per run, so
+ * paperTrading.setTrailState. The 5-min r-lock tick sees ONE price per run, so
  * the running peak has to live on the row or the lock could never ratchet.
  * One-way on both fields: a stale or overlapping tick must never walk the
  * lock back down (that would silently resurface a full-R loss the lock had

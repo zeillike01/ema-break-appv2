@@ -1,0 +1,191 @@
+/**
+ * R-LOCK TRAILING EXIT — decision-rule parity tests.
+ *
+ * rLockStep is the pure decision rule both exit passes (paper layer2ExitTick +
+ * live liveRLockTick) run against a fresh price sample, and it is the ONLY
+ * thing standing between a running winner and a fixed-target truncation. The
+ * module doc claims the rule is "byte-for-byte the backtest engine's tpMode
+ * 'rlock'"; these tests pin that ordering explicitly, so a reorder that would
+ * silently change what the real-money book books fails here first.
+ *
+ * Ordering pinned (matches src/lib/backtest.ts rlock branch):
+ *   0. original stop breached on this sample → stand down (the book owns it);
+ *   1. the STORED lock is checked against the current price BEFORE any ratchet;
+ *   2. then the max-target full exit;
+ *   3. only then the peak advances and the lock ratchets (one-way only).
+ */
+import { describe, it, expect } from "vitest";
+import { rLockEnabled, rLockStep, lockRFromPrice, type RLockParams } from "../r-lock";
+
+// LONG: entry 100, stop 98.5 → risk = 1.5 (a 1.5% stop on a 100 entry).
+const LONG = { side: "LONG" as const, entryPrice: 100, slPrice: 98.5 };
+// SHORT mirror: entry 100, stop 101.5 → risk = 1.5.
+const SHORT = { side: "SHORT" as const, entryPrice: 100, slPrice: 101.5 };
+// step 1 keeps the arithmetic legible (the shipped default is 0.25).
+const P: RLockParams = { startR: 1.5, stepR: 1, maxR: 6 };
+
+const priceAtR = (side: "LONG" | "SHORT", r: number) =>
+  side === "LONG" ? 100 + 1.5 * r : 100 - 1.5 * r;
+
+describe("rLockEnabled", () => {
+  it("is on only for a finite startR > 0", () => {
+    expect(rLockEnabled({ startR: 1.5 })).toBe(true);
+    expect(rLockEnabled({ startR: 0 })).toBe(false);
+    expect(rLockEnabled({ startR: -1 })).toBe(false);
+    expect(rLockEnabled({})).toBe(false);
+    expect(rLockEnabled(null)).toBe(false);
+    expect(rLockEnabled(undefined)).toBe(false);
+  });
+});
+
+describe("rLockStep — armed / idle", () => {
+  it("does nothing while the lock is disabled (startR <= 0)", () => {
+    const out = rLockStep({ ...LONG, price: 110, params: { startR: 0, stepR: 1, maxR: 6 } });
+    expect(out).toEqual({ peakR: 0, lockPrice: 0, lockR: 0, changed: false, exit: null });
+  });
+
+  it("fails closed on a zero risk distance or a non-positive price", () => {
+    expect(
+      rLockStep({ side: "LONG", entryPrice: 100, slPrice: 100, price: 105, params: P }).exit,
+    ).toBeNull();
+    expect(rLockStep({ ...LONG, price: 0, params: P }).exit).toBeNull();
+  });
+
+  it("does not ratchet until the peak reaches startR", () => {
+    const out = rLockStep({ ...LONG, price: priceAtR("LONG", 1.0), params: P });
+    expect(out.lockPrice).toBe(0);
+    expect(out.lockR).toBe(0);
+    expect(out.peakR).toBeCloseTo(1.0, 6);
+    expect(out.changed).toBe(true); // the peak moved even though the lock did not
+    expect(out.exit).toBeNull();
+  });
+});
+
+describe("rLockStep — ratchet (one-way)", () => {
+  it("LONG: locks to the whole step once past startR", () => {
+    // peak 3.2R → lock = 1.5 + floor(1.7/1)*1 = 2.5R → 103.75
+    const out = rLockStep({ ...LONG, price: priceAtR("LONG", 3.2), params: P });
+    expect(out.peakR).toBeCloseTo(3.2, 6);
+    expect(out.lockR).toBeCloseTo(2.5, 6);
+    expect(out.lockPrice).toBeCloseTo(103.75, 6);
+    expect(out.exit).toBeNull();
+  });
+
+  it("SHORT: locks BELOW entry (a mirrored price) once past startR", () => {
+    const out = rLockStep({ ...SHORT, price: priceAtR("SHORT", 3.2), params: P });
+    expect(out.lockR).toBeCloseTo(2.5, 6);
+    expect(out.lockPrice).toBeCloseTo(96.25, 6);
+  });
+
+  it("never walks the lock back down when price retraces but stays off the rung", () => {
+    // Prior rung 2.5R (103.75); a sample at 2.6R is below the rung price so it
+    // must NOT move the lock, nor trigger an exit.
+    const out = rLockStep({
+      ...LONG,
+      price: priceAtR("LONG", 2.6),
+      params: P,
+      state: { peakR: 3.2, lockPrice: 103.75 },
+    });
+    expect(out.lockPrice).toBeCloseTo(103.75, 6);
+    expect(out.exit).toBeNull();
+  });
+
+  it("SHORT: a fresh farther price advances the lock in the trade's favour", () => {
+    const out = rLockStep({
+      ...SHORT,
+      price: priceAtR("SHORT", 4),
+      params: P,
+      state: { peakR: 3.2, lockPrice: 96.25 },
+    });
+    // peak 4R → lock = 1.5 + floor(2.5) = 3.5R → 94.75
+    expect(out.lockPrice).toBeCloseTo(94.75, 6);
+  });
+});
+
+describe("rLockStep — exit ordering (stop before lock before max)", () => {
+  it("stands down when the ORIGINAL stop is breached, even if the rung also is", () => {
+    const out = rLockStep({
+      ...LONG,
+      price: 98, // below the 98.5 stop AND below the 103.75 rung
+      params: P,
+      state: { peakR: 3.2, lockPrice: 103.75 },
+    });
+    expect(out.exit).toBeNull();
+    expect(out.changed).toBe(false);
+    expect(out.lockPrice).toBeCloseTo(103.75, 6); // untouched — the book closes it
+  });
+
+  it("LONG: exits on the STORED rung (checked before any ratchet from this sample)", () => {
+    const out = rLockStep({
+      ...LONG,
+      price: priceAtR("LONG", 2.4), // 103.6 ≤ 103.75 rung
+      params: P,
+      state: { peakR: 3.2, lockPrice: 103.75 },
+    });
+    expect(out.exit).toEqual({
+      reason: "Trail Lock",
+      rungPrice: 103.75,
+      lockR: 2.5,
+    });
+    expect(out.changed).toBe(false);
+  });
+
+  it("SHORT: exits on the stored rung when price trades back up to it", () => {
+    const out = rLockStep({
+      ...SHORT,
+      price: 96.3, // ≥ 96.25 rung
+      params: P,
+      state: { peakR: 3.2, lockPrice: 96.25 },
+    });
+    expect(out.exit?.reason).toBe("Trail Lock");
+    expect(out.exit?.rungPrice).toBeCloseTo(96.25, 6);
+  });
+
+  it("takes the max-target full exit once curR reaches maxR", () => {
+    const out = rLockStep({ ...LONG, price: priceAtR("LONG", 6), params: P });
+    expect(out.exit).toEqual({ reason: "R-Lock Max", rungPrice: 109, lockR: 6 });
+    expect(out.peakR).toBeCloseTo(6, 6);
+  });
+
+  it("prefers the max target over a stale rung when a gap blows past both", () => {
+    const out = rLockStep({
+      ...LONG,
+      price: priceAtR("LONG", 7),
+      params: P,
+      state: { peakR: 3.2, lockPrice: 103.75 },
+    });
+    expect(out.exit?.reason).toBe("R-Lock Max");
+    expect(out.exit?.lockR).toBe(6);
+  });
+
+  it("reports no exit and no change on a quiet sample", () => {
+    // price 104 (2.667R) sits ABOVE the 103.75 rung and does not exceed the
+    // prior peak of 3.2R, so nothing moves and nothing closes.
+    const out = rLockStep({
+      ...LONG,
+      price: 104,
+      params: P,
+      state: { peakR: 3.2, lockPrice: 103.75 },
+    });
+    expect(out).toEqual({
+      peakR: 3.2,
+      lockPrice: 103.75,
+      lockR: 2.5, // the rung is still reported; only the FILL/store was unchanged
+      changed: false,
+      exit: null,
+    });
+  });
+});
+
+describe("lockRFromPrice", () => {
+  it("inverts a LONG lock price back to R", () => {
+    expect(lockRFromPrice({ ...LONG, lockPrice: 103.75 })).toBeCloseTo(2.5, 6);
+  });
+  it("inverts a SHORT lock price back to R", () => {
+    expect(lockRFromPrice({ ...SHORT, lockPrice: 96.25 })).toBeCloseTo(2.5, 6);
+  });
+  it("returns 0 for an unlocked (0) lock price or a zero risk", () => {
+    expect(lockRFromPrice({ ...LONG, lockPrice: 0 })).toBe(0);
+    expect(lockRFromPrice({ side: "LONG", entryPrice: 100, slPrice: 100, lockPrice: 105 })).toBe(0);
+  });
+});

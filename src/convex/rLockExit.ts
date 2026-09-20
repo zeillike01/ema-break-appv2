@@ -178,6 +178,7 @@ export const layer2ExitTick = action({
       const realizedR = risk > 0 ? move / risk : 0;
       const barsHeld = Math.round((now - trade.entryTime) / 900_000);
 
+      let closeOk = true;
       await ctx
         .runMutation(api.paperTrading.closeTrade, {
           id: trade._id,
@@ -197,8 +198,15 @@ export const layer2ExitTick = action({
           volAtEntry: trade.volPct ?? undefined,
         })
         .catch((e: any) => {
+          // AUDIT FIX (2026-09-20): a failed close must NOT be counted as a
+          // close nor logged as one. The row stays open and the chained
+          // resolveLayer2Exits below owns it — the old code incremented
+          // `closed` and printed a success line for a write that never landed,
+          // so the tick summary could claim closes that did not happen.
+          closeOk = false;
           results.push(`${trade.coin}: r-lock close FAILED — ${e?.message ?? e}`);
         });
+      if (!closeOk) continue;
       closed++;
       results.push(
         `${trade.coin}: ${step.exit.reason} — rung ${step.exit.lockR.toFixed(2)}R breached, filled at ` +
