@@ -427,6 +427,87 @@ async function main(): Promise<void> {
     );
   }
   console.log(`months with positive lock net/t: ${monthsLockPositive}/${months.length}`);
+  const apr = lock.filter((t) => monthOf(t.entryTime) === "2026-04");
+  console.log(
+    `month concentration: April 2026 alone ${r3(stats(apr).net)}R over ${apr.length}t — the other six months sum ${r3(sLock.net - stats(apr).net)}R`,
+  );
+
+  // ── Drawdown anatomy: episodes vs steady bleed ─────────────────────────────
+  // A book whose DD is a handful of deep EPISODES needs portfolio/regime
+  // controls; one that bleeds evenly needs per-trade edge. This tells us which.
+  type Episode = { peakTime: number; troughTime: number; depth: number; rows: Row[] };
+  const ddAnatomy = (rows: Row[], minDepth: number): Episode[] => {
+    const chrono = [...rows].sort((a, b) => a.exitTime - b.exitTime);
+    const eps: Episode[] = [];
+    let cum = 0, peak = 0, peakTime = chrono[0]?.entryTime ?? 0;
+    let cur: Episode | null = null;
+    for (const t of chrono) {
+      cum += t.r;
+      if (cum > peak) {
+        peak = cum;
+        peakTime = t.exitTime;
+        if (cur) { eps.push(cur); cur = null; }
+        continue;
+      }
+      const depth = peak - cum;
+      if (!cur) {
+        if (depth >= minDepth) cur = { peakTime, troughTime: t.exitTime, depth, rows: [t] };
+        continue;
+      }
+      cur.rows.push(t);
+      if (depth > cur.depth) { cur.depth = depth; cur.troughTime = t.exitTime; }
+    }
+    if (cur) eps.push(cur);
+    return eps.sort((a, b) => b.depth - a.depth);
+  };
+
+  const eps = ddAnatomy(lock, 15);
+  console.log("\n── DRAWDOWN ANATOMY · R-LOCK book (episodes ≥ 15R deep) ──");
+  console.log(`  ${eps.length} episodes ≥15R · deepest ${num(eps[0]?.depth ?? 0, 1)}R · total episode depth ${num(eps.reduce((a, e) => a + e.depth, 0), 1)}R vs maxDD ${num(sLock.maxDDr, 1)}R`);
+  const topR = eps.reduce((a, e) => a + e.rows.reduce((x, t) => x + t.r, 0), 0);
+  for (const e of eps.slice(0, 3)) {
+    const days = (e.troughTime - e.peakTime) / 86_400_000;
+    const byPair = new Map<string, number>();
+    for (const t of e.rows) byPair.set(t.pair, (byPair.get(t.pair) ?? 0) + t.r);
+    const worst = [...byPair].sort((a, b) => a[1] - b[1]).slice(0, 4).map(([p, r]) => `${p} ${r3(r)}`).join(" · ");
+    const longs = e.rows.filter((t) => t.side === "LONG").length;
+    console.log(
+      `  ${num(e.depth, 1).padStart(6)}R  ${monthOf(e.peakTime)}→${new Date(e.troughTime).toISOString().slice(0, 10)}  ${num(days, 1).padStart(5)}d  ${String(e.rows.length).padStart(4)}t (${longs}L/${e.rows.length - longs}S)  net ${r3(e.rows.reduce((x, t) => x + t.r, 0))}R`,
+    );
+    console.log(`          worst pairs: ${worst}`);
+  }
+  console.log(`  ${pct((topR / sLock.net) * 100)} of the book's net sits inside these episode windows`);
+
+  // Concurrency: how many positions the book holds at once (uncapped here —
+  // both books cap count; neither caps same-side exposure).
+  const evs: Array<{ t: number; d: number; side: string }> = [];
+  for (const t of lock) {
+    evs.push({ t: t.entryTime, d: 1, side: t.side });
+    evs.push({ t: t.exitTime, d: -1, side: t.side });
+  }
+  evs.sort((a, b) => a.t - b.t || a.d - b.d);
+  let open = 0, maxCon = 0, maxConAt = 0;
+  const conHist = new Map<number, number>();
+  for (const e of evs) {
+    open += e.d;
+    conHist.set(open, (conHist.get(open) ?? 0) + 1);
+    if (open > maxCon) { maxCon = open; maxConAt = e.t; }
+  }
+  // side mix while at/above 15 concurrent (the cluster regime)
+  let cl = 0, cs = 0;
+  const openSides: string[] = [];
+  for (const e of evs) {
+    if (e.d === 1) openSides.push(e.side); else openSides.splice(openSides.lastIndexOf(e.side), 1);
+    if (openSides.length >= 15) { cl += openSides.filter((x) => x === "LONG").length; cs += openSides.filter((x) => x === "SHORT").length; }
+  }
+  const running = cl + cs;
+  console.log(
+    `\n  concurrency: max ${maxCon} (${monthOf(maxConAt)}) · mean ${num(lock.reduce((a, t) => a + 1, 0) / 184, 1)} trades/day · while ≥15 open: ${pct((cl / Math.max(1, running)) * 100)} long`,
+  );
+  const activeBars = [...conHist].filter(([n]) => n > 0).flatMap(([n, c]) => Array(c).fill(n));
+  const meanCon = activeBars.reduce((a, b) => a + b, 0) / Math.max(1, activeBars.length);
+  const shareHigh = activeBars.filter((n) => n >= 15).length / Math.max(1, activeBars.length);
+  console.log(`              mean open positions ${num(meanCon, 1)} · ${pct(shareHigh * 100)} of position-time at ≥15 open`);
 
   // ── Sides ───────────────────────────────────────────────────────────────────
   console.log("\n── BY SIDE ──");
