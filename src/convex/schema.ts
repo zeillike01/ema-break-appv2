@@ -75,7 +75,14 @@ const schema = defineSchema(
       tpPrice: v.number(),
       sizeCoin: v.number(),
       leverage: v.number(),
-      // R-lock trailing exit state (tpMode rlock)
+      // R-lock trailing exit (2026-09-20). The three parameters are stamped on
+      // the trade at entry (config changes are entry-scoped, exactly like
+      // takeProfitPct) so the exit tick never needs a config read and a trade
+      // always closes under the policy it was opened with. `trailStartR`
+      // undefined/<= 0 = no lock (fixed TP, previous behaviour).
+      trailStartR: v.optional(v.number()),    // R multiple where locking starts
+      trailStepR: v.optional(v.number()),     // ratchet step in R
+      trailMaxR: v.optional(v.number()),      // full-exit level in R
       trailPeakR: v.optional(v.number()),     // best R multiple reached since entry
       trailLockPrice: v.optional(v.number()), // current locked exit price (0 = not locked yet)
       status: v.string(),          // "open" | "closed"
@@ -718,6 +725,14 @@ const schema = defineSchema(
       leverage: v.number(),
       orderId: v.optional(v.string()),      // exchange order id on success
       externalOid: v.optional(v.string()),  // idempotency external id sent with the order
+      // R-lock trailing exit (2026-09-20) — same semantics as paperTrades.
+      // The exchange SL stays attached as the crash floor; the lock is
+      // enforced bot-side on the 15m exit tick (see r-lock.ts).
+      trailStartR: v.optional(v.number()),
+      trailStepR: v.optional(v.number()),
+      trailMaxR: v.optional(v.number()),
+      trailPeakR: v.optional(v.number()),
+      trailLockPrice: v.optional(v.number()),
       // Close side (filled server-side by liveExitTick / manual close)
       exitPrice: v.optional(v.number()),
       exitTime: v.optional(v.number()),

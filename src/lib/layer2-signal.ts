@@ -26,6 +26,17 @@ export interface StrategyConfig {
   // more at 1.5R than 2R (54.5% WR +9.4R vs 48.5% +8.4R on the Sep 2-9
   // stream). null = fall back to takeProfitPct (the long leg always uses it).
   shortTakeProfitPct: number | null;
+  // ── R-LOCK TRAILING EXIT (2026-09-20, both books) ──
+  // Replaces the fixed TP with a stepped trailing lock once the trade has run
+  // `trailLockStartR` in profit. See src/lib/r-lock.ts for the full rationale
+  // and the out-of-sample numbers (25 pairs, 2026-05-28 → 09-13): a fixed 2R
+  // target measured -0.062 R/trade, the lock +0.038 — the edge is the right
+  // tail a fixed target structurally cannot reach.
+  // `trailLockStartR <= 0` (or undefined after resolve) disables the lock and
+  // restores the fixed TP for that book.
+  trailLockStartR: number;
+  trailLockStepR: number;
+  trailLockMaxR: number;
   // Risk per trade as a percent of the book balance (2026-09-10): the paper
   // engine sizes positions as balance × riskPct/100, compounding with the
   // rolling account balance exactly like before — the constant is now a
@@ -342,6 +353,15 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   longTrendGate: true,
   shortTrendGate: true,
   shortTakeProfitPct: null, // null = shorts use takeProfitPct (2R); live set to 2.25 (1.5R) 2026-09-09
+  // R-lock trailing exit (2026-09-20): start 1.5R, 0.25R ratchet, 6R full
+  // exit. Measured on the project's backtest engine over the full kline cache
+  // and positive in-sample, in all five out-of-sample months, on both sides,
+  // and across the whole startR 1.0-2.0 / maxR 3-12 plateau — the flat
+  // parameter surface is what separates this from the EMA30 entry gates,
+  // which peaked at a single tuned threshold and died out-of-sample.
+  trailLockStartR: 1.5,
+  trailLockStepR: 0.25,
+  trailLockMaxR: 6,
   riskPct: 1, // 1% of balance per trade (was the hardcoded RISK_PCT constant, 2026-09-09)
 };
 
@@ -445,6 +465,19 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     longTrendGate: c.longTrendGate ?? DEFAULT_CONFIG.longTrendGate,
     shortTrendGate: c.shortTrendGate ?? DEFAULT_CONFIG.shortTrendGate,
     shortTakeProfitPct: c.shortTakeProfitPct ?? DEFAULT_CONFIG.shortTakeProfitPct,
+    // R-lock (2026-09-20): numbers pass through with 0-preservation so a row
+    // can disable the lock by storing 0 — `??` alone would resurrect the
+    // default and the panel switch would silently do nothing.
+    trailLockStartR:
+      typeof c.trailLockStartR === "number" ? c.trailLockStartR : DEFAULT_CONFIG.trailLockStartR,
+    trailLockStepR:
+      typeof c.trailLockStepR === "number" && c.trailLockStepR > 0
+        ? c.trailLockStepR
+        : DEFAULT_CONFIG.trailLockStepR,
+    trailLockMaxR:
+      typeof c.trailLockMaxR === "number" && c.trailLockMaxR > 0
+        ? c.trailLockMaxR
+        : DEFAULT_CONFIG.trailLockMaxR,
     riskPct: c.riskPct ?? DEFAULT_CONFIG.riskPct,
   };
 }

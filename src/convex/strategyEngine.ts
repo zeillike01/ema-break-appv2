@@ -42,6 +42,8 @@ import {
   resolvePaperConfig,
   resolveFundingRate,
 } from "../lib/layer2-signal";
+// R-lock trailing exit (2026-09-20) — see src/lib/r-lock.ts.
+import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { buildTradeEnrichment } from "./paperTrading";
 
 // ── Constants ──
@@ -283,6 +285,11 @@ export const updateConfig = mutation({
     // Explicit null (blank in the panel) clears the override so shorts fall
     // back to the shared takeProfitPct.
     shortTakeProfitPct: v.optional(v.union(v.null(), v.number())),
+    // R-lock trailing exit (2026-09-20, both books): replaces the fixed TP
+    // with a stepped trailing lock. startR <= 0 disables it. See r-lock.ts.
+    trailLockStartR: v.optional(v.number()),
+    trailLockStepR: v.optional(v.number()),
+    trailLockMaxR: v.optional(v.number()),
     // Risk per trade (2026-09-10): percent of book balance risked per entry.
     // Paper engine sizes as balance × riskPct/100 (compounding); live keeps
     // its own UI knob on the liveAccount doc.
@@ -908,9 +915,25 @@ async function processPair(
     const slPrice = signal.side === "LONG"
       ? entryPrice * (1 - slPct)
       : entryPrice * (1 + slPct);
-    const tpPrice = signal.side === "LONG"
-      ? entryPrice * (1 + tpPct)
-      : entryPrice * (1 - tpPct);
+    const stopDistPrice = entryPrice * slPct;
+
+    // R-LOCK TRAILING EXIT (2026-09-20). When the lock is armed the stored
+    // `tpPrice` becomes the lock's MAX-TARGET price (trailLockMaxR × the stop
+    // distance) rather than the fixed takeProfitPct: a fixed 2R target is
+    // exactly what the lock exists to remove, and leaving it in place would
+    // close every winner before the ratchet could ever matter. The lock
+    // parameters are stamped onto the trade so the exit tick closes it under
+    // the policy it was opened with (config changes stay entry-scoped, same
+    // rule as takeProfitPct). See src/lib/r-lock.ts for the measurement.
+    const lockOn = rLockEnabled({ startR: cfg.trailLockStartR });
+    const lockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 6;
+    const tpPrice = lockOn
+      ? signal.side === "LONG"
+        ? entryPrice + stopDistPrice * lockMaxR
+        : entryPrice - stopDistPrice * lockMaxR
+      : signal.side === "LONG"
+        ? entryPrice * (1 + tpPct)
+        : entryPrice * (1 - tpPct);
 
     // Position sizing — read actual balance, risk cfg.riskPct % of it
     // (config knob 2026-09-10; compounding unchanged: paper balance already
@@ -918,7 +941,6 @@ async function processPair(
     // 100× the size — 0.1%..10%.
     const riskPct = Math.min(10, Math.max(0.1, cfg.riskPct ?? RISK_PCT * 100));
     const riskAmount = (balance * riskPct) / 100;
-    const stopDistPrice = entryPrice * slPct;
     const sizeCoin = riskAmount / stopDistPrice;
 
     // ANALYTICS FINDING (2026-09-03): blocklisted pairs (ENA) are negative in
@@ -943,6 +965,11 @@ async function processPair(
       entryPrice,
       slPrice,
       tpPrice,
+      // R-lock policy this position closes under (2026-09-20). Left undefined
+      // when the lock is off so the row keeps meaning "fixed TP".
+      trailStartR: lockOn ? cfg.trailLockStartR : undefined,
+      trailStepR: lockOn ? cfg.trailLockStepR : undefined,
+      trailMaxR: lockOn ? lockMaxR : undefined,
       sizeCoin,
       leverage: LEVERAGE,
       entryTime: now,

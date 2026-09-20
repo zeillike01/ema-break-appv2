@@ -65,7 +65,7 @@ interface FieldDef {
 const GROUPS: Record<FieldDef["group"], { icon: typeof Gauge; blurb: string }> = {
   EMA: { icon: Gauge, blurb: "Fast/slow EMA cross on closed 15m candles" },
   Scoring: { icon: SlidersHorizontal, blurb: "Min score + conviction gap, and order-flow weights" },
-  Risk: { icon: ShieldAlert, blurb: "SL / TP distance and fee model applied to every entry" },
+  Risk: { icon: ShieldAlert, blurb: "SL / TP distance, the R-lock trailing exit, and the fee model" },
   Filters: { icon: Filter, blurb: "Liquidity & volatility gates that block entries" },
   Breaker: { icon: CircuitBoard, blurb: "Pause entries while recent results degrade (paper only)" },
   Advisor: { icon: Radar, blurb: "4H divergence & volume-exhaustion veto layer" },
@@ -90,6 +90,20 @@ const FIELDS: FieldDef[] = [
   { key: "stopLossPct", label: "Stop loss", type: "number", min: 0.1, max: 10, step: 0.1, group: "Risk", suffix: "%" },
   { key: "takeProfitPct", label: "Take profit", type: "number", min: 0.1, max: 20, step: 0.1, group: "Risk", suffix: "%" },
   { key: "shortTakeProfitPct", label: "TP · short (blank = shared)", type: "number", min: 0.1, max: 20, step: 0.05, group: "Risk", suffix: "%", emptyIsNull: true },
+  // R-lock trailing exit (2026-09-20) — BOTH books. Once the trade has run
+  // `trailLockStartR` in profit the fixed TP above is replaced by a stepped
+  // trailing lock: the exit ratchets up one `trailLockStepR` at a time and
+  // a full exit sits at `trailLockMaxR`. Measured on the project's own
+  // backtest engine (25 pairs, May 28 → Sep 13, 1,878 out-of-sample signals,
+  // NET of fees): fixed 2R = −0.062 R/trade (−111.5R); lock from 1.5R with a
+  // 0.25R step and 6R cap = +0.038 R/trade (+70.6R). The edge is the right
+  // tail a fixed target cannot reach — 110 OOS exits above 2R under the lock,
+  // structurally impossible under a 2R cap. Positive in-sample too (+0.139),
+  // in all five OOS months, on both sides, and across a plateau of settings.
+  // `trailLockStartR` = 0 turns the lock off (back to the fixed TP).
+  { key: "trailLockStartR", label: "R-lock · start (0 = off)", type: "number", min: 0, max: 5, step: 0.25, group: "Risk", suffix: "R" },
+  { key: "trailLockStepR", label: "R-lock · ratchet step", type: "number", min: 0.05, max: 1, step: 0.05, group: "Risk", suffix: "R" },
+  { key: "trailLockMaxR", label: "R-lock · max target", type: "number", min: 1, max: 20, step: 0.5, group: "Risk", suffix: "R" },
   { key: "feePct", label: "Fees (round trip)", type: "number", min: 0, max: 1, step: 0.01, group: "Risk", suffix: "%" },
   // Filters
   { key: "spreadTight", label: "Spread tight", type: "number", min: 0, max: 0.5, step: 0.01, group: "Filters", suffix: "%" },
@@ -840,7 +854,10 @@ export function StrategyConfigPanel() {
         <div className="flex items-center justify-between rounded-2xl border border-white/70 bg-white/50 px-4 py-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] text-xs text-slate-600 backdrop-blur-md">
           <span className="font-semibold text-slate-700">EMA {local.emaFast ?? "?"}/{local.emaSlow ?? "?"}</span>
           <span className="font-mono font-bold text-slate-900 tracking-tight">
-            SL {local.stopLossPct ?? "?"}% · TP {local.takeProfitPct ?? "?"}%
+            SL {local.stopLossPct ?? "?"}% · TP{" "}
+            {Number(local.trailLockStartR ?? 0) > 0
+              ? `R-lock ${local.trailLockStartR}R→max ${local.trailLockMaxR ?? "?"}R`
+              : `${local.takeProfitPct ?? "?"}%`}
           </span>
         </div>
 

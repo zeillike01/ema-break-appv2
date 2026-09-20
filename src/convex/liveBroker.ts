@@ -58,6 +58,8 @@ import {
 } from "../lib/mexc/mexcFetchers";
 import { newestClosedBarOpen } from "./htfCache";
 import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
+// R-lock trailing exit (2026-09-20) — see src/lib/r-lock.ts.
+import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { buildTradeEnrichment } from "./paperTrading";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
@@ -120,7 +122,10 @@ function creds(): { key: string; secret: string } | null {
 
 // ── Signed private request (contract.mexc.com v1 header signing) ──
 
-async function privateRequest(
+// Exported (2026-09-20) so the R-lock exit pass (convex/rLockExit.ts) can
+// market-close a live position on the same signed v1 path without carrying a
+// second copy of the header-signing code.
+export async function privateRequest(
   method: "GET" | "POST",
   path: string,
   body?: Record<string, unknown>,
@@ -421,7 +426,9 @@ async function fetchAssets(): Promise<{
 }
 
 /** Current open positions, mapped to a presence key: "SYMBOL_sideNum". */
-async function fetchOpenPositions(): Promise<
+// Exported (2026-09-20) for the R-lock exit pass (convex/rLockExit.ts), which
+// needs the same exchange-truth position sizes before market-closing a rung.
+export async function fetchOpenPositions(): Promise<
   Map<string, { vol: number; avgPrice: number; positionId: string | number | null }>
 > {
   const data = (await privateRequest("GET", "/api/v1/private/position/open_positions")) ?? [];
@@ -953,6 +960,20 @@ async function processPairLive(
     let bracketTp = tpPrice;
     let exchangeStop = false;
     let bracketNote = "";
+
+    // ── R-LOCK TRAILING EXIT (2026-09-20) ──
+    // When the lock is armed the exchange bracket's TP becomes the lock's
+    // MAX-TARGET price instead of the fixed takeProfitPct. A fixed 2R bracket
+    // would close every winner before the ratchet could ever matter, and the
+    // whole measured edge is the right tail a 2R cap structurally cannot
+    // reach (see src/lib/r-lock.ts for the numbers). The SL stays exactly
+    // where it was: it is the crash floor the bot-side ratchet sits above, so
+    // a dead bot still gets the original protection. The bot closes early
+    // when a locked rung is breached (rLockExit.liveRLockTick, its own 5-min
+    // cron); the exchange order remains the backstop. Params are stamped on
+    // the row so a config change never re-prices an open position.
+    const lockOn = rLockEnabled({ startR: cfg.trailLockStartR });
+    const lockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 6;
     try {
       const pos = await findNewPosition(pair);
       if (pos) {
@@ -961,7 +982,13 @@ async function processPairLive(
           const slPct = cfg.stopLossPct / 100;
           const tpPct = cfg.takeProfitPct / 100;
           bracketSl = signal.side === "LONG" ? entryPx * (1 - slPct) : entryPx * (1 + slPct);
-          bracketTp = signal.side === "LONG" ? entryPx * (1 + tpPct) : entryPx * (1 - tpPct);
+          bracketTp = lockOn
+            ? signal.side === "LONG"
+              ? entryPx * (1 + slPct * lockMaxR)
+              : entryPx * (1 - slPct * lockMaxR)
+            : signal.side === "LONG"
+              ? entryPx * (1 + tpPct)
+              : entryPx * (1 - tpPct);
         }
         const attach = await attachBracket({
           pair,
@@ -989,6 +1016,11 @@ async function processPairLive(
       entryPrice: entryPx,
       slPrice: exchangeStop ? bracketSl : slPrice,
       tpPrice: exchangeStop ? bracketTp : tpPrice,
+      // R-lock policy this position closes under (2026-09-20). Left undefined
+      // when the lock is off so the row keeps meaning "fixed TP".
+      trailStartR: lockOn ? cfg.trailLockStartR : undefined,
+      trailStepR: lockOn ? cfg.trailLockStepR : undefined,
+      trailMaxR: lockOn ? lockMaxR : undefined,
       volContracts: vol,
       notionalUsd,
       marginUsd,

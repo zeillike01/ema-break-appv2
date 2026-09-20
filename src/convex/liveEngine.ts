@@ -496,6 +496,10 @@ export const recordLiveEntry = mutation({
     entryPrice: v.optional(v.number()),
     slPrice: v.number(),
     tpPrice: v.number(),
+    // R-lock trailing exit policy (2026-09-20). Omitted = fixed TP.
+    trailStartR: v.optional(v.number()),
+    trailStepR: v.optional(v.number()),
+    trailMaxR: v.optional(v.number()),
     volContracts: v.number(),
     notionalUsd: v.number(),
     marginUsd: v.number(),
@@ -552,6 +556,11 @@ export const recordLiveEntry = mutation({
       entryPrice: args.entryPrice,
       slPrice: args.slPrice,
       tpPrice: args.tpPrice,
+      trailStartR: args.trailStartR,
+      trailStepR: args.trailStepR,
+      trailMaxR: args.trailMaxR,
+      trailPeakR: 0,
+      trailLockPrice: 0,
       volContracts: args.volContracts,
       notionalUsd: args.notionalUsd,
       marginUsd: args.marginUsd,
@@ -711,6 +720,39 @@ async function recomputeLiveStats(ctx: MutationCtx) {
 }
 
 /** Mark a live trade closed after the exchange close order was accepted. */
+/**
+ * Persist R-lock trailing state (2026-09-20) — the live twin of
+ * paperTrading.setTrailState. The 15m exit tick sees ONE price per run, so
+ * the running peak has to live on the row or the lock could never ratchet.
+ * One-way on both fields: a stale or overlapping tick must never walk the
+ * lock back down (that would silently resurface a full-R loss the lock had
+ * already banked).
+ */
+export const setLiveTrailState = mutation({
+  args: {
+    id: v.id("liveTrades"),
+    peakR: v.number(),
+    lockPrice: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade || trade.status !== "open") return false;
+    const isLong = trade.type === "LONG";
+    const curLock = trade.trailLockPrice ?? 0;
+    const nextLock =
+      curLock > 0 && args.lockPrice > 0
+        ? isLong
+          ? Math.max(curLock, args.lockPrice)
+          : Math.min(curLock, args.lockPrice)
+        : args.lockPrice > 0
+          ? args.lockPrice
+          : curLock;
+    const nextPeak = Math.max(trade.trailPeakR ?? 0, args.peakR);
+    await ctx.db.patch(args.id, { trailPeakR: nextPeak, trailLockPrice: nextLock });
+    return true;
+  },
+});
+
 export const markLiveClosed = mutation({
   args: {
     id: v.id("liveTrades"),

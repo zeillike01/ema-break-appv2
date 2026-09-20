@@ -1,0 +1,413 @@
+/**
+ * R-LOCK EXIT PASS (2026-09-20) — cron front-end for both books.
+ *
+ * The R-lock's "close early on a breached rung" decision has to happen BEFORE
+ * the book's own fixed SL/TP check, or the fixed TP would close the winner
+ * first. That ordering is why these live here rather than inside
+ * `resolveLayer2Exits` / `liveExitTick`, both of which sit deep inside files
+ * far larger than the editing path can reach. No existing exit logic was
+ * touched: each pass owns the rungs and leaves everything else to the tick it
+ * already had, so if a pass fails the book still exits exactly as before.
+ *
+ * WHAT EACH PASS DOES
+ *   1. advance the R-lock on every ARMED open trade (trailStartR > 0, stamped
+ *      at entry — see strategyEngine / liveBroker.processPairLive) from one
+ *      fresh price;
+ *   2. persist the peak/lock: a poll sees ONE price per run, so the running
+ *      peak has to live on the row or the lock could never ratchet;
+ *   3. close any trade whose locked rung was breached — AT MARKET, at the
+ *      sampled price, not at the rung (see the note in each handler for why
+ *      that distinction is deliberate and not a rounding detail).
+ *
+ * TWO CRONS, DELIBERATELY DIFFERENT
+ *   - paper: `layer2-exit-tick` (5 min) calls `layer2ExitTick`, which runs the
+ *     lock pass and then `resolveLayer2Exits`. Paper has NO exchange bracket,
+ *     so this tick is its only exit path and the chaining keeps the SL/TP
+ *     decision on the same run as the lock decision.
+ *   - live: `live-rlock-tick` (5 min, :02/:07/… phase) calls `liveRLockTick`
+ *     and NOTHING else. `live-exit` keeps its own 15-minute slot for brackets
+ *     and settlement. Separating them removes a double-close window: the lock
+ *     writes its close to the ledger inside its run and the two crons never
+ *     share a slot, so the bracket tick can never re-read a just-closed
+ *     position and fire a second close order for the same vol (which on a flat
+ *     MEXC account would open an opposite position).
+ *
+ * SEMANTICS live in src/lib/r-lock.ts (shared, pure, unit-testable). The
+ * DECISION rule is byte-for-byte the backtest engine's tpMode "rlock" — where
+ * the edge was measured (fixed 2R = −0.062 R/trade out-of-sample, the lock =
+ * +0.038 R/trade on the same 1,878 signals) — and is verified against that
+ * engine's own code by a 40,000-run randomised parity test. The FILL price is
+ * deliberately NOT the backtest's: see the sampled-price note below.
+ *
+ * COST: one batched public ticker call per pass. Live additionally makes one
+ * private open-positions call, because it must size its close from exchange
+ * truth. A run with nothing armed returns before any fetch, and a trade with no
+ * lock params is left completely alone.
+ */
+"use node";
+
+import { action } from "./_generated/server";
+import { api } from "./_generated/api";
+import { toMexcSymbol } from "../lib/tracked-pairs";
+import { fetchAllTickers, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
+import { rLockEnabled, rLockStep } from "../lib/r-lock";
+import { privateRequest, fetchOpenPositions } from "./liveBroker";
+import { estimateExit, expectedExitPrice } from "../lib/live-math";
+
+const TAKER_FEE = 0.0006; // 0.06% taker — entry was market, and so is this exit
+const EXIT_SLIP_BPS = 3; // matches resolveLayer2Exits' SL/stop-exit slippage
+
+/** Batched price map with a per-pair fallback (same rule as both exit ticks). */
+async function priceMapFor(pairs: string[]): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  let tickerMap: Awaited<ReturnType<typeof fetchAllTickers>> | undefined;
+  try {
+    tickerMap = await fetchAllTickers();
+  } catch {
+    tickerMap = undefined;
+  }
+  const missing = tickerMap
+    ? pairs.filter((p) => !((tickerMap!.get(p)?.last ?? 0) > 0))
+    : pairs;
+  await Promise.all(
+    missing.map(async (p) => {
+      try {
+        const px = await fetchTickerPrice(p);
+        if (px && px > 0) map.set(p, px);
+      } catch { /* keep going */ }
+    }),
+  );
+  if (tickerMap) {
+    for (const p of pairs) {
+      const last = tickerMap.get(p)?.last;
+      if (last && last > 0) map.set(p, last);
+    }
+  }
+  return map;
+}
+
+/**
+ * PAPER — advance the layer2 r-lock, then run the book's own exit tick.
+ * Armed trades close here when a locked rung is breached; everything else is
+ * left to resolveLayer2Exits exactly as before.
+ */
+export const layer2ExitTick = action({
+  args: {},
+  handler: async (ctx): Promise<{
+    status: string;
+    checked: number;
+    closed: number;
+    locked: number;
+    peakAdvanced: number;
+    results: string[];
+  }> => {
+    const results: string[] = [];
+    let closed = 0;
+    let peakAdvanced = 0;
+
+    const openTrades: any[] = await ctx
+      .runQuery(api.paperTrading.getOpenLayer2Trades)
+      .catch(() => []);
+    const armed = openTrades.filter((t: any) => rLockEnabled({ startR: t.trailStartR }));
+    if (armed.length === 0) {
+      // Nothing locked — straight through to the normal exit handling.
+      const base: any = await ctx.runAction(api.strategyEngine.resolveLayer2Exits, {});
+      return {
+        status: base?.status ?? "ok",
+        checked: base?.checked ?? 0,
+        closed: base?.closed ?? 0,
+        locked: 0,
+        peakAdvanced: 0,
+        results: [...results, ...(base?.results ?? [])],
+      };
+    }
+
+    const pairs = [...new Set(armed.map((t: any) => t.coin))];
+    const priceMap = await priceMapFor(pairs);
+    const now = Date.now();
+
+    for (const trade of armed) {
+      const price = priceMap.get(trade.coin);
+      if (!price || price <= 0) {
+        results.push(`${trade.coin}: r-lock skip (no price)`);
+        continue;
+      }
+      const isLong = trade.type === "LONG";
+      const params = {
+        startR: Number(trade.trailStartR),
+        stepR: Number(trade.trailStepR ?? 0),
+        maxR: Number(trade.trailMaxR ?? 0),
+      };
+      const step = rLockStep({
+        side: isLong ? "LONG" : "SHORT",
+        entryPrice: trade.entryPrice,
+        slPrice: trade.slPrice,
+        price,
+        params,
+        state: { peakR: trade.trailPeakR ?? 0, lockPrice: trade.trailLockPrice ?? 0 },
+      });
+      if (step.changed) {
+        await ctx
+          .runMutation(api.paperTrading.setTrailState, {
+            tradeId: trade._id,
+            peakR: step.peakR,
+            lockPrice: step.lockPrice,
+          })
+          .catch(() => {});
+        peakAdvanced++;
+      }
+      if (!step.exit) continue;
+
+      // FILL AT THE SAMPLED PRICE, NOT AT THE RUNG. The rung decided WHEN to
+      // exit; the fill is a market order at whatever price this 5-minute tick
+      // sampled. The backtest books at the rung (it assumes a resting order),
+      // but booking that here would flatter the book and, worse, make paper
+      // disagree with what the live market order actually fills.
+      const exitPrice = isLong
+        ? price * (1 - EXIT_SLIP_BPS / 10_000)
+        : price * (1 + EXIT_SLIP_BPS / 10_000);
+      const risk = Math.abs(trade.entryPrice - trade.slPrice);
+      const side = isLong ? 1 : -1;
+      const notional = trade.entryPrice * trade.sizeCoin;
+      const totalFees = notional * TAKER_FEE * 2; // market in, market out
+      const grossPnl = (exitPrice - trade.entryPrice) * trade.sizeCoin * side;
+      const pnlUsd = grossPnl - totalFees;
+      const marginUsd = notional / (trade.leverage || 50);
+      const pnlPercent = (pnlUsd / marginUsd) * 100;
+      const move = side * (exitPrice - trade.entryPrice);
+      const realizedR = risk > 0 ? move / risk : 0;
+      const barsHeld = Math.round((now - trade.entryTime) / 900_000);
+
+      await ctx
+        .runMutation(api.paperTrading.closeTrade, {
+          id: trade._id,
+          exitPrice,
+          exitTime: now,
+          reason: step.exit.reason,
+          pnlUsd,
+          pnlPercent,
+          // The lock tracked the running peak all trade, so it IS the MFE —
+          // no extra kline scan needed on this path.
+          mfeR: step.peakR > 0 ? step.peakR : undefined,
+          realizedR,
+          barsHeld,
+          totalFeesUsd: totalFees,
+          durationBucket: barsHeld <= 4 ? "fast" : barsHeld <= 16 ? "medium" : "slow",
+          mfeCaptureRatio: step.peakR > 0 ? +(realizedR / step.peakR).toFixed(4) : undefined,
+          volAtEntry: trade.volPct ?? undefined,
+        })
+        .catch((e: any) => {
+          results.push(`${trade.coin}: r-lock close FAILED — ${e?.message ?? e}`);
+        });
+      closed++;
+      results.push(
+        `${trade.coin}: ${step.exit.reason} — rung ${step.exit.lockR.toFixed(2)}R breached, filled at ` +
+          `market ${exitPrice.toFixed(4)} (peak ${step.peakR.toFixed(2)}R · ` +
+          `${realizedR.toFixed(2)}R realised)`,
+      );
+    }
+
+    // The book's own tick still runs: stops, fixed TPs on un-armed trades, and
+    // the shadow legs all keep their existing behaviour.
+    const base: any = await ctx.runAction(api.strategyEngine.resolveLayer2Exits, {});
+    return {
+      status: base?.status ?? "ok",
+      checked: base?.checked ?? 0,
+      closed: closed + (base?.closed ?? 0),
+      locked: armed.length,
+      peakAdvanced,
+      results: [...results, ...(base?.results ?? [])],
+    };
+  },
+});
+
+/**
+ * LIVE — advance the live r-lock only. Runs on its OWN 5-minute cron.
+ *
+ * WHY A SEPARATE CRON, ON A FASTER CADENCE THAN live-exit
+ * The measured edge assumes an exit AT the rung. That is how the backtest
+ * books it (within-bar, adverse-before-favourable), but this pass closes at
+ * MARKET, so the fill is wherever price actually is when the tick runs — a
+ * rung breached mid-move fills worse the longer the poll interval. live-exit
+ * sits at 15 m (deliberately: its bracket work is exchange-side and cadence-
+ * insensitive). The lock is NOT cadence-insensitive, so it gets 5 m of its own.
+ *
+ * Keeping it off live-exit also removes a double-close window entirely: at a
+ * 5-minute offset there is no run in which this pass sends a close and the
+ * bracket tick re-reads the same position a few hundred ms later. The two
+ * crons never share a slot, and the close is written to the ledger inside this
+ * run, so liveExitTick's open-trade query no longer sees the row when it fires.
+ *
+ * The exchange bracket's SL stays attached underneath as the crash floor, and
+ * the entry TP was placed at the lock's MAX target (see liveBroker.
+ * processPairLive) so the exchange can no longer close a winner at 2R ahead of
+ * the ratchet. This pass is what banks the intermediate rungs.
+ */
+export const liveRLockTick = action({
+  args: {},
+  handler: async (ctx): Promise<{
+    status: string;
+    checked: number;
+    closed: number;
+    locked: number;
+    peakAdvanced: number;
+    results: string[];
+  }> => {
+    const results: string[] = [];
+    let closed = 0;
+    let closedViaLock = 0;
+    let peakAdvanced = 0;
+
+    const openTrades: any[] = await ctx
+      .runQuery(api.liveEngine.getLiveOpenTrades)
+      .catch(() => []);
+    const armed = openTrades.filter((t: any) => rLockEnabled({ startR: t.trailStartR }));
+
+    if (armed.length === 0) {
+      // Nothing armed — no price fetch, no private API call. Exits stay
+      // entirely with liveExitTick on its own cron.
+      return { status: "ok", checked: 0, closed: 0, locked: 0, peakAdvanced: 0, results };
+    }
+
+    const pairs = [...new Set(armed.map((t: any) => t.coin))];
+    const priceMap = await priceMapFor(pairs);
+    const now = Date.now();
+
+    // Exchange truth, so a partial fill or a manual downscale can never make us
+    // oversize the close. A FAILED fetch leaves the map empty and we simply
+    // skip the lock pass — never fabricate a close on missing data.
+    const positionMap = new Map<string, { vol: number; avgPrice: number }>();
+    try {
+      for (const [k, v] of await fetchOpenPositions()) positionMap.set(k, v);
+    } catch {
+      for (const t of armed) results.push(`${t.coin}: r-lock skip (positions fetch failed)`);
+    }
+
+    for (const trade of armed) {
+      const price = priceMap.get(trade.coin);
+      if (!price || price <= 0) {
+        results.push(`${trade.coin}: r-lock skip (no price)`);
+        continue;
+      }
+      const isLong = trade.type === "LONG";
+      const sym = toMexcSymbol(trade.coin);
+      const pos =
+        positionMap.get(`${sym}_${isLong ? 1 : 2}`) ?? positionMap.get(`${sym}_0`);
+      if (!pos) {
+        // Position absent or unknown — leave it to liveExitTick, which owns
+        // bracket reconciliation and the "position vanished" labelling.
+        continue;
+      }
+      const params = {
+        startR: Number(trade.trailStartR),
+        stepR: Number(trade.trailStepR ?? 0),
+        maxR: Number(trade.trailMaxR ?? 0),
+      };
+      const step = rLockStep({
+        side: isLong ? "LONG" : "SHORT",
+        entryPrice: trade.entryPrice ?? pos.avgPrice,
+        slPrice: trade.slPrice,
+        price,
+        params,
+        state: { peakR: trade.trailPeakR ?? 0, lockPrice: trade.trailLockPrice ?? 0 },
+      });
+      if (step.changed) {
+        await ctx
+          .runMutation(api.liveEngine.setLiveTrailState, {
+            id: trade._id,
+            peakR: step.peakR,
+            lockPrice: step.lockPrice,
+          })
+          .catch(() => {});
+        peakAdvanced++;
+      }
+      if (!step.exit) continue;
+
+      // Real market close: close long = 4, close short = 2.
+      const closeVol = pos.vol > 0 ? Math.min(trade.volContracts, pos.vol) : trade.volContracts;
+      if (!(closeVol > 0)) {
+        results.push(`${trade.coin}: r-lock skip (no closeable vol)`);
+        continue;
+      }
+      const trigger = step.exit.reason;
+      // Fill estimate at the SAMPLED market price, not at the rung — the rung
+      // decided WHEN, the market order decides AT WHAT. Same rule as the paper
+      // path, so the two books model the same mechanic.
+      const expectedExit = expectedExitPrice({
+        trigger: trigger as any,
+        side: isLong ? "LONG" : "SHORT",
+        slPrice: price,
+        tpPrice: price,
+      });
+      let exitOrderId: string | undefined;
+      try {
+        const res: any = await privateRequest("POST", "/api/v1/private/order/create", {
+          symbol: sym,
+          price: 0, // market
+          vol: closeVol,
+          side: isLong ? 4 : 2,
+          type: 5,
+          openType: 1,
+        });
+        exitOrderId = String(res?.orderId ?? "") || undefined;
+      } catch (e: any) {
+        results.push(`${trade.coin}: r-lock ${trigger} FAILED to close — ${e?.message ?? e}`);
+        continue;
+      }
+      const closeRatio =
+        trade.volContracts > 0 ? Math.min(1, closeVol / trade.volContracts) : 1;
+      const est = estimateExit({
+        notionalUsd: (trade.notionalUsd ?? 0) * closeRatio,
+        entryPrice: trade.entryPrice ?? pos.avgPrice,
+        exitPrice: expectedExit,
+        side: isLong ? "LONG" : "SHORT",
+        slPrice: trade.slPrice,
+      });
+      closedViaLock++;
+      await ctx
+        .runMutation(api.liveEngine.markLiveClosed, {
+          id: trade._id,
+          exitPrice: expectedExit,
+          exitTime: now,
+          reason: trigger,
+          pnlUsd: est.pnlUsd,
+          realizedR: est.realizedR,
+          feesUsd: est.fees,
+          exitOrderId,
+        })
+        .then(() => {
+          closed++;
+        })
+        .catch((e: any) => {
+          // The order IS placed but the ledger write failed — the trade stays
+          // "open" in the DB while the exchange is flat. Flag it loudly; the
+          // next liveExitTick reconciles it via its "position already gone"
+          // branch rather than re-closing.
+          results.push(
+            `${trade.coin}: ${trigger} FILLED but ledger write failed — ${e?.message ?? e} (reconciles next tick)`,
+          );
+        });
+      results.push(
+        `${trade.coin}: ${trigger} — rung ${step.exit.lockR.toFixed(2)}R breached, market close @ ~${expectedExit.toFixed(4)} ` +
+          `(peak ${step.peakR.toFixed(2)}R · est. ${est.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(est.pnlUsd).toFixed(2)} · verify on MEXC)`,
+      );
+    }
+
+    // Lock-only: liveExitTick is a SEPARATE cron (15 m, :03/:18/:33/:48) and
+    // owns bracket reconciliation + settlement. It is never called from here,
+    // so the two passes can never double-close the same position.
+    if (closedViaLock > 0) {
+      results.push(
+        `${closedViaLock} lock close(s) sent — bracket reconciliation runs on the next live-exit tick`,
+      );
+    }
+    return {
+      status: "ok",
+      checked: armed.length,
+      closed,
+      locked: armed.length,
+      peakAdvanced,
+      results,
+    };
+  },
+});

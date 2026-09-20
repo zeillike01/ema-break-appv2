@@ -133,10 +133,18 @@ if (CRONS_ENABLED) {
   // strategyTick enters; this exits. Prices now come from ONE batched universe
   // request (fetchAllTickers) instead of one per-pair ticker per open pair
   // (2026-09-16) — see resolveLayer2Exits for the fallback semantics. Separate cron so exits resolve faster.
+  //
+  // R-LOCK (2026-09-20): this now fires api.rLockExit.layer2ExitTick, which
+  // advances the trailing lock on armed trades and then calls
+  // resolveLayer2Exits itself — so the SL/TP logic below is unchanged, it just
+  // runs AFTER the lock has had the chance to bank a rung. It must run first:
+  // a fixed TP would otherwise close a winner the lock wants to keep alive.
+  // Cadence unchanged at 5 min, which matters here (the ticker poll IS fill
+  // fidelity for a market close on a breached rung).
   crons.interval(
     "layer2-exit-tick",
     { minutes: 5 },
-    api.strategyEngine.resolveLayer2Exits,
+    api.rLockExit.layer2ExitTick,
     {},
   );
 
@@ -225,10 +233,38 @@ if (CRONS_ENABLED) {
   // each 15m close cuts its reads 3x (288 → 96/day) with zero additional
   // risk. Paper's layer2 exit tick stays at 5 min: it has NO exchange
   // bracket, so it is the primary exit path there.
+  //
+  // R-LOCK (2026-09-20): note this tick is NOT what banks the trailing rungs
+  // — that is live-rlock-tick below, on a 5-minute cadence. This one keeps its
+  // job unchanged: brackets, settlement, "position vanished" reconciliation.
   crons.cron(
     "live-exit",
     "3,18,33,48 * * * *",
     api.liveBroker.liveExitTick,
+    {},
+  );
+
+  // ── LIVE R-LOCK (2026-09-20) ──
+  // Advances the live book's stepped trailing exit and market-closes a
+  // breached rung. Deliberately NOT folded into live-exit: the r-lock's edge
+  // assumes an exit AT the rung, and since the close is a MARKET order the
+  // fill gets worse the longer the poll interval — so it gets 5 min while the
+  // bracket tick keeps its cheaper 15.
+  //
+  // The :02/:07/… phase is chosen so a lock run never lands on the
+  // :03/:18/:33/:48 entry/exit slot. That matters: the lock writes its close
+  // to the ledger inside the same run, so separating the slots guarantees the
+  // bracket tick can never re-read a just-closed position and send a SECOND
+  // close order for the same vol (which on a flat MEXC account would open an
+  // opposite position). Zero overlap = no double-close window.
+  //
+  // Cheap when idle: a run with no armed trades returns before any price or
+  // private-API call, and "armed" means the trade was stamped with
+  // trailStartR > 0 at entry (see liveBroker.processPairLive).
+  crons.cron(
+    "live-rlock-tick",
+    "2,7,12,17,22,27,32,37,42,47,52,57 * * * *",
+    api.rLockExit.liveRLockTick,
     {},
   );
 

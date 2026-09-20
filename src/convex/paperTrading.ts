@@ -1019,6 +1019,10 @@ export const insertTrade = mutation({
     entryPrice: v.number(),
     slPrice: v.number(),
     tpPrice: v.number(),
+    // R-lock trailing exit policy (2026-09-20). Omitted = fixed TP.
+    trailStartR: v.optional(v.number()),
+    trailStepR: v.optional(v.number()),
+    trailMaxR: v.optional(v.number()),
     sizeCoin: v.number(),
     leverage: v.number(),
     entryTime: v.number(),
@@ -1112,6 +1116,40 @@ export const insertTrade = mutation({
     if (book === "layer2") {
       await noteCooldown(ctx, args.coin, args.entryTime, args.type);
     }
+    return true;
+  },
+});
+
+/**
+ * Persist R-lock trailing state (2026-09-20).
+ *
+ * The exit tick is a poll — it sees ONE price per run — so the running peak
+ * has to live on the row or the lock could never ratchet across ticks. Both
+ * fields are one-way: a stale or overlapping tick may never walk the lock
+ * back down (or the peak back up), which would silently resurface a full-R
+ * loss the lock had already banked.
+ */
+export const setTrailState = mutation({
+  args: {
+    tradeId: v.id("paperTrades"),
+    peakR: v.number(),
+    lockPrice: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.tradeId);
+    if (!trade || trade.status !== "open") return false;
+    const isLong = trade.type === "LONG";
+    const curLock = trade.trailLockPrice ?? 0;
+    const nextLock =
+      curLock > 0 && args.lockPrice > 0
+        ? isLong
+          ? Math.max(curLock, args.lockPrice)
+          : Math.min(curLock, args.lockPrice)
+        : args.lockPrice > 0
+          ? args.lockPrice
+          : curLock;
+    const nextPeak = Math.max(trade.trailPeakR ?? 0, args.peakR);
+    await ctx.db.patch(args.tradeId, { trailPeakR: nextPeak, trailLockPrice: nextLock });
     return true;
   },
 });
