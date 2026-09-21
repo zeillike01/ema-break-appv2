@@ -44,7 +44,7 @@
 
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { fetchKlines, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
@@ -713,6 +713,9 @@ export const resetProxyBook = mutation({
 export const proxyTick = action({
   args: {},
   handler: async (ctx) => {
+    // Heartbeat first (src/lib/heartbeat.ts) — see the note in marketDataTick.
+    await ctx.runMutation(internal.heartbeat.record, { job: "proxy-entry-tick" }).catch(() => {});
+
     const now = Date.now();
     const account: any = await ctx.runMutation(api.proxyEngine.ensureProxyBook, {});
     if (!account) return { status: "no-account", scanned: 0, entries: 0 };
@@ -1080,6 +1083,9 @@ export const proxyTick = action({
 export const proxyExitTick = action({
   args: {},
   handler: async (ctx) => {
+    // Heartbeat first (src/lib/heartbeat.ts) — see the note in marketDataTick.
+    await ctx.runMutation(internal.heartbeat.record, { job: "proxy-exit-tick" }).catch(() => {});
+
     await ctx.runMutation(api.proxyEngine.ensureProxyBook, {});
     const open: any[] = await ctx.runQuery(api.proxyEngine.getProxyOpenTrades, {});
     const results: string[] = [];

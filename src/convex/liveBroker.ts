@@ -46,7 +46,7 @@
 import { createHmac } from "node:crypto";
 import { v } from "convex/values";
 import { action } from "./_generated/server";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEngine";
 import {
   fetchKlines,
@@ -1053,6 +1053,13 @@ async function processPairLive(
       trailStartR: lockOn ? cfg.trailLockStartR : undefined,
       trailStepR: lockOn ? cfg.trailLockStepR : undefined,
       trailMaxR: lockOn ? lockMaxR : undefined,
+      // Frozen R ruler (2026-09-21): 1R in price against the stop this row
+      // actually carries. liveExitTick later refines entryPrice to the
+      // exchange's average fill (refineLiveEntry); without this stamp that
+      // refinement re-scaled R under the already-stored peak/lock levels, so
+      // the trailing exit drifted from the ruler its rungs were set on.
+      // 0 would mean a zero-distance stop — leave it undefined instead.
+      riskPx: Math.abs(entryPx - (exchangeStop ? bracketSl : slPrice)) || undefined,
       volContracts: vol,
       notionalUsd,
       marginUsd,
@@ -1203,6 +1210,10 @@ async function recordPendingAnchor(
 export const liveEntryTick = action({
   args: {},
   handler: async (ctx): Promise<{ status: string; scanned: number; entries: number; results: string[] }> => {
+    // Heartbeat first (src/lib/heartbeat.ts): recorded before the stopped/no-creds
+    // early returns, so a paused bot still shows the cron is alive.
+    await ctx.runMutation(internal.heartbeat.record, { job: "live-entry" }).catch(() => {});
+
     const results: string[] = [];
     let entryCount = 0;
 

@@ -189,3 +189,62 @@ describe("lockRFromPrice", () => {
     expect(lockRFromPrice({ side: "LONG", entryPrice: 100, slPrice: 100, lockPrice: 105 })).toBe(0);
   });
 });
+
+/**
+ * FROZEN RULER (2026-09-21) — riskPx.
+ *
+ * The live book refines entryPrice to the exchange's average fill after the
+ * fact (liveExitTick → refineLiveEntry) while a trailPeakR / trailLockPrice is
+ * already stored on the row. Without riskPx every later tick re-derived R from
+ * the refined price, so the stored rungs were measured on a ruler that had
+ * moved. These tests pin that a stamped riskPx wins over the entry, for both
+ * sides, and that omitting it keeps the old arithmetic exactly.
+ */
+describe("rLockStep — frozen ruler (riskPx)", () => {
+  it("measures R from the stamped ruler, not from the (refined) entry", () => {
+    // 100 → 98.5 is 1R. The book then reports an entry of 100.05 (a 0.05%
+    // fill refinement). With the ruler frozen at 1.5, a price 1R above the
+    // ORIGINAL entry stays exactly +1.0R — the refinement cannot move it.
+    const out = rLockStep({ ...LONG, entryPrice: 100.05, riskPx: 1.5, price: 101.5, params: P });
+    expect(out.peakR).toBeCloseTo(1.0, 9);
+
+    // Same sample WITHOUT the stamp: the ruler is now |100.05 − 98.5| = 1.55,
+    // so the identical price reads a different R. This is the drift.
+    const unstamped = rLockStep({ ...LONG, entryPrice: 100.05, price: 101.5, params: P });
+    expect(unstamped.peakR).not.toBeCloseTo(out.peakR, 4);
+  });
+
+  it("re-anchors a SHORT from the stop side too (slPrice − riskPx)", () => {
+    // SHORT: entry 100, stop 101.5. A refined entry of 99.95 must not shift R.
+    const out = rLockStep({ ...SHORT, entryPrice: 99.95, riskPx: 1.5, price: 98.5, params: P });
+    expect(out.peakR).toBeCloseTo(1.0, 9);
+  });
+
+  it("ratchets the same lock price the frozen ruler implies", () => {
+    // Peak 3.2R on the frozen ruler → the 1-step rung from 1.5 is 2.5R, i.e.
+    // 100 + 1.5 × 2.5 regardless of what entryPrice currently says.
+    const out = rLockStep({
+      ...LONG,
+      entryPrice: 100.06,
+      riskPx: 1.5,
+      price: priceAtR("LONG", 3.2),
+      params: P,
+    });
+    expect(out.lockR).toBe(2.5);
+    expect(out.lockPrice).toBeCloseTo(103.75, 9);
+  });
+
+  it("ignores a non-positive or non-finite stamp (falls back to the entry stop)", () => {
+    const base = rLockStep({ ...LONG, price: priceAtR("LONG", 3.2), params: P });
+    for (const bad of [0, -1.5, NaN, undefined, null]) {
+      const out = rLockStep({ ...LONG, riskPx: bad as any, price: priceAtR("LONG", 3.2), params: P });
+      expect(out).toEqual(base);
+    }
+  });
+
+  it("still stands down when the frozen ruler's stop is breached", () => {
+    const out = rLockStep({ ...LONG, riskPx: 1.5, price: 98.4, params: P });
+    expect(out.exit).toBeNull();
+    expect(out).toEqual({ peakR: 0, lockPrice: 0, lockR: 0, changed: false, exit: null });
+  });
+});

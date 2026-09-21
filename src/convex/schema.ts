@@ -733,6 +733,16 @@ const schema = defineSchema(
       trailMaxR: v.optional(v.number()),
       trailPeakR: v.optional(v.number()),
       trailLockPrice: v.optional(v.number()),
+      // FROZEN R RULER (2026-09-21): 1R in price, captured at entry as
+      // |entryPx − SL|. liveExitTick refines entryPrice with the exchange's
+      // average fill once the position becomes visible, and rLockStep derived
+      // R from |entryPrice − slPrice| on EVERY tick — so a refinement re-scaled
+      // the ruler under a trailPeakR/trailLockPrice that had been stored on the
+      // old one. The lock now reads both its divisor and its anchor from
+      // (slPrice, riskPx, side), so R is fixed for the life of the trade and
+      // the refinement only affects reported entry price. Absent on rows opened
+      // before this field — those fall back to the live calculation.
+      riskPx: v.optional(v.number()),
       // Close side (filled server-side by liveExitTick / manual close)
       exitPrice: v.optional(v.number()),
       exitTime: v.optional(v.number()),
@@ -980,6 +990,18 @@ const schema = defineSchema(
       trades: v.array(v.any()),   // the raw paperTrades rows of this part
       stats: v.optional(v.any()), // bookStats docs at reset time (part 0 only)
     }).index("by_purgedAt", ["purgedAt"]),
+
+    // ── ENGINE HEARTBEAT (2026-09-21) — dead-man's switch over the cron grid.
+    // One row per registered cron, upserted at the TOP of each tick, so the
+    // panel can tell "this job stopped firing" from "this job ran and had
+    // nothing to do". Every entry gate in the stack fails OPEN on missing
+    // input; this is what makes a stalled gate visible instead of silent.
+    // See src/lib/heartbeat.ts for the thresholds and the reasoning.
+    cronHeartbeats: defineTable({
+      job: v.string(),        // the crons.cron(...) job name
+      lastRunAt: v.number(),  // when that tick last STARTED, ms epoch
+      runs: v.number(),       // total starts seen since the table was created
+    }).index("by_job", ["job"]),
   },
   {
     schemaValidation: false,

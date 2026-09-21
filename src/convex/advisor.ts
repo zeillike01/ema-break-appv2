@@ -36,7 +36,7 @@
 
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { LAYER1_PAIRS } from "../lib/tracked-pairs";
 import { fetchKlines } from "../lib/mexc/mexcFetchers";
 import {
@@ -400,6 +400,16 @@ export const advisorTick = action({
     const interval = args.interval ?? "4h";
     const is1h = interval === "1h";
     const tfLabel = is1h ? "1H" : "4H";
+
+    // Heartbeat first (src/lib/heartbeat.ts), BEFORE the dedupe guard: the
+    // switch is about the clock, and a correctly-skipped tick is still alive.
+    // The 4H job's 300-min stale ceiling is exactly ADVISOR_MAX_AGE_MS, the
+    // moment this layer stops vetoing and silently goes permissive.
+    await ctx
+      .runMutation(internal.heartbeat.record, {
+        job: is1h ? "advisor-1h-tick" : "advisor-htf-tick",
+      })
+      .catch(() => {});
 
     // ── Dedupe guard ──
     // 4H inputs only change when a 4H bar closes. If a tick already ran in

@@ -1,0 +1,197 @@
+/**
+ * ENGINE HEARTBEAT — the dead-man's switch over the cron grid (2026-09-21).
+ *
+ * WHY THIS EXISTS
+ * Every entry gate in this stack fails OPEN when its input is missing: a stale
+ * advisor doc stops vetoing (`advisorVetoFor(null)` → `{status:"ok"}`), a
+ * missing BTC read leaves the regime gate inactive, and the 4H EMA75 gate
+ * treats "no data" as "no objection". That is the right call for a transient
+ * blip and a silent strategy change for a stalled cron — and until now the
+ * stall was undetectable: nothing in `src/convex/` recorded that a tick had
+ * stopped firing. Convex cannot run an agent inside a function, so the only
+ * honest check is a dead-man's switch: each tick writes "I ran" and this module
+ * decides when the silence is too long.
+ *
+ * WHAT IT IS NOT
+ * Not a liveness probe of the process (the platform's own uptime is assumed),
+ * and not an error tracker. It answers exactly one question per job: how long
+ * since that tick last STARTED. A tick that starts and throws still counts as
+ * alive — its own error handling (lastScanResult / lastExitResult) owns what
+ * went wrong; this owns whether the clock is still ticking.
+ *
+ * THE THRESHOLDS
+ * `staleAfterMin` is deliberately a couple of cadences wide, not one: a single
+ * missed fire can be scheduler jitter, two consecutive misses cannot. The one
+ * number that is NOT arbitrary is the 4H advisor's 300 min — it is exactly
+ * `ADVISOR_MAX_AGE_MS` (5 h) from liveBroker.ts, i.e. the moment the advisor
+ * gate stops vetoing and quietly becomes a no-op. Warning and consequence are
+ * aligned on purpose: "heartbeat stale" and "this gate is now permissive" are
+ * the same instant, so the panel says one thing instead of two.
+ *
+ * PURE: no I/O, no clock, no imports — unit-testable, and safe to share
+ * between the Convex recorder and the React panel.
+ */
+
+export type HeartbeatBook = "layer1" | "advisor" | "live" | "paper" | "proxy";
+
+export type HeartbeatJob = {
+  /** The `crons.cron(...)` job name in src/convex/crons.ts — also the DB key. */
+  job: string;
+  label: string;
+  book: HeartbeatBook;
+  /** Nominal cadence in minutes (what the cron actually fires at). */
+  everyMin: number;
+  /** Silence beyond this many minutes is flagged stale. */
+  staleAfterMin: number;
+  /** What stops working when this job goes quiet. */
+  consequence: string;
+};
+
+/**
+ * Every cron that is a TICK. Keep in sync with src/convex/crons.ts — the panel
+ * renders this list, so a job missing here is a cron nobody watches.
+ *
+ * Deliberately NOT listed: the three daily retention jobs
+ * (cleanup-layer1-ticks / cleanup-market-metrics / cleanup-strategy-signals).
+ * They are `internal.cleanup.*` mutations, and a mutation cannot call the
+ * heartbeat recorder (only an action can call another function; it would have
+ * to go through ctx.scheduler). Their failure mode is also the opposite of the
+ * one this module exists for: a dead pruner grows tables, it does not silently
+ * turn a trading gate off. Adding them would cost a scheduled write a day to
+ * watch a job whose worst case is slow and visible.
+ */
+export const HEARTBEAT_JOBS: HeartbeatJob[] = [
+  {
+    job: "layer1-market-data",
+    label: "Layer 1 market data",
+    book: "layer1",
+    everyMin: 5,
+    staleAfterMin: 12,
+    consequence: "flow/spread/score inputs freeze; entries read a stale snapshot",
+  },
+  {
+    job: "layer2-strategy",
+    label: "Layer 2 paper entries",
+    book: "paper",
+    everyMin: 15,
+    staleAfterMin: 25,
+    consequence: "the paper book stops opening positions",
+  },
+  {
+    job: "layer2-exit-tick",
+    label: "Layer 2 paper exits + R-lock",
+    book: "paper",
+    everyMin: 5,
+    staleAfterMin: 12,
+    consequence: "paper SL/TP and the paper trailing lock stop advancing",
+  },
+  {
+    job: "advisor-htf-tick",
+    label: "4H advisor",
+    book: "advisor",
+    everyMin: 240,
+    // 300 min = ADVISOR_MAX_AGE_MS (5 h) in liveBroker: the exact point the 4H
+    // veto layer silently goes permissive.
+    staleAfterMin: 300,
+    consequence: "the 4H veto layer goes quiet — entries pass ungated",
+  },
+  {
+    job: "advisor-1h-tick",
+    label: "1H advisor",
+    book: "advisor",
+    everyMin: 60,
+    staleAfterMin: 90,
+    consequence: "the 1H veto layer goes quiet — entries pass ungated",
+  },
+  {
+    job: "proxy-entry-tick",
+    label: "Proxy book entries",
+    book: "proxy",
+    everyMin: 15,
+    staleAfterMin: 25,
+    consequence: "the proxy paper book stops opening positions",
+  },
+  {
+    job: "proxy-exit-tick",
+    label: "Proxy book exits",
+    book: "proxy",
+    everyMin: 15,
+    staleAfterMin: 25,
+    consequence: "proxy positions stop being settled",
+  },
+  {
+    job: "live-entry",
+    label: "Live entries",
+    book: "live",
+    everyMin: 15,
+    staleAfterMin: 25,
+    consequence: "the live book stops opening positions",
+  },
+  {
+    job: "live-exit",
+    label: "Live exit / bracket reconciliation",
+    book: "live",
+    everyMin: 15,
+    staleAfterMin: 25,
+    consequence: "brackets and vanished positions stop being reconciled",
+  },
+  {
+    job: "live-rlock-tick",
+    label: "Live R-lock",
+    book: "live",
+    everyMin: 5,
+    staleAfterMin: 12,
+    // The exchange SL never moves, so a dead ratchet means a position that
+    // ratcheted to +4R is still stopped at −1R. This is the one job where the
+    // silence is actively holding open money.
+    consequence: "trailing rungs stop advancing — winners give it all back to the SL",
+  },
+];
+
+const BY_JOB = new Map(HEARTBEAT_JOBS.map((j) => [j.job, j]));
+
+export function heartbeatJob(job: string): HeartbeatJob | undefined {
+  return BY_JOB.get(job);
+}
+
+export type HeartbeatStatus = "never" | "ok" | "stale";
+
+/** Stale ceiling for a job, in ms. Unknown jobs never go stale (fail quiet). */
+export function heartbeatStaleMs(job: string): number {
+  const meta = BY_JOB.get(job);
+  return meta ? meta.staleAfterMin * 60_000 : Number.POSITIVE_INFINITY;
+}
+
+/**
+ * Verdict for one job. `lastRunAt` undefined/0 means the tick has never been
+ * seen — which is "never", not "stale": a job that has never fired is a
+ * different (and usually older) problem than one that stopped.
+ */
+export function heartbeatStatus(
+  lastRunAt: number | undefined | null,
+  job: string,
+  now: number,
+): HeartbeatStatus {
+  if (!(Number(lastRunAt) > 0)) return "never";
+  const age = now - Number(lastRunAt);
+  // Clock skew / a future stamp reads as fresh rather than alarming.
+  if (age < 0) return "ok";
+  return age > heartbeatStaleMs(job) ? "stale" : "ok";
+}
+
+/** "45s" · "12m" · "3h 04m" · "2d 06h" — coarse on purpose (it's an age, not a clock). */
+export function formatHeartbeatAge(ms: number | undefined | null): string {
+  // Explicit null/undefined check, not a numeric comparison: Number(null) is 0,
+  // so a `>= 0` guard would render a MISSING stamp as a healthy "0s".
+  if (ms == null || !Number.isFinite(Number(ms)) || Number(ms) < 0) return "—";
+  const secs = Math.floor(Number(ms) / 1000);
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (hours < 24) return rem === 0 ? `${hours}h` : `${hours}h ${String(rem).padStart(2, "0")}m`;
+  const days = Math.floor(hours / 24);
+  const remH = hours % 24;
+  return remH === 0 ? `${days}d` : `${days}d ${String(remH).padStart(2, "0")}h`;
+}

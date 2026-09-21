@@ -500,6 +500,9 @@ export const recordLiveEntry = mutation({
     trailStartR: v.optional(v.number()),
     trailStepR: v.optional(v.number()),
     trailMaxR: v.optional(v.number()),
+    // Frozen 1R distance in price (2026-09-21) — the lock's ruler, so a later
+    // exchange-fill refinement of entryPrice cannot re-scale stored R state.
+    riskPx: v.optional(v.number()),
     volContracts: v.number(),
     notionalUsd: v.number(),
     marginUsd: v.number(),
@@ -559,6 +562,7 @@ export const recordLiveEntry = mutation({
       trailStartR: args.trailStartR,
       trailStepR: args.trailStepR,
       trailMaxR: args.trailMaxR,
+      riskPx: args.riskPx,
       trailPeakR: 0,
       trailLockPrice: 0,
       volContracts: args.volContracts,

@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { GlassCard, GlassPanel } from "@/components/GlassPanel";
 import { ArchiveControls } from "@/components/ArchiveControls";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
+import { EngineHeartbeat } from "@/components/EngineHeartbeat";
 import { LiveAdvancedView } from "@/components/LiveAdvancedView";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { cn } from "@/lib/utils";
@@ -789,6 +790,12 @@ export default function Live() {
               </p>
             </div>
           </div>
+
+          {/* Cron liveness — every gate in this stack fails OPEN on missing
+              data, so a stalled tick is invisible in the results above. */}
+          <InlineErrorBoundary label="Engine heartbeat">
+            <EngineHeartbeat />
+          </InlineErrorBoundary>
         </GlassPanel>
 
         {/* ── Parity notes ── */}

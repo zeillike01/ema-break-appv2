@@ -55,6 +55,19 @@
  * Ordering note: the host engines poll on a 5-minute cadence, so one sample
  * is one price, not a bar's high/low. A caller wanting exact backtest parity
  * feeds low then high in that order (see the parity test in run-rlock-parity).
+ *
+ * FROZEN RULER (2026-09-21) — `riskPx`
+ * R is defined here as |entryPrice − slPrice|, which is correct but not STABLE.
+ * The live book refines a trade's entryPrice to the exchange's average fill once
+ * the position becomes visible (liveExitTick → refineLiveEntry), and every later
+ * tick re-derived R from that new price — re-scaling the ruler underneath a
+ * trailPeakR / trailLockPrice that had been stored on the old one. At a 1.5%
+ * stop the refinement threshold (0.05%) is ~0.03R of silent lock drift.
+ * Callers that PERSIST R state pass `riskPx` — 1R in price, captured at entry
+ * and never changed — and the ruler becomes immutable: the divisor IS riskPx and
+ * the anchor is reconstructed from (slPrice, riskPx, side), so refining the
+ * reported entry price can no longer move a rung. Omitting riskPx keeps the
+ * previous behaviour exactly (the backtest does: its entries never move).
  */
 
 export type RLockParams = {
@@ -110,11 +123,24 @@ export function rLockStep(args: {
   entryPrice: number;
   slPrice: number;
   price: number;
+  /**
+   * Frozen 1R distance in price, captured at entry (liveTrades.riskPx). When
+   * present and positive it IS the ruler, and the entry the trade is measured
+   * from is derived as slPrice ± riskPx — so a later entry refinement cannot
+   * re-scale the lock. See the FROZEN RULER note above.
+   */
+  riskPx?: number | null;
   params?: Partial<RLockParams> | null;
   state?: Partial<RLockState> | null;
 }): RLockOutcome {
   const sideSign = args.side === "LONG" ? 1 : -1;
-  const risk = Math.abs(args.entryPrice - args.slPrice);
+  const frozen = Number(args.riskPx);
+  const frozenOk = Number.isFinite(frozen) && frozen > 0;
+  const risk = frozenOk ? frozen : Math.abs(args.entryPrice - args.slPrice);
+  // Anchor: with a frozen ruler the entry is reconstructed from the stop it was
+  // measured against, so the denominator and the origin are frozen together.
+  const entry =
+    frozenOk && args.slPrice > 0 ? args.slPrice + sideSign * frozen : args.entryPrice;
   const prevPeak = Number.isFinite(args.state?.peakR) ? Number(args.state!.peakR) : 0;
   const prevLock = Number.isFinite(args.state?.lockPrice) ? Number(args.state!.lockPrice) : 0;
   const startR = Number(args.params?.startR ?? 0);
@@ -131,7 +157,7 @@ export function rLockStep(args: {
   if (!(risk > 0) || !(args.price > 0) || !(startR > 0)) return idle;
 
   const step = rawStep > 0 ? rawStep : 1;
-  const curR = (sideSign * (args.price - args.entryPrice)) / risk;
+  const curR = (sideSign * (args.price - entry)) / risk;
 
   // 0. Stop already breached on this sample? Stand down — the book's own stop
   //    logic closes it (and the exchange bracket would have fired first on the
@@ -149,12 +175,12 @@ export function rLockStep(args: {
     return {
       peakR: Math.max(prevPeak, curR),
       lockPrice: prevLock,
-      lockR: (sideSign * (prevLock - args.entryPrice)) / risk,
+      lockR: (sideSign * (prevLock - entry)) / risk,
       changed: false,
       exit: {
         reason: "Trail Lock",
         rungPrice: prevLock,
-        lockR: (sideSign * (prevLock - args.entryPrice)) / risk,
+        lockR: (sideSign * (prevLock - entry)) / risk,
       },
     };
   }
@@ -168,7 +194,7 @@ export function rLockStep(args: {
       changed: false,
       exit: {
         reason: "R-Lock Max",
-        rungPrice: args.entryPrice + sideSign * risk * maxR,
+        rungPrice: entry + sideSign * risk * maxR,
         lockR: maxR,
       },
     };
@@ -181,7 +207,7 @@ export function rLockStep(args: {
   if (peakR >= startR) {
     lockR = startR + Math.floor((peakR - startR) / step) * step;
     if (maxR > 0 && lockR > maxR) lockR = maxR;
-    const candidate = args.entryPrice + sideSign * risk * lockR;
+    const candidate = entry + sideSign * risk * lockR;
     // One-way: the lock may only move in the trade's favour. `0` means unset,
     // and for a SHORT every locked price is BELOW entry — so an unset lock
     // must be replaced unconditionally rather than compared numerically.

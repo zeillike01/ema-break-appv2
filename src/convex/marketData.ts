@@ -20,7 +20,7 @@
 
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import {
   fetchDepth,
   fetchRecentTrades,
@@ -556,6 +556,10 @@ export const saveLayer1Cache = mutation({
 export const marketDataTick = action({
   args: {},
   handler: async (ctx): Promise<{ status: string; pairs: number; errors: number }> => {
+    // Heartbeat first (src/lib/heartbeat.ts): proves the CRON fired even if this
+    // run then throws. Never allowed to break the tick.
+    await ctx.runMutation(internal.heartbeat.record, { job: "layer1-market-data" }).catch(() => {});
+
     let successCount = 0;
     let errorCount = 0;
 

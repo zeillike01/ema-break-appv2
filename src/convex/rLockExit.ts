@@ -47,7 +47,7 @@
 "use node";
 
 import { action } from "./_generated/server";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { toMexcSymbol } from "../lib/tracked-pairs";
 import { fetchAllTickers, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { rLockEnabled, rLockStep } from "../lib/r-lock";
@@ -101,6 +101,10 @@ export const layer2ExitTick = action({
     peakAdvanced: number;
     results: string[];
   }> => {
+    // Heartbeat first (src/lib/heartbeat.ts) — recorded before the no-armed-
+    // trades early return, so an idle book still shows a live clock.
+    await ctx.runMutation(internal.heartbeat.record, { job: "layer2-exit-tick" }).catch(() => {});
+
     const results: string[] = [];
     let closed = 0;
     let peakAdvanced = 0;
@@ -261,6 +265,11 @@ export const liveRLockTick = action({
     peakAdvanced: number;
     results: string[];
   }> => {
+    // Heartbeat first (src/lib/heartbeat.ts). This is the highest-value row on
+    // the board: the exchange SL never moves, so a stalled ratchet means an
+    // armed winner is silently still stopped at its original −1R.
+    await ctx.runMutation(internal.heartbeat.record, { job: "live-rlock-tick" }).catch(() => {});
+
     const results: string[] = [];
     let closed = 0;
     let closedViaLock = 0;
@@ -316,6 +325,10 @@ export const liveRLockTick = action({
         entryPrice: trade.entryPrice ?? pos.avgPrice,
         slPrice: trade.slPrice,
         price,
+        // Frozen ruler (2026-09-21): riskPx was stamped at entry, so
+        // liveExitTick's exchange-fill refinement of entryPrice can never
+        // re-scale the trailPeakR / trailLockPrice stored on this row.
+        riskPx: trade.riskPx,
         params,
         state: { peakR: trade.trailPeakR ?? 0, lockPrice: trade.trailLockPrice ?? 0 },
       });

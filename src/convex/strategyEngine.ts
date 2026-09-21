@@ -16,7 +16,7 @@
 
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import {
   fetchKlines,
@@ -1070,6 +1070,10 @@ export const strategyTick = action({
     entries: number;
     results: string[];
   }> => {
+    // Heartbeat first (src/lib/heartbeat.ts) — recorded before any gate can
+    // early-return, so a disabled book still shows a live clock.
+    await ctx.runMutation(internal.heartbeat.record, { job: "layer2-strategy" }).catch(() => {});
+
     const results: string[] = [];
     let signalCount = 0;
     let entryCount = 0;
