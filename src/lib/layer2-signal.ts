@@ -117,6 +117,25 @@ export interface StrategyConfig {
   // long-only. 0 or rsiLongGuard=false disables.
   rsiLongGuard: boolean;
   maxRsiLong: number;
+  // ── RSI PULLBACK TERM (2026-09-21, both books, default OFF) ──
+  // A 15m Wilder RSI on the just-closed signal candle, read as "is this entry
+  // a pullback inside an intact trend, or a blow-off / broken tape?" — the
+  // WIDER cousin of the rsiLongGuard above, which is one long-only ceiling on
+  // RSI(7). This term is per-side and has two modes (same shape as fundingMode):
+  //   "off"   — ignored entirely (SHIPPED DEFAULT: the 6-month lab found no
+  //             arm clearing the promotion bar — see run-rsi-gate-backtest.ts).
+  //   "bonus" — +rsiPullbackWeight on the side whose trend state agrees.
+  //   "veto"  — block a side whose RSI sits outside its own band (a LONG
+  //             outside [longMin, longMax] = bought the blow-off or the drop).
+  // A missing reading (too few closed bars) is treated as NO OPINION — fail
+  // OPEN, exactly like the wick guard, never as a silent veto.
+  rsiPullbackMode: "off" | "bonus" | "veto";
+  rsiPullbackPeriod: number;
+  rsiPullbackWeight: number;
+  rsiPullbackLongMin: number;
+  rsiPullbackLongMax: number;
+  rsiPullbackShortMin: number;
+  rsiPullbackShortMax: number;
   // CIRCUIT BREAKER (2026-09-08, paper only): pause new entries while the
   // book's recent results degrade — rolling WR over the last 20 closes below
   // breakerMinWr, or realized loss today exceeding breakerMaxDailyLossPct of
@@ -306,6 +325,18 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   maxEmaStretchPct: 1.5,
   rsiLongGuard: true,
   maxRsiLong: 78,
+  // RSI pullback term (2026-09-21): SHIPS OFF. The 6-month gate grid
+  // (run-rsi-gate-backtest.ts, parity-anchored) found no arm clearing the
+  // promotion bar; the best LONG arms cut maxDD ~30R for +0.011 R/t at
+  // paired-day t≈0.5. Defaults below are the grid's best-looking long band
+  // and its short mirror, ready for a forward paper test — not an armed edge.
+  rsiPullbackMode: "off",
+  rsiPullbackPeriod: 14,
+  rsiPullbackWeight: 4,
+  rsiPullbackLongMin: 40,
+  rsiPullbackLongMax: 75,
+  rsiPullbackShortMin: 30,
+  rsiPullbackShortMax: 60,
   // Circuit breaker defaults (paper-only enforcement): WR20 floor 30% (the
   // breakeven WR for the ~1R loss / ~2R win profile) and a 5%-of-balance
   // daily-loss cap. Both were breached hard during the Sep 7-8 chop.
@@ -417,6 +448,19 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     maxEmaStretchPct: c.maxEmaStretchPct ?? DEFAULT_CONFIG.maxEmaStretchPct,
     rsiLongGuard: c.rsiLongGuard ?? DEFAULT_CONFIG.rsiLongGuard,
     maxRsiLong: c.maxRsiLong ?? DEFAULT_CONFIG.maxRsiLong,
+    // RSI pullback term (2026-09-21): mode is validated (an unknown stored
+    // value falls back to "off", never to an armed state); the numbers pass
+    // through so a stored band is honoured.
+    rsiPullbackMode:
+      c.rsiPullbackMode === "bonus" || c.rsiPullbackMode === "veto"
+        ? c.rsiPullbackMode
+        : DEFAULT_CONFIG.rsiPullbackMode,
+    rsiPullbackPeriod: c.rsiPullbackPeriod ?? DEFAULT_CONFIG.rsiPullbackPeriod,
+    rsiPullbackWeight: c.rsiPullbackWeight ?? DEFAULT_CONFIG.rsiPullbackWeight,
+    rsiPullbackLongMin: c.rsiPullbackLongMin ?? DEFAULT_CONFIG.rsiPullbackLongMin,
+    rsiPullbackLongMax: c.rsiPullbackLongMax ?? DEFAULT_CONFIG.rsiPullbackLongMax,
+    rsiPullbackShortMin: c.rsiPullbackShortMin ?? DEFAULT_CONFIG.rsiPullbackShortMin,
+    rsiPullbackShortMax: c.rsiPullbackShortMax ?? DEFAULT_CONFIG.rsiPullbackShortMax,
     breakerEnabled: c.breakerEnabled ?? DEFAULT_CONFIG.breakerEnabled,
     breakerMinWr: c.breakerMinWr ?? DEFAULT_CONFIG.breakerMinWr,
     breakerMaxDailyLossPct: c.breakerMaxDailyLossPct ?? DEFAULT_CONFIG.breakerMaxDailyLossPct,
@@ -589,7 +633,36 @@ export interface SignalResult {
   shortFundingBlocked: boolean;
   stretchBlocked: boolean; // EMA-stretch veto fired (side forced to null)
   rsiLongBlocked: boolean; // RSI(7) wick-guard veto fired (long side only)
+  rsiPullbackBlocked: boolean; // RSI pullback band veto fired (either side)
   trendBlocked: boolean;   // hard EMA trend gate fired (either side)
+}
+
+/**
+ * Wilder-smoothed RSI over a full close series, anchored to the last bar.
+ * The SAME recursion the RSI(7) wick guard uses inline and the one
+ * htf-advisor's `rsiSeries` walks — seeded from the first `period` changes and
+ * then smoothed (6/7)^k, so a 400-bar series is indistinguishable from a
+ * 1000-bar replay (the 2026-09-10 wick-guard audit). Returns null when the
+ * series is too short to carry a reading: the callers treat null as NO
+ * OPINION (fail open), never as a silent veto.
+ */
+export function wilderRsi(closes: number[], period: number): number | null {
+  if (!(period > 1) || closes.length < period + 2) return null;
+  let avgG = 0;
+  let avgL = 0;
+  for (let i = 1; i <= period && i < closes.length; i++) {
+    const ch = closes[i] - closes[i - 1];
+    if (ch >= 0) avgG += ch;
+    else avgL -= ch;
+  }
+  avgG /= period;
+  avgL /= period;
+  for (let i = period + 1; i < closes.length; i++) {
+    const ch = closes[i] - closes[i - 1];
+    avgG = (avgG * (period - 1) + Math.max(ch, 0)) / period;
+    avgL = (avgL * (period - 1) + Math.max(-ch, 0)) / period;
+  }
+  return avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
 }
 
 export function computeLayer2Signal(
@@ -753,10 +826,33 @@ export function computeLayer2Signal(
     rsi7 = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
   }
 
+  // 7c. RSI pullback term (2026-09-21). Read on the SAME closed candle as
+  // every other term, so the reading is knowable at decision time. The bonus
+  // is credited to the side the trend agrees with, which keeps the two bands
+  // from paying for one RSI value at once when they overlap.
+  const rsiPbPeriod = cfg.rsiPullbackPeriod > 1 ? cfg.rsiPullbackPeriod : 14;
+  const rsiPb =
+    cfg.rsiPullbackMode === "off" ? null : wilderRsi(closes, rsiPbPeriod);
+  const longInBand =
+    rsiPb != null && rsiPb >= cfg.rsiPullbackLongMin && rsiPb <= cfg.rsiPullbackLongMax;
+  const shortInBand =
+    rsiPb != null && rsiPb >= cfg.rsiPullbackShortMin && rsiPb <= cfg.rsiPullbackShortMax;
+  if (cfg.rsiPullbackMode === "bonus" && cfg.rsiPullbackWeight !== 0 && rsiPb != null) {
+    if (longInBand && emaFastVal > emaSlowVal) {
+      longScore += cfg.rsiPullbackWeight;
+      reasons.push(`RSI(${rsiPbPeriod}) ${rsiPb.toFixed(1)} in pullback band [${cfg.rsiPullbackLongMin}-${cfg.rsiPullbackLongMax}] (+${cfg.rsiPullbackWeight})`);
+    }
+    if (shortInBand && emaFastVal < emaSlowVal) {
+      shortScore += cfg.rsiPullbackWeight;
+      reasons.push(`RSI(${rsiPbPeriod}) ${rsiPb.toFixed(1)} in pullback band [${cfg.rsiPullbackShortMin}-${cfg.rsiPullbackShortMax}] (+${cfg.rsiPullbackWeight})`);
+    }
+  }
+
   // Determine side
   let side: "LONG" | "SHORT" | null = null;
   let stretchBlocked = false;
   let rsiLongBlocked = false;
+  let rsiPullbackBlocked = false;
   let trendBlocked = false;
   if (longScore >= cfg.minScore && longScore >= shortScore + cfg.minGap && blockers.length === 0 && !longFundingBlocked) {
     side = "LONG";
@@ -790,7 +886,20 @@ export function computeLayer2Signal(
     reasons.push(`RSI(7) ${rsi7.toFixed(1)} > ${cfg.maxRsiLong} — blow-off wick, long blocked`);
     side = null;
     rsiLongBlocked = true;
-  } else if (side === "SHORT" && stretchEnabled && shortStretchPct > cfg.maxEmaStretchPct) {
+  }
+  // RSI pullback band veto (2026-09-21, mode="veto"): a side is blocked when
+  // its own 15m RSI sits OUTSIDE its band. Applied after the stretch/wick
+  // vetoes so the more specific cause is the one reported.
+  if (cfg.rsiPullbackMode === "veto" && side === "LONG" && rsiPb != null && !longInBand) {
+    reasons.push(`RSI(${rsiPbPeriod}) ${rsiPb.toFixed(1)} outside LONG pullback band [${cfg.rsiPullbackLongMin}-${cfg.rsiPullbackLongMax}] — entry blocked`);
+    side = null;
+    rsiPullbackBlocked = true;
+  } else if (cfg.rsiPullbackMode === "veto" && side === "SHORT" && rsiPb != null && !shortInBand) {
+    reasons.push(`RSI(${rsiPbPeriod}) ${rsiPb.toFixed(1)} outside SHORT pullback band [${cfg.rsiPullbackShortMin}-${cfg.rsiPullbackShortMax}] — entry blocked`);
+    side = null;
+    rsiPullbackBlocked = true;
+  }
+  if (side === "SHORT" && stretchEnabled && shortStretchPct > cfg.maxEmaStretchPct) {
     reasons.push(`Price ${shortStretchPct.toFixed(2)}% below EMA${cfg.emaFast} — over-extended (max ${cfg.maxEmaStretchPct}%)`);
     side = null;
     stretchBlocked = true;
@@ -808,6 +917,7 @@ export function computeLayer2Signal(
     shortFundingBlocked,
     stretchBlocked,
     rsiLongBlocked,
+    rsiPullbackBlocked,
     trendBlocked,
   };
 }

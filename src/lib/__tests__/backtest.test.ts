@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { runBacktest, atrPctSeries } from "../backtest";
+import { rsiSeries } from "../htf-advisor";
 import type { Kline } from "../types";
 
 function klines(prices: number[], startTime = 0): Kline[] {
@@ -361,6 +362,72 @@ describe("runBacktest", () => {
     // t1 is a Stop LOSER → the loss-only cooldown still blocks the quick t2.
     const lossOnly = runBacktest(k15m, k4h, { ...COOLDOWN_CFG, cooldownMin: 3600, cooldownOnlyAfterLoss: true });
     expect(lossOnly.totalTrades).toBe(2);
+  });
+
+  // ── 15m RSI pullback gate (2026-09-21) ──────────────────────────────────
+  // Same one-trade fixture as the volatility gate, so both bounds can be
+  // pinned EXACTLY against the signal bar's real RSI reading instead of
+  // "fewer trades than before".
+  it("RSI gate off by default: permissive bounds change nothing", () => {
+    const { k15m, k4h } = gateFixture();
+    const off = runBacktest(k15m, k4h, { confirmLag: false });
+    expect(off.totalTrades).toBeGreaterThan(0); // fixture sanity
+    const permissive = runBacktest(k15m, k4h, {
+      confirmLag: false,
+      rsiPeriod: 14,
+      rsiLongMin: 0.001,
+      rsiLongMax: 99.999,
+      rsiShortMin: 0.001,
+      rsiShortMax: 99.999,
+    });
+    expect(permissive.trades).toEqual(off.trades);
+  });
+
+  it("RSI gate blocks on the signal bar's reading, both bounds, pinned", () => {
+    const { k15m, k4h } = gateFixture();
+    const base = runBacktest(k15m, k4h, { confirmLag: false });
+    expect(base.totalTrades).toBe(1);
+    const trade = base.trades[0];
+    const side = trade.entrySignal.type;
+    const rsi = rsiSeries(k15m.map((b) => b.close), 14)[trade.entrySignal.index];
+    expect(Number.isFinite(rsi)).toBe(true);
+    // Bounds are expressed on the trade's OWN side, so the pin covers whichever
+    // leg this fixture prints.
+    const band = (min?: number, max?: number) =>
+      side === "LONG"
+        ? { confirmLag: false as const, rsiPeriod: 14, rsiLongMin: min, rsiLongMax: max }
+        : { confirmLag: false as const, rsiPeriod: 14, rsiShortMin: min, rsiShortMax: max };
+
+    // Ceiling below the reading blocks; above it passes. Pins v > max → block.
+    expect(runBacktest(k15m, k4h, band(undefined, rsi - 1)).totalTrades).toBe(0);
+    expect(runBacktest(k15m, k4h, band(undefined, rsi + 1)).totalTrades).toBe(1);
+    // Floor above the reading blocks; below it passes. Pins v < min → block.
+    expect(runBacktest(k15m, k4h, band(rsi + 1, undefined)).totalTrades).toBe(0);
+    expect(runBacktest(k15m, k4h, band(rsi - 1, undefined)).totalTrades).toBe(1);
+  });
+
+  it("RSI gate is side-specific: the OTHER side's bounds never block this signal", () => {
+    const { k15m, k4h } = gateFixture();
+    const base = runBacktest(k15m, k4h, { confirmLag: false });
+    const opposite = base.trades[0].entrySignal.type === "LONG" ? "SHORT" : "LONG";
+    const impossible = { confirmLag: false as const, rsiPeriod: 14 };
+    const s = runBacktest(
+      k15m,
+      k4h,
+      opposite === "SHORT"
+        ? { ...impossible, rsiShortMin: 99, rsiShortMax: 100 }
+        : { ...impossible, rsiLongMin: 99, rsiLongMax: 100 },
+    );
+    expect(s.totalTrades).toBe(1);
+  });
+
+  it("RSI gate fails CLOSED before the RSI has seeded", () => {
+    const { k15m, k4h } = gateFixture();
+    // Period far longer than the fixture's bar count → every reading is NaN
+    // (pre-seed). A blocked signal is skipped outright, never resurrected.
+    const blocked = runBacktest(k15m, k4h, { confirmLag: false, rsiPeriod: 500, rsiLongMin: 30, rsiLongMax: 70 });
+    expect(blocked.totalTrades).toBe(0);
+    expect(blocked.trades.length).toBe(0);
   });
 
   it("cooldown expires — a long one still lets the LATER trade through", () => {

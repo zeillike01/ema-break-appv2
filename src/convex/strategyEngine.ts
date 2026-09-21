@@ -309,6 +309,15 @@ export const updateConfig = mutation({
     // on the signal bar exceeds maxRsiLong.
     rsiLongGuard: v.optional(v.boolean()),
     maxRsiLong: v.optional(v.number()),
+    // RSI pullback term (2026-09-21): 15m Wilder RSI as a per-side pullback
+    // band — "off" (default) | "bonus" | "veto". See layer2-signal.ts.
+    rsiPullbackMode: v.optional(v.union(v.literal("off"), v.literal("bonus"), v.literal("veto"))),
+    rsiPullbackPeriod: v.optional(v.number()),
+    rsiPullbackWeight: v.optional(v.number()),
+    rsiPullbackLongMin: v.optional(v.number()),
+    rsiPullbackLongMax: v.optional(v.number()),
+    rsiPullbackShortMin: v.optional(v.number()),
+    rsiPullbackShortMax: v.optional(v.number()),
     // Circuit breaker (paper only, 2026-09-08)
     breakerEnabled: v.optional(v.boolean()),
     breakerMinWr: v.optional(v.number()),

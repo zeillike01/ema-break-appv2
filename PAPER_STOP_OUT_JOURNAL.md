@@ -232,3 +232,98 @@ losing closes. All arms ran the shipped R-lock exit.
 - checks: `bun tsc -b --noEmit` clean · `bun run test` 31 files / 444 tests passing
   (+5 cooldown semantics: default-off identity, win-anchor, loss-only exemption,
   loss-anchor, expiry)
+
+## ADDENDUM 2026-09-21 (3) — 15m RSI as a pullback term in the SCORING system
+(`backtest:rsipullback` = ledger sweep · `backtest:rsigate` = 6-month grid)
+
+**The question:** put a 15m RSI into the score to detect "entering into a pullback",
+sweep its settings for the sweet spot, then backtest it.
+
+**Method, in two stages** (a scoring term can't be 6-month-backtested directly —
+the flow/book inputs it scores against have no history, so the score is measured on
+the BOOKS' real entries and the 6-month grid measures the same rule as a gate on
+the spec entry):
+
+1. `backtest:rsipullback` — Wilder RSI at the signal bar (aligned on `signalTime`,
+   the bar's CLOSE) for periods 2/3/5/7/9/14/21 × 18 rule templates × both sides,
+   over every closed ledger trade; delta = −R(blocked), paired-day t.
+2. `backtest:rsigate` — the same rule as an engine gate (`rsiPeriod` +
+   per-side `rsiLongMin/Max`, `rsiShortMin/Max`, fail-closed), 25 pairs × 6 months.
+
+**Stage 1 · the two books disagree in SIGN — and the bigger one is negative.**
+
+| book | window | trades | rule | blocked | delta | paired-day t |
+|---|---|---|---|---|---|---|
+| paper | 7.9d · 250 LONG / 31 SHORT | 281 | RSI>70 LONG (p2) | 79 | **−30.5R** | −1.9 |
+| paper | | | RSI>70 LONG (p7) | 54 | **−39.1R** | −1.6 |
+| paper | | | LONG outside [35,65] (p7) | 92 | **−67.8R** | **−2.9** |
+| paper | | | RSI falling on signal bar (p2) | 138 | **−75.0R** | −2.2 |
+| live | 2.2d · 63 LONG / 0 SHORT | 63 | RSI>65 LONG (p14) | 7 | +4.7R | **+2.1** |
+| live | | | RSI>65 LONG (p21) | 7 | +4.7R | **+3.0** |
+
+Every LONG rule in the paper book is negative; the *ceiling* the user was reaching
+for ("don't buy the blow-off") is the one that is **reliably harmful** there — the
+extended-RSI longs are the good ones. The live book says the opposite at |t| > 2, on
+2.2 days and 63 trades. Same shape as the StochRSI study: the small sample likes it,
+the big sample refutes it.
+
+**Stage 2 · the 6-month grid (parity-anchored) — no arm clears the bar.**
+
+| arm | Δtrades | Δ net R | Δ net/t | Δ maxDD(R) | t | better% |
+|---|---|---|---|---|---|---|
+| **Lband40-75@p5** (long only inside [40,75]) | −543 | +14.4 | **+0.011** | **−31.9** | 0.49 | 47% |
+| Lband45-70@p7 | −496 | +15.8 | +0.011 | −33.8 | 0.08 | 50% |
+| Lmin45@p7 | −470 | +15.1 | +0.010 | −38.6 | 0.08 | 49% |
+| **Lmax70@p14** (the literal ask) | **−16** | −1.7 | −0.000 | −3.3 | 0.44 | 3% |
+| Sband30-60@p5 (biggest DD cut) | −647 | −55.0 | −0.015 | **−69.2** | −0.25 | 43% |
+
+- **The literal ask is a near no-op**: a `RSI(14) > 70` ceiling removes **16 of 3,212**
+  spec trades — the EMA50-break + Higher-Low entry already IS a pullback entry, so it
+  rarely prints an extended RSI. (Contrast: it blocked 79 of 281 on the paper book —
+  the flow-score entry is the one that buys strength.)
+- **Sweet spot, if one must be named**: period **5–7** with a LONG band **[40, 75]**
+  (short mirror [30, 60]). It keeps ~83% of the trades, adds ~14R net, and cuts
+  maxDD 216R → 184R (Sharpe 1.47 → 1.89). But paired-day **t = 0.49**, better on only
+  47% of days → **NOT promoted**.
+- **The DD cut is the familiar illusion**: the biggest DD reducer (`Sband30-60@p5`,
+  216R → 147R) pays 55R of net R for it — de-overlapping again, not selection.
+- **Autopsy of the best arm**: removed 580 anchor trades worth **−7.6R** — 233 winners
+  (+379.4R) vs 347 losers (−387.0R), a *balanced* removal set. The gain is profile,
+  not picking. Monthly: +0.087 (May) best, −0.019 (Apr/Jul/Sep) worst — no concentration.
+
+**Verdict: REFUTED as an edge.** No arm clears the promotion bar; the ceiling version
+is measurably harmful on the book that actually trades and a no-op on the spec book.
+The only defensible use is the exposure/DD argument — the same one the vol floor and
+the cooldown carry — and it is now the third lever in a row that cuts DD by trading
+less rather than by trading better.
+
+**Shipped (mechanism only, nothing armed):**
+- `src/lib/layer2-signal.ts` — `rsiPullbackMode` ("off" default | "bonus" | "veto"),
+  `rsiPullbackPeriod` 14, bands **40–75 LONG / 30–60 SHORT**, `rsiPullbackWeight` 4,
+  + `wilderRsi()` (the shared Wilder recursion) and `rsiPullbackBlocked` on the result.
+  Bonus credits only the side the trend agrees with (one RSI value, one credit).
+- `src/lib/backtest.ts` — engine gate `rsiPeriod` / `rsiLongMin/Max` / `rsiShortMin/Max`,
+  side-specific, evaluated on the signal bar, fail-CLOSED on pre-seed.
+- `convex/strategyEngine.ts` — `updateConfig` accepts the new keys (panel-writable).
+
+**VERIFICATION — 15m RSI pullback term (2026-09-21)**
+- date / harness / window / universe: 2026-09-21 · `backtest:rsigate`
+  (src/lib/run-rsi-gate-backtest.ts) · 2026-03-20 → 09-19 · SEP11_25_SNAPSHOT ·
+  25 pairs · 437,557 15m bars · 0 skipped · 52 arms (4 periods × 13 shapes) in 26.0s
+- parity anchors: lock 3,212t +0.026 R/t (doc +0.026) → **observed exactly**;
+  fixed 2R 3,071t −0.065 (doc −0.065) → **observed exactly** — PARITY OK
+- promotion bar: **NOT met by any arm** — best Δ net/t +0.011 at paired-day t = 0.49
+  (Lband40-75@p5); the live-book ceiling that motivated the study is refuted on paper
+  (t = −2.2 … −2.9) and near-inert on the spec book (`Lmax70@p14` blocks 16/3,212)
+- autopsy (Lband40-75@p5): removed 580 anchor trades worth −7.6R — 233 winners
+  (+379.4R) vs 347 losers (−387.0R) — a NEUTRAL removal set; the −31.9R DD cut is
+  de-overlapping, not selection; second-order entries 37 trades +6.8R
+- shipped state: scoring term + engine gate both **default OFF** (`rsiPullbackMode:
+  "off"`); resolved config on the live paper row reads mode "off", period 14,
+  bands 40–75 / 30–60 — nothing armed, no book behaviour changed
+- checks: `bun convex dev --once` clean · `bun tsc -b --noEmit` clean ·
+  `bun run test` 32 files / **463 tests passing** (+15 scoring-term semantics:
+  default-off identity, mode validation, inclusive band edges, per-side isolation,
+  fail-open on missing history, bonus arithmetic, single-side credit; +4 engine gate:
+  default-off identity, exact both-bounds pin on the signal bar's RSI, side isolation,
+  fail-closed pre-seed)

@@ -1,5 +1,6 @@
 import type { Kline, Signal, Trade, BacktestResult } from "./types";
 import { scanForSignals, scanReversalSignals, calculateEMA, calculateMACD, checkEma3mFilter, type FilterType } from "./strategy";
+import { rsiSeries } from "./htf-advisor";
 import { COSTS } from "./costs";
 
 export interface BacktestConfig {
@@ -78,6 +79,19 @@ export interface BacktestConfig {
    *  (the revenge-trading variant); false applies it after every close. */
   cooldownMin?: number;
   cooldownOnlyAfterLoss?: boolean;
+  /** 15m RSI pullback gate (2026-09-21): block a side when Wilder RSI(period)
+   *  on the SIGNAL bar sits outside [min, max]. `min` catches "broken tape"
+   *  entries (RSI collapsed — the pullback resumed), `max` catches "blow-off"
+   *  entries (RSI already extended — nothing left to harvest). Both bounds are
+   *  side-specific, so a stretched-up LONG can never block a SHORT. 0 or
+   *  undefined = that bound off. Fail CLOSED on NaN (pre-seed warm-up), same
+   *  convention as the volatility gate. Reads the same Wilder recursion as the
+   *  scoring engine's RSI term (src/lib/htf-advisor.ts `rsiSeries`). */
+  rsiPeriod?: number;
+  rsiLongMin?: number;
+  rsiLongMax?: number;
+  rsiShortMin?: number;
+  rsiShortMax?: number;
 }
 
 const DEFAULT_CONFIG: BacktestConfig = {
@@ -175,6 +189,26 @@ export function runBacktest(
     if (!Number.isFinite(v)) return false; // pre-seed warm-up: fail CLOSED
     if (cfg.minAtrPct && v < cfg.minAtrPct) return false;
     if (cfg.maxAtrPct && v > cfg.maxAtrPct) return false;
+    return true;
+  }
+
+  // 15m RSI pullback gate (2026-09-21): built ONCE over the full close series
+  // when any bound is configured; the read happens on the SIGNAL bar's index
+  // (already closed at decision time, so causality holds).
+  const rsiGateOn = !!(cfg.rsiLongMin || cfg.rsiLongMax || cfg.rsiShortMin || cfg.rsiShortMax);
+  const rsi15m = rsiGateOn ? rsiSeries(closes15m, cfg.rsiPeriod ?? 14) : null;
+
+  function rsiGateAllows(idx: number, type: "LONG" | "SHORT"): boolean {
+    if (!rsi15m) return true; // gate fully off → identical to the old engine
+    const v = rsi15m[idx];
+    if (!Number.isFinite(v)) return false; // pre-seed warm-up: fail CLOSED
+    if (type === "LONG") {
+      if (cfg.rsiLongMin && v < cfg.rsiLongMin) return false;
+      if (cfg.rsiLongMax && v > cfg.rsiLongMax) return false;
+    } else {
+      if (cfg.rsiShortMin && v < cfg.rsiShortMin) return false;
+      if (cfg.rsiShortMax && v > cfg.rsiShortMax) return false;
+    }
     return true;
   }
 
@@ -358,7 +392,7 @@ export function runBacktest(
       }
     }
 
-    if (!positionOpen && !retestMode && earlyHit && volGateAllows(earlyHit.index) && !cooldownBlocks(bar.closeTime)) {
+    if (!positionOpen && !retestMode && earlyHit && volGateAllows(earlyHit.index) && rsiGateAllows(earlyHit.index, earlyHit.type) && !cooldownBlocks(bar.closeTime)) {
       // (cooldownBlocks is a no-op here unless a hybrid arm configures a cooldown)
       // Enter at this bar's open (slipped adversely)
       const entryFill =
@@ -384,6 +418,7 @@ export function runBacktest(
       if (retestMode) {
         if (!sig.structurePrice || sig.structurePrice <= 0) continue; // no structure level to rest at
         if (!volGateAllows(sig.index)) continue; // gate at placement, not at a later fill
+        if (!rsiGateAllows(sig.index, sig.type)) continue;
         pending = { sig, expireIdx: i + (cfg.retestWindowBars ?? 16) };
         continue;
       }
@@ -392,6 +427,10 @@ export function runBacktest(
       // runs — see atrPct15m above). Blocks the whole signal: entering later on
       // the same structure would change the trade the backtest measured.
       if (!volGateAllows(sig.index)) continue;
+      // ── 15m RSI pullback gate (2026-09-21) ──
+      // Same convention as the vol gate: evaluated on the signal bar's RSI
+      // (closed when this decision runs). Blocks the signal outright.
+      if (!rsiGateAllows(sig.index, sig.type)) continue;
       // ── Per-pair cooldown (2026-09-21) ──
       // Evaluated on the ENTRY bar's wall clock (already closed — bars are
       // processed in order). Blocks the signal outright: a held-off signal is
