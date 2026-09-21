@@ -1,11 +1,15 @@
-# Live Book Journal — Current Positions Only
+# Live Book Journal — Full Ledger
 
-**Book:** live (MEXC USDT-M perpetuals) — **current `liveTrades` table only** (purged archive excluded)
-**Span:** 2026-09-19 17:03 → 2026-09-20 01:33 UTC (a single ~8.5-hour session slice)
-**Sample:** 13 closed trades, 7 coins
-**Verdict:** the current slice is net negative. It reached +$0.22 in the first 45 minutes and gave all of it back.
+**Book:** live (MEXC USDT-M perpetuals) — **entire current `liveTrades` table**
+**Span:** 2026-09-19 17:03 → 2026-09-21 22:33 UTC (≈2.3 days)
+**Sample:** 61 closed + 3 open, 9 coins, all LONG, all 33x
+**Verdict:** the live book **works — but the ledger can't describe it.** Net **+16.78R**, and the
+single mechanism that earns all of it is reported at 62% of its true size because the reconciler
+refuses to compare a fill against its own bracket.
 
-> Caveat up front: 13 trades in one session is a **small sample** — treat the direction as indicative, not proof. Every row is verified from the live ledger.
+> Supersedes the earlier 09-20 session slice (13 trades), which is a subset of this ledger.
+> The archive from the prior configuration is **excluded** from the numbers below and reported
+> separately in §9 — it was a different book (60x, short-enabled) purged on 09-12.
 
 ---
 
@@ -13,186 +17,317 @@
 
 | Metric | Value |
 |---|---|
-| Closed trades | 13 (all **LONG**, all at **33x**) |
-| Wins / win rate | 4 / **30.8%** |
-| Break-even win rate required at 2R | 35.3% → **4.5 pts short** |
-| Total R | **−1.52R** |
-| Net P&L | **−$0.31** |
-| Fees paid | $0.108 (**35%** of the gross loss) |
-| Peak equity reached | **+$0.22** (hit within the first 45 min) |
-| Max drawdown | **−$0.53** |
-| Ended at | **−$0.31** |
-| Exits the bot could not classify | **8 of 13 (62%)** |
+| Closed trades | **61** (+3 open: APT, TAO, SUI) |
+| Wins / win rate | 27 / **44.3%** |
+| Break-even WR at these averages | **34.9%** → 9.4 pts of cushion |
+| Net R | **+16.78R** |
+| Net P&L | **+$1.81** |
+| Fees paid | $0.50 (**27.8%** of net profit) |
+| Avg win / avg loss | +1.917R / −1.029R |
+| Gross wins / gross losses | +51.76R / −34.99R |
+| Best / worst trade | +3.16R / −1.22R |
+| Max drawdown | **7.11R** (peak 22.03R → trough at 09-21 17:48) |
+| Longest loss streak | **7** (all on 09-21) |
+| Exits the bot could not classify | **30 of 61 (49%)** |
 
 ---
 
-## 1. The bot could not classify 8 of its 13 exits — including 3 of the 4 winners
+## 1. The mistake that matters most: 49% of exits are mislabelled — and the fix is free
 
-**What happened:** 8 of the 13 rows read `"Closed on exchange (manual / TP-SL / liquidation)"`. The engine never reconciled the exchange fill against its own SL/TP bracket prices, so it cannot say whether a position ended at the stop, at the target, by liquidation, or by hand.
+**What happened.** 30 of 61 rows read `"Closed on exchange (manual / TP-SL / liquidation)"`.
+That looks like an unknowable bucket. It isn't — **every one of them is reconstructable**, because
+the engine still stores its own `slPrice` and `tpPrice` on the row. Compare the fill to the bracket
+and the exit identifies itself:
 
-**Evidence — which exits are unattributed:**
-
-| Trade | R | Recorded reason |
+| Fill landed… | Count | What it actually was |
 |---|---|---|
-| TAO 17:03 | −1.00 | Closed on exchange *(unattributed)* |
-| TIA 17:03 | −1.02 | Closed on exchange *(unattributed)* |
-| **SUI 17:03** | **+2.00** | Closed on exchange *(unattributed)* |
-| **INJ 17:03** | **+1.95** | Closed on exchange *(unattributed)* |
-| AVAX 17:03 | −1.11 | Closed on exchange *(unattributed)* |
-| DOGE 18:03 | −1.02 | Stop Loss ✓ |
-| **PUMP 18:48** | **+1.99** | Closed on exchange *(unattributed)* |
-| AVAX 19:48 | −1.02 | Stop Loss ✓ |
-| TIA 20:48 | −1.02 | Closed on exchange *(unattributed)* |
-| AVAX 21:33 | +2.00 | Take Profit ✓ |
-| TIA 22:48 | −1.22 | Closed on exchange *(unattributed)* |
-| PUMP 01:03 | −1.02 | Stop Loss ✓ |
-| AVAX 01:33 | −1.02 | Stop Loss ✓ |
+| within 0.08% of `slPrice` | **14** | stops the bot never labelled |
+| within 0.08% of `tpPrice` | **4** | fixed-TP hits (all pre-lock) |
+| between the brackets | **12** | market closes — trail-lock exits and slippage |
 
-Only **5 of 13** exits are properly attributed. **3 of the 4 wins** were never confirmed as target hits — the bot doesn't know its own winners. Because 62% of the current book is unattributed, the ledger cannot self-diagnose: you can't ask it "did liquidation fire?" and get an answer.
+**Why it matters.** The journal's most important claim — *"the trail lock is the whole profit"* —
+was **understated by 38%**:
 
----
-
-## 2. Churn — 9 of 13 trades were re-entries into the same three coins
-
-**What happened:** AVAX, TIA and PUMP were entered repeatedly across the 8.5 hours, including immediately after being stopped. Nine of the thirteen rows are repeat pairs.
-
-**Evidence:**
-
-| Coin | Trades | Sequence | Net R |
-|---|---|---|---|
-| **TIA** | 3 | −1.02 → −1.02 → −1.22 | **−3.26R** |
-| **AVAX** | 4 | −1.11 → −1.02 → +2.00 → −1.02 | **−1.15R** |
-| PUMP | 2 | +1.99 → −1.02 | +0.97R |
-
-**Straight-after-stop re-entries (1.2–1.7h):**
-- AVAX stopped 18:33 → re-entered 19:48 (1.2h) → stopped → re-entered 21:33 (1.5h)
-- TIA stopped 19:03 → re-entered 20:48 (1.7h) → stopped → re-entered 22:48 (1.2h)
-
-TIA alone is **−3.26R** — more than twice the current book's entire net loss. Two-thirds of the book's trades were spent re-testing the same two pairs that had just failed.
-
----
-
-## 3. Stops slipped past −1R twice
-
-**What happened:** Two stops filled worse than the planned 1R loss: **AVAX −1.11R** (17:03) and **TIA −1.22R** (22:48). In a fast candle the market-order stop fills past its price; the extra 0.11R and 0.22R are real money on a book risking 1.5% of equity per trade.
-
-**Combined slippage cost across the slice: −0.33R** — roughly 22% of the entire net loss, caused by two fills.
-
-Note the AVAX 17:03 row also had the widest spread of the entry set (0.0411%) and an entry sitting **0.06% from a swing level** — i.e. entered straight into resistance — and it produced the book's worst non-TIA loss.
-
----
-
-## 4. Five one-hour stop-outs — nearly 40% of the book, all losses
-
-**What happened:** 5 of the 13 trades were stopped inside 60 minutes, and **all 5 lost**: TAO (0.5h), AVAX 19:48 (0.3h), TIA 20:48 (0.8h), PUMP 01:03 (0.5h), AVAX 01:33 (0.8h) = **−5.09R**. These are entries taken right on the signal bar, where the 1.5% stop sits inside immediate noise and the structure that triggered the entry never has time to form.
-
-**Compare:** the 8 trades held ≥1 hour netted **+3.57R**; the 5 held <1 hour netted **−5.09R**. The entire loss of the current book is the sub-1-hour cohort.
-
----
-
-## 5. All 13 trades were LONG — the short side has zero coverage
-
-**What happened:** every current trade is a LONG. There is **not a single SHORT** in the current book, so the "Short Entry Rules" (break below EMA50 + lower high + 4H below EMA75) have no live evidence at all in this slice.
-
-Worse, **12 of the 13 longs were taken while the 1h trend was DOWN** (only PUMP 18:48 had `htfTrend1h = up`), and that cohort cost **−3.51R**. The bot was buying into a falling 1h trend almost exclusively.
-
----
-
-## 6. The regime flip — +1.78R while BTC trended up, −3.31R once BTC went to chop
-
-**What happened:** the slice splits cleanly on BTC's trend at entry, and the outcome inverts:
-
-| BTC trend at entry | Trades | Net R |
+| Cohort (corrected) | Trades | Net R |
 |---|---|---|
-| **up** (17:03 → 18:48) | 7 | **+1.78R** |
-| **chop** (19:48 → 01:33) | 6 | **−3.31R** |
+| Trail Lock — labelled | 16 | **+26.81** |
+| Trail Lock — inferred (between-bracket wins) | 5 | **+12.99** |
+| **Trail-lock family, true size** | **21** | **+39.80** |
+| Fixed TP — labelled | 2 | +4.00 |
+| Fixed TP — inferred | 4 | +7.96 |
+| Stop — labelled | 13 | −13.26 |
+| Stop — inferred | 14 | −14.13 |
+| **All stops** | **27** | **−27.39** |
+| Between-bracket loss (unattributed) | 7 | −7.60 |
+| | **61** | **+16.78** ✓ |
 
-Every trade after 18:48 was a long opened while BTC was chopping, and **all 6 chop-side trades except AVAX 21:33 lost**. The book's whole net loss comes from the second half of the session — the part where the macro trend disappeared.
-
-This is the single most actionable pattern in the current book: the entries are fine while BTC has a direction and bleed when it doesn't.
+So the correct sentence is not "the lock made +26.81R on 16 trades" — it's **"+39.80R on 21 trades,
+and it is the only reason this book is positive."** A mislabelled ledger cannot defend its own
+best decision. This is the first thing worth fixing, and it is a one-line comparison in the
+reconciler, not a strategy change.
 
 ---
 
-## 7. Five positions opened on one signal bar
+## 2. TIA — one pair, −6.64R, WR 11%
 
-**What happened:** the 17:00 bar opened **5 positions simultaneously** (TAO, TIA, SUI, INJ, AVAX), reaching the 5-position cap in one shot.
+TIA is 9 of 61 trades and **−6.64R**, roughly **19% of the entire gross loss**. Its 9 exits break
+down as 4 unlabelled stops, 2 labelled stops, 1 between-bracket loss, 1 trail-lock win, 1 win.
 
-| Trade | R |
+It was re-entered **7 times on a sub-4h chain**, and kept failing:
+
+| TIA sequence | R |
 |---|---|
-| TAO | −1.00 |
-| TIA | −1.02 |
-| SUI | +2.00 |
-| INJ | +1.95 |
-| AVAX | −1.11 |
-| **Net** | **+0.82R** |
+| 09-19 17:03 → 20:48 → 22:48 | −1.02 → −1.02 → −1.22 |
+| 09-20 04:18 | −1.00 |
+| 09-21 00:48 → 03:18 → 06:48 | −1.02 → −1.01 → −1.04 |
+| 09-21 08:48 → 15:03 | **+1.71** → −1.02 |
 
-This cluster actually netted **positive** — but it consumed the entire position budget on a single bar, which is exactly the correlated-risk structure that produced the −7.05R event in the purged archive. It worked this time; it isn't a controlled bet.
+Nothing in the engine tracks per-pair reliability — the same score that fires on SUI fires on TIA.
+Every other coin on the book is positive: SUI +9.40, DOGE +5.62, PUMP +3.92, TAO +2.42,
+AVAX +1.70, INJ +1.57, HYPE +0.71; only APT (−1.94) joins TIA in the red.
 
 ---
 
-## 8. Round-trip equity — up +$0.22, ended −$0.31
+## 3. The drawdown is one afternoon — and it's a concurrency event
 
-| After trade | Cumulative P&L | Peak | Drawdown |
+**Every R of the book's max drawdown is the 09-21 15:00 → 17:48 cluster: 8 trades, −7.11R.**
+
+| Entry | Coin | R | ATR% | Imbalance |
+|---|---|---|---|---|
+| 15:03 | INJ | −1.02 | 1.16 | 0.564 |
+| 15:03 | SUI | −1.02 | 1.66 | 0.504 |
+| 15:03 | TIA | −1.02 | 1.05 | 0.495 |
+| 16:03 | TAO | −1.00 | 1.18 | 0.544 |
+| 16:03 | APT | −1.02 | 1.26 | 0.393 |
+| 16:18 | DOGE | −1.01 | 1.39 | 0.523 |
+| 16:48 | SUI | −1.02 | 1.81 | 0.584 |
+| 17:03 | INJ | −1.06 | 1.23 | 0.465 |
+
+Three positions on the 15:03 bar, three more on the 16:03 bar — the whole loss arrives inside a
+2.75-hour window with **BTC reading "up" and the 1h reading "down" on all eight**. ATR at entry ran
+**1.34% vs the book's 1.16%** — livelier tape than average, the same signature as the 09-18 paper
+disaster day.
+
+This is the exact structure the cooldown study and the loss-streak breaker were built for:
+**the drawdown is not many independent losses, it's a handful of correlated ones.** Note that the
+position cap was raised 5 → 7 the same day; at 7 slots, this cluster could have been larger.
+
+---
+
+## 4. Zero shorts in 61 trades
+
+Every row is `type: LONG`. The short entry rules — break below EMA50, lower high, 4H below EMA75 —
+have **no live evidence whatsoever** in this ledger.
+
+The archive context (§9) explains why shorts were probably disabled: the previous short-enabled
+configuration ran 45 trades at a 8.9% win rate for −23.36R. But "disabled because it failed once"
+is not the same as "tested and not useful" — the short side is currently untested, not validated.
+
+---
+
+## 5. Where the slippage actually hides
+
+**No labelled stop ever slipped.** All 13 `Stop Loss` rows landed within 0.08% of their bracket —
+13/13, no exceptions.
+
+But **7 trades closed between their brackets for −7.60R**: AVAX −1.11, AVAX −1.13, SUI −1.11,
+TIA −1.22, PUMP −1.06, INJ −1.06, HYPE −0.89. A LONG closing *between* its stop and target means
+the exit wasn't the bracket — it was either a market order filled past the stop (slippage) or a
+reconciled/manual close. The ledger cannot tell you which.
+
+So the honest statement is: **stop slippage exists in this book, and every instance of it is
+invisible because of the same labelling defect as §1.** Fix §1 and this section resolves itself.
+
+---
+
+## 6. Churn is NOT a mistake here — the opposite of the paper book
+
+The paper journal's #2 mistake was re-entering the same pair after a stop. **On the live book that
+pattern is profitable**, and the numbers are not close:
+
+| Cohort | Trades | Net R | WR |
 |---|---|---|---|
-| TAO 17:03 | −$0.12 | $0.00 | −$0.12 |
-| INJ 17:03 | +$0.22 | **+$0.22** | −$0.26 |
-| DOGE 18:03 | −$0.08 | +$0.22 | −$0.30 |
-| TIA 20:48 | −$0.10 | +$0.22 | −$0.32 |
-| **AVAX 01:33** | **−$0.31** | +$0.22 | **−$0.53** |
+| Same-coin re-entry within 4h of an exit | **40** | **+11.19R** | 45% |
+| Re-entry within 2h **right after a stop** | 20 | **+3.28R** | 45% |
 
-The book was in profit for the first 45 minutes, then gave the entire gain back and closed −$0.31 — with the heaviest drawdown arriving in the chop half of the session.
+The SUI chain is the showcase: **12 trades, +9.40R**, most of them 1.2–1.7h apart, riding one
+trend (…+2.77 → +1.68 → +2.25). A cooldown would have cut that chain.
 
----
-
-## 9. Checked and exonerated (so you don't chase them)
-
-- **Spread is not the discriminator.** The two widest-spread entries (TIA 0.0238–0.0264%) split one win and one loss; the tightest (AVAX 0.0102%) also split. Wide spread did not predict the stop-outs — AVAX's 0.0411% outlier was one row, not a pattern.
-- **Volatility (ATR%) does not separate the outcomes either** — the biggest losers sat at both 0.72% and 2.15% ATR, and winners at 0.73% and 1.28%.
-- **Fills are tight to the signal** — entry prices landed within a few basis points of the signal price across the slice.
+This independently corroborates the 6-month cooldown lab: a cooldown removes *overlap*, not bad
+trades, and costs more return than it saves. **Do not port the paper book's anti-churn rule to
+live.**
 
 ---
 
-## 10. Master list of current-book mistakes
+## 7. The lock is the turn-around — pre vs post
+
+| Era | Trades | Net R | WR |
+|---|---|---|---|
+| Pre-lock (< 09-20 18:18) | 20 | **−2.53R** | 30% |
+| Post-lock (≥ 09-20 18:18) | 41 | **+19.30R** | 51% |
+
+The lock flipped a losing book into a winning one in the same two-day window. Live capture quality:
+
+- **Mean capture: 81% of peak R** across the 16 labelled lock exits.
+- Worst two: **TAO +0.97R off a 1.85R peak (52%)** and **DOGE +1.14R off 1.84R (62%)** — fast
+  pullbacks between the 5-minute checks, i.e. the line-vs-fill gap.
+- Best: PUMP +2.68R off 2.94R, SUI +1.61R off 1.80R, DOGE +2.99R off 3.54R.
+- The **6R ceiling has never been approached** — the largest peak ever recorded is 3.54R.
+
+---
+
+## 8. Checked and exonerated (so you don't chase them)
+
+The entry snapshot does **not** separate winners from losers — same result as the paper book:
+
+| Field at entry | Wins (mean) | Losses (mean) |
+|---|---|---|
+| Spread % | 0.015 | 0.016 |
+| ATR % | 1.181 | 1.148 |
+| Order-book imbalance | 0.495 | 0.478 |
+| Distance to swing S/R | 3.58 | 2.69 |
+| Funding rate | ~0.000 | ~0.000 |
+
+- **Spread: no signal.** The two cohorts are identical to three decimals.
+- **ATR: no signal at the trade level** (1.181 vs 1.148) — even though the DD *cluster* ran hot
+  (1.34). Volatility separates the event, not the individual trade.
+- **Imbalance: no signal** (0.495 vs 0.478) — the flow score's biggest input does not, by itself,
+  distinguish a future winner here either.
+- **Sessions are not yet a real finding.** `ldn-ny` reads 0-for-8 (−8.22R), but all 8 rows are
+  09-21 13:03–16:48 — i.e. §3's cluster wearing a session label. London (11 trades, +13.32R, 73%)
+  spans two days and is the only session with a real sample. Do not gate on session yet.
+- **`regime` is constant** (`trend-up` on all 61) — useless as a discriminator in this window.
+- **Entry fills are tight to signal:** mean drift 0.043%, max 0.163%.
+- **`htfTrend1h = down` on 58 of 61 trades** and the book is still +13.78R from that cohort — buying
+  against the 1h trend is the norm here and is not the problem.
+
+---
+
+## 9. Archive context — the previous configuration (excluded from all numbers above)
+
+`liveLedgerArchive` holds one purged ledger, reason **"gate re-arm from UI 2026-09-12"**:
+
+| Prior era | Value |
+|---|---|
+| Closed trades | 45 |
+| Wins | **4** (8.9% WR) |
+| Realized R sum | **−23.36R** |
+| Net P&L | **−$2.18** |
+| Config | 60x leverage, SHORT-enabled, regime `trend-down` |
+
+Same venue, same idea, two days of book: **−23.36R with 4 wins → +16.78R with 27 wins.** Whatever
+the 09-12 gate re-arm plus the R-lock changed, it is worth ≈40R of behavioural difference. That
+contrast is the strongest evidence in this repo that the current configuration is a different
+animal, not a lucky streak.
+
+---
+
+## 10. Master list of mistakes
 
 | # | Mistake | Trades | Cost | Status |
 |---|---|---|---|---|
-| 1 | Exits unattributed — 3 of 4 winners unconfirmed | 8 (62%) | unmeasurable | **Open** |
-| 2 | Churn / re-entry into the same pair after a stop | 9 of 13 | TIA −3.26R, AVAX −1.15R | **Open** |
-| 3 | Stops slipped past −1R | 2 | −0.33R combined | Inherent (monitor) |
-| 4 | One-hour stop-outs | 5 | −5.09R | **Open** |
-| 5 | Long-only; 12 of 13 longs against the 1h downtrend | 13 | −3.51R on the downtrend cohort | **Open** |
-| 6 | Longs taken while BTC chopped | 6 | −3.31R | **Open** |
-| 7 | 5 positions opened on one bar (cap consumed) | 5 | +0.82R here, risky by construction | **Open** |
-| 8 | Net negative, ended −$0.31 after peaking +$0.22 | 13 | −1.52R | **Open** |
+| 1 | **49% of exits mislabelled** — reconciler writes a generic reason instead of comparing fill to its own bracket | 30 (49%) | Understated the lock family by **−12.99R / 5 trades** | **Open — cheap fix** |
+| 2 | **TIA black hole** — 9 trades, WR 11%; re-entered 7× on sub-4h chains | 9 | **−6.64R** | Open |
+| 3 | **Correlated afternoon cluster** = the entire max drawdown | 8 | **−7.11R** | Open (breakers still off) |
+| 4 | **Zero shorts** — short rules have no live evidence | 61 | untested side | Open |
+| 5 | **Between-bracket losses** — slippage/manual closes indistinguishable from each other | 7 | **−7.60R** | Open (same root cause as #1) |
+| 6 | **Single-bar budget consumption** — 12 same-bar clusters; 09-19 17:00 took all 5 slots | 12 clusters | +0.81R that time | Open |
+| 7 | **Fees** — 27.8% of net profit | 61 | −$0.50 | Inherent (monitor) |
+| 8 | **Cap raised 5 → 7 the same day as the worst cluster** | — | risk drift | Watch |
+
+### What the data acquitted
+
+Entry-quality filters (spread, imbalance, ATR, funding, session, regime) — none of them separate
+winners from losers. **Do not add entry filters to fix the drawdown.** The drawdown is temporal
+correlation (§3), and the tools for it are the breakers, not more gates. And **do not port the
+paper book's anti-churn rule** — churn is +11.19R here (§6).
 
 ---
 
-## Appendix — full current-book ledger
+## Appendix — full current ledger (61 closed)
 
-| Entry (UTC) | Coin | Side | Lev | R | Hold | Exit reason | BTC | 1h | Spread |
-|---|---|---|---|---|---|---|---|---|---|
-| 09-19 17:03 | TAO | LONG | 33 | −1.00 | 0.5h | unattributed | up | down | 0.0111% |
-| 09-19 17:03 | TIA | LONG | 33 | −1.02 | 2.0h | unattributed | up | down | 0.0238% |
-| 09-19 17:03 | SUI | LONG | 33 | **+2.00** | 3.0h | unattributed | up | down | 0.0117% |
-| 09-19 17:03 | INJ | LONG | 33 | **+1.95** | 1.8h | unattributed | up | down | 0.0264% |
-| 09-19 17:03 | AVAX | LONG | 33 | −1.11 | 1.5h | unattributed | up | down | 0.0411% |
-| 09-19 18:03 | DOGE | LONG | 33 | −1.02 | 2.3h | Stop Loss | up | down | 0.0111% |
-| 09-19 18:48 | PUMP | LONG | 33 | **+1.99** | 5.0h | unattributed | up | up | 0.0241% |
-| 09-19 19:48 | AVAX | LONG | 33 | −1.02 | 0.3h | Stop Loss | chop | down | 0.0103% |
-| 09-19 20:48 | TIA | LONG | 33 | −1.02 | 0.8h | unattributed | chop | down | 0.0240% |
-| 09-19 21:33 | AVAX | LONG | 33 | **+2.00** | 2.0h | Take Profit | chop | down | 0.0103% |
-| 09-19 22:48 | TIA | LONG | 33 | −1.22 | 4.3h | unattributed | chop | down | 0.0238% |
-| 09-20 01:03 | PUMP | LONG | 33 | −1.02 | 0.5h | Stop Loss | chop | down | 0.0238% |
-| 09-20 01:33 | AVAX | LONG | 33 | −1.02 | 0.8h | Stop Loss | chop | down | 0.0102% |
+| Entry (UTC) | Coin | R | Hold | Exit | BTC | 1h | Spread |
+|---|---|---|---|---|---|---|---|
+| 09-19 17:03 | TAO | −1.00 | 0.5h | unattributed | up | down | 0.011% |
+| 09-19 17:03 | AVAX | −1.11 | 1.5h | unattributed | up | down | 0.041% |
+| 09-19 17:03 | INJ | **+1.95** | 1.8h | unattributed | up | down | 0.026% |
+| 09-19 17:03 | TIA | −1.02 | 2.0h | unattributed | up | down | 0.024% |
+| 09-19 17:03 | SUI | **+2.00** | 3.0h | unattributed | up | down | 0.012% |
+| 09-19 18:03 | DOGE | −1.02 | 2.3h | Stop Loss | up | down | 0.011% |
+| 09-19 18:48 | PUMP | **+1.99** | 5.0h | unattributed | up | up | 0.024% |
+| 09-19 19:48 | AVAX | −1.02 | 0.3h | Stop Loss | chop | down | 0.010% |
+| 09-19 20:48 | TIA | −1.02 | 0.8h | unattributed | chop | down | 0.024% |
+| 09-19 21:33 | AVAX | **+2.00** | 2.0h | Take Profit | chop | down | 0.010% |
+| 09-19 22:48 | TIA | −1.22 | 4.3h | unattributed | chop | down | 0.024% |
+| 09-20 01:03 | PUMP | −1.02 | 0.5h | Stop Loss | chop | down | 0.024% |
+| 09-20 01:33 | AVAX | −1.02 | 0.8h | Stop Loss | chop | down | 0.010% |
+| 09-20 04:18 | TIA | −1.00 | 2.5h | unattributed | down | down | 0.024% |
+| 09-20 10:18 | AVAX | **+2.00** | 1.5h | Take Profit | down | down | 0.010% |
+| 09-20 11:18 | PUMP | **+2.03** | 5.8h | unattributed | down | up | 0.025% |
+| 09-20 12:03 | APT | −1.02 | 1.5h | Stop Loss | down | down | 0.000% |
+| 09-20 17:18 | TAO | −0.99 | 3.8h | unattributed | up | down | 0.019% |
+| 09-20 17:18 | APT | −0.98 | 4.0h | unattributed | up | down | 0.013% |
+| 09-20 18:03 | SUI | −1.03 | 0.3h | unattributed | up | down | 0.011% |
+| 09-20 18:18 | PUMP | **+2.68** | 2.0h | Trail Lock | up | down | 0.024% |
+| 09-20 19:48 | SUI | **+1.61** | 2.8h | Trail Lock | up | down | 0.011% |
+| 09-20 20:03 | AVAX | **+1.98** | 4.2h | Trail Lock | up | down | 0.009% |
+| 09-20 21:18 | PUMP | −1.06 | 2.3h | unattributed | chop | down | 0.023% |
+| 09-20 22:18 | TAO | **+0.97** | 3.2h | Trail Lock | up | down | 0.004% |
+| 09-20 22:33 | APT | −1.02 | 3.5h | Stop Loss | up | down | 0.013% |
+| 09-20 23:48 | SUI | **+3.16** | 0.8h | unattributed | up | down | 0.011% |
+| 09-21 00:03 | DOGE | **+2.09** | 8.2h | Trail Lock | up | down | 0.011% |
+| 09-21 00:33 | HYPE | −0.89 | 1.5h | unattributed | up | down | 0.001% |
+| 09-21 00:48 | TIA | −1.02 | 1.3h | Stop Loss | up | up | 0.023% |
+| 09-21 01:33 | PUMP | **+1.32** | 2.1h | Trail Lock | up | down | 0.023% |
+| 09-21 02:33 | TAO | **+1.39** | 0.5h | Trail Lock | up | down | 0.008% |
+| 09-21 02:48 | SUI | **+1.14** | 1.1h | Trail Lock | up | down | 0.011% |
+| 09-21 03:18 | TIA | −1.01 | 2.0h | unattributed | up | down | 0.023% |
+| 09-21 04:03 | TAO | −1.00 | 0.5h | unattributed | up | down | 0.011% |
+| 09-21 04:03 | HYPE | **+1.61** | 5.7h | Trail Lock | up | down | 0.001% |
+| 09-21 05:03 | SUI | **+2.77** | 1.5h | unattributed | up | down | 0.032% |
+| 09-21 05:18 | PUMP | −1.02 | 0.8h | unattributed | up | down | 0.022% |
+| 09-21 05:48 | TAO | **+2.70** | 3.0h | unattributed | up | down | 0.011% |
+| 09-21 06:48 | TIA | −1.04 | 0.8h | unattributed | up | down | 0.023% |
+| 09-21 07:18 | PUMP | −1.00 | 7.0h | unattributed | up | down | 0.023% |
+| 09-21 07:48 | SUI | **+1.68** | 0.8h | Trail Lock | up | down | 0.010% |
+| 09-21 08:03 | APT | **+2.10** | 3.3h | unattributed | up | down | 0.039% |
+| 09-21 08:48 | TIA | **+1.71** | 4.4h | Trail Lock | up | down | 0.023% |
+| 09-21 10:03 | SUI | **+2.25** | 1.3h | unattributed | up | down | 0.010% |
+| 09-21 10:03 | INJ | **+1.71** | 3.9h | Trail Lock | up | down | 0.026% |
+| 09-21 10:18 | AVAX | −1.13 | 3.3h | unattributed | up | down | 0.009% |
+| 09-21 10:18 | DOGE | **+2.99** | 5.0h | Trail Lock | up | down | 0.000% |
+| 09-21 13:03 | SUI | −1.11 | 0.5h | unattributed | up | down | 0.010% |
+| 09-21 15:03 | INJ | −1.02 | 0.3h | Stop Loss | up | down | 0.013% |
+| 09-21 15:03 | SUI | −1.02 | 0.3h | Stop Loss | up | down | 0.010% |
+| 09-21 15:03 | TIA | −1.02 | 2.8h | Stop Loss | up | down | 0.023% |
+| 09-21 16:03 | TAO | −1.00 | 1.0h | unattributed | up | down | 0.010% |
+| 09-21 16:03 | APT | −1.02 | 1.3h | Stop Loss | up | down | 0.013% |
+| 09-21 16:18 | DOGE | −1.01 | 0.5h | unattributed | up | down | 0.010% |
+| 09-21 16:48 | SUI | −1.02 | 1.0h | Stop Loss | up | down | 0.010% |
+| 09-21 17:03 | INJ | −1.06 | 3.8h | unattributed | up | down | 0.013% |
+| 09-21 18:03 | DOGE | **+1.43** | 1.0h | Trail Lock | up | down | 0.010% |
+| 09-21 18:18 | TAO | **+1.37** | 1.1h | Trail Lock | up | down | 0.007% |
+| 09-21 20:03 | DOGE | **+1.14** | 2.3h | Trail Lock | up | down | 0.010% |
+| 09-21 20:18 | SUI | −1.02 | 1.0h | Stop Loss | up | down | 0.010% |
+
+Open at time of writing: **APT L** (0.7769, from 09-21 20:33), **TAO L** (305.86, 20:48),
+**SUI L** (1.0248, 22:33) — all armed, all on their −1R nets.
 
 ---
 
-## VERIFICATION — live ledger read-through (retrofitted 2026-09-21 per README standard)
+## VERIFICATION — live ledger read-through + corrected census
 - date / harness / window / universe: 2026-09-21 · `liveEngine:getLiveTradesRaw` direct read ·
-  2026-09-19 17:03 → 09-20 01:33 UTC · 13 closed live rows
-- parity anchors: n/a (ledger census, not a simulation) — counts cross-checked against
-  `getLiveClosedStats` aggregate; every row's R recomputed from (entry, exit, SL) fields
-- promotion bar: not applicable — descriptive session slice, no policy claim
-- autopsy: n/a — the journal's claims are inventory + attribution, not a promoted change
-- shipped state: no code change proposed by this journal
-- checks: descriptive only
+  2026-09-19 17:03 → 09-21 22:33 UTC · 61 closed + 3 open live rows (current table);
+  `liveLedgerArchive` (45 rows, purged 09-12) reported separately and excluded
+- parity anchors: n/a (ledger census, not a simulation) — counts and net cross-checked against
+  `liveEngine:getLiveClosedStats` (closed 61 · wins 27 · losses 34 · WR 44.26% · net $1.8067 ·
+  fees $0.5024 → exact match). Every R recomputed from (entry, exit, SL). Corrected classification
+  sums to +16.78R over 61 rows with zero residual
+- exit-classification tolerance: fill within ±0.08% of the stored bracket price, applied only to
+  rows whose reason is the generic exchange string; this is an inference, not an exchange-confirmed
+  label — §1's conclusion is that the engine should record it directly rather than infer it
+- promotion bar: not applicable — descriptive census, no policy change is promoted by this journal
+- autopsy: n/a; the one actionable item (§1, reconciler labelling) is a correctness fix with no
+  entry/exit rule change
+- shipped state: **no code change** — findings recorded; §1 flagged as the cheap fix
+- checks: descriptive only (no source touched; `tsc`/tests unchanged from the passing run of 444 tests)
