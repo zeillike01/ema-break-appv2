@@ -12,12 +12,21 @@
  * honest check is a dead-man's switch: each tick writes "I ran" and this module
  * decides when the silence is too long.
  *
+ * WHAT THE STAMP MEANS — READ THIS BEFORE WIRING A JOB
+ * A stamp means THE CRON FIRED. Nothing else. In particular it does NOT mean
+ * "this action ran": three of these actions are also wired to the panel's
+ * "Run now" buttons (advisorTick, strategyTick, marketDataTick), and a stamp
+ * from a manual run would light up the row while the scheduler is dead —
+ * exactly inverting the readout at the moment someone is diagnosing a stall.
+ * Those handlers therefore stamp only when the invocation carries the
+ * cron-only flag, which only src/convex/crons.ts passes. If you wire a new job
+ * that is reachable from the UI, gate its stamp the same way.
+ *
  * WHAT IT IS NOT
  * Not a liveness probe of the process (the platform's own uptime is assumed),
- * and not an error tracker. It answers exactly one question per job: how long
- * since that tick last STARTED. A tick that starts and throws still counts as
- * alive — its own error handling (lastScanResult / lastExitResult) owns what
- * went wrong; this owns whether the clock is still ticking.
+ * and not an error tracker. A tick that starts and throws still counts as
+ * alive — its own error surface (lastScanResult / lastExitResult / the advisor
+ * doc's age) owns what went wrong; this owns whether the clock is still ticking.
  *
  * THE THRESHOLDS
  * `staleAfterMin` is deliberately a couple of cadences wide, not one: a single
@@ -38,6 +47,7 @@ export type HeartbeatJob = {
   /** The `crons.cron(...)` job name in src/convex/crons.ts — also the DB key. */
   job: string;
   label: string;
+  /** Which book's behaviour changes when this job goes quiet (shown as a tag). */
   book: HeartbeatBook;
   /** Nominal cadence in minutes (what the cron actually fires at). */
   everyMin: number;
@@ -45,6 +55,14 @@ export type HeartbeatJob = {
   staleAfterMin: number;
   /** What stops working when this job goes quiet. */
   consequence: string;
+  /**
+   * True when a stalled tick silently turns an entry gate PERMISSIVE (the
+   * failure mode this module exists for), false when the failure is "a book
+   * stops acting" — which is at least visible in the ledger. The panel only
+   * claims "gates fail open" for the jobs where that is literally true, rather
+   * than applying the same sentence to a trailing exit.
+   */
+  failOpen: boolean;
 };
 
 /**
@@ -68,6 +86,9 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     everyMin: 5,
     staleAfterMin: 12,
     consequence: "flow/spread/score inputs freeze; entries read a stale snapshot",
+    // Stale inputs don't vanish — the gates keep evaluating old numbers, which
+    // is the same silent pass-through by another route.
+    failOpen: true,
   },
   {
     job: "layer2-strategy",
@@ -76,6 +97,7 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     everyMin: 15,
     staleAfterMin: 25,
     consequence: "the paper book stops opening positions",
+    failOpen: false,
   },
   {
     job: "layer2-exit-tick",
@@ -84,6 +106,7 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     everyMin: 5,
     staleAfterMin: 12,
     consequence: "paper SL/TP and the paper trailing lock stop advancing",
+    failOpen: false,
   },
   {
     job: "advisor-htf-tick",
@@ -94,6 +117,7 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     // veto layer silently goes permissive.
     staleAfterMin: 300,
     consequence: "the 4H veto layer goes quiet — entries pass ungated",
+    failOpen: true,
   },
   {
     job: "advisor-1h-tick",
@@ -102,6 +126,7 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     everyMin: 60,
     staleAfterMin: 90,
     consequence: "the 1H veto layer goes quiet — entries pass ungated",
+    failOpen: true,
   },
   {
     job: "proxy-entry-tick",
@@ -110,6 +135,7 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     everyMin: 15,
     staleAfterMin: 25,
     consequence: "the proxy paper book stops opening positions",
+    failOpen: false,
   },
   {
     job: "proxy-exit-tick",
@@ -118,6 +144,7 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     everyMin: 15,
     staleAfterMin: 25,
     consequence: "proxy positions stop being settled",
+    failOpen: false,
   },
   {
     job: "live-entry",
@@ -126,6 +153,7 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     everyMin: 15,
     staleAfterMin: 25,
     consequence: "the live book stops opening positions",
+    failOpen: false,
   },
   {
     job: "live-exit",
@@ -134,6 +162,7 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     everyMin: 15,
     staleAfterMin: 25,
     consequence: "brackets and vanished positions stop being reconciled",
+    failOpen: false,
   },
   {
     job: "live-rlock-tick",
@@ -145,6 +174,7 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     // ratcheted to +4R is still stopped at −1R. This is the one job where the
     // silence is actively holding open money.
     consequence: "trailing rungs stop advancing — winners give it all back to the SL",
+    failOpen: false,
   },
 ];
 
@@ -165,7 +195,8 @@ export function heartbeatStaleMs(job: string): number {
 /**
  * Verdict for one job. `lastRunAt` undefined/0 means the tick has never been
  * seen — which is "never", not "stale": a job that has never fired is a
- * different (and usually older) problem than one that stopped.
+ * different (and usually older) problem than one that stopped, and it must
+ * never be summarised as healthy (see the panel's header counts).
  */
 export function heartbeatStatus(
   lastRunAt: number | undefined | null,

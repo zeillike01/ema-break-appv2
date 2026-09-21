@@ -25,11 +25,23 @@ describe("HEARTBEAT_JOBS registry", () => {
   });
 
   it("gives every job a label, a book, a positive cadence and a consequence", () => {
+    const books = ["layer1", "advisor", "live", "paper", "proxy"];
     for (const job of HEARTBEAT_JOBS) {
       expect(job.label.length, job.job).toBeGreaterThan(0);
       expect(job.everyMin, job.job).toBeGreaterThan(0);
       expect(job.consequence.length, job.job).toBeGreaterThan(10);
+      expect(books, job.job).toContain(job.book);
+      expect(typeof job.failOpen, job.job).toBe("boolean");
     }
+  });
+
+  it("claims fail-open only for the jobs that gate entries", () => {
+    // The panel renders "gates that read its output fail open" for these jobs
+    // and nothing for the rest. Pinned so the sentence cannot silently spread to
+    // a job where it is false (a stalled R-lock stops banking a winner; it does
+    // not make any gate permissive).
+    const failOpen = HEARTBEAT_JOBS.filter((j) => j.failOpen).map((j) => j.job);
+    expect(failOpen.sort()).toEqual(["advisor-1h-tick", "advisor-htf-tick", "layer1-market-data"]);
   });
 
   it("flags only after MORE than one cadence — a single miss is jitter", () => {

@@ -42,6 +42,13 @@ export function EngineHeartbeat({ className }: { className?: string }) {
   const stale = HEARTBEAT_JOBS.filter(
     (j) => heartbeatStatus(byJob.get(j.job)?.lastRunAt, j.job, now) === "stale",
   );
+  // "never" must be counted separately, not folded into the healthy side: a
+  // job whose cron was never registered (or was silently dropped) reads as
+  // "never" forever, and summarising that as "all jobs live" is the one way
+  // this panel could lie in exactly the direction it exists to catch.
+  const never = HEARTBEAT_JOBS.filter(
+    (j) => heartbeatStatus(byJob.get(j.job)?.lastRunAt, j.job, now) === "never",
+  );
 
   return (
     <div className={cn("mt-3", className)}>
@@ -54,13 +61,17 @@ export function EngineHeartbeat({ className }: { className?: string }) {
           <Chip tone="neutral" className="font-mono text-[10px]">
             loading…
           </Chip>
-        ) : stale.length === 0 ? (
-          <Chip tone="up" className="font-mono text-[10px]">
-            all {HEARTBEAT_JOBS.length} jobs live
-          </Chip>
-        ) : (
+        ) : stale.length > 0 ? (
           <Chip tone="warn" className="font-mono text-[10px]">
             {stale.length} of {HEARTBEAT_JOBS.length} stale
+          </Chip>
+        ) : never.length > 0 ? (
+          <Chip tone="amber" className="font-mono text-[10px]">
+            {never.length} never run
+          </Chip>
+        ) : (
+          <Chip tone="up" className="font-mono text-[10px]">
+            all {HEARTBEAT_JOBS.length} jobs live
           </Chip>
         )}
         <span className="ml-auto hidden text-[10px] text-slate-400 sm:block">
@@ -76,13 +87,22 @@ export function EngineHeartbeat({ className }: { className?: string }) {
           return (
             <div
               key={job.job}
-              title={`${job.job} · every ${job.everyMin}m · flags after ${job.staleAfterMin}m. If it goes quiet: ${job.consequence}`}
+              title={
+                `${job.job} · ${job.book} · every ${job.everyMin}m · flags after ${job.staleAfterMin}m` +
+                (row ? ` · fired ${row.runs}×` : " · never stamped") +
+                `. If it goes quiet: ${job.consequence}`
+              }
               className={cn(
                 "flex items-center gap-2 rounded-xl border px-2.5 py-1.5 backdrop-blur-md transition-colors",
                 status === "ok"
                   ? "border-white/60 bg-white/45"
                   : status === "stale"
-                    ? "border-rose-200/70 bg-rose-50/60"
+                    ? // The warn palette from ui-kit's Chip, not a light rose SURFACE:
+                      // index.css's dark remap covers bg-white/*, bg-rose-50/50 and
+                      // rose-500/* translucent accents — bg-rose-50/60 is none of
+                      // those, so it stayed a near-white pink box on the dark theme.
+                      // The stale row is the one state that must be readable in both.
+                      "border-rose-500/20 bg-rose-500/10"
                     : "border-white/50 bg-white/30",
               )}
             >
@@ -96,6 +116,9 @@ export function EngineHeartbeat({ className }: { className?: string }) {
                       : "bg-slate-300",
                 )}
               />
+              <span className="shrink-0 font-mono text-[9px] uppercase tracking-wide text-slate-400">
+                {job.book}
+              </span>
               <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-slate-600">
                 {job.label}
               </span>
@@ -117,8 +140,13 @@ export function EngineHeartbeat({ className }: { className?: string }) {
         <ul className="mt-2 space-y-1 pl-4 text-[10px] leading-relaxed text-rose-600/90 list-disc">
           {stale.map((job) => (
             <li key={job.job}>
-              <span className="font-semibold">{job.label}</span> — {job.consequence}. Gates that
-              read its output fail open, so entries stay enabled with that protection off.
+              <span className="font-semibold">{job.label}</span> — {job.consequence}.
+              {/* Only claimed where it is literally true (registry's failOpen):
+                  a stalled R-lock does not make any gate permissive, it stops
+                  banking a winner. */}
+              {job.failOpen
+                ? " Gates that read its output fail open, so entries stay enabled with that protection off."
+                : ""}
             </li>
           ))}
         </ul>

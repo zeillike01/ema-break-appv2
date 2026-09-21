@@ -383,7 +383,12 @@ export const advisorTick = action({
   // the 4H grid) or call with no args for the original 4H tick. Everything
   // downstream (detector, weights, thresholds, stored doc shape) is shared;
   // only the kline interval and the cron hour differ.
-  args: { interval: v.optional(v.union(v.literal("4h"), v.literal("1h"))) },
+  args: {
+    interval: v.optional(v.union(v.literal("4h"), v.literal("1h"))),
+    // Scheduler-only flag: this action also backs the panel's "Run now", and a
+    // manual run must not pass for proof that the cron is alive.
+    cron: v.optional(v.boolean()),
+  },
   handler: async (ctx, args): Promise<{
     status: string;
     pairs: number;
@@ -401,15 +406,18 @@ export const advisorTick = action({
     const is1h = interval === "1h";
     const tfLabel = is1h ? "1H" : "4H";
 
-    // Heartbeat first (src/lib/heartbeat.ts), BEFORE the dedupe guard: the
-    // switch is about the clock, and a correctly-skipped tick is still alive.
-    // The 4H job's 300-min stale ceiling is exactly ADVISOR_MAX_AGE_MS, the
-    // moment this layer stops vetoing and silently goes permissive.
-    await ctx
-      .runMutation(internal.heartbeat.record, {
-        job: is1h ? "advisor-1h-tick" : "advisor-htf-tick",
-      })
-      .catch(() => {});
+    // Heartbeat, scheduler-only (src/lib/heartbeat.ts), BEFORE the dedupe
+    // guard: the switch is about the clock, and a correctly-skipped tick is
+    // still alive. The 4H job's 300-min stale ceiling is exactly
+    // ADVISOR_MAX_AGE_MS, the moment this layer stops vetoing and silently goes
+    // permissive.
+    if (args.cron) {
+      await ctx
+        .runMutation(internal.heartbeat.record, {
+          job: is1h ? "advisor-1h-tick" : "advisor-htf-tick",
+        })
+        .catch(() => {});
+    }
 
     // ── Dedupe guard ──
     // 4H inputs only change when a 4H bar closes. If a tick already ran in

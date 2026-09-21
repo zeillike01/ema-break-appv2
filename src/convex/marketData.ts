@@ -554,11 +554,16 @@ export const saveLayer1Cache = mutation({
 // ── Main Action: Layer 1 Tick ──
 
 export const marketDataTick = action({
-  args: {},
-  handler: async (ctx): Promise<{ status: string; pairs: number; errors: number }> => {
-    // Heartbeat first (src/lib/heartbeat.ts): proves the CRON fired even if this
-    // run then throws. Never allowed to break the tick.
-    await ctx.runMutation(internal.heartbeat.record, { job: "layer1-market-data" }).catch(() => {});
+  // `cron` is passed ONLY by the cron registration in crons.ts. This action is
+  // also wired to the panel's "Run now"; a manual run that moved the heartbeat
+  // would light up a dead cron's row. See src/lib/heartbeat.ts.
+  args: { cron: v.optional(v.boolean()) },
+  handler: async (ctx, args): Promise<{ status: string; pairs: number; errors: number }> => {
+    // Stamped only when the SCHEDULER invoked us — proves the cron fired even
+    // if this run then throws. Never allowed to break the tick.
+    if (args.cron) {
+      await ctx.runMutation(internal.heartbeat.record, { job: "layer1-market-data" }).catch(() => {});
+    }
 
     let successCount = 0;
     let errorCount = 0;

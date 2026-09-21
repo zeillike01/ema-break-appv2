@@ -109,7 +109,11 @@ if (CRONS_ENABLED) {
     "layer1-market-data",
     "0,5,10,15,20,25,30,35,40,45,50,55 * * * *",
     api.marketData.marketDataTick,
-    {},
+    // `cron: true` = "this invocation came from the scheduler". These three
+    // actions are also reachable from the panel's "Run now", and the heartbeat
+    // only accepts the flag so a manual run can never stand in for a live cron
+    // (see src/lib/heartbeat.ts).
+    { cron: true },
   );
 
   // 2026-09-07 (Option A): the interval anchor drifted ~7 min past the 15m
@@ -126,7 +130,7 @@ if (CRONS_ENABLED) {
     "layer2-strategy",
     "3,18,33,48 * * * *",
     api.strategyEngine.strategyTick,
-    {},
+    { cron: true },
   );
 
   // Layer 2 Exit Scanner — checks SL/TP for all open Layer 2 trades every 5 min
@@ -162,7 +166,7 @@ if (CRONS_ENABLED) {
     "advisor-htf-tick",
     "1 0,4,8,12,16,20 * * *",
     api.advisor.advisorTick,
-    {},
+    { cron: true },
   );
 
   // ── 1H ADVISOR (2026-09-12) ──
@@ -178,7 +182,7 @@ if (CRONS_ENABLED) {
     "advisor-1h-tick",
     "2 * * * *",
     api.advisor.advisorTick,
-    { interval: "1h" },
+    { interval: "1h", cron: true },
   );
 
   // ── PROXY BOOK (2026-09-12) ──

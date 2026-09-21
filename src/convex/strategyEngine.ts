@@ -1062,17 +1062,21 @@ export const releaseStrategyTickLock = mutation({
 // ── Main Action: Layer 2 Tick ──
 
 export const strategyTick = action({
-  args: {},
-  handler: async (ctx): Promise<{
+  // `cron` is passed ONLY by the cron registration in crons.ts — this action is
+  // also wired to the panel's "Run now". See src/lib/heartbeat.ts.
+  args: { cron: v.optional(v.boolean()) },
+  handler: async (ctx, args): Promise<{
     status: string;
     scanned: number;
     signals: number;
     entries: number;
     results: string[];
   }> => {
-    // Heartbeat first (src/lib/heartbeat.ts) — recorded before any gate can
-    // early-return, so a disabled book still shows a live clock.
-    await ctx.runMutation(internal.heartbeat.record, { job: "layer2-strategy" }).catch(() => {});
+    // Heartbeat, scheduler-only (src/lib/heartbeat.ts) — recorded before any
+    // gate can early-return, so a disabled book still shows a live clock.
+    if (args.cron) {
+      await ctx.runMutation(internal.heartbeat.record, { job: "layer2-strategy" }).catch(() => {});
+    }
 
     const results: string[] = [];
     let signalCount = 0;

@@ -36,14 +36,11 @@ import { v } from "convex/values";
  * per job.
  */
 export const record = internalMutation({
-  args: {
-    job: v.string(),
-    // Injectable so a caller can stamp the tick's own start time (and so tests
-    // can pin it). Defaults to wall clock.
-    at: v.optional(v.number()),
-  },
+  // Deliberately no timestamp argument: the stamp has to mean "the scheduler
+  // fired now", and a caller-supplied time is the one way to forge that.
+  args: { job: v.string() },
   handler: async (ctx, args) => {
-    const at = args.at ?? Date.now();
+    const at = Date.now();
     const existing = await ctx.db
       .query("cronHeartbeats")
       .withIndex("by_job", (q) => q.eq("job", args.job))
