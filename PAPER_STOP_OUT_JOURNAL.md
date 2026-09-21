@@ -1,0 +1,153 @@
+# PAPER BOOK — STOP-OUT JOURNAL
+
+**Written 2026-09-21 · book: layer2 paper · window: full ledger, 203 closed trades, 92 stops**
+
+Every number below is computed from the live ledger (`paperTrading:getLayer2Trades`).
+Book state at writing: **net +95.33R**, WR 45% (111 wins / 92 stops), avg win +1.70R,
+avg stop −1.02R. The book is profitable *with* these stops; this journal exists because
+the way it loses is not random, and part of it is addressable.
+
+---
+
+## 1. The one-sentence diagnosis
+
+**Two different losses share one label.** Class A (73% of stops) is the cost of doing
+business — false breaks that never went anywhere. Class B (27% of stops) is trades that
+*ran ≥1R and then gave all of it back*, concentrated in a handful of over-traded pairs
+during a vol spike. Class A is the entry engine's honest failure rate. Class B is an
+exit-management failure, and it's the one with an addressable fix.
+
+---
+
+## 2. The two stop populations
+
+| | **Class A — false break** (MFE < 1R) | **Class B — give-back** (MFE ≥ 1R) |
+|---|---|---|
+| count | 67 stops | 25 stops |
+| avg realized | −1.02R | −1.02R |
+| total bleed | **−68.3R** | **−25.5R** |
+| what they looked like | MAE hits 1R before MFE ever reaches 1R; median life 134 min | peaked at 1.0–1.8R, then reversed to the full stop |
+| verdict | **structural** — the entry's honest miss rate | **behavioral** — these were winners |
+
+MFE = max favorable excursion (best R reached in the trade's life). A stop whose MFE
+never got going was never a winner. A stop whose MFE cleared 1R *was* a winner and was
+not paid. That distinction is the whole journal.
+
+Within Class A, 12 stops never even reached +0.15R — dead-on-arrival entries.
+
+---
+
+## 3. The four mistakes, ranked by measured R
+
+### Mistake 1 — Class B give-backs: winners returned whole (−25.5R, fully addressable)
+
+25 trades peaked at ≥1.0R and still paid the full −1.02R. Five of them post-date the
+R-lock's 09-20 ship date: WIF 1.27R, ARB 1.61R, RENDER 1.27R, WLD 1.20R, WLD 1.16R —
+all five still died at −1.02R. Paper previously exited at fixed TP with no trail; the
+lock exists precisely to convert this bucket into small wins. Expectation going
+forward: a runner stop-out should become impossible; the worst a ≥1.5R excursion can
+become is a partial give-back inside one 0.25R step (e.g. peak 1.55R, lock at 1.5R,
+next 5-min sample ~1.35R). **Verify: re-run this cohort split after ~2 more weeks of
+paper — Class B should collapse.**
+
+- The ARB case on 09-20 23:33 is the caution flag: ledger MFE says 1.61R, but the row's
+  own `trailPeakR` is 1.38R — the 5-minute sampler never observed the top of the move.
+  A rung set from peak 1.38R sits at 1.25R, so a fast reversal can still give back
+  ~2.9R-units of price between samples. The lock shrinks Class B; sampling limits
+  guarantee it can't zero it.
+
+### Mistake 2 — over-trading a small set of hostile pairs (mechanism of both classes)
+
+| pair | stops / closed | stop rate |
+|---|---|---|
+| PONS | 7 / 9 | **78%** |
+| ARB | 9 / 12 | **75%** |
+| DOT | 10 / 15 | **67%** |
+| WLD | 7 / 12 | 58% |
+| TIA | 6 / 12 | 50% |
+| ONDO | 4 / 8 | 50% |
+| ADA | 4 / 8 | 50% |
+| ZEC | 5 / 11 | 45% |
+
+Eight pairs supply 52 of the 92 stops. The book is not losing to the market broadly;
+it is losing to roughly a quarter of the universe, repeatedly. The entry score treats
+every pair identically — there is no per-pair reliability feedback anywhere in the
+engine. These are the exact trades a per-pair stop-rate gate would starve.
+
+### Mistake 3 — no volatility floor: the book trades dead tape and vol spikes alike (enabler)
+
+- Stops enter at **mean ATR 1.01% vs 0.86% for wins** — the stop cohort skews to
+  elevated-vol entries. Extremes are worse: stops' p25→p75 ATR spans 0.57–1.27%, vs a
+  much tighter win cohort.
+- The **09-18 bleed day** (26 stops, −26.5R, all longs) entered at **mean volPct 1.35
+  vs the book's 0.93** — the book chased a broad elevated-vol push and paid for all of
+  it at once.
+- Verified: **layer2 has no minimum-volatility gate.** (`tightAtrGateAt` exists but is
+  wired only into the proxy book.) The proxy book's gate is already the precedent —
+  layer2 never adopted it.
+
+Dead-tape losses (ATR ≈ 0.5%) are the mirror image: the stop is wider than the move
+the trade can realistically make, so it bleeds a full R to chop.
+
+### Mistake 4 — shorts: 58% stop rate (the entry system barely works on the short side)
+
+31 short trades, 18 stopped (58% vs 43% on longs), net only +3.3R from 15% of the
+book's volume. The flow-score entry (book ±22 + tape ±22 vs EMA momentum's max ±22)
+was tuned on a long-dominated sample; short-side reliability was never validated on
+its own. Options are honest: tighten the short-side gates, or slow shorts down, or
+accept them as a scratch side. What's wrong is pretending they're the same book.
+
+---
+
+## 4. What the data says is NOT the mistake
+
+Ruled out as primary causes, with the numbers that acquit them:
+
+- **Spread** — stops 0.023% vs wins 0.021%. Nothing.
+- **Order-book imbalance at entry** — 0.513 vs 0.515. Identical. The flow read does not
+  separate winners from stops; it gates *direction*, not *survival*.
+- **Funding** — ~0 everywhere; never a discriminator.
+- **Distance to swing S/R** — 3.23 vs 3.07. No effect.
+- **Sessions** — stop share tracks trade share (asia 29%/29%, london 28%/24%). No
+  timing edge to harvest here.
+- **Regime / BTC trend tags** — distributions match across wins and stops. The
+  existing HTF regime gates are not what's letting the losers in.
+- **Winners' profile for contrast** — wins ride 239 min median (vs 134 for stops), MFE
+  1.70R vs 0.69R, MAE 0.49R vs 0.95R. Stops die in half the time with twice the
+  adverse excursion — consistent with hostile microstructure rather than slow rot.
+
+---
+
+## 5. Remedies, in the order I'd actually do them
+
+1. **Already shipped (09-20): the R-lock.** Mistake 1's mechanism is removed going
+   forward. This journal's next edition should show Class B near zero. That is the
+   single highest-value change and it's already live on both books.
+2. **Per-pair stop-rate gate (targets Mistake 2, biggest remaining bleed).** A pair
+   above N stops in its last M trades (or stop-rate > X% over a window) cools down for
+   K hours. Measure before arming — e.g. replay: how much of the −68.3R Class A bleed
+   happens in the gated cohort, and what winners die with it?
+3. **ATR floor + cap on layer2 (targets Mistake 3).** Port the proxy book's
+   `tightAtrGateAt` and add a symmetric vol-spike ceiling. The 09-18 day alone argues
+   for the ceiling; the dead-tape tail argues for the floor. Same discipline: measure
+   the replay before flipping it on.
+4. **Decide the short side deliberately (Mistake 4).** Either gate shorts harder, or
+   budget them as a scratch side. Do not leave them at parity with an unvalidated
+   entry.
+5. **Do NOT chase Class A with exit tuning.** −68.3R across 67 trades is the entry's
+   honest miss rate spread over the whole book. Tightening stops to save Class A
+   would re-stop the Class B recovery trades; loosening entries would add noise
+   trades. Class A is priced in; the book is net +95R with it.
+
+---
+
+## 6. Scorecard to re-check next edition
+
+- [ ] Class B (MFE ≥ 1R stops) count since 09-20 — expect ~0, small give-backs only
+- [ ] PONS / ARB / DOT / WLD stop rates after any pair gate
+- [ ] Stop-cohort entry ATR after any vol gate
+- [ ] Short-side stop rate (58%) after any short-side decision
+- [ ] Book net R (baseline +95.33R at this writing)
+
+*Mistake 1's remedy is shipped; 2–4 are proposals pending measurement. Nothing in this
+journal changes live behavior on its own.*
