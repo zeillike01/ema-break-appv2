@@ -331,3 +331,82 @@ Open at time of writing: **APT L** (0.7769, from 09-21 20:33), **TAO L** (305.86
   entry/exit rule change
 - shipped state: **no code change** — findings recorded; §1 flagged as the cheap fix
 - checks: descriptive only (no source touched; `tsc`/tests unchanged from the passing run of 444 tests)
+
+---
+
+# ADDENDUM 2026-09-21 — 4H ADVISOR VETO-LATCH: **REFUTED**
+
+**Origin.** §3 of this journal is a −7.11R cluster entered 09-21 15:03→17:03. Reading the advisor's
+stored ticks back, the 4H pair advisor **vetoed APT and TAO** on the 4H bar closing **12:00**
+("price in thin-volume zone near 4H highs" + "RSI-Div differential flipped down"), then **released
+both** on the bar closing **16:00** — and the book bought them at **16:03**, three minutes later.
+The detection was right and expired one bar too soon.
+
+**Hypothesis.** Persist a pair's veto for *L* extra 4H bars after the flag clears
+(bar *i* vetoed ⇔ any bar in [*i−L*, *i*] was vetoed). L=0 is the shipped gate.
+
+**Method (no drift by construction).** Lab `src/lib/run-advisor-latch-lab.ts` (`bun run
+backtest:advisorlatch`) replays the SHIPPED detector `evaluateAdvisor(klines[0..i])` for every
+closed 4H bar — literally the reading the tick would have stored — using the SHIPPED config
+resolver `advisorConfigFrom`, now exported from `convex/advisor.ts` so the tick and the lab cannot
+knob-diverge. Scoring reuses the ledger's own entries; a latch can only ever *remove* a trade.
+
+**Parity anchor.** L=0 blocks **0 of 61** live and **1 of 278** paper — the ledger contains only
+entries the shipped gate already passed. The replay reproduces the gate.
+
+### Live book (61 closed, +16.78R, 2.1 days)
+
+| latch | scored | blocked | blocked set | kept | delta | paired-day t |
+|---|---|---|---|---|---|---|
+| **0** | 61 | **0** | — | +16.78 | 0.00 | 0.00 |
+| 1 | 61 | 15 | **+4.93R** | +11.85 | **−4.93** | −1.40 |
+| 2 | 61 | 20 | **+8.75R** | +8.03 | **−8.75** | **−3.13** |
+| 3 | 61 | 27 | **+12.91R** | +3.87 | **−12.91** | −2.65 |
+
+Latch-1 autopsy: **8 losers (−8.22R) vs 7 winners (+13.15R)** — 1.6× more winner-R removed
+than loser-R.
+
+### Paper book (278 closed, +147.65R, 7.9 days)
+
+| latch | scored | blocked | blocked set | kept | delta | paired-day t |
+|---|---|---|---|---|---|---|
+| **0** | 278 | **1** | −1.02R | +148.67 | +1.02 | +1.00 |
+| 1 | 278 | 57 | **+22.51R** | +125.14 | **−22.51** | −1.83 |
+| 2 | 278 | 79 | **+32.98R** | +114.67 | **−32.98** | −1.78 |
+| 3 | 278 | 100 | **+47.45R** | +100.20 | **−47.45** | −1.75 |
+
+Latch-1 autopsy: **29 losers (−29.58R) vs 28 winners (+52.08R)** — 1.8×. By side:
+LONG 39 blocked **+19.38R**, SHORT 18 blocked **+3.13R**.
+
+### Why it fails — the veto is already on most of the time
+
+The 4H pair veto carries on **24.8% (live) / 27.0% (paper) of all closed 4H bars on the LONG side**
+— and **48.6% / 49.7% on the SHORT side**. Persisting a flag that is already lit a quarter of the
+time for 1–3 more bars is close to banning the pair outright.
+
+### Does it catch the cluster? Yes — and that is the point
+
+On live, latch 1 *does* block the 09-21 16:03 APT (−1.02R) and TAO (−1.02R), and latch 3 adds the
+15:03 INJ (−1.02R). It also blocks 09-21 18:03 TAO **+2.6R**, 09-19 17:03 SUI **+2.0R**,
+09-21 00:03 DOGE **+2.1R**, 09-21 08:18 PYTH **+3.1R** and 09-20 20:03 AVAX **+2.4R**. The 4H
+advisor cannot tell an exhausted entry from a continuation entry, so a latch on it removes the
+cluster *and* the runners that pay for it.
+
+**Verdict: refuted.** The promotion bar (paired-day |t| ≥ 2) is met **in the negative direction**
+(live latch 2, t = −3.13; paper −1.83/−1.78/−1.75 all negative). The gate is NOT changed.
+
+## VERIFICATION — 4H advisor veto-latch
+- date / harness / window / universe: 2026-09-21 · `backtest:advisorlatch` · live 61 closed
+  (09-19 17:03 → 09-21 20:18) + paper 278 closed (09-13 23:31 → 09-21 20:03) · 9 and 30 coins
+- parity anchors: latch 0 → **0/61 live, 1/278 paper** blocked (expected ~0: the ledger holds only
+  entries the shipped gate passed). Detector = shipped `evaluateAdvisor`; config = shipped
+  `advisorConfigFrom` (now exported and shared with the tick), so no knob divergence is possible
+- promotion bar: **NOT met for promotion — met in the negative direction.** Every latch length is
+  worse on both books; live latch 2 t = −3.13
+- autopsy: live latch 1 removes 8 losers (−8.22R) vs 7 winners (+13.15R); paper latch 1 removes
+  29 losers (−29.58R) vs 28 winners (+52.08R); LONG bucket +19.38R, SHORT +3.13R
+- shipped state: **logged-only (refuted)** — gate untouched; lab added as `backtest:advisorlatch`
+- caveats: 2.1-day (live) / 7.9-day (paper) spans — directional, not a 30-day verdict; all 4H bars
+  replayed under the CURRENT config (a consistent lens, per the existing backfill's own note)
+- checks: `bun convex dev --once` clean · `bun tsc -b --noEmit` clean · `bun run test` → 31 files /
+  444 tests passing

@@ -143,10 +143,13 @@ function btcRegimeSeries(k1h: { close: number }[]): ("up" | "down" | "chop")[] {
 
 /**
  * Map a stored strategyConfig row (or null) to the advisor knobs, with the
- * same defaults advisorTick ships. Shared by the live tick and the one-time
- * BTC history backfill so both replay the IDENTICAL detector config.
+ * same defaults advisorTick ships. Shared by the live tick, the one-time
+ * BTC history backfill, AND the offline labs (run-advisor-latch-lab.ts) so
+ * every caller replays the IDENTICAL detector config — a lab that built its
+ * own knob map could silently measure a different detector than the one the
+ * book trades.
  */
-function advisorConfigFrom(config: any) {
+export function advisorConfigFrom(config: any) {
   const vetoThreshold =
     typeof config?.advisorVetoThreshold === "number" ? config.advisorVetoThreshold : 2;
   return {
