@@ -173,3 +173,19 @@ the R-lock study; both anchors reproduced the documented numbers exactly — 3,2
 - Per project discipline (cf. SmartVol: positive lab, shipped OFF): the floor ships
   as a measured candidate, not an armed gate. Re-judge on forward paper data or an
   explicit decision to buy the exposure reduction for its own sake.
+
+## VERIFICATION — stop-out cohort census + vol-gate grid (2026-09-21)
+- date / harness / window / universe: 2026-09-21 ·
+  (a) `paperTrading:getLayer2Trades` full-ledger census (203 closed, 92 stops, no window);
+  (b) `backtest:volgate` (src/lib/run-vol-gate-backtest.ts) · 2026-03-20 → 09-19 ·
+  SEP11_25_SNAPSHOT · 25 pairs · 437,557 15m bars
+- parity anchors: lock 3,212t +0.026 R/t (doc +0.026) → **observed exactly**;
+  fixed 2R 3,071t −0.065 (doc −0.065) → **observed exactly** — PARITY OK
+- promotion bar: floor 0.60 best arm — diff +0.048 R/t (> 0) but paired-day
+  **t ≈ 0 → NOT met**; every ceiling arm Δ net/t < 0 → refuted outright
+- autopsy (floor 0.60): removed 1,649 anchor trades = 987 losers (−1,104.7R) vs
+  662 winners (+1,068.3R); SHORT-skewed (1,062 of 1,649 removals); second-order
+  new entries 6 trades −4.2R; compounded +68% → +169%, maxDD 55% → 26%
+- shipped state: gate logged-only (engine option default-OFF, `minAtrPct/maxAtrPct`);
+  ceiling refuted and archived; R-lock (Mistake 1) already shipped 09-20
+- checks: `bun tsc -b --noEmit` clean · `bun run test` 31 files / 439 tests passing

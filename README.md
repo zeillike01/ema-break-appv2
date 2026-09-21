@@ -29,6 +29,38 @@ The convex server has a separate set of environment variables that are accessibl
 
 Currently, these variables include auth-specific keys: JWKS, JWT_PRIVATE_KEY, and SITE_URL.
 
+## Journal Standard (mandatory)
+
+Every trading journal or analysis note (`LIVE_BOOK_JOURNAL.md`, `PAPER_STOP_OUT_JOURNAL.md`,
+future ones) must carry a **VERIFICATION block** — an addendum-style record of the
+measurement behind ( or against) its claims. A journal without one is an opinion.
+Each block states, in this order:
+
+1. **Date + ledger/harness identity** — what ran, on which window and universe
+   (e.g. `backtest:volgate`, 2026-03-20 → 09-19, `SEP11_25_SNAPSHOT`, 437,557 bars).
+2. **Parity anchors** — the anchor runs that prove the harness reproduces the
+   documented engine, with expected vs observed numbers (e.g. lock 3,212t +0.026 R/t).
+   A grid whose anchors fail is not published.
+3. **Promotion-bar verdict** — the project bar (diff > 0 AND paired-day |t| ≥ 2),
+   stated as met / not met, with the numbers. "Looks better" is not a verdict.
+4. **Autopsy** — for any winner: what was removed (winners vs losers in R), the
+   cost of the gate, and the side/pair skew.
+5. **What changed in code** — shipped / logged-only / refuted, explicitly. A
+   measured candidate that ships OFF (cf. SmartVol, ATR floor) says so.
+6. **Check status** — `bun tsc -b --noEmit` + `bun run test` at time of writing.
+
+Template:
+
+```markdown
+## VERIFICATION — <what was measured>
+- date / harness / window / universe:
+- parity anchors:  expected → observed
+- promotion bar:   met / NOT met (diff …, t …)
+- autopsy:         removed …R of losers vs …R of winners; …
+- shipped state:   armed / logged-only / refuted
+- checks:          tsc clean · tests N passing
+```
+
 
 # Using Authentication (Important!)
 

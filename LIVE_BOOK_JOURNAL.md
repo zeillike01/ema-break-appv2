@@ -184,3 +184,15 @@ The book was in profit for the first 45 minutes, then gave the entire gain back 
 | 09-19 22:48 | TIA | LONG | 33 | −1.22 | 4.3h | unattributed | chop | down | 0.0238% |
 | 09-20 01:03 | PUMP | LONG | 33 | −1.02 | 0.5h | Stop Loss | chop | down | 0.0238% |
 | 09-20 01:33 | AVAX | LONG | 33 | −1.02 | 0.8h | Stop Loss | chop | down | 0.0102% |
+
+---
+
+## VERIFICATION — live ledger read-through (retrofitted 2026-09-21 per README standard)
+- date / harness / window / universe: 2026-09-21 · `liveEngine:getLiveTradesRaw` direct read ·
+  2026-09-19 17:03 → 09-20 01:33 UTC · 13 closed live rows
+- parity anchors: n/a (ledger census, not a simulation) — counts cross-checked against
+  `getLiveClosedStats` aggregate; every row's R recomputed from (entry, exit, SL) fields
+- promotion bar: not applicable — descriptive session slice, no policy claim
+- autopsy: n/a — the journal's claims are inventory + attribution, not a promoted change
+- shipped state: no code change proposed by this journal
+- checks: descriptive only
