@@ -69,6 +69,15 @@ export interface BacktestConfig {
    *  same goal. NaN (pre-seed) fails closed. */
   minAtrPct?: number;
   maxAtrPct?: number;
+  /** Per-pair cooldown (2026-09-21): after this position on this pair CLOSES,
+   *  the next entry on the same pair is blocked until `cooldownMin` minutes
+   *  have elapsed (wall-clock, from the close bar's closeTime). 0 = off.
+   *  Tests the stop-out journal's "over-trading hostile pairs" finding: the
+   *  books can chain repeated entries on the same pair in a declining move.
+   *  cooldownOnlyAfterLoss=true arms the cooldown ONLY after a losing exit
+   *  (the revenge-trading variant); false applies it after every close. */
+  cooldownMin?: number;
+  cooldownOnlyAfterLoss?: boolean;
 }
 
 const DEFAULT_CONFIG: BacktestConfig = {
@@ -224,6 +233,16 @@ export function runBacktest(
 
   const trades: Trade[] = [];
   let positionOpen = false;
+  // Per-pair cooldown state (cfg.cooldownMin > 0 only): the wall-clock time
+  // before which the next entry on this pair is blocked, and whether the arm
+  // applies the cooldown after every close or only after losers. Set in
+  // closePosition (the exit anchor), read in both entry paths below.
+  let cooldownUntil = 0;
+
+  function cooldownBlocks(entryBarCloseTime: number): boolean {
+    if (!cfg.cooldownMin || cfg.cooldownMin <= 0) return false; // gate fully off → identical to the old engine
+    return entryBarCloseTime < cooldownUntil;
+  }
   // R-lock trailing state (tpMode "rlock"), reset on each close
   let peakR = 0;
   let lockPrice = 0;
@@ -306,6 +325,13 @@ export function runBacktest(
     curRiskDist = 0;
     curEntryTime = 0;
     curEntryMaker = false;
+    // Cooldown anchor: the close time of the bar whose close triggered the exit.
+    // With time-ordered bars this is the latest observed timestamp, so the next
+    // entry (a later bar) is held off until cooldownUntil — no look-ahead.
+    const lost = netPnlPct <= 0;
+    if (cfg.cooldownMin && cfg.cooldownMin > 0 && (!cfg.cooldownOnlyAfterLoss || lost)) {
+      cooldownUntil = time + cfg.cooldownMin * 60_000;
+    }
   }
 
   for (let i = 1; i < klines15m.length; i++) {
@@ -332,7 +358,8 @@ export function runBacktest(
       }
     }
 
-    if (!positionOpen && !retestMode && earlyHit && volGateAllows(earlyHit.index)) {
+    if (!positionOpen && !retestMode && earlyHit && volGateAllows(earlyHit.index) && !cooldownBlocks(bar.closeTime)) {
+      // (cooldownBlocks is a no-op here unless a hybrid arm configures a cooldown)
       // Enter at this bar's open (slipped adversely)
       const entryFill =
         earlyHit.type === "LONG"
@@ -365,6 +392,11 @@ export function runBacktest(
       // runs — see atrPct15m above). Blocks the whole signal: entering later on
       // the same structure would change the trade the backtest measured.
       if (!volGateAllows(sig.index)) continue;
+      // ── Per-pair cooldown (2026-09-21) ──
+      // Evaluated on the ENTRY bar's wall clock (already closed — bars are
+      // processed in order). Blocks the signal outright: a held-off signal is
+      // not resurrected later, so the measured population is the gated one.
+      if (cooldownBlocks(bar.closeTime)) continue;
       // Enter at this bar's open price (realistic execution), slipped adversely
       const entryFill =
         sig.type === "LONG"

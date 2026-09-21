@@ -298,4 +298,78 @@ describe("runBacktest", () => {
     // and nothing enters later either (total stays 0 over the whole series)
     expect(blocked.trades.length).toBe(0);
   });
+
+  // ── Per-pair cooldown (2026-09-21) ───────────────────────────────────────
+  // Fixture: SHORT plateau-dip cycle then two LONG cycles (the second at a
+  // higher plateau so its troughs form Higher Lows against cycle 1's).
+  // amp=3 → t1 is a TP WINNER (win anchor); amp=1.5 → t1 is a Stop LOSER
+  // (loss anchor). Gaps: t1.exit→t2.entry ≈ 3315/3270 min, t2.exit→t3.entry
+  // ≈ 4365 min — so cooldownMin=2160 expires before t2, 3600 blocks it.
+  const k4hCooldown = () =>
+    klines(Array.from({ length: 700 }, (_, i) => 100 + Math.sin(i * 0.0107) * 4));
+  const cooldownFixture = (amp: number) => {
+    const a: number[] = [];
+    const push = (n: number, f: (k: number) => number) => { for (let k = 0; k < n; k++) a.push(f(k)); };
+    push(90, (k) => 100 + Math.sin(k * 0.1) * 4);
+    push(60, (k) => 100 + k * 0.35 + Math.sin(k * 0.2) * 1.2);
+    push(60, (k) => 121 + Math.sin(k * 0.1) * 2.5);
+    push(30, (k) => 121 - k * 0.3 + Math.sin(k * 0.2) * 1.2);
+    push(20, (k) => 112 + Math.sin(k * 0.1) * amp); // shallow dip → SHORT stops out; deeper → SHORT TPs
+    push(60, (k) => 112 + k * 0.35 + Math.sin(k * 0.2) * 1.2);
+    push(60, (k) => 133 + Math.sin(k * 0.1) * 2.5);
+    push(40, (k) => 133 - k * 0.3);
+    push(18, (k) => 121);
+    push(20, (k) => 121 + (k + 1) * 0.45);
+    push(96, (k) => 121 + 12 + Math.sin(k * 0.21) * 1.8 + k * 0.012);
+    push(30, (k) => 121 + 12.2 - (k + 1) * 0.42);
+    push(150, (k) => 121 - 3);
+    push(20, (k) => 121 + (k + 1) * 0.45);
+    push(96, (k) => 121 + 14.5 + Math.sin(k * 0.21) * 1.8 + k * 0.012);
+    push(30, (k) => 121 + 14.7 - (k + 1) * 0.42);
+    push(30, (k) => 121 - 3);
+    return a;
+  };
+  const COOLDOWN_CFG = { stopLossPercent: 1.5, takeProfitPercent: 1.8, confirmLag: false } as const;
+
+  it("cooldown off by default: a permissive cooldown is byte-identical", () => {
+    const k15m = klines(cooldownFixture(3));
+    const k4h = k4hCooldown();
+    const off = runBacktest(k15m, k4h, COOLDOWN_CFG);
+    expect(off.totalTrades).toBe(3); // fixture sanity: short + two longs
+    const permissive = runBacktest(k15m, k4h, { ...COOLDOWN_CFG, cooldownMin: 2160 });
+    expect(permissive.trades).toEqual(off.trades); // 2160 < 3315 gap → nothing blocked
+  });
+
+  it("a WINNING close anchors the cooldown — exitMin blocks the next trade", () => {
+    const k15m = klines(cooldownFixture(3));
+    const k4h = k4hCooldown();
+    // t1 is a Take Profit winner; 3600 > 3315 gap → t2 blocked, t3 (later) kept.
+    expect(runBacktest(k15m, k4h, { ...COOLDOWN_CFG, cooldownMin: 3600 }).totalTrades).toBe(2);
+  });
+
+  it("cooldownOnlyAfterLoss: a winning close does NOT anchor", () => {
+    const k15m = klines(cooldownFixture(3));
+    const k4h = k4hCooldown();
+    expect(
+      runBacktest(k15m, k4h, { ...COOLDOWN_CFG, cooldownMin: 3600, cooldownOnlyAfterLoss: true }).totalTrades,
+    ).toBe(3);
+  });
+
+  it("a LOSING close anchors the cooldown even under cooldownOnlyAfterLoss", () => {
+    const k15m = klines(cooldownFixture(1.5));
+    const k4h = k4hCooldown();
+    // t1 is a Stop LOSER → the loss-only cooldown still blocks the quick t2.
+    const lossOnly = runBacktest(k15m, k4h, { ...COOLDOWN_CFG, cooldownMin: 3600, cooldownOnlyAfterLoss: true });
+    expect(lossOnly.totalTrades).toBe(2);
+  });
+
+  it("cooldown expires — a long one still lets the LATER trade through", () => {
+    const k15m = klines(cooldownFixture(1.5));
+    const k4h = k4hCooldown();
+    const off = runBacktest(k15m, k4h, COOLDOWN_CFG);
+    expect(off.totalTrades).toBe(3);
+    const withCd = runBacktest(k15m, k4h, { ...COOLDOWN_CFG, cooldownMin: 3600 });
+    expect(withCd.totalTrades).toBe(2); // t2 blocked…
+    expect(withCd.trades[1].entryTime).toBe(off.trades[2].entryTime); // …but t3 survives
+  });
 });

@@ -189,3 +189,46 @@ the R-lock study; both anchors reproduced the documented numbers exactly — 3,2
 - shipped state: gate logged-only (engine option default-OFF, `minAtrPct/maxAtrPct`);
   ceiling refuted and archived; R-lock (Mistake 1) already shipped 09-20
 - checks: `bun tsc -b --noEmit` clean · `bun run test` 31 files / 439 tests passing
+
+## ADDENDUM 2026-09-21 (2) — Mistake 2's timing axis backtested (`backtest:cooldown`)
+
+The proposal: a 2-hour cooldown per coin after each trade. Run through the audited
+6-month engine, same harness, both anchors reproduced exactly (3,212t +0.026 lock,
+3,071t −0.065 fixed). `cooldownMin` blocks the NEXT entry of the same pair until N
+minutes after its previous position closed; `cooldownOnlyAfterLoss` arms only after
+losing closes. All arms ran the shipped R-lock exit.
+
+- **2h (the proposal) is a no-op.** It blocks 35 of 3,212 trades in 6 months (1.1%),
+  moves net/t by +0.006 and maxDD by −1.7R. The books almost never re-enter the same
+  coin within 2 hours — per-pair re-chaining is already slower than the proposal.
+- **The cooldown lever only bites at 24h+.** maxDD(R): anchor 215 → 135 (24h all) →
+  118 (48h all) → 80 (72h all, −58R net) → **92 loss-only-72h with net/t +0.030
+  (the best R/t of the grid)**. Mechanism, per the autopsy: the 1,818 removed trades
+  were net ≈ 0R (726 winners +1,214R vs 1,092 losers −1,220R) — cooldowns do not
+  remove bad trades, they remove OVERLAP. Drawdown is a concurrency artifact; the
+  gate buys a smaller DD by spacing the same edge across time at the cost of
+  absolute R (95R → 80R net) and half the trade count.
+- **Promotion bar NOT met** on every arm that materially cuts DD (best t = 0.68).
+  The one arm that mechanically cleared it (60min all, t = 2.61) did so on 2 outlier
+  days (better 11% of days) and moved DD −0.6R — an accident, not an edge.
+- Ship state: logged-only (engine option default-OFF, `cooldownMin`), same as the
+  vol floor. The hostile-PAIRS axis (per-pair reliability feedback) remains untested;
+  this measured the TIMING axis only.
+
+## VERIFICATION — cooldown grid (2026-09-21)
+- date / harness / window / universe: 2026-09-21 · `backtest:cooldown`
+  (src/lib/run-cooldown-backtest.ts) · 2026-03-20 → 09-19 · SEP11_25_SNAPSHOT ·
+  25 pairs · 437,557 15m bars · 0 skipped
+- parity anchors: lock 3,212t +0.026 R/t (doc +0.026) → **observed exactly**;
+  fixed 2R 3,071t −0.065 (doc −0.065) → **observed exactly** — PARITY OK
+- promotion bar: every DD-material arm — loss-only 72h diff +0.030 R/t but paired-day
+  **t = 0.68 → NOT met**; 2h proposal: +0.006 R/t, t = 1.86, DD −1.7R → no-op
+- autopsy (loss-only 4320min): removed 1,818 anchor trades worth −5.2R — 726 winners
+  (+1,214.5R) vs 1,092 losers (−1,219.7R), i.e. a NEUTRAL removal set; the DD cut
+  (215R → 92R) comes from de-overlapping trades, not from skipping bad ones;
+  second-order new entries 46 trades −8.4R
+- shipped state: cooldown logged-only (engine option default-OFF, `cooldownMin` /
+  `cooldownOnlyAfterLoss`); no book behavior changed
+- checks: `bun tsc -b --noEmit` clean · `bun run test` 31 files / 444 tests passing
+  (+5 cooldown semantics: default-off identity, win-anchor, loss-only exemption,
+  loss-anchor, expiry)
