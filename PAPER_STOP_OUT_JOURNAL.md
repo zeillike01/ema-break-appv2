@@ -151,3 +151,25 @@ Ruled out as primary causes, with the numbers that acquit them:
 
 *Mistake 1's remedy is shipped; 2–4 are proposals pending measurement. Nothing in this
 journal changes live behavior on its own.*
+
+---
+
+## ADDENDUM 2026-09-21 — Mistake 3 backtested (`backtest:volgate`)
+
+The floor/ceiling proposal was run through the audited 6-month engine (same harness as
+the R-lock study; both anchors reproduced the documented numbers exactly — 3,212t
++0.026 R/t lock, 3,071t −0.065 fixed). Results, on the SPEC entry:
+
+- **The ceiling is REFUTED.** Every ceiling arm (1.10–1.75%) lost R vs no gate
+  (−0.003 to −0.013 net/t). The 09-18 bleed day's vol-spike entries are not, on this
+  evidence, systematically bad entries — cutting them costs more than it saves.
+- **The floor is promising but NOT promoted.** floor 0.60% ATR: net +32.2R over the
+  anchor, compounded return +68% → +169%, maxDD 55% → 26%, on 49% fewer trades.
+  Plateau at 0.45–0.60 (0.75 kills absolute returns). Autopsy: removed set was
+  987 losers (−1,105R) vs 662 winners (+1,068R); 65% of removals were SHORTS.
+  BUT the project promotion bar (paired-day diff > 0, |t| ≥ 2) is **not met**
+  (best arm t ≈ 0) — the gate improves exposure and compounding, not provably
+  per-trade edge.
+- Per project discipline (cf. SmartVol: positive lab, shipped OFF): the floor ships
+  as a measured candidate, not an armed gate. Re-judge on forward paper data or an
+  explicit decision to buy the exposure reduction for its own sake.

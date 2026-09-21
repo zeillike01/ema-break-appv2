@@ -15,6 +15,7 @@
     "cache:update": "bun run src/lib/fetch-kline-cache.ts --since disk",
     "cache:audit": "bun run src/lib/audit-kline-cache.ts",
     "shadow:book": "bun run src/lib/run-shadow-book.ts",
+    "backtest:volgate": "bun run src/lib/run-vol-gate-backtest.ts",
     "backtest:6m": "bun run src/lib/run-6m-rlock-backtest.ts"
   },
   "dependencies": {

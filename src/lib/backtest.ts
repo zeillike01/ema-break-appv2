@@ -60,6 +60,15 @@ export interface BacktestConfig {
   entryStyle?: "market" | "retest";
   /** retest: bars a resting limit order stays active before expiring (default 16 = 4h) */
   retestWindowBars?: number;
+  /** Volatility gate (2026-09-21): skip entries whose SIGNAL bar's Wilder ATR(14),
+   *  as % of close, is below minAtrPct (dead tape — the stop is wider than any
+   *  realistic move) or above maxAtrPct (vol spike — the 2026-09-18 paper bleed
+   *  day entered at ~1.35% ATR vs the book's 0.93% median). 0 = side off.
+   *  Percent-of-price thresholds are portable across a multi-pair universe;
+   *  the proxy book's relative ATR-vs-SMA20 rule is NOT — different mechanism,
+   *  same goal. NaN (pre-seed) fails closed. */
+  minAtrPct?: number;
+  maxAtrPct?: number;
 }
 
 const DEFAULT_CONFIG: BacktestConfig = {
@@ -92,6 +101,31 @@ const DEFAULT_CONFIG: BacktestConfig = {
  * - Open trades are force-closed at the last bar for statistics.
  * - Includes configurable fee estimate (taker fee).
  */
+/**
+ * Wilder ATR(14) as a % of each bar's close. TR[0] is NaN (needs the previous
+ * close); the seed is the mean of TR[1..14] at index 14, then the (13·prev + TR)
+ * /14 recursion — the SAME construction as the proxy book's `wilderAtr14`
+ * (src/lib/proxy-signal.ts), converted to % of price so one threshold set means
+ * the same thing across every pair. Exported for the lab + tests: an expected-
+ * value check must use the same series the gate reads, not a re-derivation.
+ */
+export function atrPctSeries(bars: Kline[]): number[] {
+  const atr = new Array<number>(bars.length).fill(NaN);
+  if (bars.length <= 14) return atr;
+  const tr = new Array<number>(bars.length).fill(NaN);
+  for (let i = 1; i < bars.length; i++) {
+    const pc = bars[i - 1].close;
+    tr[i] = Math.max(bars[i].high - bars[i].low, Math.abs(bars[i].high - pc), Math.abs(bars[i].low - pc));
+  }
+  let s = 0;
+  for (let i = 1; i <= 14; i++) s += tr[i];
+  atr[14] = s / 14;
+  for (let i = 15; i < bars.length; i++) atr[i] = (atr[i - 1] * 13 + tr[i]) / 14;
+  return bars.map((b, i) =>
+    Number.isFinite(atr[i]) && b.close > 0 ? (atr[i] / b.close) * 100 : NaN,
+  );
+}
+
 export function runBacktest(
   klines15m: Kline[],
   klines4h: Kline[],
@@ -120,6 +154,20 @@ export function runBacktest(
   const emaEarly = calculateEMA(closes15m, cfg.ema15m);
   const macd4hE = cfg.filterType === "macd" ? calculateMACD(klines4h.map((k) => k.close), 8, 17, 9) : null;
   const ema4hE = cfg.filterType === "ema" ? calculateEMA(klines4h.map((k) => k.close), 75) : null;
+  // Volatility gate series (2026-09-21): computed ONCE over the full 15m series;
+  // value at index idx is the read ON bar idx. The gate is evaluated at the
+  // SIGNAL bar (sig.index / earlyHit.index) — already closed by decision time,
+  // so causality holds. Only built when a side is actually configured.
+  const atrPct15m = cfg.minAtrPct || cfg.maxAtrPct ? atrPctSeries(klines15m) : null;
+
+  function volGateAllows(idx: number): boolean {
+    if (!atrPct15m) return true; // gate fully off → identical to the old engine
+    const v = atrPct15m[idx];
+    if (!Number.isFinite(v)) return false; // pre-seed warm-up: fail CLOSED
+    if (cfg.minAtrPct && v < cfg.minAtrPct) return false;
+    if (cfg.maxAtrPct && v > cfg.maxAtrPct) return false;
+    return true;
+  }
 
   function filterAllows(barOpenTime: number, type: "LONG" | "SHORT"): boolean {
     for (let x = klines4h.length - 1; x >= 0; x--) {
@@ -284,7 +332,7 @@ export function runBacktest(
       }
     }
 
-    if (!positionOpen && !retestMode && earlyHit) {
+    if (!positionOpen && !retestMode && earlyHit && volGateAllows(earlyHit.index)) {
       // Enter at this bar's open (slipped adversely)
       const entryFill =
         earlyHit.type === "LONG"
@@ -308,9 +356,15 @@ export function runBacktest(
       }
       if (retestMode) {
         if (!sig.structurePrice || sig.structurePrice <= 0) continue; // no structure level to rest at
+        if (!volGateAllows(sig.index)) continue; // gate at placement, not at a later fill
         pending = { sig, expireIdx: i + (cfg.retestWindowBars ?? 16) };
         continue;
       }
+      // ── Volatility gate (2026-09-21) ──
+      // Evaluated on the SIGNAL bar's ATR% (already closed when this decision
+      // runs — see atrPct15m above). Blocks the whole signal: entering later on
+      // the same structure would change the trade the backtest measured.
+      if (!volGateAllows(sig.index)) continue;
       // Enter at this bar's open price (realistic execution), slipped adversely
       const entryFill =
         sig.type === "LONG"

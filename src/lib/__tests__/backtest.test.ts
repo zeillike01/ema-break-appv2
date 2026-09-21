@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { runBacktest } from "../backtest";
+import { runBacktest, atrPctSeries } from "../backtest";
 import type { Kline } from "../types";
 
 function klines(prices: number[], startTime = 0): Kline[] {
@@ -241,5 +241,61 @@ describe("runBacktest", () => {
     expect(Number.isFinite(result.totalPnl)).toBe(true);
     // The equity curve starts at the starting capital.
     expect(result.equityCurve[0]).toBe(result.startingCapital);
+  });
+
+  // ── Volatility gate (2026-09-21) ─────────────────────────────────────────
+  // Fixture: this shape yields exactly ONE trade whose signal bar reads
+  // ATR% ≈ 2.512 — verified against atrPctSeries directly — which lets the
+  // threshold comparisons be pinned EXACTLY (bounds straddling 2.512), not
+  // just "fewer trades than before".
+  const gateFixture = () => {
+    const prices = Array.from({ length: 200 }, (_, i) => 90 + Math.sin(i * 0.05) * 5 + (i > 80 && i < 140 ? 20 : 0));
+    return {
+      k15m: klines(prices),
+      k4h: klines(Array.from({ length: 200 }, (_, i) => 100 + Math.sin(i * 0.03) * 5)),
+    };
+  };
+
+  it("volatility gate off by default: identical trades with permissive bounds", () => {
+    const { k15m, k4h } = gateFixture();
+    const off = runBacktest(k15m, k4h, { confirmLag: false });
+    expect(off.totalTrades).toBeGreaterThan(0); // fixture sanity
+    const permissive = runBacktest(k15m, k4h, { confirmLag: false, minAtrPct: 0.001, maxAtrPct: 99 });
+    expect(permissive.trades).toEqual(off.trades);
+  });
+
+  it("atrPctSeries is a Wilder ATR(14) as % of close, seeded from TR[1..14]", () => {
+    // 40 identical-height bars → TR constant after the first → ATR = that TR.
+    const bars = klines(Array.from({ length: 40 }, (_, i) => 100));
+    const series = atrPctSeries(bars);
+    for (let i = 0; i < 14; i++) expect(Number.isNaN(series[i])).toBe(true);
+    // TR from bar 1 on = high − low = 2.0 → ATR = 2.0 → 2% of 100.
+    expect(series[14]).toBeCloseTo(2, 9);
+    expect(series[39]).toBeCloseTo(2, 9);
+  });
+
+  it("floor blocks below the bound, ceiling above it — pinned on the fixture's real ATR", () => {
+    const { k15m, k4h } = gateFixture();
+    const base = runBacktest(k15m, k4h, { confirmLag: false });
+    expect(base.totalTrades).toBe(1);
+    const sigAtr = atrPctSeries(k15m)[base.trades[0].entrySignal.index];
+    expect(sigAtr).toBeGreaterThan(2.5); // the pin below relies on this reading
+
+    // Floor above the reading blocks; below it passes. Pins v < min → block.
+    expect(runBacktest(k15m, k4h, { confirmLag: false, minAtrPct: 3 }).totalTrades).toBe(0);
+    expect(runBacktest(k15m, k4h, { confirmLag: false, minAtrPct: 2.4 }).totalTrades).toBe(1);
+    // Ceiling below the reading blocks; above it passes. Pins v > max → block.
+    expect(runBacktest(k15m, k4h, { confirmLag: false, maxAtrPct: 2 }).totalTrades).toBe(0);
+    expect(runBacktest(k15m, k4h, { confirmLag: false, maxAtrPct: 2.6 }).totalTrades).toBe(1);
+  });
+
+  it("blocked signals do not re-enter later on the same structure", () => {
+    // The gate runs at the SIGNAL bar; a blocked signal is skipped entirely —
+    // the next bar must not resurrect it (that would change the trade measured).
+    const { k15m, k4h } = gateFixture();
+    const blocked = runBacktest(k15m, k4h, { confirmLag: false, minAtrPct: 3 });
+    expect(blocked.totalTrades).toBe(0);
+    // and nothing enters later either (total stays 0 over the whole series)
+    expect(blocked.trades.length).toBe(0);
   });
 });
