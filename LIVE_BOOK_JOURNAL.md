@@ -555,6 +555,13 @@ t=2.70**, and the buckets are strictly monotone:
 | > 4h | 10 | **+11.20** | **70%** |
 
 The book's losses are trades that died inside an hour; its profits are trades that were given time.
+
+**Robustness note.** `exitTime` is stamped when the reconciler *noticed* the position was gone, not
+when the fill happened — so on the 34 generic rows the hold could be overstated. Checked against
+MEXC 5-minute bars (first bar whose low touches `slPrice`): recorded hold exceeds true
+time-to-stop-touch by only **~5 minutes** (1.77h vs 1.68h average; 0 of 21 measurable rows off by
+more than 30 min). The wick-then-recover pattern means the bot catches it on the next tick, so the
+buckets above are not contaminated.
 That is the same conclusion as the entry-lever audits (vol gate, cooldown, breaker, 4H threshold,
 veto latch, StochRSI, RSI pullback): **nothing visible on the entry candle predicts the outcome.**
 
