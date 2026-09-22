@@ -1,5 +1,5 @@
 import type { Kline, Signal, Trade, BacktestResult } from "./types";
-import { scanForSignals, scanReversalSignals, calculateEMA, calculateMACD, checkEma3mFilter, type FilterType } from "./strategy";
+import { scanForSignals, scanReversalSignals, calculateEMA, calculateMACD, checkEma3mFilter, type FilterType, type HtfFilterOptions } from "./strategy";
 import { rsiSeries } from "./htf-advisor";
 import { COSTS } from "./costs";
 
@@ -92,6 +92,24 @@ export interface BacktestConfig {
   rsiLongMax?: number;
   rsiShortMin?: number;
   rsiShortMax?: number;
+  /** HTF EMA period on the PRIMARY filter series (default 75). Part of the
+   *  2026-09-22 1H-migration lab: the spec's "4H EMA75" was hard-coded, so the
+   *  filter's own period could never be questioned. Undefined = 75 = shipped. */
+  htfEmaPeriod?: number;
+  /** Optional SECOND HTF filter series (e.g. 12H bars aggregated from 4H).
+   *  When supplied, BOTH series' EMA must allow the side — the AND-stack the
+   *  live stack uses across its two advisor layers. Evaluated at the same
+   *  causal point as the primary gate. Undefined = single-gate behaviour. */
+  klinesHtf2?: Kline[];
+  /** EMA period on the second HTF series (default 75). */
+  htf2EmaPeriod?: number;
+  /** Lab hook: return true to BLOCK a candidate entry. Called at decision time
+   *  with the signal's side, its pivot-bar index and that bar's closeTime. Used
+   *  to score the advisor's divergence vetoes INSIDE the audited book (they read
+   *  StochRSI/OBV/A-D/CMF divergence the engine does not recompute), so the book
+   *  is re-simulated with freed slots instead of post-hoc subtraction.
+   *  Undefined = no-op; the default engine is byte-identical. */
+  entryVeto?: (ctx: { side: "LONG" | "SHORT"; signalIndex: number; signalTime: number }) => boolean;
 }
 
 const DEFAULT_CONFIG: BacktestConfig = {
@@ -159,11 +177,25 @@ export function runBacktest(
   // so every lab and both engines charge the same thing.
   const TAKER_FEE_PCT = COSTS.takerFeePct;
   const MAKER_FEE_PCT = COSTS.makerFeePct;
+  // Higher-timeframe gate overrides (2026-09-22 1H-migration lab). When no
+  // override is configured this is `undefined` and both scanners take their
+  // pre-existing default path, so the shipped engine is untouched.
+  const htfOpts: HtfFilterOptions | undefined =
+    cfg.htfEmaPeriod !== undefined || cfg.klinesHtf2
+      ? { emaPeriod: cfg.htfEmaPeriod, klines2: cfg.klinesHtf2, emaPeriod2: cfg.htf2EmaPeriod }
+      : undefined;
+
   // Find signals
   const signals =
     cfg.variant === "reversal"
-      ? scanReversalSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotMaxAge ?? 12)
-      : scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotRightLookback);
+      ? scanReversalSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotMaxAge ?? 12, htfOpts)
+      : scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotRightLookback, htfOpts);
+
+  /** Advisor / lab veto read — see BacktestConfig.entryVeto. No-op when unset. */
+  function vetoBlocks(sig: Signal): boolean {
+    if (!cfg.entryVeto) return false;
+    return cfg.entryVeto({ side: sig.type, signalIndex: sig.index, signalTime: sig.time });
+  }
 
   // ── Hybrid early-entry pre-pass ─────────────────────────────────
   // Candidate pivot: extreme vs prior `pivotLookback` bars while a break leg is active.
@@ -176,7 +208,13 @@ export function runBacktest(
   const closes15m = klines15m.map((k) => k.close);
   const emaEarly = calculateEMA(closes15m, cfg.ema15m);
   const macd4hE = cfg.filterType === "macd" ? calculateMACD(klines4h.map((k) => k.close), 8, 17, 9) : null;
-  const ema4hE = cfg.filterType === "ema" ? calculateEMA(klines4h.map((k) => k.close), 75) : null;
+  // Primary HTF EMA honours cfg.htfEmaPeriod (default 75 = shipped).
+  const ema4hE = cfg.filterType === "ema" ? calculateEMA(klines4h.map((k) => k.close), cfg.htfEmaPeriod ?? 75) : null;
+  // Second HTF gate (EMA-only) for the hybrid path — the confirmed path gets
+  // BOTH gates from the scanner, so this keeps the two paths consistent.
+  const emaHtf2E = cfg.klinesHtf2 && cfg.filterType === "ema"
+    ? calculateEMA(cfg.klinesHtf2.map((k) => k.close), cfg.htf2EmaPeriod ?? 75)
+    : null;
   // Volatility gate series (2026-09-21): computed ONCE over the full 15m series;
   // value at index idx is the read ON bar idx. The gate is evaluated at the
   // SIGNAL bar (sig.index / earlyHit.index) — already closed by decision time,
@@ -213,6 +251,18 @@ export function runBacktest(
   }
 
   function filterAllows(barOpenTime: number, type: "LONG" | "SHORT"): boolean {
+    // Second (optional) HTF series must agree; AND-stack.
+    if (cfg.klinesHtf2 && emaHtf2E) {
+      let ok2 = false;
+      for (let x = cfg.klinesHtf2.length - 1; x >= 0; x--) {
+        if (cfg.klinesHtf2[x].closeTime > barOpenTime) continue;
+        if (!isNaN(emaHtf2E[x])) {
+          ok2 = type === "LONG" ? cfg.klinesHtf2[x].close > emaHtf2E[x] : cfg.klinesHtf2[x].close < emaHtf2E[x];
+        }
+        break;
+      }
+      if (!ok2) return false;
+    }
     for (let x = klines4h.length - 1; x >= 0; x--) {
       if (klines4h[x].closeTime <= barOpenTime) {
         if (macd4hE) return type === "LONG" ? macd4hE.histogram[x] > 0 : macd4hE.histogram[x] < 0;
@@ -392,7 +442,7 @@ export function runBacktest(
       }
     }
 
-    if (!positionOpen && !retestMode && earlyHit && volGateAllows(earlyHit.index) && rsiGateAllows(earlyHit.index, earlyHit.type) && !cooldownBlocks(bar.closeTime)) {
+    if (!positionOpen && !retestMode && earlyHit && volGateAllows(earlyHit.index) && rsiGateAllows(earlyHit.index, earlyHit.type) && !vetoBlocks(earlyHit) && !cooldownBlocks(bar.closeTime)) {
       // (cooldownBlocks is a no-op here unless a hybrid arm configures a cooldown)
       // Enter at this bar's open (slipped adversely)
       const entryFill =
@@ -419,6 +469,7 @@ export function runBacktest(
         if (!sig.structurePrice || sig.structurePrice <= 0) continue; // no structure level to rest at
         if (!volGateAllows(sig.index)) continue; // gate at placement, not at a later fill
         if (!rsiGateAllows(sig.index, sig.type)) continue;
+        if (vetoBlocks(sig)) continue;
         pending = { sig, expireIdx: i + (cfg.retestWindowBars ?? 16) };
         continue;
       }
@@ -431,6 +482,8 @@ export function runBacktest(
       // Same convention as the vol gate: evaluated on the signal bar's RSI
       // (closed when this decision runs). Blocks the signal outright.
       if (!rsiGateAllows(sig.index, sig.type)) continue;
+      // ── Advisor / lab veto hook (2026-09-22) ──
+      if (vetoBlocks(sig)) continue;
       // ── Per-pair cooldown (2026-09-21) ──
       // Evaluated on the ENTRY bar's wall clock (already closed — bars are
       // processed in order). Blocks the signal outright: a held-off signal is

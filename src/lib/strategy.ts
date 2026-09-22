@@ -218,6 +218,96 @@ function findCompleted4hBar(
   return best;
 }
 
+/** One row of the higher-timeframe gate table — a closed HTF bar and which
+ *  sides its filter allowed. Built oldest→newest; `openTime` is what the
+ *  causality lookup keys on. */
+export type HtfFilterRow = {
+  closeTime: number;
+  openTime: number;
+  allowedLong: boolean;
+  allowedShort: boolean;
+  label: string;
+};
+
+/**
+ * Higher-timeframe gate overrides (2026-09-22, 1H-migration lab).
+ *
+ * The spec's 4H EMA75 filter was hard-coded in both `scanForSignals` and the
+ * backtest engine, which made "what if the entry timeframe — and therefore the
+ * filter timeframe and its EMA period — moved?" untestable. These options
+ * parameterize it without changing any default:
+ *   · `emaPeriod`      — EMA period on the PRIMARY filter series (default 75);
+ *   · `klines2`        — an optional SECOND filter series (e.g. 12h). When
+ *                        present BOTH series must allow the side (AND), which
+ *                        is how the live stack stacks its 1H + 4H vetoes;
+ *   · `emaPeriod2`     — EMA period on the second series (default 75).
+ */
+export interface HtfFilterOptions {
+  emaPeriod?: number;
+  klines2?: Kline[];
+  emaPeriod2?: number;
+}
+
+/**
+ * Build the per-HTF-bar gate table for one filter series.
+ * EMA mode: allowedLong = close > EMA(period), allowedShort = mirror.
+ * MACD mode: the legacy histogram-sign rule (only ever used as the primary).
+ * Bars whose indicator is NaN (warm-up) are dropped, exactly as before.
+ */
+function buildHtfFilterRows(
+  klines: Kline[],
+  filterType: FilterType,
+  emaPeriod: number,
+): HtfFilterRow[] {
+  const closes = klines.map((k) => k.close);
+  const rows: HtfFilterRow[] = [];
+
+  if (filterType === "macd") {
+    const macd = calculateMACD(closes, 8, 17, 9);
+    for (let i = 0; i < klines.length; i++) {
+      if (isNaN(macd.histogram[i])) continue;
+      rows.push({
+        closeTime: klines[i].closeTime,
+        openTime: klines[i].openTime,
+        allowedLong: macd.histogram[i] > 0,
+        allowedShort: macd.histogram[i] < 0,
+        label: `histogram=${macd.histogram[i].toFixed(2)}`,
+      });
+    }
+  } else {
+    const ema = calculateEMA(closes, emaPeriod);
+    for (let i = 0; i < klines.length; i++) {
+      if (isNaN(ema[i])) continue;
+      rows.push({
+        closeTime: klines[i].closeTime,
+        openTime: klines[i].openTime,
+        allowedLong: closes[i] > ema[i],
+        allowedShort: closes[i] < ema[i],
+        label: `price=$${closes[i].toFixed(0)} vs EMA${emaPeriod}=$${ema[i].toFixed(0)}`,
+      });
+    }
+  }
+  return rows;
+}
+
+/**
+ * Causal gate read: the last filter row whose bar had CLOSED before this entry
+ * bar opened. No row yet (or the series never warmed up) → blocked, the same
+ * fail-closed posture the inline version had.
+ */
+function htfDecision(
+  rows: HtfFilterRow[],
+  barOpenTime: number,
+  type: "LONG" | "SHORT",
+): { allowed: boolean; label: string } {
+  const idx = findCompleted4hBar(rows, barOpenTime);
+  if (idx < 0) return { allowed: false, label: "n/a" };
+  return {
+    allowed: type === "LONG" ? rows[idx].allowedLong : rows[idx].allowedShort,
+    label: rows[idx].label,
+  };
+}
+
 export function scanForSignals(
   klines15m: Kline[],
   klines4h: Kline[],
@@ -226,6 +316,9 @@ export function scanForSignals(
   emaPeriod15m: number = 50,
   /** Right-side pivot bars (default = pivotLookback, i.e. full confirmation). */
   pivotRightLookback?: number,
+  /** Higher-timeframe gate overrides — see HtfFilterOptions. Omit for the
+   *  shipped 4H EMA75 behaviour (byte-identical to before this param existed). */
+  htf?: HtfFilterOptions,
 ): Signal[] {
   // ⚠️ CAUSALITY CONTRACT (2026-09-11 red-team audit) ⚠️
   // A returned signal's `index`/`time` point at the PIVOT BAR, but a pivot is
@@ -238,42 +331,15 @@ export function scanForSignals(
   // on `signal.index` directly.
   const closes15m = klines15m.map((k) => k.close);
   const ema50_15m = calculateEMA(closes15m, emaPeriod15m);
-  const closes4h = klines4h.map((k) => k.close);
 
   // ── 4H filter data ──────────────────────────────────────────
-  let h4FilterData: Array<{
-    closeTime: number;
-    openTime: number;
-    allowedLong: boolean;
-    allowedShort: boolean;
-    label: string;
-  }> = [];
-
-  if (filterType === "macd") {
-    const macd4h = calculateMACD(closes4h, 8, 17, 9);
-    for (let i = 0; i < klines4h.length; i++) {
-      if (isNaN(macd4h.histogram[i])) continue;
-      h4FilterData.push({
-        closeTime: klines4h[i].closeTime,
-        openTime: klines4h[i].openTime,
-        allowedLong: macd4h.histogram[i] > 0,
-        allowedShort: macd4h.histogram[i] < 0,
-        label: `histogram=${macd4h.histogram[i].toFixed(2)}`,
-      });
-    }
-  } else {
-    const ema75_4h = calculateEMA(closes4h, 75);
-    for (let i = 0; i < klines4h.length; i++) {
-      if (isNaN(ema75_4h[i])) continue;
-      h4FilterData.push({
-        closeTime: klines4h[i].closeTime,
-        openTime: klines4h[i].openTime,
-        allowedLong: closes4h[i] > ema75_4h[i],
-        allowedShort: closes4h[i] < ema75_4h[i],
-        label: `price=$${closes4h[i].toFixed(0)} vs EMA75=$${ema75_4h[i].toFixed(0)}`,
-      });
-    }
-  }
+  // Primary series (the spec's 4H EMA75 unless overridden) + an OPTIONAL
+  // second series (e.g. 12H). When a second series is supplied both must
+  // allow the side — the AND-stack the live advisor layers use.
+  const h4FilterData = buildHtfFilterRows(klines4h, filterType, htf?.emaPeriod ?? 75);
+  const h4Filter2Data = htf?.klines2
+    ? buildHtfFilterRows(htf.klines2, "ema", htf.emaPeriod2 ?? 75)
+    : null;
 
 
   // Detect pivots on 15m
@@ -333,14 +399,12 @@ export function scanForSignals(
       lhIndex++;
     }
 
-    // LONG SIGNAL: Higher Low confirmed + 4H filter
+    // LONG SIGNAL: Higher Low confirmed + HTF filter (1 or 2 series)
     if (longBreakActive && recentHigherLow && recentHigherLow.index === i) {
-      const bestIdx = findCompleted4hBar(
-        h4FilterData.map((b) => ({ closeTime: b.closeTime, openTime: b.openTime })),
-        bar.openTime,
-      );
-      if (bestIdx >= 0 && h4FilterData[bestIdx].allowedLong) {
-        const fLabel = h4FilterData[bestIdx].label;
+      const f1 = htfDecision(h4FilterData, bar.openTime, "LONG");
+      const f2 = h4Filter2Data ? htfDecision(h4Filter2Data, bar.openTime, "LONG") : null;
+      if (f1.allowed && (!f2 || f2.allowed)) {
+        const fLabel = f2 ? `${f1.label} + ${f2.label}` : f1.label;
         signals.push({
           type: "LONG",
           time: bar.closeTime,
@@ -355,14 +419,12 @@ export function scanForSignals(
       }
     }
 
-    // SHORT SIGNAL: Lower High confirmed + 4H filter
+    // SHORT SIGNAL: Lower High confirmed + HTF filter (1 or 2 series)
     if (shortBreakActive && recentLowerHigh && recentLowerHigh.index === i) {
-      const bestIdx = findCompleted4hBar(
-        h4FilterData.map((b) => ({ closeTime: b.closeTime, openTime: b.openTime })),
-        bar.openTime,
-      );
-      if (bestIdx >= 0 && h4FilterData[bestIdx].allowedShort) {
-        const fLabel = h4FilterData[bestIdx].label;
+      const f1 = htfDecision(h4FilterData, bar.openTime, "SHORT");
+      const f2 = h4Filter2Data ? htfDecision(h4Filter2Data, bar.openTime, "SHORT") : null;
+      if (f1.allowed && (!f2 || f2.allowed)) {
+        const fLabel = f2 ? `${f1.label} + ${f2.label}` : f1.label;
         signals.push({
           type: "SHORT",
           time: bar.closeTime,
@@ -410,50 +472,27 @@ export function scanReversalSignals(
   emaPeriod15m: number = 50,
   /** Max bars between the failed pivot and the EMA break (default 12 = 3h) */
   pivotMaxAge: number = 12,
+  /** Higher-timeframe gate overrides — see HtfFilterOptions. */
+  htf?: HtfFilterOptions,
 ): Signal[] {
   const closes15m = klines15m.map((k) => k.close);
   const ema15 = calculateEMA(closes15m, emaPeriod15m);
-  const closes4h = klines4h.map((k) => k.close);
 
   // 4H filter data (same construction as scanForSignals)
-  const h4FilterData: Array<{
-    closeTime: number;
-    openTime: number;
-    allowedLong: boolean;
-    allowedShort: boolean;
-    label: string;
-  }> = [];
-  if (filterType === "macd") {
-    const macd4h = calculateMACD(closes4h, 8, 17, 9);
-    for (let i = 0; i < klines4h.length; i++) {
-      if (isNaN(macd4h.histogram[i])) continue;
-      h4FilterData.push({
-        closeTime: klines4h[i].closeTime,
-        openTime: klines4h[i].openTime,
-        allowedLong: macd4h.histogram[i] > 0,
-        allowedShort: macd4h.histogram[i] < 0,
-        label: `histogram=${macd4h.histogram[i].toFixed(2)}`,
-      });
-    }
-  } else {
-    const ema75_4h = calculateEMA(closes4h, 75);
-    for (let i = 0; i < klines4h.length; i++) {
-      if (isNaN(ema75_4h[i])) continue;
-      h4FilterData.push({
-        closeTime: klines4h[i].closeTime,
-        openTime: klines4h[i].openTime,
-        allowedLong: closes4h[i] > ema75_4h[i],
-        allowedShort: closes4h[i] < ema75_4h[i],
-        label: `price=$${closes4h[i].toFixed(0)} vs EMA75=$${ema75_4h[i].toFixed(0)}`,
-      });
-    }
-  }
+  const h4FilterData = buildHtfFilterRows(klines4h, filterType, htf?.emaPeriod ?? 75);
+  const h4Filter2Data = htf?.klines2
+    ? buildHtfFilterRows(htf.klines2, "ema", htf.emaPeriod2 ?? 75)
+    : null;
+  const htfOk = (openTime: number, type: "LONG" | "SHORT"): { ok: boolean; label: string } => {
+    const f1 = htfDecision(h4FilterData, openTime, type);
+    const f2 = h4Filter2Data ? htfDecision(h4Filter2Data, openTime, type) : null;
+    return { ok: f1.allowed && (!f2 || f2.allowed), label: f2 ? `${f1.label} + ${f2.label}` : f1.label };
+  };
 
   // Left-only pivots: each pivot is known the moment its own bar closes
   const pivots = detectPivots(klines15m, pivotLookback, 0);
 
   const signals: Signal[] = [];
-  const h4OpenTimes = h4FilterData.map((b) => ({ closeTime: b.closeTime, openTime: b.openTime }));
 
   // Rolling pivot history (most recent last, max 3 kept for trend context)
   const lowHistory: Pivot[] = [];
@@ -503,8 +542,8 @@ export function scanReversalSignals(
         lowHistory[lowHistory.length - 2].price < lowHistory[lowHistory.length - 3].price) && // downtrend context
       hasBrokenAboveEma(closes15m, ema15, i)
     ) {
-      const bestIdx = findCompleted4hBar(h4OpenTimes, klines15m[i].openTime);
-      if (bestIdx >= 0 && h4FilterData[bestIdx].allowedLong) {
+      const f = htfOk(klines15m[i].openTime, "LONG");
+      if (f.ok) {
         signals.push({
           type: "LONG",
           time: klines15m[i].closeTime,
@@ -513,7 +552,7 @@ export function scanReversalSignals(
           ema50: ema15[i],
           ema75_4h: 0,
           structurePrice: lastLow.price,
-          reason: `REVERSAL LONG: failed lower low (HL @ $${lastLow.price.toFixed(2)}, ${i - lastLow.index} bars prior) + 15m close above EMA${emaPeriod15m}, 4H filter (${filterType}): ${h4FilterData[bestIdx].label}`,
+          reason: `REVERSAL LONG: failed lower low (HL @ $${lastLow.price.toFixed(2)}, ${i - lastLow.index} bars prior) + 15m close above EMA${emaPeriod15m}, 4H filter (${filterType}): ${f.label}`,
         });
         lastFiredLowIndex = lastLow.index;
       }
@@ -529,8 +568,8 @@ export function scanReversalSignals(
       lastHigh.price < highHistory[highHistory.length - 2].price && // failed to make a new higher high
       hasBrokenBelowEma(closes15m, ema15, i)
     ) {
-      const bestIdx = findCompleted4hBar(h4OpenTimes, klines15m[i].openTime);
-      if (bestIdx >= 0 && h4FilterData[bestIdx].allowedShort) {
+      const f = htfOk(klines15m[i].openTime, "SHORT");
+      if (f.ok) {
         signals.push({
           type: "SHORT",
           time: klines15m[i].closeTime,
@@ -539,7 +578,7 @@ export function scanReversalSignals(
           ema50: ema15[i],
           ema75_4h: 0,
           structurePrice: lastHigh.price,
-          reason: `REVERSAL SHORT: failed higher high (LH @ $${lastHigh.price.toFixed(2)}, ${i - lastHigh.index} bars prior) + 15m close below EMA${emaPeriod15m}, 4H filter (${filterType}): ${h4FilterData[bestIdx].label}`,
+          reason: `REVERSAL SHORT: failed higher high (LH @ $${lastHigh.price.toFixed(2)}, ${i - lastHigh.index} bars prior) + 15m close below EMA${emaPeriod15m}, 4H filter (${filterType}): ${f.label}`,
         });
         lastFiredHighIndex = lastHigh.index;
       }

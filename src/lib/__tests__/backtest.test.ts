@@ -439,4 +439,84 @@ describe("runBacktest", () => {
     expect(withCd.totalTrades).toBe(2); // t2 blocked…
     expect(withCd.trades[1].entryTime).toBe(off.trades[2].entryTime); // …but t3 survives
   });
+
+  // ── Higher-timeframe gate overrides + entry-veto hook (2026-09-22) ────────
+  // 1H-MIGRATION LAB. The spec's "4H EMA75" filter was hard-coded in BOTH the
+  // scanner and the engine, so "what if the entry timeframe — and therefore the
+  // filter timeframe and its EMA period — moved?" was untestable. These pins
+  // prove the override is live, that a SECOND HTF series is AND-ed with the
+  // first, and that the advisor veto hook is inert unless a caller supplies it.
+
+  it("htfEmaPeriod: an explicit 75 is byte-identical to the default", () => {
+    const k15m = klines(cooldownFixture(3));
+    const k4h = k4hCooldown();
+    const off = runBacktest(k15m, k4h, COOLDOWN_CFG);
+    expect(off.totalTrades).toBe(3); // fixture sanity
+    expect(runBacktest(k15m, k4h, { ...COOLDOWN_CFG, htfEmaPeriod: 75 }).trades).toEqual(off.trades);
+  });
+
+  it("htfEmaPeriod re-gates: a 100-period HTF EMA drops the third signal", () => {
+    const k15m = klines(cooldownFixture(3));
+    const k4h = k4hCooldown();
+    const off = runBacktest(k15m, k4h, COOLDOWN_CFG);
+    expect(off.trades.map((t) => t.entrySignal.type)).toEqual(["SHORT", "LONG", "LONG"]);
+    // The slower 4H EMA sits above price at the second LONG's signal bar, so
+    // that side's gate shuts where EMA75 had it open — a real re-gate, not a
+    // cosmetic rename.
+    const slow = runBacktest(k15m, k4h, { ...COOLDOWN_CFG, htfEmaPeriod: 100 });
+    expect(slow.totalTrades).toBe(2);
+    expect(slow.trades.map((t) => t.entrySignal.type)).toEqual(["SHORT", "LONG"]);
+  });
+
+  it("a second HTF series is AND-ed with the first", () => {
+    const { k15m, k4h } = gateFixture();
+    const off = runBacktest(k15m, k4h, { confirmLag: false });
+    expect(off.totalTrades).toBe(1);
+    const side = off.trades[0].entrySignal.type; // SHORT on this fixture
+    // A monotone series that agrees with this side changes nothing…
+    const agree = klines(
+      Array.from({ length: 200 }, (_, i) => (side === "LONG" ? 60 + i * 0.5 : 160 - i * 0.5)),
+    );
+    // (Compare the trade economics, not the raw objects — a second series
+    // appends its own label to `entrySignal.reason` by design.)
+    const econ = (r: ReturnType<typeof runBacktest>) =>
+      r.trades.map((t) => [t.entryTime, t.exitTime, t.pnlPercent]);
+    expect(
+      econ(runBacktest(k15m, k4h, { confirmLag: false, klinesHtf2: agree, htf2EmaPeriod: 75 })),
+    ).toEqual(econ(off));
+    // …and its mirror blocks the entry outright (AND-stack, not OR).
+    const disagree = klines(
+      Array.from({ length: 200 }, (_, i) => (side === "LONG" ? 160 - i * 0.5 : 60 + i * 0.5)),
+    );
+    expect(
+      runBacktest(k15m, k4h, { confirmLag: false, klinesHtf2: disagree, htf2EmaPeriod: 75 }).totalTrades,
+    ).toBe(0);
+    // Fail-closed while the second series has no seeded EMA (period > bars).
+    expect(
+      runBacktest(k15m, k4h, { confirmLag: false, klinesHtf2: agree, htf2EmaPeriod: 5000 }).totalTrades,
+    ).toBe(0);
+  });
+
+  it("entryVeto: inert when unset, blocks every entry when true, sees the real signal", () => {
+    const { k15m, k4h } = gateFixture();
+    const off = runBacktest(k15m, k4h, { confirmLag: false });
+    expect(off.totalTrades).toBe(1);
+    // An always-false veto must be byte-identical to no veto at all.
+    expect(runBacktest(k15m, k4h, { confirmLag: false, entryVeto: () => false }).trades).toEqual(off.trades);
+    // An always-true veto blocks the entry outright.
+    expect(runBacktest(k15m, k4h, { confirmLag: false, entryVeto: () => true }).totalTrades).toBe(0);
+    // The hook is handed the real side and the SIGNAL bar's close (not the entry bar)
+    // so an advisor read can be aligned to the same causal point the engine uses.
+    const seen: Array<{ side: string; signalTime: number }> = [];
+    runBacktest(k15m, k4h, {
+      confirmLag: false,
+      entryVeto: (c) => {
+        seen.push({ side: c.side, signalTime: c.signalTime });
+        return false;
+      },
+    });
+    expect(seen).toEqual([
+      { side: off.trades[0].entrySignal.type, signalTime: off.trades[0].entrySignal.time },
+    ]);
+  });
 });

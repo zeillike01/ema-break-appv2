@@ -20,7 +20,8 @@
     "backtest:advisorlatch": "bun run src/lib/run-advisor-latch-lab.ts",
     "backtest:rsipullback": "bun run src/lib/run-rsi-pullback-lab.ts",
     "backtest:rsigate": "bun run src/lib/run-rsi-gate-backtest.ts",
-    "backtest:6m": "bun run src/lib/run-6m-rlock-backtest.ts"
+    "backtest:6m": "bun run src/lib/run-6m-rlock-backtest.ts",
+    "backtest:1hmigration": "bun run src/lib/run-1h-migration-lab.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",

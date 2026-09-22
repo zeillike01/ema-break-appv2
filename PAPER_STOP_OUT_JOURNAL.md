@@ -327,3 +327,152 @@ less rather than by trading better.
   fail-open on missing history, bonus arithmetic, single-side credit; +4 engine gate:
   default-off identity, exact both-bounds pin on the signal bar's RSI, side isolation,
   fail-closed pre-seed)
+
+## ADDENDUM 2026-09-22 — moving the strategy to 1H, advisors to 4H + 12H (`backtest:1hmigration`)
+
+**The question:** move entries to the **1H** timeframe, move the higher layers up with
+them (advisors on **4H and 12H**), find the sweetest spot for each setting, backtest —
+and find the sweetest entry EMA on 1H too.
+
+**Why it is a lab and not a knob turn.** "Move to 1H" changes four things at once:
+entry noise, structure sensitivity (5 pivot bars = 5 *hours* now, not 75 minutes), the
+filter's relationship to the entry timeframe, and the stop's size relative to a bar.
+A single run cannot say which part helped, so this harness sweeps ONE variable at a
+time off a fixed 1H port baseline — A entry EMA, B 4H filter EMA period, C 12H filter
+EMA period (new layer, aggregated from 4H since the cache has no 12h interval),
+D the dual 4H+12H gate, E the advisor divergence veto on 4H/12H, F pivotLookback,
+G stop size. Same window, universe, cost model, confirmLag and R conversion as the
+6-month harness, so R/trade is directly comparable to the documented books.
+
+**PARITY held exactly:** lock 3,212t / +0.026 R/t (doc +0.026) and fixed 3,071t /
+-0.065 (doc -0.065) — the new engine surface (`htfEmaPeriod`, `klinesHtf2`,
+`htf2EmaPeriod`, `entryVeto`) is config-gated and default-off, so the shipped 15M
+strategy is bit-for-bit unchanged.
+
+**1. The straight 1H port is strictly worse — not better.**
+
+| book | n | WR | net R | net/t | maxDD(R) | maxDD% | Sharpe |
+|---|---|---|---|---|---|---|---|
+| 15M shipped (lock) | 3,212 | 41.2% | **+82.9** | +0.026 | 216R | 89.1% | 1.47 |
+| 1H port (lock) | 1,218 | 38.5% | **+6.3** | +0.005 | 134R | 74.3% | **0.17** |
+| 15M shipped (fixed 2R) | 3,071 | 34.5% | -199.8 | -0.065 | 324R | 97.0% | -3.50 |
+| 1H port (fixed 2R) | 1,203 | 33.3% | -125.1 | -0.104 | 181R | 85.3% | -3.53 |
+
+Per trade the two are **statistically indistinguishable** (paired-day diff +0.055 +/-
+0.068, t = 0.81 over 182 shared days). But the 1H port fires **3x less often**, so
+absolute R collapses 82.9R -> 6.3R, and Sharpe collapses 1.47 -> 0.17. Moving up a
+timeframe buys no per-trade edge and costs two thirds of the turnover. (The stop is not
+the reason: 1.5% measures 1.24x the signal bar's range at the median, p75 1.79 — it
+clears a typical 1H bar.)
+
+**2. Each knob's "sweet spot" (R-lock, net/t per trade).**
+
+| sweep | arm | n | net/t | | arm | n | net/t |
+|---|---|---|---|---|---|---|---|
+| A entry EMA (4H EMA75) | EMA20 | 945 | -0.035 | | **EMA65** | 1,204 | **+0.012** |
+| | EMA50 (spec) | 1,218 | +0.005 | | EMA130 | 1,054 | -0.074 |
+| B 4H filter EMA (entry 65) | EMA30 | 1,412 | -0.059 | | **EMA140** | 1,071 | **+0.056** |
+| | EMA75 (shipped) | 1,204 | +0.012 | | EMA110 | 1,121 | +0.022 |
+| C 12H filter EMA (4H off) | EMA15 | 1,275 | -0.036 | | **EMA75** | 984 | **+0.064** |
+| | EMA25 (=4H 75) | 1,181 | -0.005 | | EMA50 | 1,051 | +0.036 |
+| D dual gate | 4H140 alone | 1,071 | +0.056 | | **4H140+12H75** | 970 | **+0.067** |
+| | 12H75 alone | 984 | +0.064 | | 4H75 alone (base) | 1,204 | +0.012 |
+| F pivotLookback (dual) | 3 (3h) | 1,232 | -0.026 | | **12 (12h)** | 416 | **+0.121** |
+| | 8 (8h) | 647 | -0.031 | | 5 (5h) | 970 | +0.067 |
+| G stop (dual + LB12) | 1.5% (shipped) | 416 | +0.121 | | **2.5%** | 408 | **+0.222** |
+| | 4% | 381 | +0.067 | | 3% | 403 | +0.207 |
+| E advisor (dual + LB12) | OFF | 416 | +0.121 | | **4H+12H** | 77 | **+0.294** |
+| | 4H only | 194 | +0.042 | | 12H thr 3 | 185 | +0.165 |
+
+Two things jump out of the surfaces themselves:
+
+- **The entry-EMA surface is flat and near zero.** Across EMA20..130 the whole range is
+  -0.074 to +0.012. EMA65 "wins" by eleven thousandths of an R, and its neighbours
+  (EMA80 -0.009, EMA100 -0.047) are negative. That is not a sweet spot, it is noise.
+- **The two non-monotone surfaces are the tell.** pivotLookback runs -0.026, +0.067,
+  -0.031, +0.121 (up, down, up) and the stop runs +0.121, +0.104, +0.222, +0.207,
+  +0.067 (non-monotone). A real parameter has a smooth response; these alternate sign,
+  which is what selecting the argmax of noise looks like.
+
+**3. The stacked sweet spot looks spectacular — and that is the warning sign.**
+Entry EMA65 + 4H EMA140 + 12H EMA75 + LB12 + SL 2.5% + advisor 4H+12H:
+
+| book | n | WR | net R | net/t | PF | maxDD(R) | maxDD% | Sharpe |
+|---|---|---|---|---|---|---|---|---|
+| 15M shipped (lock) | 3,212 | 41.2% | +82.9 | +0.026 | 1.04 | 216R | 89.1% | 1.47 |
+| 1H baseline port | 1,218 | 38.5% | +6.3 | +0.005 | 1.01 | 134R | 74.3% | 0.17 |
+| 1H sweet spot | **77** | 58.4% | **+72.8** | **+0.946** | 2.27 | 8R | 8.2% | 4.92 |
+
++72.8R on **77 trades** vs the 15M book's +82.9R on **3,212**. But six knobs were each
+chosen by argmax on ONE sample, and **0 of the 44 arms clear the promotion bar**
+(best Delta net/t +0.941 at paired-day t = **1.66**, on 44 days).
+
+**4. The IS / OOS split — this is the finding that matters.** Re-partitioning the same
+rows into 2026-03-20 -> 06-20 (IS) and 06-20 -> 09-20 (OOS), reading each knob as it is
+stacked:
+
+| config | IS n | IS net/t | OOS n | OOS net/t | OOS vs base |
+|---|---|---|---|---|---|
+| 1H baseline port (4H EMA75) | 593 | +0.009 | 625 | +0.002 | +0.000 |
+| 4H EMA140 alone | 518 | +0.084 | 553 | +0.029 | **+0.027** |
+| 12H EMA75 alone | 478 | +0.086 | 506 | +0.043 | **+0.041** |
+| + dual gate (4H140 + 12H75) | 468 | +0.100 | 502 | +0.036 | **+0.034** |
+| + LB12 | 192 | +0.364 | 224 | **-0.088** | -0.090 |
+| + SL 2.5% | 189 | +0.629 | 219 | **-0.130** | -0.132 |
+| + advisor 4H+12H (**full sweet spot**) | 32 | **+1.737** | 45 | +0.384 | +0.382 |
+
+- **Only the trend filter survives.** A slower higher-timeframe EMA (4H EMA140, or a
+  12H EMA75, or both) is positive in BOTH halves and beats the baseline in the OOS half
+  by +0.03 to +0.04 R/trade. That is a small, duplicated-looking effect — 4H140 alone
+  (+0.056 full window) and 12H75 alone (+0.064) are near-substitutes, and the AND of the
+  two (+0.067) is worth almost nothing over the stronger one. One slower trend filter,
+  not two.
+- **Everything stacked on top of it is fitted.** LB12 goes +0.364 IS -> **-0.088 OOS**;
+  SL 2.5% goes +0.629 IS -> **-0.130 OOS**. Both flip sign out of sample. The stacked
+  headline of +0.946 is the average of a +1.737 IS half and a +0.384 OOS half on 45
+  trades — the IS half is doing the work.
+
+**5. Multiple comparisons.** 44 arms were tested against the baseline; the largest
+paired-day |t| in the entire grid is **1.66**. Under a pure-noise null the expected
+maximum |t| across ~40 mostly-independent arms is ~2.0-2.5. The best arm in this grid is
+**weaker than noise's own best arm** — the grid is consistent with no signal at all.
+
+**Verdict: REFUTED as a migration.** Moving the strategy to 1H is not an improvement —
+it is a wash per trade (t = 0.81) and a large loss in turnover and Sharpe. The named
+"sweet spots" do not survive an out-of-sample split, and the whole 44-arm grid is inside
+what noise produces. The single exception worth a second look is the *slower trend
+filter* on the 1H entry: 4H EMA140 or a 12H EMA75 is positive in both halves by
++0.03-0.04 R/trade — a candidate for a forward-paper check, not a promotion.
+
+**Shipped (mechanism only, nothing armed):**
+- `src/lib/strategy.ts` — `HtfFilterOptions` (`emaPeriod`, `klines2`, `emaPeriod2`),
+  shared `buildHtfFilterRows` / `htfDecision` used by BOTH `scanForSignals` and
+  `scanReversalSignals`; a second HTF series is AND-ed with the first.
+- `src/lib/backtest.ts` — `htfEmaPeriod` (default 75), `klinesHtf2` + `htf2EmaPeriod`
+  (optional second gate, AND-ed, fail-closed pre-seed), and `entryVeto` (a lab hook so
+  the advisor can be scored INSIDE the audited book instead of by post-hoc subtraction).
+  All default-off; the shipped engine is unchanged.
+- `src/lib/run-1h-migration-lab.ts` + `bun run backtest:1hmigration`.
+
+**VERIFICATION — 1H migration lab (2026-09-22)**
+- date / harness / window / universe: 2026-09-22 · `backtest:1hmigration`
+  (src/lib/run-1h-migration-lab.ts) · 2026-03-20 -> 09-19 · SEP11_25_SNAPSHOT ·
+  25 pairs · 114,808 1H bars + 14,557 aggregated 12H bars · 0 skipped · 44 arms in 9s
+- parity anchors: 15M lock 3,212t +0.026 R/t (doc +0.026) -> **observed exactly**;
+  15M fixed 3,071t -0.065 (doc -0.065) -> **observed exactly** — PARITY OK. This is also
+  the regression test for the new engine surface: if `htfEmaPeriod`/`klinesHtf2`/
+  `entryVeto` had leaked into the default path, these numbers would move.
+- promotion bar vs the 1H baseline: **NOT met by any arm** — 0/44 clear
+  (Delta net/t > 0 AND |t| >= 2); grid max |t| = 1.66 vs ~2.0-2.5 expected under noise
+- 1H port vs 15M shipped: paired-day diff +0.055 +/- 0.068, t = 0.81 over 182 days —
+  per-trade indistinguishable, absolute R 82.9 -> 6.3, Sharpe 1.47 -> 0.17
+- IS/OOS: filter layer holds (+0.027 / +0.041 OOS), stacking collapses
+  (LB12 -0.088, SL2.5% -0.130 OOS); sweet spot +1.737 IS -> +0.384 OOS on 45 trades
+- 12H bars are aggregated from 4H and INCOMPLETE buckets are dropped (a partial candle
+  can never be a gate input); the gate read is causal (`closeTime < bar openTime`)
+- shipped state: `htfEmaPeriod` unset, `klinesHtf2` unset, `entryVeto` unset on both
+  books — nothing armed, no book behaviour changed
+- checks: `bun tsc -b --noEmit` clean · `bun run test` 32 files / **467 tests passing**
+  (+4 engine pins: explicit-75 identity, a 100-period HTF EMA re-gating a fixture from
+  3 trades to 2, the second series AND-ed with a fail-closed warm-up case, and
+  `entryVeto` inert-when-unset / blocks-when-true / receives the real signal bar)
