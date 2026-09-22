@@ -49,6 +49,10 @@ const writerSends = [
   "churnPct",
   "churnRatio",
   "churnTradedUsd",
+  // 2026-09-22: the churn denominator's REAL window (was an assumed 5 bars).
+  // Adding it to the writer without adding it here is the P0 shape this file
+  // exists to catch — see the header.
+  "churnWindowMin",
 ] as const;
 
 // ── Tests ──
@@ -80,6 +84,7 @@ describe("recordLayer1Tick validator", () => {
       "churnPct",
       "churnRatio",
       "churnTradedUsd",
+      "churnWindowMin",
     ]) {
       expect(mutationFields[f], `missing optional field: ${f}`).toBeDefined();
       expect(mutationFields[f].isOptional, `${f} must be v.optional`).toBe("optional");

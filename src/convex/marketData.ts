@@ -36,6 +36,7 @@ import {
   computeFlowMetrics,
   computeAtrPct,
   computeCandleRangePct,
+  churnWindowBars,
 } from "../lib/mexc/metrics";
 import { tryAcquireLease } from "../lib/strategy-utils";
 
@@ -74,7 +75,9 @@ async function computeMetricsForPair(
   cachedFunding: number | undefined,
   cachedContractSize: number | undefined,
   cachedTicker: { last: number; volume24: number } | undefined,
-  prevLadder: { bids: number[][]; asks: number[][] } | undefined,
+  // `fetchedAt` is the previous ladder's own stamp, and it is what makes the
+  // churn window CORRECT rather than assumed — see churnWindowBars.
+  prevLadder: { bids: number[][]; asks: number[][]; fetchedAt?: number } | undefined,
 ): Promise<{
   pair: string;
   spreadPct: number;
@@ -90,6 +93,8 @@ async function computeMetricsForPair(
   churnPct: number | undefined;
   churnRatio: number | undefined;
   churnTradedUsd: number | undefined;
+  /** The window the churn divisor actually covered, in minutes. */
+  churnWindowMin: number | undefined;
   depthBids: number[][];
   depthAsks: number[][];
   fetchedAt: number;
@@ -124,18 +129,28 @@ async function computeMetricsForPair(
     // still computed in-memory to derive spread/imbalance/flowBias, but
     // storing them just bloated every doc read+write by ~25% for zero use.
     // DEPTH CHURN (2026-09-16): diff vs the previous tick's ladder ÷ the
-    // 1m traded notional (last 5 × 1m bars ≈ the 5-min tick cadence).
+    // traded notional OVER THE SAME WINDOW.
     // Fail-open: no previous ladder → undefined (engine treats as no signal).
     let churnPct: number | undefined;
     let churnRatio: number | undefined;
-    // Traded notional (USDT) over the churn window: last 5 CLOSED 1m bars
-    // ≈ the 5-min tick cadence. `vol` is contracts (× price × contractSize
-    // → USDT); `amount` would double-convert. Computed once, reused for
-    // both churnRatio and churnTradedUsd.
+    // Traded notional (USDT) over the churn window: trailing CLOSED 1m bars
+    // covering the ACTUAL gap since the previous ladder, not a hardcoded 5.
+    // `vol` is contracts (× price × contractSize → USDT); `amount` would
+    // double-convert. Computed once, reused for both churnRatio and
+    // churnTradedUsd. Before 2026-09-22 this was a fixed `slice(-5)`, which
+    // silently inflated the ratio whenever a tick was skipped (the run-guard
+    // lease skips the successor of a slow run) and would have tripled it on
+    // any cadence change — see churnWindowBars.
     let churnTradedUsd: number | undefined;
+    let churnWindowMin: number | undefined;
     if (prevLadder && prevLadder.bids.length + prevLadder.asks.length > 0) {
+      const windowBars = churnWindowBars(
+        prevLadder.fetchedAt ? Date.now() - prevLadder.fetchedAt : NaN,
+        klines.length,
+      );
+      churnWindowMin = windowBars;
       const tradedNotional = klines
-        .slice(-5)
+        .slice(-windowBars)
         .reduce((s, k) => s + k.close * k.volume * contractSize, 0);
       const churn = computeDepthChurn(
         {
@@ -171,6 +186,7 @@ async function computeMetricsForPair(
       churnPct,
       churnRatio,
       churnTradedUsd,
+      churnWindowMin,
       depthBids: depth.bids.map((l) => [l.price, l.size]),
       depthAsks: depth.asks.map((l) => [l.price, l.size]),
       fetchedAt: Date.now(),
@@ -408,6 +424,7 @@ export const layer1MetricsValidator = v.object({
   churnPct: v.optional(v.number()), // Depth churn (cancel-to-trade gauge)
   churnRatio: v.optional(v.number()), // Churned ÷ traded notional
   churnTradedUsd: v.optional(v.number()), // Traded notional over the window
+  churnWindowMin: v.optional(v.number()), // …and the window it actually covered
 });
 
 export const recordLayer1Tick = mutation({
@@ -630,6 +647,8 @@ export const marketDataTick = action({
           churnPct?: number;
           churnRatio?: number;
           churnTradedUsd?: number;
+          /** Minutes the churn divisor actually covered (not an assumption). */
+          churnWindowMin?: number;
         }
       > = {};
 
@@ -640,7 +659,10 @@ export const marketDataTick = action({
       const contractCache: Record<string, { size: number; fetchedAt: number }> =
         cache?.contractSize ?? {};
       // Previous tick's depth ladders — the churn gauge's "before" snapshot.
-      const prevLadders: Record<string, { bids: number[][]; asks: number[][] }> = cache?.depthLadder ?? {};
+      // `fetchedAt` rides along because the churn denominator has to span the
+      // SAME window the ladder did (see churnWindowBars).
+      const prevLadders: Record<string, { bids: number[][]; asks: number[][]; fetchedAt?: number }> =
+        cache?.depthLadder ?? {};
       const newLadders: Record<string, { bids: number[][]; asks: number[][]; fetchedAt: number }> = {};
       const newFunding: Record<string, { rate: number; fetchedAt: number; version: number }> = {};
       const newContract: Record<string, { size: number; fetchedAt: number }> = {};
@@ -682,6 +704,7 @@ export const marketDataTick = action({
                   ...(metrics.churnPct !== undefined ? { churnPct: metrics.churnPct } : {}),
                   ...(metrics.churnRatio !== undefined ? { churnRatio: metrics.churnRatio } : {}),
                   ...(metrics.churnTradedUsd !== undefined ? { churnTradedUsd: metrics.churnTradedUsd } : {}),
+                  ...(metrics.churnWindowMin !== undefined ? { churnWindowMin: metrics.churnWindowMin } : {}),
                   ...(oiMap[metrics.pair] != null ? { oi: oiMap[metrics.pair] } : {}),
                 };
                 // Keep this tick's ladder as the next churn "before" snapshot.

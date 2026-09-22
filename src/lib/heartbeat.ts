@@ -83,8 +83,13 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     job: "layer1-market-data",
     label: "Layer 1 market data",
     book: "layer1",
-    everyMin: 5,
-    staleAfterMin: 12,
+    // 15 min since 2026-09-22 (was 5). Every entry minute (:03/:18/:33/:48) is
+    // exactly 3 min past a 15m boundary, so the snapshot an entry reads is the
+    // same document at the same age as it was on the 5-minute grid — the extra
+    // ticks produced docs no entry ever read. Keep this in step with the
+    // registration in crons.ts or the dead-man's switch cries wolf.
+    everyMin: 15,
+    staleAfterMin: 25,
     consequence: "flow/spread/score inputs freeze; entries read a stale snapshot",
     // Stale inputs don't vanish — the gates keep evaluating old numbers, which
     // is the same silent pass-through by another route.

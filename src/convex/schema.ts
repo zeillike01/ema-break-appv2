@@ -283,6 +283,12 @@ const schema = defineSchema(
           // Traded notional (USDT) over the churn window — kept so journal
           // arms can separate "quiet tape" from "busy tape" at equal churn.
           churnTradedUsd: v.optional(v.number()),
+          // Minutes the churn divisor ACTUALLY covered (2026-09-22). The
+          // divisor used to be a hardcoded 5 bars while the numerator spanned
+          // whatever gap the previous tick left, so a skipped tick inflated
+          // churnRatio silently. Recorded now so a reader can tell a 5-minute
+          // reading from a 15-minute one instead of having to assume.
+          churnWindowMin: v.optional(v.number()),
         }),
       ),
     }).index("by_timestamp", ["timestamp"]),

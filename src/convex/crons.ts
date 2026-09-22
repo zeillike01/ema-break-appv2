@@ -2,9 +2,10 @@
  * Convex cron jobs.
  *
  * Intervals (re-optimized 2026-09-14 — the "staggered grid"):
- *   - layer1-market-data: 5 min at :00/:05/:10/… (bar-aligned so the :03
- *     entry cluster always reads a ≤3-min-old L1 snapshot; previously an
- *     un-anchored interval with unknown phase, up to 5 min stale at entries)
+ *   - layer1-market-data: 15 min at :00/:15/:30/:45 (was 5 min; cut 2026-09-22
+ *     — every entry minute is exactly 3 min past a 15m boundary, so an entry
+ *     reads the SAME doc at the SAME age in both grids and the :05/:10/… ticks
+ *     were documents no entry ever read. See the CRON AUDIT note below)
  *   - advisor-htf: 4H bar-aligned :01 of 00/04/08/12/16/20 UTC (unchanged)
  *   - advisor-1h: hourly :02 — AFTER the 4H tick, BEFORE the entry cluster
  *   - ENTRY CLUSTER :03/:18/:33/:48 — layer2-strategy + proxy-entry +
@@ -69,18 +70,59 @@
  * → 31 (2026-09-16 tokenized: SPCX/NVDA/XAG). Every per-pair line below is
  * quoted AT 31 PAIRS — re-derive before re-tuning cadences.
  *
- * Free tier: 1M calls/month. Rough monthly estimate (see the 2026-09 I/O
- * audit in the git history / conversation): L1 at 5 min × 31 pairs ≈ 285K
- * function calls, strategy tick ≈ 15K, exit tick ≈ 18K. Per-pair MEXC load
- * is the number that actually matters: L1 ≈ 31 × 288 ≈ 8.9K pair-ticks/day
- * (≈ 3 requests each: depth + trades + 1m klines), proxy entries ≈ 31 × 96
- * kline fetches/day minus the HTF saving above (it already skips pairs with
- * an open position / cooldown / blocklist BEFORE fetching).
+ * Free tier: 1M calls/month. Per-pair MEXC load is the number that actually
+ * matters. At 31 pairs: L1 ≈ 31 × 3 + 1 batched ≈ 94 requests/tick — 27,072/
+ * day at the old 5-min grid (≈ 812K/month, ~81% of quota), 9,024/day at the
+ * 15-min grid (≈ 271K, ~27%). Proxy entries ≈ 31 × 96 kline fetches/day minus
+ * the HTF saving above (it already skips pairs with an open position /
+ * cooldown / blocklist BEFORE fetching, and returns before any fetch at all
+ * when the book is disabled). Convex function calls are the cheaper meter:
+ * the grid totals ~1,467 invocations/day ≈ 44K/month.
  *
  * I/O: exit tick slowed from 2 min → 5 min (2026-09) because re-reading
  * ~25 open trades every 2 min was ~650MB/month of Database I/O — the single
  * biggest line on the free-tier meter. 5-min checks still resolve exits on
  * the same 15m-bar logic.
+ *
+ * ── 2026-09-22 CRON AUDIT (all 13 jobs, heartbeats + registration checked) ──
+ * Every registered cadence was verified against its own cronHeartbeats row and
+ * every one matched exactly (layer1 533 runs/44.3h = 12.0/h; the three 15m
+ * ticks 178/44.3h = 4.0/h; 1h advisor 45/44h; 4h advisor 11/40h). The grid was
+ * NOT drifting — so the audit was about COST, not correctness.
+ *
+ * Ranked by MEXC calls/month (31 pairs, the meter that binds):
+ *   1. layer1-market-data      94/tick × 288 = 27,072/day  ≈ 812K  ← ~81% of quota
+ *   2. proxy-entry-tick        31/tick ×  96 =  2,976/day  ≈  89K
+ *   3. proxy-exit-tick         (bar-walking) × 96           ≈  89K
+ *   4. advisor-1h-tick         31/tick ×  24 =    744/day  ≈  22K
+ *   5. advisor-htf-tick        31/tick ×   6 =    186/day  ≈   6K
+ *   6. everything else         batched / none               ≈  small
+ *
+ * Changes made:
+ *   - layer1-market-data 5m → 15m bar-aligned: −541K/month (the only cut with
+ *     a non-marginal payoff; see the note at the registration).
+ *   - the churn denominator is now the REAL window, not a hardcoded 5 bars
+ *     (latent bug: a skipped tick inflated churnRatio ~2-3x unmarked).
+ *
+ * Examined and deliberately NOT changed:
+ *   - proxy-entry/exit-tick while the proxy book is disabled: proxyTick returns
+ *     "disabled" at account.enabled === false BEFORE any per-pair fetch, so a
+ *     stopped book already costs ~3 DB ops per fire and no MEXC call.
+ *   - live-entry / live-exit / live-rlock-tick while the live bot is disabled:
+ *     all three early-return before any price or private-API call (live-rlock
+ *     returns on `armed.length === 0`, which is every run with no open
+ *     position). They keep firing so the dead-man's switch stays honest — a
+ *     heartbeat that only ticks while a book is armed cannot tell you the grid
+ *     is alive at the moment you re-arm it. Cost is one heartbeat write each.
+ *   - layer2-exit-tick at 5 min: it polls the live ticker, so cadence IS fill
+ *     fidelity for a market close on a breached rung. (The STOP path no longer
+ *     depends on it — it is bar-detected as of the same date — but the rung
+ *     fill and the fixed TP still do.)
+ *   - the three daily cleanup crons: merging them into one 24h job would save 2
+ *     invocations/day. Not worth the diff.
+ *   - advisor-htf-tick at 6/day and advisor-1h-tick at 24/day: already the
+ *     minimum for their bars, and advisorTick already no-ops when no book has
+ *     advisor1hEnabled on.
  *
  * ── CRON GATE ──
  * Paper + live engines run on the single managed deployment (tacit-cow-15),
@@ -101,13 +143,35 @@ if (CRONS_ENABLED) {
   // Layer 1: Market Data Engine — fetches MEXC data, computes fast metrics
   // Layer 2: Strategy Engine — reads metrics, scores, qualifies signals
   //
-  // Layer 1 at 5 min, BAR-ALIGNED to :00/:05/:10/… so the :03 entry cluster
-  // always reads a snapshot ≤3 min old (the flow/spread/score gates are
-  // live-snapshot checks — an un-anchored interval could hand them a doc
-  // that was already 5 min stale at entry time).
+  // Layer 1 at 15 min, BAR-ALIGNED to :00/:15/:30/:45 (was 5 min, 2026-09-22).
+  //
+  // WHY THE 5-MINUTE GRID WAS FREE TO CUT. The entry cluster sits at
+  // :03/:18/:33/:48 — every one of those is EXACTLY 3 minutes past a 15m
+  // boundary, which is also a 5m boundary. The strategy tick reads the NEWEST
+  // layer1Ticks doc, so the doc it reads is the :00/:15/:30/:45 one in BOTH
+  // grids, at the same 3-minute age. The :05/:10/:20/:25/:35/:40/:50/:55 ticks
+  // therefore produced documents that NO ENTRY EVER READS — they existed only
+  // to feed the churn gauge, which is a display-only field (Layer2DataPanel's
+  // Calm/Normal/Elevated/Theater buckets; no gate, no score term, and no
+  // journal uses it).
+  //
+  // The freshness guarantee is unchanged, not relaxed: ≤3-min-old snapshot at
+  // every entry minute, in both grids. What DOES change is the margin against a
+  // LATE entry tick — a tick starting N minutes late reads a doc N minutes
+  // older, and on this grid it ages 3x faster. That is the whole trade-off, and
+  // it is the reason this is the only cadence cut taken here.
+  //
+  // COST: 31 pairs × 3 requests (depth + trades + 1m klines) + 1 batched
+  // universe request = 94 requests/tick. 288 → 96 ticks/day is 27,072 → 9,024
+  // requests/day, i.e. ~812K → ~271K per month: a 541K/month cut against a 1M
+  // free tier, from ~81% of the quota to ~27%.
+  //
+  // The churn denominator had to be fixed FIRST (see churnWindowBars): it was a
+  // hardcoded 5 × 1m bars against a numerator that spans the real tick gap, so
+  // a cadence change alone would have silently tripled every churnRatio.
   crons.cron(
     "layer1-market-data",
-    "0,5,10,15,20,25,30,35,40,45,50,55 * * * *",
+    "0,15,30,45 * * * *",
     api.marketData.marketDataTick,
     // `cron: true` = "this invocation came from the scheduler". These three
     // actions are also reachable from the panel's "Run now", and the heartbeat

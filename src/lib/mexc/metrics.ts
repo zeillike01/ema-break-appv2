@@ -101,6 +101,49 @@ export function computeFlowMetrics(
 
 // ── Depth Churn (cancel-to-trade stress gauge) ──
 
+/**
+ * Trailing 1-minute bars that stand in for the churn window when the previous
+ * ladder carries no usable timestamp. 5 = the historical 5-minute L1 cadence,
+ * so a legacy cache doc reproduces the old number exactly.
+ */
+export const CHURN_DEFAULT_BARS = 5;
+
+/**
+ * How many trailing 1-minute bars cover the churn window.
+ *
+ * WHY THIS EXISTS. `churnRatio` is churnedNotional ÷ tradedNotional, so those
+ * two must describe the SAME window. The numerator is the depth-ladder change
+ * since the previous L1 tick — whatever gap that actually was — while the
+ * denominator used to be a FIXED 5 bars, on the assumption that ticks are
+ * always 5 minutes apart. Two ways that assumption breaks, both silent:
+ *
+ *   1. a SKIPPED tick. The run-guard lease makes a slow run's successor return
+ *      "skip" (marketDataTick: `if (!lease.locked) return skip`), so the next
+ *      real tick's numerator spans 10-15 min against a 5-min denominator — the
+ *      ratio inflates ~2-3x with no marker on the doc;
+ *   2. any CADENCE change (e.g. the L1 grid going 5m -> 15m), which scales the
+ *      numerator 3x and would silently triple every reading.
+ *
+ * Deriving the bar count from the previous ladder's own `fetchedAt` makes
+ * churnRatio window-correct in both cases: it stays comparable across cadences
+ * and across skips instead of drifting with them.
+ *
+ * Pure. `availableBars` is the length of the fetched 1m series (the cap — you
+ * cannot sum more bars than you fetched).
+ *
+ * The two degenerate deltas are deliberately NOT the same case: an unusable
+ * stamp (non-finite or non-positive — no previous ladder, legacy cache doc)
+ * falls back to `CHURN_DEFAULT_BARS`, while a REAL but sub-minute gap floors at
+ * one bar. Collapsing them would send a duplicate-fire 1-second gap to a
+ * 5-bar denominator.
+ */
+export function churnWindowBars(deltaMs: number, availableBars: number): number {
+  const cap = Math.max(1, Math.floor(Number(availableBars) || 0));
+  const d = Number(deltaMs);
+  if (!Number.isFinite(d) || d <= 0) return Math.min(CHURN_DEFAULT_BARS, cap);
+  return Math.min(Math.max(1, Math.round(d / 60_000)), cap);
+}
+
 export interface DepthChurn {
   churnPct: number;    // fraction of the resting book notional that changed, 0..∞ (can exceed 1)
   churnRatio: number;  // churned notional ÷ traded notional in the window (the cancel/trade cousin)
@@ -117,7 +160,9 @@ export interface DepthChurn {
  *               replaced. ~1.0 = fully rewritten in one window.
  * churnRatio  = churnedNotional / max(tradedNotional, 1 USDT) — book rewriting
  *               per unit traded. ~1 = book exists to trade; ≫1 = book exists
- *               to be seen. Windows are ~5 min (the L1 cadence).
+ *               to be seen. The window is the caller's: it MUST pass a
+ *               `tradedNotional` summed over the same span as the snapshot gap
+ *               (see `churnWindowBars`, which derives that span).
  *
  * Levels are matched by exact price (MEXC ladders are discrete price points);
  * a level present in only one snapshot counts its full size as churned.
