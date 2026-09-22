@@ -101,44 +101,67 @@ describe("nameExitFromFill — name the exit from its own fill", () => {
 });
 
 describe("detectAttributionAnomaly — realizedR can never exceed the peak", () => {
-  it("fires on the six real rows (fill above the recorded peak)", () => {
-    const cases: [number, number][] = [
-      [3.16, 1.71],
-      [2.77, 1.97],
-      [2.7, 2.34],
-      [2.1, 1.85],
-      [2.25, 1.56],
-      [2.41, 2.02],
-    ];
-    for (const [realizedR, trailPeakR] of cases) {
-      const msg = detectAttributionAnomaly({ realizedR, trailPeakR });
+  // The six real rows, as a trail-family close.
+  for (const [realizedR, trailPeakR] of [
+    [3.16, 1.71],
+    [2.77, 1.97],
+    [2.7, 2.34],
+    [2.1, 1.85],
+    [2.25, 1.56],
+    [2.41, 2.02],
+  ] as const) {
+    it(`fires on the real row ${realizedR}R above peak ${trailPeakR}R (trail exit)`, () => {
+      const msg = detectAttributionAnomaly({ realizedR, trailPeakR, reason: "Trail Lock" });
       expect(msg).toBeTruthy();
       expect(msg).toContain(realizedR.toFixed(2));
       expect(msg).toContain(trailPeakR.toFixed(2));
-    }
+    });
+  }
+
+  it("fires on the same rows when the close reason is unexplained", () => {
+    // The original six carried no named trigger — the closes the fix exists for.
+    expect(
+      detectAttributionAnomaly({ realizedR: 3.16, trailPeakR: 1.71, reason: "Closed off-engine (fill matches no bracket)" }),
+    ).toBeTruthy();
+    // No reason at all is NOT an explanation — checked.
+    expect(detectAttributionAnomaly({ realizedR: 3.16, trailPeakR: 1.71 })).toBeTruthy();
+    expect(detectAttributionAnomaly({ realizedR: 3.16, trailPeakR: 1.71, reason: "R-Lock Max" })).toBeTruthy();
   });
 
-  it("stays silent on every legitimate exit path", () => {
+  it("stays silent when the reason already explains the exit (audit finding 1)", () => {
+    // TP backstop: the exchange bracket can fill a target the 5-minute monitor
+    // never sampled, so the recorded peak can legitimately lag the fill.
+    expect(detectAttributionAnomaly({ realizedR: 6.0, trailPeakR: 5.4, reason: "Take Profit" })).toBeUndefined();
+    // A stop fills at −1R minus slippage — never above any peak.
+    expect(detectAttributionAnomaly({ realizedR: -1.02, trailPeakR: 0.9, reason: "Stop Loss" })).toBeUndefined();
+    // Manual close: the action explains the exit, exitOrderId is recorded.
+    expect(detectAttributionAnomaly({ realizedR: 4.0, trailPeakR: 1.0, reason: "Manual close" })).toBeUndefined();
+  });
+
+  it("stays silent on every legitimate trail path", () => {
     // rung exit: fill at or below the rung, i.e. realizedR <= peak
-    expect(detectAttributionAnomaly({ realizedR: 1.5, trailPeakR: 1.75 })).toBeUndefined();
+    expect(detectAttributionAnomaly({ realizedR: 1.5, trailPeakR: 1.75, reason: "Trail Lock" })).toBeUndefined();
     // max-target exit: realizedR == maxR, peak reached it
-    expect(detectAttributionAnomaly({ realizedR: 6, trailPeakR: 6 })).toBeUndefined();
+    expect(detectAttributionAnomaly({ realizedR: 6, trailPeakR: 6, reason: "R-Lock Max" })).toBeUndefined();
     // exactly equal is fine
-    expect(detectAttributionAnomaly({ realizedR: 2.0, trailPeakR: 2.0 })).toBeUndefined();
+    expect(detectAttributionAnomaly({ realizedR: 2.0, trailPeakR: 2.0, reason: "Trail Lock" })).toBeUndefined();
     // a stop never exceeds the peak
-    expect(detectAttributionAnomaly({ realizedR: -1.02, trailPeakR: 0.9 })).toBeUndefined();
+    expect(detectAttributionAnomaly({ realizedR: -1.02, trailPeakR: 0.9, reason: "Trail Lock" })).toBeUndefined();
   });
 
-  it("does not fire on R-rounding slack", () => {
-    expect(detectAttributionAnomaly({ realizedR: 1.505, trailPeakR: 1.5 })).toBeUndefined();
-    expect(detectAttributionAnomaly({ realizedR: 1.52, trailPeakR: 1.5 })).toBeTruthy();
+  it("tolerates slippage slack but not a real overshoot", () => {
+    expect(detectAttributionAnomaly({ realizedR: 1.505, trailPeakR: 1.5, reason: "Trail Lock" })).toBeUndefined();
+    // 0.04R above peak — inside the 0.05R slack (observed rung slippage is adverse-only)
+    expect(detectAttributionAnomaly({ realizedR: 1.54, trailPeakR: 1.5, reason: "Trail Lock" })).toBeUndefined();
+    // 0.06R above peak — outside slack, fires. Every real anomaly was >= 0.35R.
+    expect(detectAttributionAnomaly({ realizedR: 1.56, trailPeakR: 1.5, reason: "Trail Lock" })).toBeTruthy();
   });
 
   it("skips trades with no peak to compare against (pre-lock era)", () => {
-    expect(detectAttributionAnomaly({ realizedR: 3.0 })).toBeUndefined();
-    expect(detectAttributionAnomaly({ trailPeakR: 1.0 })).toBeUndefined();
+    expect(detectAttributionAnomaly({ realizedR: 3.0, reason: "Trail Lock" })).toBeUndefined();
+    expect(detectAttributionAnomaly({ trailPeakR: 1.0, reason: "Trail Lock" })).toBeUndefined();
     expect(detectAttributionAnomaly({ realizedR: null, trailPeakR: 1.0 })).toBeUndefined();
-    expect(detectAttributionAnomaly({ realizedR: 3.0, trailPeakR: NaN })).toBeUndefined();
+    expect(detectAttributionAnomaly({ realizedR: 3.0, trailPeakR: NaN, reason: "Trail Lock" })).toBeUndefined();
   });
 });
 

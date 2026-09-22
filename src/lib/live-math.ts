@@ -290,9 +290,11 @@ export function nameExitFromFill(opts: {
 // ── ATTRIBUTION INVARIANT (2026-09-22) ──────────────────────────────────────
 // A close can never realize MORE R than the position actually reached. The
 // trail monitor writes trailPeakR and trailLockPrice in ONE atomic patch as a
-// running max, so `realizedR > trailPeakR` is arithmetically impossible: a
-// rung exit fills at or below the rung (<= peak), the max target fills exactly
-// at the target (so the peak must have reached it), and a stop fills at -1R.
+// running max, so `realizedR > trailPeakR` is arithmetically impossible when
+// the close is the trail's own doing: a rung exit fills at or below the rung
+// (<= peak), and an R-Lock Max exit ratchets the peak to the target in the
+// same tick it closes (rLockExit.ts writes setLiveTrailState BEFORE
+// markLiveClosed).
 //
 // Six live winners carried exactly that signature — fills 0.35R to 1.66R ABOVE
 // their own recorded lock, with no exitOrderId — and they were +15.40R, i.e.
@@ -302,20 +304,48 @@ export function nameExitFromFill(opts: {
 // left exactly as the exchange reported them, because clamping would hide the
 // cause and corrupt the PnL record.
 //
-// Only fires when trailPeakR is present and finite — a pre-lock trade or one
-// the monitor never armed has no peak to compare against, and must not be
-// flagged.
+// WHEN NOT TO FIRE — the check only judges exits whose provenance is NOT
+// already explained by their own reason (first audit revision):
+//   - "Take Profit": the fill IS the bracket target by construction
+//     (expectedExitPrice), and the exchange bracket can fill a TP the 5-minute
+//     monitor never sampled — the recorded peak legitimately LAGS the fill by
+//     up to one tick. Firing here false-positives on every healthy TP close
+//     that ran to target between samples. (Found by self-audit: with a 0.01R
+//     tolerance every TP win above the last sampled peak would be flagged.)
+//   - "Stop Loss": the fill sits at −1R minus slippage — can never exceed any
+//     non-negative peak.
+//   - "Manual close": a human closed at market; the action itself explains the
+//     exit, and exitOrderId is recorded.
+// It DOES fire on trail-family exits and on unexplained closes — the exact
+// bucket the six real anomalies fell into ("Closed off-engine (fill matches no
+// bracket)", formerly the shrug label).
+export const ATTRIBUTION_CHECK_REASONS: ReadonlySet<string> = new Set([
+  "Trail Lock",
+  "R-Lock Max",
+  "Closed off-engine (fill matches no bracket)",
+]);
+
 export function detectAttributionAnomaly(opts: {
   realizedR?: number | null;
   trailPeakR?: number | null;
-  /** Rounding slack on the R comparison. Default 0.01R. */
+  /**
+   * The recorded close reason. The invariant only evaluates exits whose cause
+   * is trail-managed or unexplained — see ATTRIBUTION_CHECK_REASONS above.
+   * Undefined reasons ARE checked (absence of a reason is not an explanation).
+   */
+  reason?: string | null;
+  /** Rounding/slippage slack on the R comparison. Default 0.05R — wider than
+   * any observed favourable fill slippage on a rung exit (live rung fills
+   * measured −0.04R to −0.90R, i.e. all adverse), tight enough that every real
+   * anomaly (all >= 0.35R above peak) still fires. */
   tolR?: number;
 }): string | undefined {
   const peak = opts.trailPeakR;
   const realized = opts.realizedR;
   if (typeof peak !== "number" || !Number.isFinite(peak)) return undefined;
   if (typeof realized !== "number" || !Number.isFinite(realized)) return undefined;
-  const tol = opts.tolR ?? 0.01;
+  if (opts.reason != null && !ATTRIBUTION_CHECK_REASONS.has(opts.reason)) return undefined;
+  const tol = opts.tolR ?? 0.05;
   if (realized <= peak + tol) return undefined;
   return `realizedR ${realized.toFixed(2)} exceeds trailPeakR ${peak.toFixed(2)} — exit provenance unexplained`;
 }

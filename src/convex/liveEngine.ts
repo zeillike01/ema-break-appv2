@@ -785,6 +785,7 @@ export const markLiveClosed = mutation({
     const attributionAnomaly = detectAttributionAnomaly({
       realizedR: args.realizedR,
       trailPeakR: trade.trailPeakR,
+      reason: args.reason,
     });
     if (attributionAnomaly) {
       console.warn(`[markLiveClosed] ${trade.coin} ${trade.type}: ${attributionAnomaly}`);

@@ -20,6 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { GlassCard } from "@/components/GlassPanel";
 import { cn } from "@/lib/utils";
 import { Chip } from "@/components/ui-kit";
+import { gateReachabilityWarnings, resolveConfig } from "@/lib/layer2-signal";
 import {
   RotateCcw,
   Save,
@@ -180,6 +181,13 @@ export function StrategyConfigPanel() {
   // unless the Paper tab is explicitly selected.
   const [book, setBook] = useState<"paper" | "live">("live");
   const config = useQuery(api.strategyEngine.getConfig, { book });
+  // DEAD-KNOB REPORTING (2026-09-22 audit): the panel is the operator's tuning
+  // surface, but a threshold that can never bind looks identical to a healthy
+  // one. gateReachabilityWarnings reports knobs like minGap whose value sits
+  // below the observed gate-quantity floor (2 vs floor ~2.03 over 5,054
+  // setups) so "this dial does nothing" is visible instead of silent. Reports
+  // only — it never mutates the config.
+  const gateWarnings = config ? gateReachabilityWarnings(resolveConfig(config)) : [];
   const liveAccount = useQuery(api.liveEngine.getLiveAccount as any);
   const updateConfig = useMutation(api.strategyEngine.updateConfig);
   const resetConfig = useMutation(api.strategyEngine.resetConfig);
@@ -1329,6 +1337,19 @@ export function StrategyConfigPanel() {
                 <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{group}</h4>
                 <span className="ml-auto hidden truncate text-[10px] text-slate-400 sm:block">{meta.blurb}</span>
               </div>
+              {group === "Scoring" && gateWarnings.length > 0 && (
+                <div className="mb-2.5 space-y-1" data-testid="gate-warnings">
+                  {gateWarnings.map((w) => (
+                    <div
+                      key={w}
+                      className="flex items-start gap-1.5 rounded-lg border border-amber-300/70 bg-amber-50/70 px-2 py-1.5 text-[10px] leading-snug text-amber-800 backdrop-blur-md"
+                    >
+                      <span aria-hidden>⚠</span>
+                      <span className="font-medium">{w}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2.5">
                 {fields.map((field) => (
                   <div key={field.key} className="space-y-1">
