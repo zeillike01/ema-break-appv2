@@ -85,6 +85,14 @@ const schema = defineSchema(
       trailMaxR: v.optional(v.number()),      // full-exit level in R
       trailPeakR: v.optional(v.number()),     // best R multiple reached since entry
       trailLockPrice: v.optional(v.number()), // current locked exit price (0 = not locked yet)
+      // ATTRIBUTION INVARIANT (2026-09-22): set at close when realizedR exceeds
+      // trailPeakR, which is arithmetically impossible for any legitimate exit
+      // path (peak+lock are written in one atomic running-max patch). Six live
+      // winners carried this signature (+15.40R = 74% of the book's net) and
+      // went unnoticed for three audits because the row read as a normal win.
+      // The numbers are NOT altered — this only makes the impossibility visible
+      // at the moment it happens. See detectAttributionAnomaly in live-math.ts.
+      attributionAnomaly: v.optional(v.string()),
       status: v.string(),          // "open" | "closed"
       entryTime: v.number(),
       // Signal timeline (delay audit):
@@ -249,6 +257,11 @@ const schema = defineSchema(
           spreadPct: v.number(),
           imbalance: v.number(),
           flowBias: v.number(),
+          // SILENCE vs BALANCE (2026-09-22): false = the 5s flow window caught
+          // no trades, so flowBias is the 0 default, NOT a measurement. 68.5%
+          // of archived readings were an exact 0, and the short-flow gate was
+          // treating that missing data as "no sell-flow confirmation".
+          flowValid: v.optional(v.boolean()),
           fundingRate: v.number(),
           fundingValid: v.optional(v.boolean()),
           atrPct: v.number(),
@@ -733,6 +746,10 @@ const schema = defineSchema(
       trailMaxR: v.optional(v.number()),
       trailPeakR: v.optional(v.number()),
       trailLockPrice: v.optional(v.number()),
+      // ATTRIBUTION INVARIANT (2026-09-22): see the paperTrades field of the
+      // same name. Set at close when realizedR exceeds trailPeakR — impossible
+      // for any legitimate exit path. Recorded, never corrected.
+      attributionAnomaly: v.optional(v.string()),
       // FROZEN R RULER (2026-09-21): 1R in price, captured at entry as
       // |entryPx − SL|. liveExitTick refines entryPrice with the exchange's
       // average fill once the position becomes visible, and rLockStep derived

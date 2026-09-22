@@ -1,0 +1,221 @@
+/**
+ * LEDGER HONESTY — exit attribution, fee accounting, and the R invariant.
+ *
+ * Three defects in how the books RECORD trades (not how they choose them) made
+ * three consecutive audits infer most of the ledger:
+ *
+ *   1. 47% of live exits carried a shrug — "Closed on exchange (manual / TP-SL
+ *      / liquidation)" — which names four possibilities and identifies none.
+ *   2. Reconciled rows recorded only the CLOSING-side fee (ratio 0.433 of the
+ *      true bill vs an exact 1.000 on engine-priced rows), under-counting fees
+ *      by ~26%, so the live book looked cheaper than it is.
+ *   3. Six winners were +15.40R — 74% of the book's net — on exits whose
+ *      realizedR EXCEEDED their own recorded trailPeakR, which is arithmetically
+ *      impossible (peak and lock are written in one atomic running-max patch).
+ *
+ * Each rule below is pinned so the ledger cannot quietly go back to inferring.
+ */
+
+import { describe, it, expect } from "vitest";
+import {
+  dealSidesFor,
+  detectAttributionAnomaly,
+  nameExitFromFill,
+} from "../live-math";
+import { computeFlowMetrics } from "../mexc/metrics";
+import { gateReachabilityWarnings, resolveConfig } from "../layer2-signal";
+
+describe("dealSidesFor — both legs of a round trip are recoverable", () => {
+  it("maps LONG to open 1 / close 4 and SHORT to open 3 / close 2", () => {
+    expect(dealSidesFor("LONG")).toEqual({ open: 1, close: 4 });
+    expect(dealSidesFor("SHORT")).toEqual({ open: 3, close: 2 });
+  });
+
+  it("never returns the same code for both legs (an entry fee can't hide in the close leg)", () => {
+    for (const side of ["LONG", "SHORT"] as const) {
+      const s = dealSidesFor(side);
+      expect(s.open).not.toBe(s.close);
+    }
+  });
+});
+
+describe("nameExitFromFill — name the exit from its own fill", () => {
+  // entry 100, 1.5% stop -> sl 98.5 ; 1.5R lock -> 102.25 ; 6R max -> 109
+  const LONG = { slPrice: 98.5, tpPrice: 109, trailLockPrice: 102.25 };
+
+  it("names a stop loss when the fill sits on the stop", () => {
+    const r = nameExitFromFill({ fillPrice: 98.4, ...LONG });
+    expect(r.name).toBe("Stop Loss");
+    expect(r.matched).toBe("stop");
+  });
+
+  it("names a take profit when the fill sits on the target", () => {
+    const r = nameExitFromFill({ fillPrice: 109, ...LONG });
+    expect(r.name).toBe("Take Profit");
+    expect(r.matched).toBe("target");
+  });
+
+  it("names a trail lock when the fill sits on the recorded rung", () => {
+    const r = nameExitFromFill({ fillPrice: 102.25, ...LONG });
+    expect(r.name).toBe("Trail Lock");
+    expect(r.matched).toBe("trail");
+  });
+
+  it("tolerates 0.5% of market-close slippage", () => {
+    // 98.5 * 1.004 = 98.894 -> 0.4% off the stop
+    expect(nameExitFromFill({ fillPrice: 98.89, ...LONG }).name).toBe("Stop Loss");
+    expect(nameExitFromFill({ fillPrice: 102.25 * 0.996, ...LONG }).name).toBe("Trail Lock");
+  });
+
+  it("does NOT launder a fill that matches no bracket", () => {
+    // 2% away from the stop and nowhere near anything else.
+    const r = nameExitFromFill({ fillPrice: 100.5, ...LONG });
+    expect(r.name).toBe("Closed off-engine (fill matches no bracket)");
+    expect(r.matched).toBe("none");
+  });
+
+  it("refuses to name the six impossible winners a 'Trail Lock'", () => {
+    // The real row: lock at 1.50R (102.25) but the fill landed at 3.16R
+    // (104.74) with peakR 1.71. Nearest bracket is the lock, 2.4% away — well
+    // outside tolerance, so it must be reported as unexplained rather than
+    // attributed to a rung the position never reached.
+    const r = nameExitFromFill({ fillPrice: 104.74, ...LONG });
+    expect(r.name).toBe("Closed off-engine (fill matches no bracket)");
+    expect(r.matched).toBe("none");
+    expect(r.distancePct).toBeGreaterThan(0.5);
+  });
+
+  it("falls back safely when there is nothing to compare against", () => {
+    expect(nameExitFromFill({ fillPrice: 100 }).name).toBe(
+      "Closed off-engine (fill matches no bracket)",
+    );
+    expect(Number.isNaN(nameExitFromFill({ fillPrice: 100 }).distancePct)).toBe(true);
+    expect(nameExitFromFill({ fillPrice: 0, ...LONG }).matched).toBe("none");
+    expect(nameExitFromFill({ fillPrice: NaN, ...LONG }).matched).toBe("none");
+  });
+
+  it("honours an explicit tolerance override", () => {
+    const loose = nameExitFromFill({ fillPrice: 104.74, ...LONG, tolPct: 5 });
+    expect(loose.name).toBe("Trail Lock");
+  });
+});
+
+describe("detectAttributionAnomaly — realizedR can never exceed the peak", () => {
+  it("fires on the six real rows (fill above the recorded peak)", () => {
+    const cases: [number, number][] = [
+      [3.16, 1.71],
+      [2.77, 1.97],
+      [2.7, 2.34],
+      [2.1, 1.85],
+      [2.25, 1.56],
+      [2.41, 2.02],
+    ];
+    for (const [realizedR, trailPeakR] of cases) {
+      const msg = detectAttributionAnomaly({ realizedR, trailPeakR });
+      expect(msg).toBeTruthy();
+      expect(msg).toContain(realizedR.toFixed(2));
+      expect(msg).toContain(trailPeakR.toFixed(2));
+    }
+  });
+
+  it("stays silent on every legitimate exit path", () => {
+    // rung exit: fill at or below the rung, i.e. realizedR <= peak
+    expect(detectAttributionAnomaly({ realizedR: 1.5, trailPeakR: 1.75 })).toBeUndefined();
+    // max-target exit: realizedR == maxR, peak reached it
+    expect(detectAttributionAnomaly({ realizedR: 6, trailPeakR: 6 })).toBeUndefined();
+    // exactly equal is fine
+    expect(detectAttributionAnomaly({ realizedR: 2.0, trailPeakR: 2.0 })).toBeUndefined();
+    // a stop never exceeds the peak
+    expect(detectAttributionAnomaly({ realizedR: -1.02, trailPeakR: 0.9 })).toBeUndefined();
+  });
+
+  it("does not fire on R-rounding slack", () => {
+    expect(detectAttributionAnomaly({ realizedR: 1.505, trailPeakR: 1.5 })).toBeUndefined();
+    expect(detectAttributionAnomaly({ realizedR: 1.52, trailPeakR: 1.5 })).toBeTruthy();
+  });
+
+  it("skips trades with no peak to compare against (pre-lock era)", () => {
+    expect(detectAttributionAnomaly({ realizedR: 3.0 })).toBeUndefined();
+    expect(detectAttributionAnomaly({ trailPeakR: 1.0 })).toBeUndefined();
+    expect(detectAttributionAnomaly({ realizedR: null, trailPeakR: 1.0 })).toBeUndefined();
+    expect(detectAttributionAnomaly({ realizedR: 3.0, trailPeakR: NaN })).toBeUndefined();
+  });
+});
+
+describe("computeFlowMetrics — silence is not balance", () => {
+  const t = (size: number, isBuyerMaker: boolean, time: number) => ({
+    price: 100,
+    size,
+    time,
+    isBuyerMaker,
+  });
+
+  it("marks an empty window INVALID rather than neutral", () => {
+    // This is the whole defect: 68.5% of archived ticks carried flowBias === 0
+    // because the 5s window caught nothing, and the short-flow gate read that
+    // missing reading as "no sell-flow confirmation".
+    const f = computeFlowMetrics([], 5000, 1_000_000);
+    expect(f.bias).toBe(0);
+    expect(f.samples).toBe(0);
+    expect(f.valid).toBe(false);
+  });
+
+  it("distinguishes a genuinely balanced window from an empty one", () => {
+    const balanced = computeFlowMetrics(
+      [t(10, false, 999_000), t(10, true, 999_500)], // equal buy and sell volume
+      5000,
+      1_000_000,
+    );
+    expect(balanced.bias).toBe(0); // same number as the silent case...
+    expect(balanced.samples).toBe(2);
+    expect(balanced.valid).toBe(true); // ...but a real measurement
+  });
+
+  it("still reports directional flow", () => {
+    const buys = computeFlowMetrics(
+      [t(30, false, 999_000), t(10, true, 999_100)],
+      5000,
+      1_000_000,
+    );
+    expect(buys.bias).toBeCloseTo(0.5, 10);
+    expect(buys.valid).toBe(true);
+  });
+
+  it("only counts trades inside the window", () => {
+    const f = computeFlowMetrics(
+      [t(10, true, 900_000), t(10, false, 999_000)], // first is 100s old
+      5000,
+      1_000_000,
+    );
+    expect(f.samples).toBe(1);
+    expect(f.valid).toBe(true);
+    expect(f.bias).toBe(1); // only the aggressive buy is in the window
+  });
+});
+
+describe("gateReachabilityWarnings — no threshold that cannot bind", () => {
+  it("flags the shipped minGap, which the trend gate makes unreachable", () => {
+    const warnings = gateReachabilityWarnings(resolveConfig(null));
+    expect(resolveConfig(null).minGap).toBe(2);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("minGap 2");
+    expect(warnings[0]).toContain("no-op");
+  });
+
+  it("stays quiet for a value that can actually bind", () => {
+    const cfg = { ...resolveConfig(null), minGap: 10 };
+    expect(gateReachabilityWarnings(cfg)).toEqual([]);
+  });
+
+  it("stays quiet when the requirement is disabled", () => {
+    const cfg = { ...resolveConfig(null), minGap: 0 };
+    expect(gateReachabilityWarnings(cfg)).toEqual([]);
+  });
+
+  it("reports but never mutates the config", () => {
+    const cfg = resolveConfig(null);
+    const before = cfg.minGap;
+    gateReachabilityWarnings(cfg);
+    expect(cfg.minGap).toBe(before);
+  });
+});

@@ -80,6 +80,7 @@ async function computeMetricsForPair(
   spreadPct: number;
   imbalance: number;
   flowBias: number;
+  flowValid?: boolean; // false = empty 5s flow window (see metrics.ts)
   fundingRate: number;
   fundingValid: boolean;
   contractSize: number;
@@ -156,6 +157,11 @@ async function computeMetricsForPair(
       spreadPct: book.spreadPct,
       imbalance: book.imbalance,
       flowBias: flow.bias,
+      // SILENCE vs BALANCE (2026-09-22): `false` means the 5s flow window
+      // caught no trades, so flowBias is the 0 default rather than a reading.
+      // Without this the engine cannot distinguish "balanced flow" from "no
+      // data", and the short-flow gate was vetoing on the latter.
+      flowValid: flow.valid,
       fundingRate: funding.rate,
       fundingValid: funding.ok,
       contractSize,
@@ -392,6 +398,7 @@ export const layer1MetricsValidator = v.object({
   spreadPct: v.number(),
   imbalance: v.number(),
   flowBias: v.number(),
+  flowValid: v.optional(v.boolean()), // false = empty 5s flow window (see metrics.ts)
   fundingRate: v.number(),
   fundingValid: v.optional(v.boolean()),
   atrPct: v.number(),

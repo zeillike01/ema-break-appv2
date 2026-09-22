@@ -190,3 +190,132 @@ export function estimateExit(input: ExitEstimateInput): ExitEstimate {
   const realizedR = risk > 0 ? move / risk : 0;
   return { gross, fees, pnlUsd, realizedR };
 }
+
+// ── DEAL-SIDE CODES (MEXC contract_v1) ──────────────────────────────────────
+// order_deals returns `side`: 1 open long / 2 close short / 3 open short /
+// 4 close long. A round trip therefore has BOTH legs in the deal history, and
+// the fee reconciliation has to read both — it used to filter to the close leg
+// only and so recorded roughly half the fees actually paid (measured on the
+// live ledger: reconciled rows carried a close-leg-only ratio of 0.433 while
+// estimate-priced rows were exact at 1.000, a ~26% under-count of the total
+// fee bill).
+export const LIVE_DEAL_SIDE = {
+  openLong: 1,
+  closeShort: 2,
+  openShort: 3,
+  closeLong: 4,
+} as const;
+
+/** The {open, close} deal-side codes for a position side. */
+export function dealSidesFor(side: "LONG" | "SHORT"): { open: number; close: number } {
+  return side === "LONG"
+    ? { open: LIVE_DEAL_SIDE.openLong, close: LIVE_DEAL_SIDE.closeLong }
+    : { open: LIVE_DEAL_SIDE.openShort, close: LIVE_DEAL_SIDE.closeShort };
+}
+
+// ── EXIT ATTRIBUTION (2026-09-22) ───────────────────────────────────────────
+// When a position vanished and the engine had NOT placed the close, the row
+// was labelled with a shrug — "Closed on exchange (manual / TP-SL / liquidation)"
+// — which names four possibilities and identifies none. It covered 47% of the
+// live book (34 of 72 exits), and it hid a real defect: six winners whose
+// realizedR exceeded their own recorded trailPeakR (arithmetically impossible,
+// since peak and lock are written in one atomic patch) sat inside that bucket.
+//
+// Every row already keeps its own bracket (slPrice / tpPrice / trailLockPrice)
+// and the reconciler recovers the true fill from the exchange's deal history,
+// so the fill itself is the evidence. This names the exit from the fill by
+// picking the CLOSEST bracket and asserting it only within tolerance — so a
+// fill that matches nothing is reported as exactly that, never laundered into
+// a plausible-sounding cause.
+//
+// Tolerance is 0.5%: wide enough for market-close slippage and partial-fill
+// VWAP drift, far narrower than the gap between two brackets in normal use.
+export type LiveExitName =
+  | "Stop Loss"
+  | "Take Profit"
+  | "Trail Lock"
+  | "Closed off-engine (fill matches no bracket)";
+
+export const LIVE_EXIT_MATCH_TOL_PCT = 0.5;
+
+export function nameExitFromFill(opts: {
+  fillPrice: number;
+  slPrice?: number | null;
+  tpPrice?: number | null;
+  trailLockPrice?: number | null;
+  tolPct?: number;
+}): {
+  name: LiveExitName;
+  matched: "stop" | "target" | "trail" | "none";
+  /** Relative distance to the closest bracket, in percent. NaN when no bracket exists. */
+  distancePct: number;
+} {
+  const tol = opts.tolPct ?? LIVE_EXIT_MATCH_TOL_PCT;
+  const fill = opts.fillPrice;
+  const unmatched: LiveExitName = "Closed off-engine (fill matches no bracket)";
+
+  const candidates: { key: "stop" | "target" | "trail"; name: LiveExitName; price: number }[] = [];
+  const push = (
+    key: "stop" | "target" | "trail",
+    name: LiveExitName,
+    price: number | null | undefined,
+  ): void => {
+    if (typeof price === "number" && Number.isFinite(price) && price > 0) {
+      candidates.push({ key, name, price });
+    }
+  };
+  push("stop", "Stop Loss", opts.slPrice);
+  push("target", "Take Profit", opts.tpPrice);
+  push("trail", "Trail Lock", opts.trailLockPrice);
+
+  if (!(fill > 0) || candidates.length === 0) {
+    return { name: unmatched, matched: "none", distancePct: NaN };
+  }
+
+  let best = candidates[0]!;
+  let bestDist = Math.abs(fill - best.price) / best.price;
+  for (const c of candidates.slice(1)) {
+    const d = Math.abs(fill - c.price) / c.price;
+    if (d < bestDist) {
+      best = c;
+      bestDist = d;
+    }
+  }
+
+  const distancePct = bestDist * 100;
+  if (distancePct > tol) return { name: unmatched, matched: "none", distancePct };
+  return { name: best.name, matched: best.key, distancePct };
+}
+
+// ── ATTRIBUTION INVARIANT (2026-09-22) ──────────────────────────────────────
+// A close can never realize MORE R than the position actually reached. The
+// trail monitor writes trailPeakR and trailLockPrice in ONE atomic patch as a
+// running max, so `realizedR > trailPeakR` is arithmetically impossible: a
+// rung exit fills at or below the rung (<= peak), the max target fills exactly
+// at the target (so the peak must have reached it), and a stop fills at -1R.
+//
+// Six live winners carried exactly that signature — fills 0.35R to 1.66R ABOVE
+// their own recorded lock, with no exitOrderId — and they were +15.40R, i.e.
+// 74% of the live book's net profit. They survived three audits because the
+// row read as a normal win. This turns that silent impossibility into a stored
+// string the moment it happens, WITHOUT touching the money: the numbers are
+// left exactly as the exchange reported them, because clamping would hide the
+// cause and corrupt the PnL record.
+//
+// Only fires when trailPeakR is present and finite — a pre-lock trade or one
+// the monitor never armed has no peak to compare against, and must not be
+// flagged.
+export function detectAttributionAnomaly(opts: {
+  realizedR?: number | null;
+  trailPeakR?: number | null;
+  /** Rounding slack on the R comparison. Default 0.01R. */
+  tolR?: number;
+}): string | undefined {
+  const peak = opts.trailPeakR;
+  const realized = opts.realizedR;
+  if (typeof peak !== "number" || !Number.isFinite(peak)) return undefined;
+  if (typeof realized !== "number" || !Number.isFinite(realized)) return undefined;
+  const tol = opts.tolR ?? 0.01;
+  if (realized <= peak + tol) return undefined;
+  return `realizedR ${realized.toFixed(2)} exceeds trailPeakR ${peak.toFixed(2)} — exit provenance unexplained`;
+}

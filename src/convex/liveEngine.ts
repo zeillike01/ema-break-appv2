@@ -18,6 +18,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import { tryAcquireLease } from "../lib/strategy-utils";
+import { detectAttributionAnomaly } from "../lib/live-math";
 
 // Built-in seeds for a brand-new live account. These are a SAFETY-NET
 // fallback: whenever a liveAccount row is created the engine prefers the
@@ -771,6 +772,23 @@ export const markLiveClosed = mutation({
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
     if (!trade || trade.status !== "open") return { ok: false, reason: "not-open" };
+    // ATTRIBUTION INVARIANT (2026-09-22). realizedR can never exceed the peak
+    // the position actually reached: trailPeakR/trailLockPrice are written in
+    // one atomic running-max patch, so a fill ABOVE the recorded peak means the
+    // exit's provenance is unexplained. Six live winners carried that signature
+    // — fills 0.35R to 1.66R above their own lock, no exitOrderId — and they
+    // were +15.40R, 74% of the book's net profit. The ledger looked normal.
+    //
+    // Recorded, never corrected: clamping realizedR would hide the cause and
+    // falsify the PnL record. This only makes the impossibility loud the moment
+    // it happens, instead of three audits later.
+    const attributionAnomaly = detectAttributionAnomaly({
+      realizedR: args.realizedR,
+      trailPeakR: trade.trailPeakR,
+    });
+    if (attributionAnomaly) {
+      console.warn(`[markLiveClosed] ${trade.coin} ${trade.type}: ${attributionAnomaly}`);
+    }
     await ctx.db.patch(args.id, {
       status: "closed",
       exitPrice: args.exitPrice,
@@ -780,6 +798,7 @@ export const markLiveClosed = mutation({
       realizedR: args.realizedR,
       feesUsd: args.feesUsd,
       exitOrderId: args.exitOrderId,
+      attributionAnomaly,
     });
     const acc = await ctx.db
       .query("liveAccount")

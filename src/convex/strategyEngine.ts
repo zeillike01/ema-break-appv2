@@ -835,9 +835,19 @@ async function processPair(
     // untouched.
     if (signal.side === "SHORT" && cfg.shortFlowGate && (metrics.flowBias ?? 0) >= 0) {
       const f = typeof metrics.flowBias === "number" ? metrics.flowBias.toFixed(2) : String(metrics.flowBias ?? "?");
+      // SILENT vs BALANCED (2026-09-22) — mirror of the live guard. flowBias is
+      // exactly 0 both when selling genuinely offsets buying and when the 5s
+      // window caught no trades at all; the second case dominates (68.5% of
+      // archived readings). The gate's measured behaviour is UNCHANGED (the
+      // silent bucket is the one the Sep 2-8 test found losing, so it still
+      // blocks); the reason now names the real cause instead of implying that
+      // sellers were absent when the truth is that they were never observed.
+      const flowSilent = metrics.flowValid === false;
       return {
         pair,
-        result: `${pair}: SHORT blocked — no sell-flow confirmation (flowBias ${f} ≥ 0; flow gate requires aggressive sellers)`,
+        result: flowSilent
+          ? `${pair}: SHORT blocked — NO FLOW READING (empty 5s window; the flow gate needs visible aggressive sellers)`
+          : `${pair}: SHORT blocked — no sell-flow confirmation (flowBias ${f} ≥ 0; flow gate requires aggressive sellers)`,
       };
     }
 

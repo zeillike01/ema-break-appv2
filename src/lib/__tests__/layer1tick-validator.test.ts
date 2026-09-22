@@ -39,6 +39,7 @@ const writerSends = [
   "spreadPct",
   "imbalance",
   "flowBias",
+  "flowValid",
   "fundingRate",
   "fundingValid",
   "atrPct",
@@ -71,8 +72,15 @@ describe("recordLayer1Tick validator", () => {
     }
   });
 
-  it("accepts the optional fields the writer may add (fundingValid, oi, churn*)", () => {
-    for (const f of ["fundingValid", "oi", "churnPct", "churnRatio", "churnTradedUsd"]) {
+  it("accepts the optional fields the writer may add (flowValid, fundingValid, oi, churn*)", () => {
+    for (const f of [
+      "flowValid",
+      "fundingValid",
+      "oi",
+      "churnPct",
+      "churnRatio",
+      "churnTradedUsd",
+    ]) {
       expect(mutationFields[f], `missing optional field: ${f}`).toBeDefined();
       expect(mutationFields[f].isOptional, `${f} must be v.optional`).toBe("optional");
     }

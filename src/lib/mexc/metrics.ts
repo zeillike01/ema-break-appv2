@@ -55,6 +55,10 @@ export interface FlowMetrics {
   buyVol: number;
   sellVol: number;
   bias: number; // -1 to +1
+  /** Trades the window actually caught. 0 means the reading is UNKNOWN, not neutral. */
+  samples: number;
+  /** False when the window caught no trades — `bias` is then the 0 default, not a measurement. */
+  valid: boolean;
 }
 
 /**
@@ -83,7 +87,16 @@ export function computeFlowMetrics(
   const total = buyVol + sellVol;
   const bias = total > 0 ? (buyVol - sellVol) / total : 0;
 
-  return { buyVol, sellVol, bias };
+  // SILENCE vs BALANCE (2026-09-22). `bias` is exactly 0 in two very different
+  // situations: aggressive buying genuinely offsets selling, and the window
+  // caught NO TRADES AT ALL. Callers could not tell them apart, and the second
+  // case dominates — the window is 5 SECONDS while the Layer-1 tick is 5
+  // MINUTES, so the archived ticks carried `flowBias === 0` on 68.5% of
+  // readings (3,461 of 5,054 measured on the L1 replay). Layer 2 reads 0 as a
+  // neutral score contribution (harmless) but the short-flow gate reads it as
+  // "no sell-flow confirmation" (a veto), so a MISSING reading was silently
+  // acting as evidence. `samples`/`valid` let a caller say which case it is.
+  return { buyVol, sellVol, bias, samples: recent.length, valid: recent.length > 0 };
 }
 
 // ── Depth Churn (cancel-to-trade stress gauge) ──

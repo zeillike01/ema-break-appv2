@@ -260,6 +260,19 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   emaSlow: 20,
   gapThreshold: 0.02,
   minScore: 8,
+  // DEAD KNOB, DOCUMENTED 2026-09-22. `minGap` asks the winning side to beat
+  // the losing side by at least this many points. It cannot: the hard trend
+  // gate (longTrendGate/shortTrendGate, both ON) already forces the winner to
+  // lead by 26 — the EMA term is +16 to the winner and -10 to the loser —
+  // before any book/flow term is added, and every SHARED penalty cancels in
+  // the difference. Measured over 5,054 L1-replayed setups (backtest:2sided):
+  // margin floor 2.03, median ~35, max 113. At 2 the comparison has never once
+  // decided a trade.
+  //
+  // Deliberately NOT raised: the same replay found the margin does not predict
+  // R (day-paired t = +0.43, sign flipping between halves), so any value picked
+  // to "make it bite" would be unvalidated tuning of exactly the kind that has
+  // failed nine times. gateReachabilityWarnings() reports the deadness instead.
   minGap: 2,
   stopLossPct: 1.5,
   takeProfitPct: 3.0, // 2R (TP = 2 × SL); was 2.0 (1.33R), drifted to 4.0 (2.67R) in stored rows — reset to 2R 2026-09-08
@@ -559,6 +572,30 @@ export function resolvePaperConfig(record: Record<string, any> | null | undefine
 export function resolveFundingRate(rate: unknown, valid: unknown): number | undefined {
   if (valid !== true || typeof rate !== "number" || !Number.isFinite(rate)) return undefined;
   return rate;
+}
+
+// ── GATE REACHABILITY (2026-09-22) ──────────────────────────────────────────
+/** Lowest score margin observed over the 5,054-setup L1 replay (backtest:2sided). */
+export const MIN_GAP_OBSERVED_FLOOR = 2.03;
+
+/**
+ * A threshold that can never be crossed is worse than no threshold: it reads
+ * like a safety net while doing nothing, and it hides the fact that nobody ever
+ * measured it. `minGap` is the live example — see the DEFAULT_CONFIG note.
+ *
+ * This REPORTS, it never auto-corrects. Raising `minGap` above the floor would
+ * silently change which trades the book takes, and the margin it gates on is
+ * not predictive (day-paired t = +0.43, sign-flipping between halves), so any
+ * such value would be unvalidated tuning. Callers surface these to the operator.
+ */
+export function gateReachabilityWarnings(cfg: StrategyConfig): string[] {
+  const warnings: string[] = [];
+  if (cfg.minGap > 0 && cfg.minGap < MIN_GAP_OBSERVED_FLOOR) {
+    warnings.push(
+      `minGap ${cfg.minGap} is below the observed score-margin floor (${MIN_GAP_OBSERVED_FLOOR} over 5,054 setups) and can never bind — the requirement is a no-op.`,
+    );
+  }
+  return warnings;
 }
 
 /**

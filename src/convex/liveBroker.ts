@@ -71,7 +71,15 @@ import {
   mergePendingSignal,
   type PendingSignal,
 } from "../lib/layer2-signal";
-import { computeOrderSize, expectedExitPrice, estimateExit, maxSafeLeverage } from "../lib/live-math";
+import {
+  computeOrderSize,
+  expectedExitPrice,
+  estimateExit,
+  maxSafeLeverage,
+  dealSidesFor,
+  nameExitFromFill,
+  LIVE_TAKER_FEE,
+} from "../lib/live-math";
 import { advisorVetoForMode } from "../lib/htf-advisor";
 import { computeLiveBreakerState } from "../lib/live-breaker";
 import { toMexcSymbol, fromMexcSymbol } from "../lib/tracked-pairs";
@@ -233,20 +241,29 @@ async function reconstructClosedPnl(
     notionalUsd: number;
     slPrice: number;
   },
-): Promise<{ pnlUsd: number; realizedR: number; feesUsd: number; exitPrice: number } | null> {
+): Promise<{
+  pnlUsd: number;
+  realizedR: number;
+  feesUsd: number;
+  openFeesUsd: number;
+  closeFeesUsd: number;
+  exitPrice: number;
+} | null> {
   try {
-    const isLong = trade.type === "LONG";
-    const closeSide = isLong ? 4 : 2;
+    const sides = dealSidesFor(trade.type === "LONG" ? "LONG" : "SHORT");
     const sinceMs = Math.max(0, trade.entryTime - 60_000);
-    const deals = (await fetchRecentDeals(trade.coin, sinceMs)).filter((d) => d.side === closeSide);
-    if (!deals.length) return null;
+    // Fetch BOTH legs once. The old version filtered to the close side before
+    // touching fees, so every reconciled row carried the exit fee only.
+    const all = await fetchRecentDeals(trade.coin, sinceMs);
+    const closeDeals = all.filter((d) => d.side === sides.close);
+    if (!closeDeals.length) return null;
     // Oldest-first walk; accumulate fills until the trade's contract volume
     // is covered (partials included). MEXC vols are in contracts — the same
     // unit stored on the row.
-    const chrono = [...deals].sort((a, b) => a.ts - b.ts);
+    const chrono = [...closeDeals].sort((a, b) => a.ts - b.ts);
     let need = trade.volContracts;
     let pnl = 0;
-    let fees = 0;
+    let closeFeesUsd = 0;
     let volPxVw = 0;
     let volSum = 0;
     for (const d of chrono) {
@@ -254,13 +271,43 @@ async function reconstructClosedPnl(
       const take = Math.min(need, d.vol);
       const frac = d.vol > 0 ? take / d.vol : 1;
       pnl += d.profit * frac;
-      fees += d.fee * frac;
+      closeFeesUsd += d.fee * frac;
       volPxVw += d.price * take;
       volSum += take;
       need -= take;
     }
     if (volSum <= 0) return null;
     const exitPrice = volPxVw / volSum;
+
+    // ── Entry leg (2026-09-22 fee fix)─────────────────────────────
+    // The exchange charges the taker fee on BOTH fills. Recorded fees used to
+    // be close-leg-only (measured ratio 0.433 vs the exact 1.000 on rows closed
+    // by the engine, i.e. a ~26% under-count of the true bill), which made the
+    // live book look cheaper than it is.
+    const openDeals = all
+      .filter((d) => d.side === sides.open)
+      .sort((a, b) => a.ts - b.ts);
+    let openNeed = trade.volContracts;
+    let openVol = 0;
+    let openFeesUsd = 0;
+    for (const d of openDeals) {
+      if (openNeed <= 0) break;
+      const take = Math.min(openNeed, d.vol);
+      const frac = d.vol > 0 ? take / d.vol : 1;
+      openFeesUsd += d.fee * frac;
+      openNeed -= take;
+      openVol += take;
+    }
+    // The entry fills can fall outside the fetched page (200-deal cap, window
+    // anchored on entryTime). Charge the estimate's per-side fee on whatever
+    // volume was NOT recovered rather than silently under-counting again — this
+    // is exactly the failure the fix is about.
+    const missingOpenVol = Math.max(0, trade.volContracts - openVol);
+    if (missingOpenVol > 0) {
+      const px = trade.entryPrice > 0 ? trade.entryPrice : exitPrice;
+      openFeesUsd += missingOpenVol * px * LIVE_TAKER_FEE;
+    }
+    const feesUsd = openFeesUsd + closeFeesUsd;
     // R denominator = the risk the row committed: |entry − SL| × position
     // size (vol × contractSize). Falls back to 2% of notional when SL or
     // contract meta is unavailable — same convention as the exit estimates.
@@ -276,7 +323,7 @@ async function reconstructClosedPnl(
     }
     if (!(riskUsd > 0)) riskUsd = trade.notionalUsd * 0.02;
     const realizedR = riskUsd > 0 ? pnl / riskUsd : 0;
-    return { pnlUsd: pnl, realizedR, feesUsd: fees, exitPrice };
+    return { pnlUsd: pnl, realizedR, feesUsd, openFeesUsd, closeFeesUsd, exitPrice };
   } catch {
     return null;
   }
@@ -340,6 +387,22 @@ export const backfillLivePnlFromDeals = action({
         volPxVw += d.price * take;
         volSum += take;
         need -= take;
+      }
+      // ENTRY-leg fee (2026-09-22). The walk above is fed `deals`, which is
+      // already filtered to the close side, so the entry commission was never
+      // counted anywhere in this action. Same defect and same fix as
+      // reconstructClosedPnl — the exchange charges the taker fee on both
+      // fills, and dropping one leg under-reported the bill by ~26%.
+      const openSide = dealSidesFor(t.type === "LONG" ? "LONG" : "SHORT").open;
+      let openNeed = t.volContracts ?? 0;
+      for (const d of rawDeals
+        .filter((x) => x.side === openSide)
+        .sort((a, b) => a.ts - b.ts)) {
+        if (openNeed <= 0) break;
+        const take = Math.min(openNeed, d.vol);
+        const frac = d.vol > 0 ? take / d.vol : 1;
+        fees += d.fee * frac;
+        openNeed -= take;
       }
       if (volSum <= 0) {
         lines.push(`${t.coin}: fill volume mismatch (${volSum} vs ${t.volContracts}) — skipped`);
@@ -742,9 +805,21 @@ async function processPairLive(
     // the ticker fetch so a blocked candidate skips that MEXC call.
     if (signal.side === "SHORT" && cfg.shortFlowGate && (metrics.flowBias ?? 0) >= 0) {
       const f = typeof metrics.flowBias === "number" ? metrics.flowBias.toFixed(2) : String(metrics.flowBias ?? "?");
+      // SILENT vs BALANCED (2026-09-22). flowBias is exactly 0 both when
+      // aggressive selling genuinely offsets buying and when the 5s window
+      // caught no trades at all — and the second case dominates, because the
+      // window is 5s while this tick is 5 minutes (68.5% of archived readings).
+      // The gate's measured behaviour is UNCHANGED (a silent reading still
+      // blocks, which is what the Sep 2-8 test chose); the reason now names the
+      // real cause, so a shortage of shorts is diagnosable instead of looking
+      // like absent sellers. This is very likely why the live book has ZERO
+      // shorts in 75 entries despite all short gates being enabled.
+      const flowSilent = metrics.flowValid === false;
       return {
         pair,
-        result: `${pair}: SHORT blocked — no sell-flow confirmation (flowBias ${f} ≥ 0; flow gate requires aggressive sellers)`,
+        result: flowSilent
+          ? `${pair}: SHORT blocked — NO FLOW READING (empty 5s window; the flow gate needs visible aggressive sellers)`
+          : `${pair}: SHORT blocked — no sell-flow confirmation (flowBias ${f} ≥ 0; flow gate requires aggressive sellers)`,
         entered: false,
       };
     }
@@ -1697,11 +1772,24 @@ export const liveExitTick = action({
           slPrice: trade.slPrice,
         });
         if (recon) {
+          // NAME THE EXIT from the exchange's own fill against THIS row's
+          // bracket (2026-09-22). The previous label - "Closed on exchange
+          // (manual / TP-SL / liquidation)" - was a shrug that covered 47%
+          // of the live book (34 of 72 exits) and identified none of them;
+          // it is what hid six winners whose realizedR exceeded their own
+          // recorded trailPeakR. The fill is the evidence, and a fill that
+          // matches no bracket is reported as exactly that.
+          const named = nameExitFromFill({
+            fillPrice: recon.exitPrice,
+            slPrice: trade.slPrice,
+            tpPrice: trade.tpPrice,
+            trailLockPrice: trade.trailLockPrice,
+          });
           await ctx.runMutation(api.liveEngine.markLiveClosed, {
             id: trade._id,
             exitPrice: recon.exitPrice,
             exitTime: now,
-            reason: "Closed on exchange (manual / TP-SL / liquidation)",
+            reason: named.name,
             pnlUsd: recon.pnlUsd,
             realizedR: recon.realizedR,
             feesUsd: recon.feesUsd,
@@ -1711,10 +1799,12 @@ export const liveExitTick = action({
             `${trade.coin}: position not found on exchange — reconciled from deal history (pnl ${recon.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(recon.pnlUsd).toFixed(2)} @ ${recon.exitPrice.toFixed(4)})`,
           );
         } else {
+          // No fill recoverable at all - say that, instead of guessing
+          // between four causes. Row closes with no PnL, exactly as before.
           await ctx.runMutation(api.liveEngine.markLiveClosed, {
             id: trade._id,
             exitTime: now,
-            reason: "Closed on exchange (manual / TP-SL / liquidation)",
+            reason: "Closed off-engine (no fill recovered)",
           }).catch(() => {});
           closedCount++;
           results.push(`${trade.coin}: position not found on exchange — ledger marked closed (verify on MEXC)`);
@@ -1877,10 +1967,49 @@ export const manualCloseLiveTrade = action({
       const pos =
         positionMap.get(`${sym}_${isLong ? 1 : 2}`) ?? positionMap.get(`${sym}_0`);
       if (!pos) {
+        // Position is gone. Name the exit from the exchange's deal history
+        // instead of shrugging - same attribution rule as the exit tick.
+        const recon = await reconstructClosedPnl({
+          coin: trade.coin,
+          type: trade.type,
+          entryTime: trade.entryTime,
+          entryPrice: trade.entryPrice,
+          volContracts: trade.volContracts,
+          notionalUsd: trade.notionalUsd,
+          slPrice: trade.slPrice,
+        });
+        if (recon) {
+          const named = nameExitFromFill({
+            fillPrice: recon.exitPrice,
+            slPrice: trade.slPrice,
+            tpPrice: trade.tpPrice,
+            trailLockPrice: trade.trailLockPrice,
+          });
+          await ctx.runMutation(api.liveEngine.markLiveClosed, {
+            id: trade._id,
+            exitPrice: recon.exitPrice,
+            exitTime: Date.now(),
+            reason: named.name,
+            pnlUsd: recon.pnlUsd,
+            realizedR: recon.realizedR,
+            feesUsd: recon.feesUsd,
+          }).catch(() => {});
+          return {
+            ok: true,
+            reason:
+              "Position already gone - " +
+              named.name +
+              ", reconciled from deal history (pnl " +
+              (recon.pnlUsd >= 0 ? "+" : "-") +
+              "$" +
+              Math.abs(recon.pnlUsd).toFixed(2) +
+              ").",
+          };
+        }
         await ctx.runMutation(api.liveEngine.markLiveClosed, {
           id: trade._id,
           exitTime: Date.now(),
-          reason: "Closed on exchange (manual / TP-SL / liquidation)",
+          reason: "Closed off-engine (no fill recovered)",
         }).catch(() => {});
         return {
           ok: true,
