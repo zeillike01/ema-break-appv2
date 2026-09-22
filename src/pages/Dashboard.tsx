@@ -3,10 +3,11 @@ import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
 import { ProxyBookPanel } from "@/components/ProxyBookPanel";
 import { ProxySignalMonitor } from "@/components/ProxySignalMonitor";
+import { DisplacementBoard } from "@/components/DisplacementBoard";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { cn } from "@/lib/utils";
-import { Waves, Brain, Radar } from "lucide-react";
+import { Waves, Brain, Radar, Target } from "lucide-react";
 
 /**
  * Dashboard — the paper workspace ("/dashboard", protected).
@@ -42,6 +43,12 @@ const BOOKS = [
     label: "Signals",
     hint: "Proxy flips & vetoes",
     icon: Radar,
+  },
+  {
+    key: "displacement",
+    label: "Structure",
+    hint: "Displacement test",
+    icon: Target,
   },
 ] as const;
 
@@ -94,11 +101,11 @@ export default function Dashboard() {
           })}
         </div>
 
-        {book === "signals" ? (
-          /* Signal monitor gets the full stage — the layer2/live config rail
-             would be noise on a proxy-diagnostics surface. */
-          <InlineErrorBoundary label="Signal monitor">
-            <ProxySignalMonitor />
+        {book === "signals" || book === "displacement" ? (
+          /* Diagnostics surfaces get the full stage — the layer2/live config
+             rail would be noise on them, and neither is wired into an engine. */
+          <InlineErrorBoundary label={book === "signals" ? "Signal monitor" : "Displacement board"}>
+            {book === "signals" ? <ProxySignalMonitor /> : <DisplacementBoard />}
           </InlineErrorBoundary>
         ) : (
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">

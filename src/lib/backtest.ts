@@ -1,5 +1,6 @@
 import type { Kline, Signal, Trade, BacktestResult } from "./types";
 import { scanForSignals, scanReversalSignals, calculateEMA, calculateMACD, checkEma3mFilter, type FilterType, type HtfFilterOptions } from "./strategy";
+import { scanDisplacementSignals, DISPLACEMENT_DEFAULTS } from "./displacement";
 import { rsiSeries } from "./htf-advisor";
 import { COSTS } from "./costs";
 
@@ -9,6 +10,26 @@ export interface BacktestConfig {
    *  "reversal" = failed lower-low/higher-high first, then EMA break triggers
    *  (the trendline-breakout reversal pattern, left-only pivots). */
   variant?: "structure" | "reversal";
+  /** SIGNAL CORE (2026-09-22).
+   *  "momentum"     — the shipped core (scanForSignals / scanReversalSignals).
+   *  "displacement" — the Market Structure Shift core: the same EMA-break +
+   *                   HL/LH sequence, but the HL/LH must displace through the
+   *                   prior opposite pivot by `kAtr` x ATR(14) before it
+   *                   counts (src/lib/displacement.ts).
+   *  ⚠ A displacement signal is stamped at its STRUCTURE-BREAK bar, which is
+   *  already causal, so pair it with `confirmLag: false` — the default
+   *  pivot-lag would charge the entry an extra `pivotLookback` bars the core
+   *  has already waited out. */
+  signalCore?: "momentum" | "displacement";
+  /** displacement: minimum leg amplitude in ATR units (the one knob). */
+  kAtr?: number;
+  /** displacement: when the leg must have displaced — see
+   *  DisplacementOptions.entryTiming. "break" waits for the close through the
+   *  level; "confirm" requires it inside the HL's own confirmation window, which
+   *  enters on the same bar the shipped core does. */
+  displacementEntry?: "break" | "confirm";
+  /** displacement: ATR period (default 14). */
+  displacementAtrPeriod?: number;
   /** reversal: max bars between the failed pivot and the EMA break (default 12) */
   pivotMaxAge?: number;
   /** Right-side pivot bars (default = pivotLookback). 0 = left-only pivots,
@@ -187,9 +208,19 @@ export function runBacktest(
 
   // Find signals
   const signals =
-    cfg.variant === "reversal"
-      ? scanReversalSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotMaxAge ?? 12, htfOpts)
-      : scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotRightLookback, htfOpts);
+    cfg.signalCore === "displacement"
+      ? scanDisplacementSignals(klines15m, klines4h, {
+          kAtr: cfg.kAtr ?? DISPLACEMENT_DEFAULTS.kAtr,
+          atrPeriod: cfg.displacementAtrPeriod ?? DISPLACEMENT_DEFAULTS.atrPeriod,
+          pivotLookback: cfg.pivotLookback,
+          emaPeriod: cfg.ema15m,
+          filterType: cfg.filterType,
+          entryTiming: cfg.displacementEntry,
+          htf: htfOpts,
+        })
+      : cfg.variant === "reversal"
+        ? scanReversalSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotMaxAge ?? 12, htfOpts)
+        : scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotRightLookback, htfOpts);
 
   /** Advisor / lab veto read — see BacktestConfig.entryVeto. No-op when unset. */
   function vetoBlocks(sig: Signal): boolean {

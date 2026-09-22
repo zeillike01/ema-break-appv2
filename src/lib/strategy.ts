@@ -254,7 +254,7 @@ export interface HtfFilterOptions {
  * MACD mode: the legacy histogram-sign rule (only ever used as the primary).
  * Bars whose indicator is NaN (warm-up) are dropped, exactly as before.
  */
-function buildHtfFilterRows(
+export function buildHtfFilterRows(
   klines: Kline[],
   filterType: FilterType,
   emaPeriod: number,
@@ -295,7 +295,7 @@ function buildHtfFilterRows(
  * bar opened. No row yet (or the series never warmed up) → blocked, the same
  * fail-closed posture the inline version had.
  */
-function htfDecision(
+export function htfDecision(
   rows: HtfFilterRow[],
   barOpenTime: number,
   type: "LONG" | "SHORT",
