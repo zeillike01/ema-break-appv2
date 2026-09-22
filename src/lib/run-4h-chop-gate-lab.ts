@@ -10,20 +10,21 @@
  * variable fed through the audited `entryVeto` hook (backtest.ts) so the book
  * is re-simulated with freed slots instead of post-hoc subtraction.
  *
- * PRE-REGISTRATION (named before the run — the journal counts this):
- *   PRIMARY hypothesis: the pair's own 4H regime is the ALREADY-SHIPPED
- *   label — EMA50 slope over the last 6 closed 4H bars, ±0.3%, exactly the
- *   `classifyRegime4h` / `regimeFrom4hBars` rule whose "chop" bucket the
- *   books already store on every trade and MiningWindowCard already displays.
- *   Blocking BOTH sides while that label reads "chop" improves net R/trade.
- *   That is the whole claim: turn the label the operator already sees into a
- *   gate, so a choppy INJ 4H is a no-trade window instead of a stop-farm.
+ * PRE-REGISTRATION (2026-09-22 rewrite — named before the run; journal counts it):
+ *   PRIMARY hypothesis: a 4H Kaufman ER(period) FLOOR blocks the trade. ER =
+ *   net move ÷ path length over the last `period` CLOSED 4H bars (1 = straight
+ *   line, 0 = pure weave); INJ sat at 0.14 while the operator watched it chop
+ *   its EMA75. The shipped gate is chop-gate.ts (chopGateVerdict); this lab
+ *   imports the SAME `efficiencyRatio`, so the measured arm and the shipped
+ *   gate cannot drift. Floor 0.25, BOTH sides — chop is not directional, and
+ *   that is the default the config doc ships.
  *
  *   EXPLORATORY (labelled as such in the output; never a promotion basis):
- *     - LONG-only chop block (mirror of the BTC-regime rule: LONG dies in chop)
- *     - SHORT-only chop block (its own cohort may be the bleed instead)
- *     - EMA75 ±0.5% / 18-bar slope chop classifier (the BTC-regime params
- *       transplanted onto the pair — the filter EMA itself, flat = chop)
+ *     - floor sweep 0.20 / 0.30 / 0.35 (is 0.25 loose or strict?)
+ *     - per-side ER(10) 0.25 LONG-only / SHORT-only (is one cohort the bleed?)
+ *     - slope-label classifiers from the first pass (EMA50 ±0.3%/6 bars = the
+ *       label the books already store; EMA75 ±0.5%/18 bars). The label ran as
+ *       PRIMARY once and did not clear; it stays here as context, not a claim.
  *
  * Causality / fail-open contracts:
  *   - regime for a signal is read from the last 4H bar CLOSED at or before
@@ -41,7 +42,7 @@
  * (3,071t, −0.065).
  *
  * Promotion bar (README): PRIMARY arm Δ net/t > 0 AND paired-day |t| ≥ 2.
- * Four arms are tested, so any |t| near 2 carries multiple-arm inflation —
+ * Eight arms are tested, so any |t| near 2 carries multiple-arm inflation —
  * stated in the output, not hidden.
  *
  * Usage: bun run backtest:chopgate
@@ -51,6 +52,7 @@ import type { Kline } from "./types";
 import { getCachedKlines, type CachedKline } from "./kline-cache";
 import { runBacktest, type BacktestConfig } from "./backtest";
 import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
+import { CHOP_GATE_DEFAULTS, efficiencyRatio } from "./chop-gate";
 
 // ── Window / universe — byte-identical to the 6m / vol-gate harness ──────────
 const WINDOW_START = Date.parse("2026-03-20T00:00:00Z");
@@ -142,22 +144,39 @@ function ema75RegimeAt(e75: number[], i: number): Regime | undefined {
   return "chop";
 }
 
+/**
+ * ER classifier — the SHIPPED rule (chop-gate.ts). `i` is the index of the
+ * newest 4H bar CLOSED at or before the signal, so the prefix bars 0..i is
+ * causal. undefined (short history / non-finite) → caller fail-opens, exactly
+ * like chopGateVerdict does.
+ */
+function erAt(closes: number[], i: number, period: number): number | undefined {
+  if (i < 0) return undefined;
+  return efficiencyRatio(closes.slice(0, i + 1), period);
+}
+
 type Arm = {
   label: string;
-  cls: "label" | "ema75";
+  cls: "er" | "label" | "ema75";
   block: "both" | "long" | "short";
+  floor?: number; // ER arms only
 };
 
-const PRIMARY: Arm = { label: "shipped label · block both", cls: "label", block: "both" };
+const ER_PERIOD: number = CHOP_GATE_DEFAULTS.period; // 10
+const PRIMARY: Arm = { label: `ER(${ER_PERIOD}) < 0.25 · both`, cls: "er", block: "both", floor: 0.25 };
 
 const ARMS: Arm[] = [
   PRIMARY,
-  { label: "shipped label · block LONG", cls: "label", block: "long" },
-  { label: "shipped label · block SHORT", cls: "label", block: "short" },
-  { label: "EMA75 slope · block both", cls: "ema75", block: "both" },
+  { label: `ER(${ER_PERIOD}) < 0.20 · both`, cls: "er", block: "both", floor: 0.20 },
+  { label: `ER(${ER_PERIOD}) < 0.30 · both`, cls: "er", block: "both", floor: 0.30 },
+  { label: `ER(${ER_PERIOD}) < 0.35 · both`, cls: "er", block: "both", floor: 0.35 },
+  { label: `ER(${ER_PERIOD}) < 0.25 · LONG`, cls: "er", block: "long", floor: 0.25 },
+  { label: `ER(${ER_PERIOD}) < 0.25 · SHORT`, cls: "er", block: "short", floor: 0.25 },
+  { label: "label chop · both", cls: "label", block: "both" },
+  { label: "EMA75 slope · both", cls: "ema75", block: "both" },
 ];
 
-type Precomp = { k15: Kline[]; k4h: Kline[]; e50: number[]; e75: number[] };
+type Precomp = { k15: Kline[]; k4h: Kline[]; e50: number[]; e75: number[]; closes4h: number[] };
 
 /** Build the entryVeto for one pair + arm. Reads the last 4H bar CLOSED at
  *  or before the signal closeTime (closed candles only), fail-open. */
@@ -174,8 +193,17 @@ function makeVeto(
       }
     }
     if (x < 0) return false; // no closed 4H bar yet → fail-open (allow)
-    const r = arm.cls === "label" ? labelRegimeAt(pre.e50, x) : ema75RegimeAt(pre.e75, x);
-    if (r === undefined || r !== "chop") return false; // fail-open / not chop
+    let blocks: boolean;
+    if (arm.cls === "er") {
+      const er = erAt(pre.closes4h, x, ER_PERIOD);
+      if (er === undefined) return false; // short history → fail-open
+      blocks = er < (arm.floor ?? CHOP_GATE_DEFAULTS.floor);
+    } else {
+      const r = arm.cls === "label" ? labelRegimeAt(pre.e50, x) : ema75RegimeAt(pre.e75, x);
+      if (r === undefined) return false; // fail-open
+      blocks = r === "chop";
+    }
+    if (!blocks) return false;
     if (arm.block === "both") return true;
     if (arm.block === "long") return side === "LONG";
     return side === "SHORT";
@@ -298,9 +326,9 @@ const line = (label: string, s: Stats) =>
 async function main(): Promise<void> {
   const t0 = Date.now();
   console.log("══════ 4H CHOP GATE BACKTEST · 2026-03-20 → 2026-09-19 · R-LOCK exit ══════");
-  console.log("PRIMARY (pre-registered): block BOTH sides while the pair's own 4H regime");
-  console.log("= shipped label 'chop' (EMA50 slope ±0.3% / 6×4h bars). Exploratory: LONG-only,");
-  console.log("SHORT-only, EMA75-slope (±0.5% / 18 bars) variant. Bar: Δnet/t > 0 AND paired-|t| ≥ 2.\n");
+  console.log(`PRIMARY (pre-registered): ER(${ER_PERIOD}) < 0.25 blocks BOTH sides — the`);
+  console.log("shipped gate (chop-gate.ts), same efficiencyRatio. Exploratory: floors");
+  console.log("0.20/0.30/0.35, per-side 0.25, slope labels. Bar: Δnet/t > 0 AND paired-|t| ≥ 2.\n");
 
   const data = new Map<string, Precomp>();
   let skipped = 0;
@@ -321,6 +349,7 @@ async function main(): Promise<void> {
         k4h,
         e50: emaSeedFirst(closes4h, 50),
         e75: emaSeedFirst(closes4h, 75),
+        closes4h,
       };
       data.set(pair, pre);
     } catch { skipped++; }
@@ -376,6 +405,50 @@ async function main(): Promise<void> {
       return total ? (100 * chop) / total : NaN;
     })();
     console.log(`4H time in chop across the universe: ${pct(chopShare)} of closed bars (shipped label)\n`);
+
+    // ── ER bands of the ANCHOR's own trades — exactly the cohort a floor
+    //    removes, so the operator can see WHICH band the bleed lives in ───────
+    const bands: Array<[string, (er: number) => boolean]> = [
+      [`ER < 0.20`, (er) => er < 0.2],
+      [`0.20 ≤ ER < 0.25`, (er) => er >= 0.2 && er < 0.25],
+      [`0.25 ≤ ER < 0.30`, (er) => er >= 0.25 && er < 0.3],
+      [`0.30 ≤ ER < 0.35`, (er) => er >= 0.3 && er < 0.35],
+      [`ER ≥ 0.35`, (er) => er >= 0.35],
+    ];
+    const erOf = (t: Row): number | undefined => {
+      const pre = data.get(t.pair)!;
+      let x = -1;
+      for (let j = pre.k4h.length - 1; j >= 0; j--) {
+        if (pre.k4h[j].closeTime <= t.entryTime) { x = j; break; }
+      }
+      return erAt(pre.closes4h, x, ER_PERIOD);
+    };
+    const byBand = new Map<string, Row[]>();
+    for (const t of off) {
+      const er = erOf(t);
+      const key = er === undefined ? "unknown" : bands.find(([, f]) => f(er))?.[0] ?? "unknown";
+      const arr = byBand.get(key) ?? [];
+      arr.push(t);
+      byBand.set(key, arr);
+    }
+    console.log(`── ANCHOR COHORTS by 4H ER(${ER_PERIOD}) at entry (the cohort a floor removes) ──`);
+    console.log("band                 n     WR      net R  net/t");
+    for (const band of ["unknown", ...bands.map((b) => b[0])]) {
+      const rows = byBand.get(band);
+      if (!rows?.length) continue;
+      const s = stats(rows);
+      console.log(`${band.padEnd(18)} ${String(s.n).padStart(5)} ${pct(s.wr).padStart(7)} ${r3(s.net).padStart(8)} ${r3(s.netPerT).padStart(6)}`);
+    }
+    let qTotal = 0, qChop = 0;
+    for (const pre of data.values()) {
+      for (let i = ER_PERIOD; i < pre.k4h.length; i++) {
+        const er = erAt(pre.closes4h, i, ER_PERIOD);
+        if (er === undefined) continue;
+        qTotal++;
+        if (er < CHOP_GATE_DEFAULTS.floor) qChop++;
+      }
+    }
+    console.log(`4H time below ER(${ER_PERIOD}) ${CHOP_GATE_DEFAULTS.floor}: ${pct(qTotal ? (100 * qChop) / qTotal : NaN)} of closed bars\n`);
   }
 
   // ── The arms ───────────────────────────────────────────────────────────────
@@ -406,7 +479,9 @@ async function main(): Promise<void> {
       `${x.k.padEnd(28)} ${String(-x.blocked).padStart(8)} ${r3(x.dNet).padStart(9)} ${r3(x.dT).padStart(9)} ${String(x.blocked).padStart(8)} ${String(x.p.days).padStart(13)} ${num(x.p.t, 2).padStart(7)} ${(Number.isFinite(x.p.days) ? (100 * x.p.better) / x.p.days : NaN).toFixed(0).padStart(7)}% ${clears ? "← clears bar" : ""}`,
     );
   }
-  console.log(`(4 arms tested — a |t| near 2 carries multiple-arm inflation; the PRIMARY arm is the only promotion basis.)`);
+  console.log(
+    `(${ARMS.length + 1} arms tested — a |t| near 2 carries multiple-arm inflation; the PRIMARY arm is the only promotion basis.)`,
+  );
 
   // ── PRIMARY verdict (the only pre-registered arm) ──────────────────────────
   const prim = ranked.find((x) => x.k === PRIMARY.label)!;

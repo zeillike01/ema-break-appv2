@@ -972,6 +972,41 @@ export function StrategyConfigPanel() {
           />
         </section>
 
+        {/* ── 4H CHOPPINESS GATE (2026-09-22, ships OFF) ── */}
+        <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+          <div className="mb-1.5 flex items-center justify-between">
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              4H chop gate <span className="text-slate-300">· ER floor</span>
+            </h4>
+            {sessionSaving ? (
+              <span className="text-[10px] text-slate-400">saving…</span>
+            ) : sessionFlash ? (
+              <span className={cn("text-[10px] font-medium", sessionFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
+                {sessionFlash}
+              </span>
+            ) : null}
+          </div>
+          <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
+            Blocks BOTH sides while the pair&apos;s own 4H tape is a sideways weave: efficiency ratio (net move ÷ path
+            length) over the last {local.chopGatePeriod ?? "?"} closed 4H bars below {local.chopGateFloor ?? "?"}. Built
+            for the INJ 4H weave around its filter EMA — a choppy 4H becomes a no-trade window instead of a stop-farm.
+            Ships <strong className="font-semibold text-slate-500">OFF</strong>, and the 6-month A/B (backtest:chopgate,
+            2026-09-22) is why: it did <strong className="font-semibold text-slate-500">not</strong> clear the promotion
+            bar (Δ net/t +0.009, paired-day t 0.34, IS +0.030 → OOS −0.012). Stays parked, re-runnable, off by default.
+          </p>
+          <GateRow
+            title="Enable 4H chop gate"
+            blurb={
+              chopGateEnabled
+                ? `ER(${local.chopGatePeriod ?? "?"}) below the floor blocks entries on this book · long ${local.chopGateFloorLong ?? local.chopGateFloor ?? "?"} / short ${local.chopGateFloorShort ?? local.chopGateFloor ?? "?"}`
+                : "entries allowed regardless of the 4H efficiency ratio"
+            }
+            on={chopGateEnabled}
+            disabled={sessionSaving}
+            onToggle={toggleChopGate}
+          />
+        </section>
+
         {/* ── HTF 1H trend gates ── */}
         <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
           <div className="mb-1.5 flex items-center justify-between">

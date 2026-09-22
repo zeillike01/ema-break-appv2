@@ -21,9 +21,24 @@
  *   - Fail-open: gate off, invalid period, or insufficient history
  *     (< period+1 closes) → allow. A blackout must not freeze the book.
  *   - Flat tape (path length 0) → ER = 0 = maximum chop.
- *   - Ships OFF (chopGateEnabled default false) until the 6-month A/B
- *     (backtest:chopgate) clears the promotion bar — an unmeasured gate
- *     must never change shipped behavior by default.
+ *   - Ships OFF (chopGateEnabled default false) AND STAYS OFF: the 6-month
+ *     A/B ran (backtest:chopgate, 2026-09-22) and did NOT clear the promotion
+ *     bar. Measured, in the repo's own numbers:
+ *       ER(10) < 0.25 both sides → 1,826t, net/t +0.035 vs anchor +0.026
+ *       (Δ +0.009) but paired-day t = 0.34, IS +0.030 → OOS −0.012 and
+ *       −19.7R of TOTAL net R. Steeper floors (0.30 / 0.35) lift net/t to
+ *       +0.057 / +0.055 on Δnet −6.5R / −18.6R — that is dilution, not edge:
+ *       the 0.30 arm drops 695 winners worth +1,126R to avoid 1,023 losers
+ *       worth −1,143R. A wash paid for with 1,644 fewer trades.
+ *     The anchor cohort table is the tell: the ER < 0.20 band — the cohort a
+ *     floor is built to remove — is the WEAKEST evidence of a bleed
+ *     (+0.014 net/t over 1,176 trades) while 0.25–0.30 is the negative band
+ *     (−0.039). ER is not aligned with where the anchor's R comes from, so a
+ *     floor cannot separate the bleed from the edge. The slope-label pass
+ *     (EMA50 ±0.3%/6 bars, the shipped regime label) failed the same bar the
+ *     same day.
+ *     Kept in the tree, default OFF, so the negative result stays reachable
+ *     and re-runnable instead of being deleted into folklore.
  */
 
 export const CHOP_GATE_DEFAULTS = { period: 10, floor: 0.25 } as const;

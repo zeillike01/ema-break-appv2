@@ -942,8 +942,12 @@ async function processPair(
     // fail-open (gate off / short history / fetch error = allow), default
     // OFF so shipped behavior is byte-identical until the panel arms it.
     // Runs BEFORE the price fetch so a blocked candidate also skips the
-    // ticker call — same ordering as the HTF gate above. PAPER only for
-    // now: live is wired after the lab validates the gate.
+    // ticker call — same ordering as the HTF gate above. Config-driven, so
+    // it arms whichever book has it on, and it defaults OFF EVERYWHERE: the
+    // 6-month A/B ran 2026-09-22 (backtest:chopgate) and did NOT clear the
+    // promotion bar (Δnet/t +0.009, paired-day t 0.34, IS +0.030 → OOS
+    // −0.012). Left wired so the measurement stays re-runnable; see the
+    // header of src/lib/chop-gate.ts for the full verdict.
     if (cfg.chopGateEnabled) {
       try {
         const period =
