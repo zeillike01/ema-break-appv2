@@ -113,6 +113,14 @@ const FIELDS: FieldDef[] = [
   // HTF gate EMA periods — see the HTF 1H gate section for what each vetoes.
   { key: "htfShortEma", label: "HTF gate EMA · short", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
   { key: "htfLongEma", label: "HTF gate EMA · long", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
+  // 4H choppiness gate (2026-09-22, ships OFF): ER lookback + floor. The
+  // shared floor applies to both sides; the per-side fields override it
+  // (blank = shared). The enable toggle lives in its own section below —
+  // these numbers alone never arm the gate.
+  { key: "chopGatePeriod", label: "Chop gate ER period (4H bars)", type: "number", min: 2, max: 50, step: 1, group: "Filters" },
+  { key: "chopGateFloor", label: "Chop gate ER floor (shared)", type: "number", min: 0, max: 1, step: 0.05, group: "Filters" },
+  { key: "chopGateFloorLong", label: "Chop floor · long (blank = shared)", type: "number", min: 0, max: 1, step: 0.05, group: "Filters", emptyIsNull: true },
+  { key: "chopGateFloorShort", label: "Chop floor · short (blank = shared)", type: "number", min: 0, max: 1, step: 0.05, group: "Filters", emptyIsNull: true },
   // Chase guard (2026-09-07, LIVE only): cap-delayed entries skip when price
   // drifted past maxSignalDriftPct from the pair's first signal, or that
   // signal is older than signalMaxAgeMin. Paper ignores both.
@@ -232,6 +240,10 @@ export function StrategyConfigPanel() {
   const [chaseGuardEnabled, setChaseGuardEnabled] = useState(false);
   const [chaseSaving, setChaseSaving] = useState(false);
   const [chaseFlash, setChaseFlash] = useState<string | null>(null);
+  // 4H CHOPPINESS GATE (2026-09-22, ships OFF): ER floor gate that blocks
+  // BOTH sides while the pair's own 4H tape is a sideways weave. The numbers
+  // (period / floor) ride the shared FIELDS save path in the Filters group.
+  const [chopGateEnabled, setChopGateEnabled] = useState(false);
   const liveBreaker = {
     enabled: liveBreakerEnabled,
     pausedUntil: (liveAccount as any)?.liveBreakerPausedUntil ?? null,
@@ -299,6 +311,7 @@ export function StrategyConfigPanel() {
     setBreakerEnabled((config as any).breakerEnabled !== false);
     setLiveBreakerEnabled((config as any).liveBreakerEnabled !== false);
     setChaseGuardEnabled((config as any).chaseGuardEnabled === true);
+    setChopGateEnabled((config as any).chopGateEnabled === true);
     setAdvisorEnabled((config as any).advisorEnabled === true);
     setAdvisorMode((config as any).advisorMode ?? "both");
     setAdvisor1hEnabled((config as any).advisor1hEnabled === true);
@@ -408,6 +421,22 @@ export function StrategyConfigPanel() {
       setChaseFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setChaseSaving(false);
+    }
+  };
+
+  const toggleChopGate = async () => {
+    if (!(await askLiveConfirm("Changing the 4H choppiness gate — when on, a sideways 4H tape (ER below the floor) blocks BOTH sides on this book."))) return;
+    const next = !chopGateEnabled;
+    setChopGateEnabled(next);
+    setSessionSaving(true);
+    try {
+      await updateConfig({ book, chopGateEnabled: next } as any);
+      setSessionFlash(`4H chop gate ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setChopGateEnabled(!next);
+      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setSessionSaving(false);
     }
   };
 
@@ -699,6 +728,7 @@ export function StrategyConfigPanel() {
       setBreakerEnabled(result.config.breakerEnabled !== false);
       setLiveBreakerEnabled(result.config.liveBreakerEnabled !== false);
       setChaseGuardEnabled(result.config.chaseGuardEnabled === true);
+      setChopGateEnabled(result.config.chopGateEnabled === true);
       setAdvisorEnabled(result.config.advisorEnabled === true);
       setAdvisorMode(result.config.advisorMode ?? "both");
       setAdvisor1hMode(result.config.advisor1hMode ?? "");

@@ -88,6 +88,23 @@ export interface StrategyConfig {
   // bucket on the closed layer2 sample, kept book +8.1R vs −0.75R as-run).
   // Set both per-side periods to 75 for the analyzer's proposed config.
   htfTf?: "1h" | "4h";
+  // ── 4H CHOPPINESS GATE (2026-09-22, both books, SHIPS OFF) ──
+  // Blocks BOTH sides while the pair's own 4H Kaufman Efficiency Ratio
+  // ER(period) — net move ÷ path length over the last `period` CLOSED 4h
+  // bars — sits below `chopGateFloor` (optional per-side override). Pure
+  // logic in src/lib/chop-gate.ts; measured by run-4h-chop-gate-lab.ts
+  // (backtest:chopgate). Motivation: a choppy 4H (INJ read ER 0.14) weaves
+  // around its filter EMA, flipping the HTF verdict while 15m HL/LH setups
+  // inside the range get stopped out. SHIPS OFF — the gate earns its place
+  // only if the 6-month A/B clears the promotion bar. Contracts: closed
+  // candles only, fail-open (off / short history / fetch error = allow).
+  // Enforced by the paper engine (strategyEngine); live is wired after the
+  // lab validates it, like every other experiment shipped so far.
+  chopGateEnabled: boolean;
+  chopGatePeriod: number;              // ER lookback in closed 4H bars (10)
+  chopGateFloor: number;               // shared ER floor, both sides (0.25)
+  chopGateFloorLong: number | null;    // per-side override; null = shared
+  chopGateFloorShort: number | null;   // per-side override; null = shared
   // CHASE GUARD (2026-09-07, LIVE only): when the live position cap delays an
   // entry, the bot remembers the FIRST signal per pair (price + bar time) and
   // refuses to enter later if price has drifted too far from that setup
@@ -318,6 +335,15 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   htfLongEma: 75,
   htfGateShort: true,
   htfGateLong: false,
+  // 4H choppiness gate (2026-09-22): ships OFF — unproven until
+  // run-4h-chop-gate-lab.ts clears its promotion bar. ER(10) on closed 4h
+  // bars, floor 0.25 (the proposal's default; INJ's chop tape reads 0.14),
+  // both sides, no per-side override by default.
+  chopGateEnabled: false,
+  chopGatePeriod: 10,
+  chopGateFloor: 0.25,
+  chopGateFloorLong: null,
+  chopGateFloorShort: null,
   // Chase-guard defaults: skip cap-delayed entries whose price has moved more
   // than 0.5% away from the first signal, or whose first signal is older than
   // 120 minutes (8 x 15m candles). Backtested over 227 closed paper trades:
@@ -455,6 +481,11 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     htfLongEma: c.htfLongEma ?? DEFAULT_CONFIG.htfLongEma,
     htfGateShort: c.htfGateShort ?? DEFAULT_CONFIG.htfGateShort,
     htfGateLong: c.htfGateLong ?? DEFAULT_CONFIG.htfGateLong,
+    chopGateEnabled: c.chopGateEnabled ?? DEFAULT_CONFIG.chopGateEnabled,
+    chopGatePeriod: c.chopGatePeriod ?? DEFAULT_CONFIG.chopGatePeriod,
+    chopGateFloor: c.chopGateFloor ?? DEFAULT_CONFIG.chopGateFloor,
+    chopGateFloorLong: c.chopGateFloorLong ?? DEFAULT_CONFIG.chopGateFloorLong,
+    chopGateFloorShort: c.chopGateFloorShort ?? DEFAULT_CONFIG.chopGateFloorShort,
     chaseGuardEnabled: c.chaseGuardEnabled ?? DEFAULT_CONFIG.chaseGuardEnabled,
     maxSignalDriftPct: c.maxSignalDriftPct ?? DEFAULT_CONFIG.maxSignalDriftPct,
     signalMaxAgeMin: c.signalMaxAgeMin ?? DEFAULT_CONFIG.signalMaxAgeMin,

@@ -604,6 +604,20 @@ const schema = defineSchema(
       // DOWN-BLOCK (2026-09-14, layer2-v4, layer2 rows only): also block
       // BOTH sides while regime is "down" (grind-fix lab cohort −137.2R).
       btcRegimeDownBlock: v.optional(v.boolean()),
+      // 4H CHOPPINESS GATE (2026-09-22, layer2 paper + live rows, SHIPS OFF):
+      // block BOTH sides while the pair's own 4H Kaufman Efficiency Ratio
+      // ER(period) < floor (optional per-side override). Pure math in
+      // src/lib/chop-gate.ts; the 6-month A/B is run-4h-chop-gate-lab.ts
+      // (backtest:chopgate). Enforced by strategyEngine (paper) only until
+      // the lab validates it — live ignores the flag, like other experiments.
+      // Defaults live in layer2-signal DEFAULT_CONFIG (enabled=false).
+      chopGateEnabled: v.optional(v.boolean()),
+      chopGatePeriod: v.optional(v.number()),
+      chopGateFloor: v.optional(v.number()),
+      // Nullable: explicit null = "no per-side override" (falls back to the
+      // shared floor), same pattern as shortTakeProfitPct.
+      chopGateFloorLong: v.optional(v.union(v.null(), v.number())),
+      chopGateFloorShort: v.optional(v.union(v.null(), v.number())),
       // Weighted-vote model (2026-09-08): strong tells (thin zones, bullish
       // divergence) weigh advisorStrongWeight; weak tells (RSI/OBV bearish
       // divergence) weigh advisorWeakWeight. Both = 1 = uniform.

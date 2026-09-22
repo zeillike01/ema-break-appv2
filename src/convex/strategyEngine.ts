@@ -27,6 +27,7 @@ import {
   fetchAllTickers,
 } from "../lib/mexc/mexcFetchers";
 import { newestClosedBarOpen } from "./htfCache";
+import { CHOP_GATE_DEFAULTS, chopGateVerdict } from "../lib/chop-gate";
 import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
@@ -274,6 +275,14 @@ export const updateConfig = mutation({
     // the swapped default ("4h") at the read site — the fail-safe ternary
     // there means legacy rows get the swap without a migration.
     htfTf: v.optional(v.union(v.literal("1h"), v.literal("4h"))),
+    // 4H choppiness gate (2026-09-22, ships OFF): ER floor gate, both sides.
+    // Explicit null clears a per-side override so the side falls back to the
+    // shared chopGateFloor (same nullable pattern as shortTakeProfitPct).
+    chopGateEnabled: v.optional(v.boolean()),
+    chopGatePeriod: v.optional(v.number()),
+    chopGateFloor: v.optional(v.number()),
+    chopGateFloorLong: v.optional(v.union(v.null(), v.number())),
+    chopGateFloorShort: v.optional(v.union(v.null(), v.number())),
     // Short flow gate (2026-09-09, paper + live): SHORT needs flowBias < 0.
     shortFlowGate: v.optional(v.boolean()),
     // Hard EMA trend gates (2026-09-10, paper + live): LONG requires
@@ -917,6 +926,42 @@ async function processPair(
           pair,
           result: `${pair}: LONG blocked — last ${tfLabel} close BELOW ${tfLabel} EMA ${htfEma} (HTF gate, price-vs-EMA)`,
         };
+      }
+    }
+
+    // 4H CHOPPINESS GATE (2026-09-22, default OFF): block a side while the
+    // pair's own 4H Kaufman Efficiency Ratio — net move ÷ path length over
+    // the last `chopGatePeriod` CLOSED 4h bars — sits below its floor
+    // (shared chopGateFloor, optional per-side override). The choppy-4H fix
+    // the operator asked for: when the 4H tape weaves around its filter EMA
+    // (INJ: ER 0.14 vs a 0.25 floor) the HTF verdict flips while 15m HL/LH
+    // setups inside the range get stop-farmed. Pure math in
+    // src/lib/chop-gate.ts; the same `efficiencyRatio` is imported by
+    // run-4h-chop-gate-lab.ts so the lab measures exactly this gate.
+    // Contracts: CLOSED candles only (fetchKlines excludes the live bar),
+    // fail-open (gate off / short history / fetch error = allow), default
+    // OFF so shipped behavior is byte-identical until the panel arms it.
+    // Runs BEFORE the price fetch so a blocked candidate also skips the
+    // ticker call — same ordering as the HTF gate above. PAPER only for
+    // now: live is wired after the lab validates the gate.
+    if (cfg.chopGateEnabled) {
+      try {
+        const period =
+          cfg.chopGatePeriod > 0 ? Math.floor(cfg.chopGatePeriod) : CHOP_GATE_DEFAULTS.period;
+        const k4h = await fetchKlines(pair, "4h", period + 1);
+        const verdict = chopGateVerdict(
+          k4h.map((k) => k.close),
+          cfg,
+          signal.side,
+        );
+        if (verdict.blocked) {
+          return {
+            pair,
+            result: `${pair}: ${signal.side} blocked — 4H chop gate (ER(${period}) ${verdict.er!.toFixed(2)} < floor ${verdict.floor})`,
+          };
+        }
+      } catch {
+        // fail-open: a kline fetch error must never silently freeze the book.
       }
     }
 
