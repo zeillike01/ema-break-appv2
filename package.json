@@ -21,7 +21,8 @@
     "backtest:rsipullback": "bun run src/lib/run-rsi-pullback-lab.ts",
     "backtest:rsigate": "bun run src/lib/run-rsi-gate-backtest.ts",
     "backtest:6m": "bun run src/lib/run-6m-rlock-backtest.ts",
-    "backtest:1hmigration": "bun run src/lib/run-1h-migration-lab.ts"
+    "backtest:1hmigration": "bun run src/lib/run-1h-migration-lab.ts",
+    "backtest:2sided": "bun run src/lib/run-2sided-score-lab.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",

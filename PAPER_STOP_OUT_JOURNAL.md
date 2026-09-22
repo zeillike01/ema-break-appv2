@@ -476,3 +476,194 @@ filter* on the 1H entry: 4H EMA140 or a 12H EMA75 is positive in both halves by
   (+4 engine pins: explicit-75 identity, a 100-period HTF EMA re-gating a fixture from
   3 trades to 2, the second series AND-ed with a fail-closed warm-up case, and
   `entryVeto` inert-when-unset / blocks-when-true / receives the real signal bar)
+
+## ADDENDUM 2026-09-22 (2) — two-sided scoring: does the score's own margin predict R? (`backtest:2sided`)
+
+**The question.** The entry audit on 166 paper trades found the score's own TWO-SIDED
+read was the strongest discriminator in the whole investigation, while every
+market-state feature measured at the entry candle was flat (|t| < 1.5):
+
+| feature at entry | wins | losses | t |
+|---|---|---|---|
+| **counter-case** (the losing side's score) | -17.4 | -12.0 | **-2.89** |
+| **score margin** \|L-S\| | 52.6 | 42.8 | **+2.63** |
+| decisiveness (margin / sum) | 0.98 | 0.94 | +1.94 |
+| flowBias | 0.422 | 0.247 | +2.10 |
+
+and the shape lived in the TAILS: the ambiguous fifth was the only unprofitable bucket
+(**-0.062 R/t**, 33% WR) and the decisive fifth the best (**+0.935 R/t**, 68% WR).
+Proposal on the table: rewrite the entry score around dominance (margin) vs quality (the
+side's own merit), margin gate held out.
+
+But n = 166 with ~10 features tried is not evidence — noise over 10 arms throws a best
+arm at |t| ~ 2.0-2.3. So this lab asks ONE question, with the margin gate **held out of
+the entry rule** and the margin used **only as a measured term**: does the two-sided read
+predict R at full sample, and does the tail structure survive?
+
+**Why this is not a 6-month backtest — and provably cannot be.**
+The 6-month kline grid cannot carry this idea (its header documents that the entry score
+needs order-flow inputs that do not exist in historical klines). It is worse than "the
+data is missing". The margin decomposes EXACTLY as
+
+```
+margin = ownScore - oppScore
+       = 26 (EMA trend)  +- 6 (EMA gap)
+         + 2*bookWeight*imbalance + 2*flowWeight*flowBias
+```
+
+because every SHARED penalty (spread +4/-14, ATR spike -28, missing vol -20) is applied
+to BOTH scores and cancels in the margin identically. Two consequences, both measured:
+
+1. The margin is **immune to the shared-penalty level pollution** that makes `minScore` a
+   mixed quantity (an argument FOR the redesign).
+2. Inside the entered population the trend term is a **near-constant** — the hard trend
+   gate already requires emaFast > emaSlow for a LONG and < for a SHORT, so it contributes
+   +26 to almost every entry. Measured variance share of the margin (5,054 obs):
+
+| term | sd | variance share |
+|---|---|---|
+| EMA trend (26) | **0.00** | **0.00%** |
+| EMA gap (+-6) | 0.95 | 0.18% |
+| book imbalance (2*w*i) | 9.55 | 18.46% |
+| **trade flow (2*w*f)** | 20.05 | **81.36%** |
+| residual | 0.00 | 0.00% |
+
+Decomposition check: \|residual\| max **1.42e-14 -> EXACT** (margin sd 21.09 vs the two
+L1 flow terms' 21.06). So a kline-only replay of the margin would measure a CONSTANT —
+vacuous by construction, not merely data-limited. The L1 archive is the only possible
+full sample.
+
+**Method.** `marketData:exportLayer1Ticks` — the L1 snapshot archive `cleanup.ts` keeps
+for 60 days, which exists for exactly this job. 4,736 ticks / 32 pairs / 2026-09-05 ->
+09-22 (17.0 days), joined to 15m candles (L1 read known at the moment the bar closed),
+scored with the REAL `computeLayer2Signal` under the paper config (emaFast 7 / emaSlow 30,
+bookWeight 22, flowWeight 22, fundingMode off, minScore 8, minGap 2) on the last 400
+closed bars = `EMA_KLINE_BARS`, exactly as `strategyEngine` fetches them. Entry gate
+UNCHANGED. Exits simulated with `backtest.ts`'s own `tpMode: "rlock"` semantics
+(adverse-first within-bar: stop, then trail rung, then max target; peak from `bar.high`),
+shipped lock 1.5R / 0.25 / 6R. R is gross = (exit - entry) / (entry * 1.5%), matching
+`liveTrades.realizedR`.
+
+**Sample.** 29,142 (pair, 15m bar) cells scored -> 18,942 gate-passing bars -> **5,054
+fresh setups** (one observation per gate flip-ON, so consecutive bars of one setup are
+not counted as separate evidence). 14 UTC days · 32 pairs · LONG 2,658 / SHORT 2,396.
+Simulated book: +1,179R · **+0.233 R/t** · WR 45.6% · avg win +1.696R / avg loss -0.991R
+· exit mix Stop Loss 2,718 · Trail Lock 2,243 · End of data 92 · Max Target 1.
+
+### Result 1 — the tail structure does NOT survive
+
+| margin quintile | n | R/trade | WR | claimed at n=166 |
+|---|---|---|---|---|
+| Q1 (ambiguous) | 1,011 | **+0.233** | 45.1% | -0.062 |
+| Q2 | 1,011 | +0.170 | 44.0% | +0.427 |
+| Q3 | 1,011 | +0.217 | 44.8% | +0.379 |
+| Q4 | 1,011 | +0.261 | 46.4% | +0.363 |
+| Q5 (decisive) | 1,010 | **+0.286** | 47.5% | +0.935 |
+
+The claimed Q1-vs-Q5 spread of **+0.997 R/trade** collapses to **+0.053** — a 19x
+overstatement — and the full-sample curve is non-monotone (Q2 is the worst bucket, not
+Q1). Counter-case is flatter still: +0.283 / +0.216 / +0.201 / +0.249 / +0.218 (spread
+0.065). The "ambiguous fifth is the only unprofitable bucket" result is gone: every
+margin quintile is positive.
+
+### Result 2 — both pre-registered features lose most of their t
+
+| feature | t at n=166 | Welch t at n=5,054 | corr t |
+|---|---|---|---|
+| counter-case | **-2.89** | -1.32 | -1.11 |
+| score margin | **+2.63** | +1.76 | +1.54 |
+| own score | +2.33 | +2.17 | +1.94 |
+| decisiveness | +1.94 | +0.53 | +0.26 |
+
+A 30x sample increase should have multiplied t by ~5 if the effect were real. It halved
+it. That is the winner's-curse signature: the n=166 numbers were the maximum of ~10
+noise draws.
+
+### Result 3 — two candidate features are degenerate, and one is a data default
+
+- **decisiveness is exactly 1.000 on 92.4% of observations.** Whenever
+  `ownScore >= 0 >= oppScore` the ratio `margin / (|own| + |opp|)` is identically 1, which
+  is the normal case. It cannot be meaningfully split — the Q5 +0.748 R/t line in the raw
+  output is a TIME artifact of splitting ties in index order, not a feature effect.
+- **`flowBias === 0` exactly on 68.5%** (3,461/5,054) while `imbalance === 0` on 0%.
+  That zero is the L1 fetcher's documented *safe numeric fallback* for a failed fetch — so
+  trade flow is unavailable two-thirds of the time and silently reads neutral. Yet it
+  carries **81% of the margin's variance**. The redesign's main ingredient is a
+  missing-data default. (Nonzero subset alone: flow Welch t 2.01, and zero-flow trades
+  made +0.229 R/t vs +0.242 for nonzero — no separation there either.)
+
+### The promotion bar (day-paired t)
+
+Contrast = top-quintile mean R minus bottom-quintile mean R, computed WITHIN each UTC day
+and then tested across days, so shared-tape and cross-pair dependence cannot buy
+significance. A claim must survive the day blocking — the pair-day column has more blocks
+but treats pairs as independent, so it is anti-conservative.
+
+| contrast (Q5 - Q1) | day-paired t | blocks | pair-day t | IS R/t | OOS R/t | verdict |
+|---|---|---|---|---|---|---|
+| **score margin** (pre-reg) | +0.43 | 14 | +1.29 | -0.07 | +0.09 | **SIGN FLIPS** |
+| **counter-case** (pre-reg) | -0.49 | 14 | -1.22 | +0.09 | -0.11 | **SIGN FLIPS** |
+| decisiveness | +0.83 | 3 | +0.01 | -0.22 | +0.81 | DEGENERATE |
+| ATR % (exploratory) | -1.00 | 14 | -0.93 | -0.20 | -0.06 | consistent Q5<Q1, t weak |
+| spread % (exploratory) | -0.89 | 14 | -0.56 | -0.29 | -0.05 | consistent Q5<Q1, t weak |
+
+Bar: \|t\| > 2.0 with the direction holding in both halves. 13 arms were tested, so
+noise's own best arm reaches \|t\| ~ 2.26 on the naive statistics. **No contrast clears
+2.0 — none is within a factor of two of the bar.** Both pre-registered features also flip
+sign between the halves (margin IS -0.07 -> OOS +0.09; counter-case IS +0.09 -> -0.11).
+
+**VERDICT — the two-sided scoring redesign is REFUTED at full sample. Nothing promoted.**
+
+- **No entry rule changed.** `minScore` / `minGap` untouched; no margin term is read by any
+  book. Lab-only file, not imported by Convex or any runtime path.
+- **The structural critique survives even though the feature does not.** `minGap: 2` is
+  still a dead knob (observed margin range 3...113, so the threshold sits below the floor
+  and has never discriminated anything), and `minScore` still mixes absolute level with
+  shared penalties. Those are code-hygiene facts, not edges: fixing them will not make
+  money, and this lab says nothing should be stacked on the entry score to try.
+- **Controls worth remembering but NOT promoted:** high ATR and wide spread at entry are
+  both directionally worse in both halves (consistent Q5<Q1, agreeing with the 09-18
+  vol-spike cluster), but the day-paired t is -1.00 / -0.89 and neither was
+  pre-registered. Any follow-up must be pre-registered on fresh data.
+- This is the **9th entry lever refuted** (vol gate, cooldown, breaker, 4H threshold, veto
+  latch, StochRSI, RSI pullback, heat sizing, now two-sided scoring) — and it was the one
+  with the strongest apparent t. The removed sets keep coming out balanced in R. The
+  standing lesson: **the 15m entry score does not carry trade-quality information**, and
+  further entry-side tuning of it is the wrong place to look.
+
+New surface: `src/lib/run-2sided-score-lab.ts` + `bun run backtest:2sided`.
+
+**VERIFICATION — two-sided score lab (2026-09-22)**
+- date / harness / window / universe: 2026-09-22 · `backtest:2sided`
+  (src/lib/run-2sided-score-lab.ts) · L1 archive 2026-09-05 -> 09-22 (17.0d) ·
+  4,736 ticks / 32 pairs · analysed window 09-05 08:00 -> 09-18 13:15 UTC (bounded above
+  by last bar - 192 fwd bars so no outcome is right-censored) · 29,142 (pair, bar) cells
+- sample discipline: 5,054 FRESH setups = gate flip-ON only (18,942 gate-passing bars
+  collapsed), so one setup is never counted as several pieces of evidence; 346 pair-day
+  clusters, 14 day-blocks; L1 read is the last tick <= the signal bar's closeTime
+  (closed-candle discipline), rejected as stale beyond 20 min
+- decomposition check: \|residual\| max **1.42e-14 -> EXACT**, proving the addendum's
+  margin formula and that the EMA trend term contributes 0.00% of the margin's variance
+- pre-registration honoured: margin + counter-case were named before the run and are the
+  only hypothesis rows; decisiveness / ATR / spread are labelled exploratory in the
+  program output, and the arm count (13) covers all of them in the threshold
+- two bugs found and fixed mid-run, each caught by the lab's own checks:
+  (1) the decomposition initially omitted the side sign on the two flow terms — residual
+  60% of variance -> 0.00% after the flip; (2) the verdict logic required both halves
+  positive, which misreported the consistent-but-NEGATIVE ATR/spread contrasts as sign
+  flips (they are now reported as `sign consistent (Q5<Q1), t weak`)
+- degeneracy measured, not assumed: decisiveness modal 92.4% (identically 1.000 when
+  `ownScore >= 0 >= oppScore`), flowBias modal 68.5% (= the L1 fetcher's 0 fallback for a
+  failed fetch); every other feature < 0.2%. Degenerate features are excluded from the
+  verdict rather than silently quintile-split (which would be a time split in disguise)
+- exit model: `backtest.ts` `tpMode: "rlock"` semantics replicated bar-for-bar
+  (adverse-first within-bar: stop -> trail rung -> max target; peak from `bar.high`; book
+  at the rung), shipped lock 1.5R / 0.25 / 6R; R gross = (exit - entry) / (entry * 1.5%)
+  to match `liveTrades.realizedR`
+- scope limit, stated in the code header too: the window OVERLAPS the 166-trade sample, so
+  this raises the sample ~30x and tests the noise explanation — it is NOT an
+  out-of-period test. The only generalization test available was the IS/OOS split inside
+  the window, which is what the two pre-registered features fail
+- shipped state: **no engine or config change** · `bun tsc -b --noEmit` clean ·
+  `bun run test` 32 files / **467 tests passing** (count unchanged — no engine pin was
+  added because no engine behaviour changed)
