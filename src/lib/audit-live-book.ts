@@ -30,6 +30,7 @@
  *   6. counterfactuals — BE stop, earlier lock start, filters, each as a bound
  */
 
+import * as fs from "node:fs";
 import type { Kline } from "./types";
 
 // ── Row shape (only the fields the audit reads) ──────────────────────────────
@@ -73,9 +74,19 @@ interface LiveRow {
   attributionAnomaly?: string;
 }
 
-/** Frozen ledger baseline (LIVE_BOOK_LEDGER.md, written 2026-09-22). */
+/** Frozen ledger baseline (LIVE_BOOK_LEDGER.md, written 2026-09-22 05:30Z). */
 const LEDGER = {
   lastEntry: Date.parse("2026-09-22T04:18:00Z"),
+  /**
+   * When the ledger was written. Its "72 closed" excludes the rows that were
+   * still OPEN at that moment — and one of those (TIA, entered 09-21 23:03)
+   * closed three minutes after the snapshot, INSIDE the entry window above. So a
+   * pure entry-time filter reports a permanent one-trade mismatch (73 closed /
+   * −$0.1831) and every number below inherits an asterisk it does not deserve.
+   * Filtering on the snapshot too makes the anchor exact and stays exact as the
+   * book grows, because a row that was open then can never become closed then.
+   */
+  snapshot: Date.parse("2026-09-22T05:30:00Z"),
   closed: 72,
   wins: 32,
   losses: 40,
@@ -183,15 +194,25 @@ function bucket(v: number | undefined, edges: number[], labels: string[]): strin
 // ── Main ────────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
   const fileArg = process.argv[2];
-  const raw = fileArg
-    ? await Bun.file(fileArg).text()
-    : await new Response(Bun.stdin.stream()).text();
+  // node:fs (fd 0 for stdin), not Bun globals — every other script in this
+  // project reads this way and the Bun global is not in the type environment.
+  const raw = fs.readFileSync(fileArg ?? 0, "utf8");
   const all: LiveRow[] = raw
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean)
     .map((l) => JSON.parse(l) as LiveRow)
     .sort((a, b) => a.entryTime - b.entryTime);
+
+  // Reading fd 0 on a TTY gives nothing, and a report over zero rows reads like
+  // a flat book rather than a missing pipe — say which it is.
+  if (all.length === 0) {
+    console.error(
+      "no rows on stdin.\n" +
+        "  bun convex data liveTrades --limit 1000 --format jsonLines | bun run audit:live",
+    );
+    process.exit(1);
+  }
 
   const open = all.filter((t) => t.status !== "closed");
   const closed = all.filter((t) => t.status === "closed");
@@ -213,18 +234,32 @@ async function main(): Promise<void> {
   console.log(`window: ${utc(all[0]?.entryTime ?? 0)} → ${utc(all[all.length - 1]?.entryTime ?? 0)} UTC`);
 
   // ── 1. Parity against the frozen ledger ─────────────────────────────────
-  const frozen = book.filter((t) => t.entryTime <= LEDGER.lastEntry);
+  const frozen = book.filter(
+    (t) => t.entryTime <= LEDGER.lastEntry && t.exitTime <= LEDGER.snapshot,
+  );
+  const openAtSnapshot = book.filter(
+    (t) => t.entryTime <= LEDGER.lastEntry && t.exitTime > LEDGER.snapshot,
+  );
   const sFrozen = stats(frozen);
   const parity =
     Math.abs(sFrozen.n - LEDGER.closed) === 0 &&
     Math.abs(sFrozen.netUsd - LEDGER.netUsd) < 0.001 &&
     Math.abs(sFrozen.wr - LEDGER.winRate) < 0.01;
-  console.log(`\n── PARITY vs LIVE_BOOK_LEDGER.md (entries ≤ ${utc(LEDGER.lastEntry)} UTC) ──`);
+  console.log(
+    `\n── PARITY vs LIVE_BOOK_LEDGER.md (entered ≤ ${utc(LEDGER.lastEntry)} and CLOSED by the ` +
+      `${utc(LEDGER.snapshot)} UTC snapshot) ──`,
+  );
   console.log(`  ledger:   ${LEDGER.closed} closed · ${LEDGER.wins}W/${LEDGER.losses}L · WR ${LEDGER.winRate}% · net $${LEDGER.netUsd} · fees $${LEDGER.feesUsd}`);
   console.log(`  this run: ${sFrozen.n} closed · ${sFrozen.wins}W/${sFrozen.losses}L · WR ${pct(sFrozen.wr)} · net $${sFrozen.netUsd.toFixed(4)}`);
   console.log(`  ${parity ? "PARITY OK — the audit reads the same book the ledger recorded" : "PARITY MISMATCH — treat the numbers below with suspicion"}`);
   if (!parity) {
     console.log(`  (differs by ${sFrozen.n - LEDGER.closed} trades / $${(sFrozen.netUsd - LEDGER.netUsd).toFixed(4)})`);
+  }
+  for (const t of openAtSnapshot) {
+    console.log(
+      `  excluded — still open at the snapshot, closed ${utc(t.exitTime)} (${t.row.coin} ${r2(t.r)}R): ` +
+        "present in today's rows, absent from the ledger's 72",
+    );
   }
 
   // ── 2. Headline ─────────────────────────────────────────────────────────

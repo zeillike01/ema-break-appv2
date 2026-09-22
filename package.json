@@ -24,7 +24,8 @@
     "backtest:1hmigration": "bun run src/lib/run-1h-migration-lab.ts",
     "backtest:2sided": "bun run src/lib/run-2sided-score-lab.ts",
     "backtest:chopgate": "bun run src/lib/run-4h-chop-gate-lab.ts",
-    "backtest:displacement": "bun run src/lib/run-displacement-lab.ts"
+    "backtest:displacement": "bun run src/lib/run-displacement-lab.ts",
+    "audit:live": "bun run src/lib/audit-live-book.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",

@@ -35,9 +35,13 @@
  * SEMANTICS live in src/lib/r-lock.ts (shared, pure, unit-testable). The
  * DECISION rule is byte-for-byte the backtest engine's tpMode "rlock" — where
  * the edge was measured (fixed 2R = −0.062 R/trade out-of-sample, the lock =
- * +0.038 R/trade on the same 1,878 signals) — and is verified against that
- * engine's own code by a 40,000-run randomised parity test. The FILL price is
- * deliberately NOT the backtest's: see the sampled-price note below.
+ * +0.038 R/trade on the same 1,878 signals). Since 2026-09-22 that is
+ * STRUCTURAL rather than asserted: src/lib/backtest.ts calls the same
+ * `rLockBarStep`, so the harness that measured the edge and both passes below
+ * are one implementation, with the equivalence pinned by
+ * src/lib/__tests__/r-lock-engine-parity.test.ts (40,000 randomised bars, both
+ * sides, state and exit rung). The FILL price is deliberately NOT the
+ * backtest's: see the sampled-price note below.
  *
  * COST: one batched public ticker call per pass, plus ONE 5-minute kline call
  * per armed pair (see the bar-replay note below). Live additionally makes one

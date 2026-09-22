@@ -3,6 +3,7 @@ import { scanForSignals, scanReversalSignals, calculateEMA, calculateMACD, check
 import { scanDisplacementSignals, DISPLACEMENT_DEFAULTS } from "./displacement";
 import { rsiSeries } from "./htf-advisor";
 import { COSTS } from "./costs";
+import { rLockBarStep, rLockEnabled } from "./r-lock";
 
 export interface BacktestConfig {
   pivotLookback: number;
@@ -361,6 +362,22 @@ export function runBacktest(
   // R-lock trailing state (tpMode "rlock"), reset on each close
   let peakR = 0;
   let lockPrice = 0;
+  // Lock parameters, resolved ONCE — they feed `rLockBarStep`, the shared rule
+  // the live and paper books also run (src/lib/r-lock.ts).
+  const lockStart = cfg.lockStartR ?? 3;
+  const lockStep = cfg.lockStepR ?? 1;
+  const lockMax = cfg.maxTargetR ?? 8;
+  // `rLockEnabled` treats startR <= 0 as "lock disabled". The old inline branch
+  // instead armed a lock at every whole step from peak 0R — so a startR of 0 now
+  // means something different, and a silent difference is the one thing this
+  // harness must never hand a lab. No config in the repo passes 0 (they all use
+  // SHIPPED_LOCK.startR), so this fails loudly rather than moving quietly.
+  if (cfg.tpMode === "rlock" && !rLockEnabled({ startR: lockStart })) {
+    throw new Error(
+      `tpMode "rlock" requires a positive lockStartR (got ${cfg.lockStartR}); ` +
+        "startR <= 0 disables the lock (rLockEnabled) instead of arming it at every step.",
+    );
+  }
   // Per-position stop level / risk distance (differs from nominal when structure-anchored)
   let curSl = 0;
   let curRiskDist = 0;
@@ -547,25 +564,39 @@ export function runBacktest(
           continue;
         }
         if (rlock) {
-          // Trailing lock: exit at the locked rung if price falls back to it
-          if (lockPrice > 0 && bar.low <= lockPrice) {
-            closePosition(lockPrice, bar.closeTime, "Trail Lock");
-            continue;
-          }
-          if (bar.high >= maxPrice) {
-            closePosition(maxPrice, bar.closeTime, "Max Target 8R");
-            continue;
-          }
-          // Update peak; lock jumps to each whole-R level once past lockStartR
-          // (generous ~1R room per bracket so retraces don't shake us out)
-          const barPeakR = (bar.high - entryPrice) / riskDist;
-          if (barPeakR > peakR) peakR = barPeakR;
-          if (peakR >= (cfg.lockStartR ?? 3)) {
-            const start = cfg.lockStartR ?? 3;
-            const step = cfg.lockStepR ?? 1;
-            const lockR = start + Math.floor((peakR - start) / step) * step;
-            const newLock = entryPrice + riskDist * lockR;
-            if (newLock > lockPrice) lockPrice = newLock;
+          // Trailing lock — via the SHARED per-bar rule (src/lib/r-lock.ts): the
+          // same `rLockBarStep` the live (`liveRLockTick`) and paper
+          // (`layer2ExitTick`) passes run. It used to be inline here WITH a
+          // second copy in the books, and the two drifted: the books sampled one
+          // spot price per 5-minute tick, so a bar that spiked and closed never
+          // armed anything, and the live ledger records the cost in its own rows
+          // (14 of 23 measurable rows under-recorded their peak; 6 booked more R
+          // than their stored peak allowed — 2026-09-22 audit). One
+          // implementation, so the harness that measured the edge and the books
+          // that trade it cannot diverge again.
+          //
+          // Stop logic stays OUTSIDE (the engine closes at the stop; rLockStep
+          // only stands down), and `riskDist` is passed as the frozen ruler so
+          // the lock is measured from the same 1R this engine sized the trade on.
+          const lock = rLockBarStep({
+            side: "LONG",
+            entryPrice,
+            slPrice,
+            riskPx: riskDist,
+            params: { startR: lockStart, stepR: lockStep, maxR: lockMax },
+            bar,
+            state: { peakR, lockPrice },
+          });
+          peakR = lock.peakR;
+          lockPrice = lock.lockPrice;
+          if (lock.exit) {
+            // Reason strings stay the harness's own — every lab, journal and
+            // anchor counts "Max Target 8R", and rLockStep names it "R-Lock Max".
+            closePosition(
+              lock.exit.rungPrice,
+              bar.closeTime,
+              lock.exit.reason === "Trail Lock" ? "Trail Lock" : "Max Target 8R",
+            );
           }
           continue;
         }
@@ -586,22 +617,25 @@ export function runBacktest(
           continue;
         }
         if (rlock) {
-          if (lockPrice > 0 && bar.high >= lockPrice) {
-            closePosition(lockPrice, bar.closeTime, "Trail Lock");
-            continue;
-          }
-          if (bar.low <= maxPrice) {
-            closePosition(maxPrice, bar.closeTime, "Max Target 8R");
-            continue;
-          }
-          const barPeakR = (entryPrice - bar.low) / riskDist;
-          if (barPeakR > peakR) peakR = barPeakR;
-          if (peakR >= (cfg.lockStartR ?? 3)) {
-            const start = cfg.lockStartR ?? 3;
-            const step = cfg.lockStepR ?? 1;
-            const lockR = start + Math.floor((peakR - start) / step) * step;
-            const newLock = entryPrice - riskDist * lockR;
-            if (lockPrice === 0 || newLock < lockPrice) lockPrice = newLock;
+          // SHORT mirror of the LONG branch above — same shared rule, adverse
+          // side first (for a short that is the high).
+          const lock = rLockBarStep({
+            side: "SHORT",
+            entryPrice,
+            slPrice,
+            riskPx: riskDist,
+            params: { startR: lockStart, stepR: lockStep, maxR: lockMax },
+            bar,
+            state: { peakR, lockPrice },
+          });
+          peakR = lock.peakR;
+          lockPrice = lock.lockPrice;
+          if (lock.exit) {
+            closePosition(
+              lock.exit.rungPrice,
+              bar.closeTime,
+              lock.exit.reason === "Trail Lock" ? "Trail Lock" : "Max Target 8R",
+            );
           }
           continue;
         }

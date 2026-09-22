@@ -638,6 +638,116 @@ All three below the 1.5R arming threshold — consistent with §5 (the lock neve
 
 ---
 
+# ADDENDUM 2026-09-22 (afternoon) — the peak tracker was a LOWER BOUND (bar replay), and the audit is now a command
+
+## 1. Defects §2 and §3 are fixed at the source
+
+§3 measured the mechanism: on 14 of 23 measurable r-lock-era rows the stored `trailPeakR`
+under-recorded the true excursion, 7 of them by more than 0.75R. §2 recorded the symptom that
+follows from it — 6 rows whose booked R exceeded their own stored peak, +15.40R = **74% of the
+book's net**. Both said the same thing: the tracker did not see what the exit saw.
+
+It could not. The r-lock tick advanced from **one spot price per 5-minute run** (the batched
+ticker's `last`), while the harness that justified the lock ranges over each bar's high and low.
+A bar that spikes and closes back was invisible: nothing armed, or arming happened a rung late.
+
+The fix replays the trade's **closed 5-minute bars** through the same pure rule from entry,
+adverse-before-favourable per bar — the live book now runs the mechanic that was measured
+instead of a sparser approximation of it. Both passes share one implementation
+(`src/lib/r-lock.ts` → `rLockBarStep`), and the replay is authoritative **only when the fetched
+window genuinely spans the trade from entry**; a short window falls back to the persisted state
+plus the spot sample, because a coverage failure must never be allowed to *discard* a peak
+already recorded. The replay is deterministic and idempotent, so it needs no cursor — a pass that
+never ran self-heals on the next one.
+
+## 2. Parity is now structural, not asserted
+
+The harness in `src/lib/backtest.ts` (tpMode `"rlock"` — where +0.026 R/trade over 6 months was
+measured against −0.065 for a fixed 2R) used to hold its **own inline copy** of the rule. Two
+implementations of one decision rule is exactly how the live book drifted from the number that
+justified it. The engine now calls the same `rLockBarStep` both passes call.
+
+Behaviour-preserving, and the anchors say so out loud (6-month harness, 2026-03-20 → 09-19):
+
+| arm | trades | net/t | documented |
+|---|---|---|---|
+| FIXED 2R | 3,071 | −0.065 | −0.065 ✓ |
+| R-LOCK 1.5/0.25/6 | 3,212 | **+0.026** | +0.026 ✓ |
+| Δ (lock − fixed) | +141 | +0.091 | +0.091 ✓ |
+
+Paired-day t = 5.62 · sub-window (05-28 → 09-13) 1,788t −0.064 / 1,879t +0.032 vs the documented
+−0.062 / +0.038. The refactor moved **zero** trades.
+
+## 3. The audit you can re-run
+
+`bun convex data liveTrades --limit 1000 --format jsonLines | bun run audit:live`
+
+Eight sections, no config edits, every counterfactual printed as a bound with its assumption
+stated. Its parity anchor against the frozen ledger (72 closed / 32W / 40L / WR 44.44% /
+$2.3466) is now **exact**: the window filter also has to account for the snapshot time, because
+TIA (entered 09-21 23:03) was still OPEN when the ledger was written and closed three minutes
+later — inside the entry window, absent from the 72. Filtering on `exitTime <= snapshot` closes
+that gap permanently, and the audit prints the excluded rows instead of hiding them.
+
+## 4. Today's book — 86 closed, 09-19 17:03 → 09-22 14:03 (2.9 days)
+
++17.52R / +$1.73 · WR 43.0% (37W/49L) · PF 1.35 · expectancy +0.204 R/trade · maxDD 7.11R ·
+all LONG. Reconciled exits: **Stop 49 (−50.17R) · Trail 23 (+39.75R) · ABOVE RUNG 6 (+15.40R) ·
+TP 6 (+11.96R) · other 2**. 37/86 rows (43%) still carry an engine-unplaced generic label.
+
+The one population where a fix is provably safe is unchanged from the morning audit, and smaller
+than it looks:
+
+- **peak ≥ 1.50R (lock armed): 29 rows, +55.15R, 100% WR.** No armed row has ever closed red.
+- peak 1.00–1.50R (**never armed**): 8 rows, −6.75R, WR 12.5%.
+- peak < 1.00R: 26 rows, −25.23R.
+- Reached +1R then closed red: **7 rows, −7.18R** — and **all 7 never armed** (peak 1.01–1.49R).
+  Zero rows gapped through an armed lock.
+
+## 5. What this audit suggested, and why NO config changed
+
+The counterfactuals on those 86 rows argue for arming earlier: a break-even stop at +1.0R =
+**+6.83R**, lock from 1.0R = **+15.10R**, lock from 0.75R = **+20.21R** (all lower bounds — rows
+without a recorded peak are left untouched).
+
+The 6-month harness contradicts it **out of sample**, which is where the promotion bar lives:
+
+| lock start (step 0.25, max 6R) | 1R | 1.25R | **1.5R** | 1.75R | 2R | 2.5R | 3R |
+|---|---|---|---|---|---|---|---|
+| net/t | +0.011 | +0.029 | **+0.026** | +0.007 | +0.010 | +0.012 | −0.024 |
+
+1.5R sits at the top of the plateau and the whole fixed-TP family is worse (−0.059 … −0.090).
+Seven affected rows on a 2.9-day sample is a hypothesis wearing a number; the harness is the
+verdict. **Nothing was armed, and `StrategyConfig` gained no field.**
+
+## VERIFICATION — r-lock bar replay + shared-rule refactor
+- date / harness / window / universe: 2026-09-22 · `backtest:6m` (`runBacktest`, tpMode `rlock`) ·
+  2026-03-20 → 09-19 · 25 era-frozen pairs · 437,557 × 15m bars · disk cache
+- parity anchors:  expected → observed — FIXED 2R −0.065 → **−0.065** (3,071t); R-LOCK +0.026 →
+  **+0.026** (3,212t); Δ +0.091 → +0.091; paired-day t 5.62; sub-window −0.062/+0.038 →
+  −0.064/+0.032 (1,788t / 1,879t). The refactor reproduces the documented book trade for trade.
+- rule equivalence: `src/lib/__tests__/r-lock-engine-parity.test.ts` — 40,000 randomised bars
+  (20k LONG + 20k SHORT) comparing `rLockBarStep` against a transcription of the inline engine
+  branch it replaced: **0 mismatches** in exit reason, exit rung and live state (6,458 exits
+  exercised on LONG alone), plus a source guard that `backtest.ts` still calls the shared rule
+  and holds no second copy of it.
+- live-book audit: `audit:live` (`convex data liveTrades` → JSONL on stdin) · 86 closed rows ·
+  parity vs `LIVE_BOOK_LEDGER.md` **exact** (72 closed / 32W / 40L / WR 44.44% / $2.3466 /
+  $0.6219) once the snapshot time is part of the filter
+- promotion bar: **NOT met** for every lever the audit proposed — lock from 1.0R (+15.10R in
+  sample) is +0.011 vs +0.026 net/t out of sample; 0.75R is not on the harness grid at all
+- autopsy: the give-back cohort is 7 rows / −7.18R, all un-armed (peak 1.01–1.49R) — the only
+  cohort a lock change could safely convert, and too small to move an anchored default
+- shipped state: **bar replay ARMED** in both exit passes (live `liveRLockTick`, paper
+  `layer2ExitTick` → `resolveLock`); shared-rule refactor armed in the harness; **no strategy,
+  entry, threshold or config change**
+- acceptance test (forward): rows with `realizedR > trailPeakR` were **6 of 86**, all pre-replay.
+  The count must not grow. If it does, check `cronHeartbeats` for `live-rlock-tick` before
+  suspecting the mechanic
+- checks: `convex dev --once` clean · `tsc -b --noEmit` clean · suite green
+
+---
+
 # APPENDIX 2026-09-22 — exit-reconciled ledger (75 rows: 72 closed + 3 open)
 
 > **The complete table lives in `LIVE_BOOK_LEDGER.md`.** This journal file has grown past the

@@ -54,7 +54,9 @@
  *
  * Ordering note: the host engines poll on a 5-minute cadence, so one sample
  * is one price, not a bar's high/low. A caller wanting exact backtest parity
- * feeds low then high in that order (see the parity test in run-rlock-parity).
+ * feeds low then high in that order — which is what `rLockBarStep` does, and why
+ * `src/lib/backtest.ts` now calls `rLockBarStep` itself. The two cannot drift:
+ * the equivalence is pinned by src/lib/__tests__/r-lock-engine-parity.test.ts.
  *
  * FROZEN RULER (2026-09-21) — `riskPx`
  * R is defined here as |entryPrice − slPrice|, which is correct but not STABLE.
@@ -218,6 +220,71 @@ export function rLockStep(args: {
   return { peakR, lockPrice, lockR, changed: peakR !== prevPeak || lockPrice !== prevLock, exit: null };
 }
 
+// ── PER-BAR STEP — THE SHARED UNIT OF PARITY (2026-09-22) ───────────────────
+export interface RLockBarStepResult {
+  peakR: number;
+  lockPrice: number;
+  exit: { reason: "Trail Lock" | "R-Lock Max"; rungPrice: number; lockR: number } | null;
+}
+
+/**
+ * Advance the lock by ONE closed bar, adverse side first.
+ *
+ * This is the smallest shared unit: `src/lib/backtest.ts` (tpMode "rlock") and
+ * `rLockReplayBars` BOTH call it, so the harness that MEASURED the lock and the
+ * hosts that TRADE it cannot drift. That matters here more than in most places,
+ * because they already had: the harness ranged over a bar's high and low, while
+ * the books sampled one spot price per tick, and the live ledger shows the cost
+ * in its own rows (stored peaks under-recording the true excursion on 14 of 23
+ * measurable rows, 6 rows booking more R than their recorded peak allowed).
+ *
+ * It is also why a bar that ARMS the lock cannot breach it: the adverse price is
+ * tested against the previous rung before that same bar's favourable price may
+ * ratchet anything. The original stop stays the caller's (the harness closes at
+ * its stop, live's exchange bracket fires) — `rLockStep` only stands down when a
+ * sample has already breached it.
+ */
+export function rLockBarStep(args: {
+  side: "LONG" | "SHORT";
+  entryPrice: number;
+  slPrice: number;
+  riskPx?: number | null;
+  params?: Partial<RLockParams> | null;
+  bar: { high: number; low: number };
+  state?: Partial<RLockState> | null;
+}): RLockBarStepResult {
+  const isLong = args.side === "LONG";
+  // Adverse first (the side that can breach the lock), then favourable (the side
+  // that advances the peak) — the backtest's within-bar ordering.
+  const prices = isLong ? [args.bar.low, args.bar.high] : [args.bar.high, args.bar.low];
+  let state: RLockState = {
+    peakR: Number(args.state?.peakR) || 0,
+    lockPrice: Number(args.state?.lockPrice) || 0,
+  };
+
+  for (const price of prices) {
+    const s = rLockStep({
+      side: args.side,
+      entryPrice: args.entryPrice,
+      slPrice: args.slPrice,
+      price,
+      riskPx: args.riskPx,
+      params: args.params,
+      state,
+    });
+    state = { peakR: s.peakR, lockPrice: s.lockPrice };
+    if (s.exit) {
+      return {
+        peakR: state.peakR,
+        lockPrice: state.lockPrice,
+        exit: { reason: s.exit.reason, rungPrice: s.exit.rungPrice, lockR: s.exit.lockR },
+      };
+    }
+  }
+
+  return { peakR: state.peakR, lockPrice: state.lockPrice, exit: null };
+}
+
 // ── BAR REPLAY (2026-09-22 audit) ────────────────────────────────────────────
 //
 // WHY. The live/paper r-lock tick used to advance the lock from ONE spot price
@@ -290,7 +357,6 @@ export function rLockReplayBars(args: {
   /** Only bars OPENING at/after this are replayed (pass the trade's entryTime). */
   sinceOpenTime: number;
 }): RLockReplayResult {
-  const isLong = args.side === "LONG";
   const ordered = [...args.bars]
     .filter((b) => b.openTime >= args.sinceOpenTime)
     .sort((a, b) => a.openTime - b.openTime);
@@ -303,36 +369,27 @@ export function rLockReplayBars(args: {
     if (!(bar.high > 0) || !(bar.low > 0)) continue;
     barsRead++;
     lastBarTime = bar.closeTime;
-    // Adverse first (the side that can breach the lock), then favourable (the
-    // side that advances the peak) — the backtest's within-bar ordering.
-    const adverse = isLong ? bar.low : bar.high;
-    const favourable = isLong ? bar.high : bar.low;
-    for (const price of [adverse, favourable]) {
-      const step = rLockStep({
-        side: args.side,
-        entryPrice: args.entryPrice,
-        slPrice: args.slPrice,
-        price,
-        riskPx: args.riskPx,
-        params: args.params,
-        state,
-      });
-      state = { peakR: step.peakR, lockPrice: step.lockPrice };
-      if (step.exit) {
-        return {
-          peakR: state.peakR,
-          lockPrice: state.lockPrice,
-          changed: true,
-          exit: {
-            reason: step.exit.reason,
-            rungPrice: step.exit.rungPrice,
-            lockR: step.exit.lockR,
-            atTime: bar.closeTime,
-          },
-          lastBarTime,
-          barsRead,
-        };
-      }
+    // ONE bar, ONE call — the same `rLockBarStep` the backtest engine runs, so
+    // the replayed decision and the measured one are the same code path.
+    const step = rLockBarStep({
+      side: args.side,
+      entryPrice: args.entryPrice,
+      slPrice: args.slPrice,
+      riskPx: args.riskPx,
+      params: args.params,
+      bar,
+      state,
+    });
+    state = { peakR: step.peakR, lockPrice: step.lockPrice };
+    if (step.exit) {
+      return {
+        peakR: state.peakR,
+        lockPrice: state.lockPrice,
+        changed: true,
+        exit: { ...step.exit, atTime: bar.closeTime },
+        lastBarTime,
+        barsRead,
+      };
     }
   }
 
