@@ -158,7 +158,7 @@ function erAt(closes: number[], i: number, period: number): number | undefined {
 type Arm = {
   label: string;
   cls: "er" | "label" | "ema75";
-  block: "both" | "long" | "short";
+  block: "both" | "long" | "short" | "counter";
   floor?: number; // ER arms only
 };
 
@@ -174,6 +174,15 @@ const ARMS: Arm[] = [
   { label: `ER(${ER_PERIOD}) < 0.25 · SHORT`, cls: "er", block: "short", floor: 0.25 },
   { label: "label chop · both", cls: "label", block: "both" },
   { label: "EMA75 slope · both", cls: "ema75", block: "both" },
+  // POST-HOC (added after the ER pass failed, derived from THIS window's
+  // cohort table — the single biggest asymmetry in the anchor: trend-down
+  // SHORT +0.087 net/t (1,063t) vs trend-down LONG −0.092 (125t), and
+  // trend-up SHORT −0.192 (106t). Blocks only the side that fights the 4H
+  // slope; chop is NOT blocked (it was never the bleed). Being post-hoc, the
+  // IS/OOS split it prints is the only evidence that counts, and the arm has
+  // no promotion standing on its own — it exists to size the idea honestly.
+  { label: "counter-regime · block", cls: "label", block: "counter" },
+  { label: "counter-regime · EMA75", cls: "ema75", block: "counter" },
 ];
 
 type Precomp = { k15: Kline[]; k4h: Kline[]; e50: number[]; e75: number[]; closes4h: number[] };
@@ -201,6 +210,10 @@ function makeVeto(
     } else {
       const r = arm.cls === "label" ? labelRegimeAt(pre.e50, x) : ema75RegimeAt(pre.e75, x);
       if (r === undefined) return false; // fail-open
+      // counter-regime: only the side fighting the 4H slope is blocked.
+      if (arm.block === "counter") {
+        return (side === "LONG" && r === "trend-down") || (side === "SHORT" && r === "trend-up");
+      }
       blocks = r === "chop";
     }
     if (!blocks) return false;
