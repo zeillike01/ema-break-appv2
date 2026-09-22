@@ -15,7 +15,14 @@
  *   3. only then the peak advances and the lock ratchets (one-way only).
  */
 import { describe, it, expect } from "vitest";
-import { rLockEnabled, rLockStep, lockRFromPrice, type RLockParams } from "../r-lock";
+import {
+  rLockEnabled,
+  rLockStep,
+  rLockReplayBars,
+  lockRFromPrice,
+  type RLockParams,
+  type RLockBar,
+} from "../r-lock";
 
 // LONG: entry 100, stop 98.5 → risk = 1.5 (a 1.5% stop on a 100 entry).
 const LONG = { side: "LONG" as const, entryPrice: 100, slPrice: 98.5 };
@@ -246,5 +253,94 @@ describe("rLockStep — frozen ruler (riskPx)", () => {
     const out = rLockStep({ ...LONG, riskPx: 1.5, price: 98.4, params: P });
     expect(out.exit).toBeNull();
     expect(out).toEqual({ peakR: 0, lockPrice: 0, lockR: 0, changed: false, exit: null });
+  });
+});
+
+// ── Bar replay (2026-09-22 audit) ──────────────────────────────────────────
+//
+// These pin the property the 5-minute spot sample could not deliver: a bar that
+// SPIKES and CLOSES does arm the lock. That is the difference between the mechanic
+// the backtest priced and the one the live book was actually running.
+describe("rLockReplayBars", () => {
+  const bar = (i: number, low: number, high: number): RLockBar => ({
+    openTime: i * 300_000,
+    closeTime: i * 300_000 + 299_000,
+    low,
+    high,
+  });
+  /** Bars at 5-minute offsets starting at openTime 0. */
+  const replay = (bars: RLockBar[], side: "LONG" | "SHORT" = "LONG", since = 0) =>
+    rLockReplayBars({
+      ...(side === "LONG" ? LONG : SHORT),
+      params: P,
+      bars,
+      sinceOpenTime: since,
+    });
+
+  it("arms the lock from a SPIKE the spot sampler would have missed", () => {
+    // A single bar pokes to +2.0R then closes back near entry. A 5-minute
+    // ticker sample lands outside it and never sees the peak; the bar does.
+    const out = replay([bar(1, 98.0, priceAtR("LONG", 2.0))]);
+    expect(out.peakR).toBeCloseTo(2, 6);
+    expect(out.exit).toBeNull();
+    expect(out.lockPrice).toBeGreaterThan(0);
+    expect(out.barsRead).toBe(1);
+  });
+
+  it("does NOT exit on the bar that arms the lock (adverse is checked first)", () => {
+    // This bar's low is far below the 1.5R rung AND its high arms the lock. The
+    // ordering is the whole point: the low is tested while the lock is still 0,
+    // so one bar can never arm and breach its own rung.
+    const out = replay([bar(1, 97.0, priceAtR("LONG", 3.0))]);
+    expect(out.exit).toBeNull();
+    expect(out.peakR).toBeCloseTo(3, 6);
+  });
+
+  it("exits on a LATER bar that trades back through the armed rung", () => {
+    const out = replay([
+      // peak 3.0R with step 1 → rung = 1.5 + floor(1.5/1)*1 = 2.5R
+      bar(1, 99.5, priceAtR("LONG", 3.0)),
+      bar(2, priceAtR("LONG", 2.5), priceAtR("LONG", 3.2)), // low touches the 2.5R rung → exit
+    ]);
+    expect(out.exit).not.toBeNull();
+    expect(out.exit!.reason).toBe("Trail Lock");
+    expect(out.exit!.lockR).toBeCloseTo(2.5, 6);
+    expect(out.exit!.atTime).toBe(bar(2, 0, 0).closeTime);
+  });
+
+  it("is deterministic and idempotent — the same bars always replay to the same state", () => {
+    const bars = [bar(1, 99.0, priceAtR("LONG", 1.2)), bar(2, 99.8, priceAtR("LONG", 2.4))];
+    const a = replay(bars);
+    const b = replay(bars);
+    expect(a).toEqual(b);
+    expect(a.exit).toBeNull();
+    // Re-replaying a SUBSET later in the sequence must not change the state
+    // (which is why the full-from-entry replay needs no persisted cursor).
+    expect(replay(bars.slice(0, 2)).peakR).toBeCloseTo(a.peakR, 10);
+  });
+
+  it("ignores bars that opened before the trade did", () => {
+    const out = replay([bar(1, 96.0, priceAtR("LONG", 5.0)), bar(5, 99.0, 101.0)], "LONG", 4 * 300_000);
+    expect(out.barsRead).toBe(1);
+    expect(out.peakR).toBeCloseTo((101 - 100) / 1.5, 6);
+  });
+
+  it("mirrors for SHORT (adverse high first, favourable low)", () => {
+    const out = replay([bar(1, priceAtR("SHORT", 3.0), 101.5)], "SHORT");
+    expect(out.exit).toBeNull();
+    expect(out.peakR).toBeCloseTo(3, 6);
+
+    const later = replay([bar(1, priceAtR("SHORT", 3.0), 101.0), bar(2, priceAtR("SHORT", 2.4), priceAtR("SHORT", 3.1))], "SHORT");
+    expect(later.exit?.reason).toBe("Trail Lock");
+  });
+
+  it("takes the max-target exit when a bar reaches maxR", () => {
+    const out = replay([bar(1, 99.0, priceAtR("LONG", 6.5))]);
+    expect(out.exit?.reason).toBe("R-Lock Max");
+  });
+
+  it("leaves the state untouched with no qualifying bars", () => {
+    const out = replay([], "LONG");
+    expect(out).toEqual({ peakR: 0, lockPrice: 0, changed: false, exit: null, lastBarTime: 0, barsRead: 0 });
   });
 });

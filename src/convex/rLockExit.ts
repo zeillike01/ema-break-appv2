@@ -39,23 +39,165 @@
  * engine's own code by a 40,000-run randomised parity test. The FILL price is
  * deliberately NOT the backtest's: see the sampled-price note below.
  *
- * COST: one batched public ticker call per pass. Live additionally makes one
+ * COST: one batched public ticker call per pass, plus ONE 5-minute kline call
+ * per armed pair (see the bar-replay note below). Live additionally makes one
  * private open-positions call, because it must size its close from exchange
  * truth. A run with nothing armed returns before any fetch, and a trade with no
  * lock params is left completely alone.
+ *
+ * ── BAR REPLAY (2026-09-22 live-book audit) ─────────────────────────────────
+ * The peak used to advance from ONE spot price per pass, which cannot see what
+ * price did between passes. The live ledger shows the cost in its own data: on
+ * 6 of 61 r-lock-era rows `realizedR > trailPeakR` — impossible if the tracker
+ * had seen every price the exit saw (e.g. a SUI row recorded a 1.71R peak and
+ * booked +3.16R). The lock therefore armed later, or never, relative to the
+ * mechanic the backtest priced (fixed 2R −0.065 R/t vs the lock +0.026).
+ *
+ * Both passes now replay the trade's CLOSED 5-minute bars through the SAME pure
+ * `rLockStep`, adverse-before-favourable per bar, from the trade's entry — so
+ * live runs the mechanic that was measured instead of a sparser approximation
+ * of it. `rLockReplayBars` is deterministic and idempotent, which is why this
+ * needs no persisted cursor: re-replaying the whole trade every pass yields the
+ * same state, and a pass that never ran self-heals on the next one.
+ *
+ * The replay is authoritative ONLY when the fetched bars actually span the
+ * trade from entry. A short window must never be allowed to DISCARD an
+ * accumulated peak, so when coverage fails the pass falls back to the persisted
+ * state plus the spot sample — exactly the previous behaviour. The spot sample
+ * is then still applied on top of a good replay, so the freshest price always
+ * counts.
  */
 "use node";
 
 import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { toMexcSymbol } from "../lib/tracked-pairs";
-import { fetchAllTickers, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
-import { rLockEnabled, rLockStep } from "../lib/r-lock";
+import { fetchAllTickers, fetchTickerPrice, fetchKlines } from "../lib/mexc/mexcFetchers";
+import { rLockEnabled, rLockStep, rLockReplayBars, type RLockBar } from "../lib/r-lock";
 import { privateRequest, fetchOpenPositions } from "./liveBroker";
 import { estimateExit, expectedExitPrice } from "../lib/live-math";
 
 const TAKER_FEE = 0.0006; // 0.06% taker — entry was market, and so is this exit
 const EXIT_SLIP_BPS = 3; // matches resolveLayer2Exits' SL/stop-exit slippage
+const BAR_MS_5M = 300_000;
+const MAX_REPLAY_BARS = 1000; // MEXC's per-request cap; older trades fall back
+
+/**
+ * Fetch the 5-minute bars covering one trade from its entry, cached per pair
+ * per pass so two positions on the same pair cost one request. A failed fetch
+ * resolves to [] — callers then fall back to the spot sample rather than
+ * fabricating a state.
+ */
+const barsCache = new Map<string, Promise<RLockBar[]>>();
+function barsFor(coin: string, entryTime: number, now: number): Promise<RLockBar[]> {
+  const key = `${coin}|${entryTime}`;
+  const hit = barsCache.get(key);
+  if (hit) return hit;
+  const need = Math.min(
+    MAX_REPLAY_BARS,
+    Math.max(12, Math.ceil((now - entryTime) / BAR_MS_5M) + 4),
+  );
+  const p = fetchKlines(coin, "5m", need)
+    .then((ks) =>
+      ks.map((k) => ({
+        openTime: k.openTime,
+        closeTime: k.closeTime,
+        high: k.high,
+        low: k.low,
+      })),
+    )
+    .catch(() => [] as RLockBar[]);
+  barsCache.set(key, p);
+  return p;
+}
+
+type LockResolution = {
+  peakR: number;
+  lockPrice: number;
+  changed: boolean;
+  exit: { reason: "Trail Lock" | "R-Lock Max"; rungPrice: number; lockR: number } | null;
+  /** True when the fetched bars spanned the trade and the replay was used. */
+  replayed: boolean;
+  barsRead: number;
+};
+
+/**
+ * Resolve one armed trade's lock state for this pass — the single place the two
+ * books derive it, so paper and live can never drift on the mechanic.
+ *
+ * Order: replay closed bars from entry (authoritative when covered) → then the
+ * spot sample for the freshest price → first exit wins.
+ */
+async function resolveLock(args: {
+  side: "LONG" | "SHORT";
+  entryPrice: number;
+  slPrice: number;
+  riskPx?: number | null;
+  params: { startR: number; stepR: number; maxR: number };
+  entryTime: number;
+  price: number;
+  getBars: () => Promise<RLockBar[]>;
+  prev: { peakR: number; lockPrice: number };
+}): Promise<LockResolution> {
+  const prev = {
+    peakR: Number(args.prev.peakR) || 0,
+    lockPrice: Number(args.prev.lockPrice) || 0,
+  };
+  let peakR = prev.peakR;
+  let lockPrice = prev.lockPrice;
+  let exit: LockResolution["exit"] = null;
+  let replayed = false;
+  let barsRead = 0;
+
+  const bars = await args.getBars();
+  // Coverage test: the earliest bar must start at or before the entry, i.e. the
+  // window genuinely spans the trade. Otherwise the replay would start MID-trade
+  // from a zero state and silently throw away the peak already recorded.
+  if (bars.length > 0 && bars[0].openTime <= args.entryTime) {
+    const r = rLockReplayBars({
+      side: args.side,
+      entryPrice: args.entryPrice,
+      slPrice: args.slPrice,
+      riskPx: args.riskPx,
+      params: args.params,
+      bars,
+      sinceOpenTime: args.entryTime,
+    });
+    peakR = r.peakR;
+    lockPrice = r.lockPrice;
+    replayed = true;
+    barsRead = r.barsRead;
+    if (r.exit) {
+      exit = { reason: r.exit.reason, rungPrice: r.exit.rungPrice, lockR: r.exit.lockR };
+    }
+  }
+
+  if (!exit) {
+    const s = rLockStep({
+      side: args.side,
+      entryPrice: args.entryPrice,
+      slPrice: args.slPrice,
+      price: args.price,
+      riskPx: args.riskPx,
+      params: args.params,
+      state: { peakR, lockPrice },
+    });
+    peakR = s.peakR;
+    lockPrice = s.lockPrice;
+    if (s.exit) {
+      exit = { reason: s.exit.reason, rungPrice: s.exit.rungPrice, lockR: s.exit.lockR };
+    }
+  }
+
+  return {
+    peakR,
+    lockPrice,
+    changed: peakR !== prev.peakR || lockPrice !== prev.lockPrice,
+    exit,
+    replayed,
+    barsRead,
+  };
+}
 
 /** Batched price map with a per-pair fallback (same rule as both exit ticks). */
 async function priceMapFor(pairs: string[]): Promise<Map<string, number>> {
@@ -129,6 +271,7 @@ export const layer2ExitTick = action({
     const pairs = [...new Set(armed.map((t: any) => t.coin))];
     const priceMap = await priceMapFor(pairs);
     const now = Date.now();
+    barsCache.clear(); // per-pass: a cached window must not survive into the next run
 
     for (const trade of armed) {
       const price = priceMap.get(trade.coin);
@@ -142,13 +285,15 @@ export const layer2ExitTick = action({
         stepR: Number(trade.trailStepR ?? 0),
         maxR: Number(trade.trailMaxR ?? 0),
       };
-      const step = rLockStep({
+      const step = await resolveLock({
         side: isLong ? "LONG" : "SHORT",
         entryPrice: trade.entryPrice,
         slPrice: trade.slPrice,
-        price,
         params,
-        state: { peakR: trade.trailPeakR ?? 0, lockPrice: trade.trailLockPrice ?? 0 },
+        entryTime: trade.entryTime ?? now,
+        price,
+        getBars: () => barsFor(trade.coin, trade.entryTime ?? now, now),
+        prev: { peakR: trade.trailPeakR ?? 0, lockPrice: trade.trailLockPrice ?? 0 },
       });
       if (step.changed) {
         await ctx
@@ -289,6 +434,7 @@ export const liveRLockTick = action({
     const pairs = [...new Set(armed.map((t: any) => t.coin))];
     const priceMap = await priceMapFor(pairs);
     const now = Date.now();
+    barsCache.clear(); // per-pass: a cached window must not survive into the next run
 
     // Exchange truth, so a partial fill or a manual downscale can never make us
     // oversize the close. A FAILED fetch leaves the map empty and we simply
@@ -320,17 +466,20 @@ export const liveRLockTick = action({
         stepR: Number(trade.trailStepR ?? 0),
         maxR: Number(trade.trailMaxR ?? 0),
       };
-      const step = rLockStep({
+      const step = await resolveLock({
         side: isLong ? "LONG" : "SHORT",
         entryPrice: trade.entryPrice ?? pos.avgPrice,
         slPrice: trade.slPrice,
         price,
         // Frozen ruler (2026-09-21): riskPx was stamped at entry, so
         // liveExitTick's exchange-fill refinement of entryPrice can never
-        // re-scale the trailPeakR / trailLockPrice stored on this row.
+        // re-scale the trailPeakR / trailLockPrice stored on this row. The
+        // replay uses the same ruler, so the two agree by construction.
         riskPx: trade.riskPx,
         params,
-        state: { peakR: trade.trailPeakR ?? 0, lockPrice: trade.trailLockPrice ?? 0 },
+        entryTime: trade.entryTime ?? now,
+        getBars: () => barsFor(trade.coin, trade.entryTime ?? now, now),
+        prev: { peakR: trade.trailPeakR ?? 0, lockPrice: trade.trailLockPrice ?? 0 },
       });
       if (step.changed) {
         await ctx

@@ -218,6 +218,134 @@ export function rLockStep(args: {
   return { peakR, lockPrice, lockR, changed: peakR !== prevPeak || lockPrice !== prevLock, exit: null };
 }
 
+// ── BAR REPLAY (2026-09-22 audit) ────────────────────────────────────────────
+//
+// WHY. The live/paper r-lock tick used to advance the lock from ONE spot price
+// per run (the batched ticker's `last`). A 5-minute cron sampling a single
+// price cannot see what the bar did between runs, so `trailPeakR` was a lower
+// bound on the true excursion — and the lock therefore armed LATER (or never)
+// than the mechanic that was actually measured. The live ledger proves it in
+// its own data: on 6 of 61 r-lock-era rows, `realizedR > trailPeakR`, which is
+// mechanically impossible if the peak tracker had seen every price the exit
+// saw (e.g. SUI −: peak recorded 1.71R, booked +3.16R).
+//
+// WHAT. Replay each CLOSED bar's extremes through `rLockStep` in the
+// **adverse-then-favourable** order the backtest engine (`tpMode: "rlock"`)
+// uses — for a LONG the low is tested first, then the high — so one bar
+// contributes its worst price to the lock check before its best price to the
+// peak. That ordering is the whole reason a bar that arms the lock cannot also
+// exit on the same bar: the low is checked while the previous lock is still 0.
+//
+// POLY: replaying the SAME bars from `sinceOpenTime` with a fresh state is
+// DETERMINISTIC and idempotent, so a caller can re-replay the whole trade on
+// every tick without a watermark or any other persisted cursor: the result is
+// identical, and a tick that never ran simply self-heals on the next one.
+// Replaying an OVERLAPPING window would NOT be safe (a bar whose low preceded
+// the lock it later armed would fire a spurious exit) — which is exactly why
+// this takes a `sinceOpenTime` lower bound and callers pass the trade's entry.
+
+export interface RLockBar {
+  openTime: number;
+  closeTime: number;
+  high: number;
+  low: number;
+}
+
+export interface RLockReplayResult {
+  /** Peak R after the last bar (0 when nothing was read). */
+  peakR: number;
+  /** Locked price after the last bar (0 = never armed). */
+  lockPrice: number;
+  /** True when the replayed bars moved the peak or the lock. */
+  changed: boolean;
+  /** First exit across the replayed bars, if any. */
+  exit: {
+    reason: "Trail Lock" | "R-Lock Max";
+    rungPrice: number;
+    lockR: number;
+    /** closeTime of the bar the breach was found on. */
+    atTime: number;
+  } | null;
+  /** closeTime of the newest bar consumed (0 when none qualified). */
+  lastBarTime: number;
+  /** Bars actually replayed. */
+  barsRead: number;
+}
+
+/**
+ * Replay closed bars through the lock, adverse-before-favourable.
+ *
+ * Bars whose `openTime` precedes `sinceOpenTime` are skipped: the bar open at
+ * entry is deliberately excluded, because its low may well have printed before
+ * the fill and the trade cannot be stopped by a price it never owned. That is
+ * the only concession — every later bar is replayed in full.
+ */
+export function rLockReplayBars(args: {
+  side: "LONG" | "SHORT";
+  entryPrice: number;
+  slPrice: number;
+  riskPx?: number | null;
+  params?: Partial<RLockParams> | null;
+  bars: RLockBar[];
+  /** Only bars OPENING at/after this are replayed (pass the trade's entryTime). */
+  sinceOpenTime: number;
+}): RLockReplayResult {
+  const isLong = args.side === "LONG";
+  const ordered = [...args.bars]
+    .filter((b) => b.openTime >= args.sinceOpenTime)
+    .sort((a, b) => a.openTime - b.openTime);
+
+  let state: RLockState = { peakR: 0, lockPrice: 0 };
+  let lastBarTime = 0;
+  let barsRead = 0;
+
+  for (const bar of ordered) {
+    if (!(bar.high > 0) || !(bar.low > 0)) continue;
+    barsRead++;
+    lastBarTime = bar.closeTime;
+    // Adverse first (the side that can breach the lock), then favourable (the
+    // side that advances the peak) — the backtest's within-bar ordering.
+    const adverse = isLong ? bar.low : bar.high;
+    const favourable = isLong ? bar.high : bar.low;
+    for (const price of [adverse, favourable]) {
+      const step = rLockStep({
+        side: args.side,
+        entryPrice: args.entryPrice,
+        slPrice: args.slPrice,
+        price,
+        riskPx: args.riskPx,
+        params: args.params,
+        state,
+      });
+      state = { peakR: step.peakR, lockPrice: step.lockPrice };
+      if (step.exit) {
+        return {
+          peakR: state.peakR,
+          lockPrice: state.lockPrice,
+          changed: true,
+          exit: {
+            reason: step.exit.reason,
+            rungPrice: step.exit.rungPrice,
+            lockR: step.exit.lockR,
+            atTime: bar.closeTime,
+          },
+          lastBarTime,
+          barsRead,
+        };
+      }
+    }
+  }
+
+  return {
+    peakR: state.peakR,
+    lockPrice: state.lockPrice,
+    changed: state.peakR > 0 || state.lockPrice > 0,
+    exit: null,
+    lastBarTime,
+    barsRead,
+  };
+}
+
 /** Locked R multiple implied by a lock price, for display/reporting. 0 when unlocked. */
 export function lockRFromPrice(args: {
   side: "LONG" | "SHORT";
