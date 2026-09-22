@@ -106,6 +106,16 @@ export type RLockOutcome = {
    * make paper disagree with what live actually fills.
    */
   exit: { reason: "Trail Lock" | "R-Lock Max"; rungPrice: number; lockR: number } | null;
+  /**
+   * True when THIS SAMPLE breached the original stop (step 0). Additive: the
+   * caller decides what to book. The backtest books −1R here, the live book's
+   * exchange bracket fills it, and the paper book (which has no bracket) needs
+   * this flag to stop a ticker sample from silently outliving its own stop.
+   *
+   * Deliberately reported on the DISABLED-lock early return too: whether the
+   * stop was breached is a property of the sample, not of the lock params.
+   */
+  stopBreached: boolean;
 };
 
 /** True when a lock parameter set actually enables the trailing exit. */
@@ -149,12 +159,20 @@ export function rLockStep(args: {
   const maxR = Number(args.params?.maxR ?? 0);
   const rawStep = Number(args.params?.stepR ?? 0);
 
+  // Computed BEFORE the guards below, so every return path (including the
+  // lock-disabled one) reports the same breach fact for the same sample.
+  const stopBreached =
+    args.price > 0 &&
+    args.slPrice > 0 &&
+    (sideSign > 0 ? args.price <= args.slPrice : args.price >= args.slPrice);
+
   const idle: RLockOutcome = {
     peakR: prevPeak,
     lockPrice: prevLock,
     lockR: 0,
     changed: false,
     exit: null,
+    stopBreached,
   };
   if (!(risk > 0) || !(args.price > 0) || !(startR > 0)) return idle;
 
@@ -166,9 +184,7 @@ export function rLockStep(args: {
   //    live book). Without this the lock would book the rung on a sample that
   //    also gapped through the stop, which is exactly the optimism the backtest
   //    guards against by testing the stop before the lock.
-  const stopHit =
-    args.slPrice > 0 && (sideSign > 0 ? args.price <= args.slPrice : args.price >= args.slPrice);
-  if (stopHit) return idle;
+  if (stopBreached) return idle;
 
   // 1. Stored lock breached? (checked before any ratchet from this sample)
   const lockHit =
@@ -184,6 +200,7 @@ export function rLockStep(args: {
         rungPrice: prevLock,
         lockR: (sideSign * (prevLock - entry)) / risk,
       },
+      stopBreached: false,
     };
   }
 
@@ -199,6 +216,7 @@ export function rLockStep(args: {
         rungPrice: entry + sideSign * risk * maxR,
         lockR: maxR,
       },
+      stopBreached: false,
     };
   }
 
@@ -217,7 +235,14 @@ export function rLockStep(args: {
       lockPrice = candidate;
     }
   }
-  return { peakR, lockPrice, lockR, changed: peakR !== prevPeak || lockPrice !== prevLock, exit: null };
+  return {
+    peakR,
+    lockPrice,
+    lockR,
+    changed: peakR !== prevPeak || lockPrice !== prevLock,
+    exit: null,
+    stopBreached: false,
+  };
 }
 
 // ── PER-BAR STEP — THE SHARED UNIT OF PARITY (2026-09-22) ───────────────────
@@ -225,6 +250,11 @@ export interface RLockBarStepResult {
   peakR: number;
   lockPrice: number;
   exit: { reason: "Trail Lock" | "R-Lock Max"; rungPrice: number; lockR: number } | null;
+  /**
+   * True when this bar's ADVERSE extreme breached the original stop, and the
+   * bar produced no lock exit. See the STOP-FIDELITY note below.
+   */
+  stopBreached: boolean;
 }
 
 /**
@@ -243,6 +273,22 @@ export interface RLockBarStepResult {
  * ratchet anything. The original stop stays the caller's (the harness closes at
  * its stop, live's exchange bracket fires) — `rLockStep` only stands down when a
  * sample has already breached it.
+ *
+ * STOP FIDELITY (2026-09-22) — why `stopBreached` is surfaced here.
+ * "The original stop stays the caller's" is only true when the caller HAS one.
+ * The backtest books −1R. The live book's exchange bracket fills the wick. But
+ * paper has NO bracket: its stop is a single price sampled from the batched
+ * ticker every 5 minutes, so a wick that touches the stop and recovers inside
+ * that window is invisible and the trade lives on. The replay was already
+ * computing `bar.low <= slPrice` on EVERY 5-minute bar and then throwing the
+ * answer away, which made paper the one book whose stops were not bar-accurate.
+ * This flag hands the caller that fact; who books it stays the caller's call.
+ *
+ * The breach is reported ONLY when the bar produced no lock exit, so a bar that
+ * spans both the rung and the stop keeps the rung (the pre-existing behaviour,
+ * and the one the lock's +0.026 R/t edge was measured under). That residual
+ * rung-favouring case is counted by `run-paper-stop-fidelity-lab.ts` rather
+ * than silently repriced.
  */
 export function rLockBarStep(args: {
   side: "LONG" | "SHORT";
@@ -261,6 +307,7 @@ export function rLockBarStep(args: {
     peakR: Number(args.state?.peakR) || 0,
     lockPrice: Number(args.state?.lockPrice) || 0,
   };
+  let stopBreached = false;
 
   for (const price of prices) {
     const s = rLockStep({
@@ -273,16 +320,18 @@ export function rLockBarStep(args: {
       state,
     });
     state = { peakR: s.peakR, lockPrice: s.lockPrice };
+    if (s.stopBreached) stopBreached = true;
     if (s.exit) {
       return {
         peakR: state.peakR,
         lockPrice: state.lockPrice,
         exit: { reason: s.exit.reason, rungPrice: s.exit.rungPrice, lockR: s.exit.lockR },
+        stopBreached: false, // a lock exit owns the bar; see STOP FIDELITY
       };
     }
   }
 
-  return { peakR: state.peakR, lockPrice: state.lockPrice, exit: null };
+  return { peakR: state.peakR, lockPrice: state.lockPrice, exit: null, stopBreached };
 }
 
 // ── BAR REPLAY (2026-09-22 audit) ────────────────────────────────────────────
@@ -332,6 +381,18 @@ export interface RLockReplayResult {
     lockR: number;
     /** closeTime of the bar the breach was found on. */
     atTime: number;
+  } | null;
+  /**
+   * First bar whose ADVERSE extreme breached the original stop, when that bar
+   * produced no lock exit — i.e. the bar that should have closed the trade at
+   * −1R and, on the paper book, was being swallowed by the ticker sample.
+   * Mutually exclusive with `exit`: whichever happened first is the one set.
+   */
+  stopBreach: {
+    /** closeTime of the bar that breached the stop. */
+    atTime: number;
+    /** The breach price — the bar's adverse extreme, NOT the stop level. */
+    price: number;
   } | null;
   /** closeTime of the newest bar consumed (0 when none qualified). */
   lastBarTime: number;
@@ -387,6 +448,23 @@ export function rLockReplayBars(args: {
         lockPrice: state.lockPrice,
         changed: true,
         exit: { ...step.exit, atTime: bar.closeTime },
+        stopBreach: null,
+        lastBarTime,
+        barsRead,
+      };
+    }
+    if (step.stopBreached) {
+      // The trade is over: a stop-out ends the replayed life, so later bars are
+      // not consumed (they would only ratchet a peak the position never owned).
+      return {
+        peakR: state.peakR,
+        lockPrice: state.lockPrice,
+        changed: true,
+        exit: null,
+        stopBreach: {
+          atTime: bar.closeTime,
+          price: args.side === "LONG" ? bar.low : bar.high,
+        },
         lastBarTime,
         barsRead,
       };
@@ -398,6 +476,7 @@ export function rLockReplayBars(args: {
     lockPrice: state.lockPrice,
     changed: state.peakR > 0 || state.lockPrice > 0,
     exit: null,
+    stopBreach: null,
     lastBarTime,
     barsRead,
   };

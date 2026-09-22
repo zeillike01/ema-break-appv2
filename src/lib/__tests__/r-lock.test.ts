@@ -48,7 +48,14 @@ describe("rLockEnabled", () => {
 describe("rLockStep — armed / idle", () => {
   it("does nothing while the lock is disabled (startR <= 0)", () => {
     const out = rLockStep({ ...LONG, price: 110, params: { startR: 0, stepR: 1, maxR: 6 } });
-    expect(out).toEqual({ peakR: 0, lockPrice: 0, lockR: 0, changed: false, exit: null });
+    expect(out).toEqual({
+      peakR: 0,
+      lockPrice: 0,
+      lockR: 0,
+      changed: false,
+      exit: null,
+      stopBreached: false,
+    });
   });
 
   it("fails closed on a zero risk distance or a non-positive price", () => {
@@ -180,6 +187,7 @@ describe("rLockStep — exit ordering (stop before lock before max)", () => {
       lockR: 2.5, // the rung is still reported; only the FILL/store was unchanged
       changed: false,
       exit: null,
+      stopBreached: false,
     });
   });
 });
@@ -252,7 +260,14 @@ describe("rLockStep — frozen ruler (riskPx)", () => {
   it("still stands down when the frozen ruler's stop is breached", () => {
     const out = rLockStep({ ...LONG, riskPx: 1.5, price: 98.4, params: P });
     expect(out.exit).toBeNull();
-    expect(out).toEqual({ peakR: 0, lockPrice: 0, lockR: 0, changed: false, exit: null });
+    expect(out).toEqual({
+      peakR: 0,
+      lockPrice: 0,
+      lockR: 0,
+      changed: false,
+      exit: null,
+      stopBreached: true, // stands down, but SAYS SO — see STOP FIDELITY
+    });
   });
 });
 
@@ -291,9 +306,15 @@ describe("rLockReplayBars", () => {
     // This bar's low is far below the 1.5R rung AND its high arms the lock. The
     // ordering is the whole point: the low is tested while the lock is still 0,
     // so one bar can never arm and breach its own rung.
+    //
+    // Note the low (97.0) is ALSO through the 98.5 stop, so the replay reports a
+    // stop breach alongside the arm — the two are independent facts, and the
+    // paper book books the stop. That is the documented rule, not a regression:
+    // a bar that hit both books −1R rather than the rung.
     const out = replay([bar(1, 97.0, priceAtR("LONG", 3.0))]);
     expect(out.exit).toBeNull();
     expect(out.peakR).toBeCloseTo(3, 6);
+    expect(out.stopBreach).not.toBeNull();
   });
 
   it("exits on a LATER bar that trades back through the armed rung", () => {
@@ -341,6 +362,140 @@ describe("rLockReplayBars", () => {
 
   it("leaves the state untouched with no qualifying bars", () => {
     const out = replay([], "LONG");
-    expect(out).toEqual({ peakR: 0, lockPrice: 0, changed: false, exit: null, lastBarTime: 0, barsRead: 0 });
+    expect(out).toEqual({
+      peakR: 0,
+      lockPrice: 0,
+      changed: false,
+      exit: null,
+      stopBreach: null,
+      lastBarTime: 0,
+      barsRead: 0,
+    });
+  });
+});
+
+// ── STOP FIDELITY (2026-09-22) ──────────────────────────────────────────────
+//
+// The replay has always computed `bar.low <= slPrice` and then thrown the
+// answer away, which left the PAPER book the only one without a bar-accurate
+// stop: its stop is one price from the batched ticker, sampled every 5 minutes,
+// so a wick that touches the stop and recovers inside that window is invisible
+// while the live book's resting exchange bracket fills it. These pin the fact
+// that the replay now REPORTS the breach, using the trade that exposed it.
+describe("stop-breach reporting", () => {
+  const bar = (i: number, low: number, high: number): RLockBar => ({
+    openTime: i * 300_000,
+    closeTime: i * 300_000 + 299_000,
+    low,
+    high,
+  });
+  const replay = (bars: RLockBar[], side: "LONG" | "SHORT" = "LONG") =>
+    rLockReplayBars({
+      ...(side === "LONG" ? LONG : SHORT),
+      params: P,
+      bars,
+      sinceOpenTime: 0,
+    });
+
+  it("reports a wick that trades through the stop and closes back above it", () => {
+    // DOGE, 2026-09-21 23:33 — the row that exposed this. Entry 0.09984, stop
+    // 0.0983424; the bar wicked to 0.09791 (below the stop) and CLOSED 0.09950
+    // (above it). The live book's bracket filled the wick at −1.02R; paper's
+    // 5-minute ticker sample never saw it and rode the next rally to +3.13R.
+    const wick = bar(1, 0.09791, 0.09950);
+    const out = rLockReplayBars({
+      side: "LONG",
+      entryPrice: 0.09984,
+      slPrice: 0.0983424,
+      params: P,
+      bars: [wick],
+      sinceOpenTime: 0,
+    });
+    expect(out.exit).toBeNull();
+    expect(out.stopBreach).not.toBeNull();
+    expect(out.stopBreach!.price).toBeCloseTo(0.09791, 10);
+    expect(out.stopBreach!.atTime).toBe(wick.closeTime);
+  });
+
+  it("reports nothing while every bar holds above the stop", () => {
+    const out = replay([bar(1, 99.0, 101.0), bar(2, 98.6, 101.5)]);
+    expect(out.stopBreach).toBeNull();
+    expect(out.exit).toBeNull();
+    expect(out.barsRead).toBe(2);
+  });
+
+  it("ENDS the replay at the breach bar — later bars cannot ratchet the peak", () => {
+    // The trade is over at the stop. A later rally must not raise the peak of a
+    // position that no longer exists (that is the exact optimism being removed).
+    const out = replay([
+      bar(1, 97.0, 99.5), // wick through the 98.5 stop
+      bar(2, 100.0, priceAtR("LONG", 5.0)), // a rally the dead trade must not bank
+    ]);
+    expect(out.stopBreach).not.toBeNull();
+    expect(out.barsRead).toBe(1);
+    expect(out.peakR).toBeCloseTo(0, 10);
+  });
+
+  it("breach and lock exit are mutually exclusive", () => {
+    // Unarmed: a bar that wicks through the stop has only the stop to report.
+    const spent = replay([bar(1, 98.0, priceAtR("LONG", 3.0)), bar(2, 98.0, 99.0)]);
+    expect(spent.stopBreach).not.toBeNull();
+    expect(spent.exit).toBeNull();
+
+    // Armed at the 2.5R rung (103.75), and the NEXT bar's favourable extreme is
+    // still at/below that rung while its adverse extreme breaches the stop. The
+    // rung is then the FIRST level hit on the way down, so the trail owns the
+    // bar and no breach is reported — the pre-existing, rung-favouring residual
+    // the lab counts rather than silently reprices.
+    const armed = replay([
+      bar(1, 99.5, priceAtR("LONG", 3.0)),
+      bar(2, 97.0, 103.0),
+    ]);
+    expect(armed.exit?.reason).toBe("Trail Lock");
+    expect(armed.stopBreach).toBeNull();
+  });
+
+  it("books the STOP when one bar spans both ways past an armed rung", () => {
+    // The ambiguous bar: low 97 is below the 98.5 stop AND high 104.8 is above
+    // the armed 103.75 rung — so the intrabar order is unknown. The adverse
+    // extreme is evaluated first and the favourable one cannot breach a rung it
+    // is above, so this resolves to −1R. That matches the harness rule ("the
+    // backtest tests bar.low <= slPrice before it tests the lock, precisely so a
+    // bar that hit BOTH books −1R rather than the rung").
+    const out = replay([
+      bar(1, 99.5, priceAtR("LONG", 3.0)),
+      bar(2, 97.0, priceAtR("LONG", 3.2)),
+    ]);
+    expect(out.exit).toBeNull();
+    expect(out.stopBreach).not.toBeNull();
+  });
+
+  it("mirrors for SHORT (the adverse extreme is the HIGH)", () => {
+    const out = replay([bar(1, 100.0, 102.0)], "SHORT");
+    expect(out.exit).toBeNull();
+    expect(out.stopBreach).not.toBeNull();
+    expect(out.stopBreach!.price).toBeCloseTo(102.0, 10); // the high, not the low
+  });
+
+  it("does not report a breach on a bar that exited on its rung", () => {
+    const out = replay([
+      bar(1, 99.5, priceAtR("LONG", 3.0)),
+      bar(2, priceAtR("LONG", 2.5), priceAtR("LONG", 3.1)), // rung, stop never touched
+    ]);
+    expect(out.exit).not.toBeNull();
+    expect(out.stopBreach).toBeNull();
+  });
+
+  it("rLockStep flags the breach on the DISABLED-lock return too", () => {
+    // A trade with the lock switched off still has a stop, and the caller that
+    // books it must still be able to see the breach.
+    const out = rLockStep({ ...LONG, price: 98.0, params: { startR: 0, stepR: 1, maxR: 6 } });
+    expect(out.exit).toBeNull();
+    expect(out.stopBreached).toBe(true);
+  });
+
+  it("ignores a non-positive price when deciding a breach", () => {
+    const out = rLockStep({ ...LONG, price: 0, params: P });
+    expect(out.stopBreached).toBe(false);
   });
 });

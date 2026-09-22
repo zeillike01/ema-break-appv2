@@ -120,6 +120,13 @@ type LockResolution = {
   lockPrice: number;
   changed: boolean;
   exit: { reason: "Trail Lock" | "R-Lock Max"; rungPrice: number; lockR: number } | null;
+  /**
+   * First bar whose ADVERSE extreme breached the original stop (no lock exit on
+   * that bar). Paper has no exchange bracket, so this is the only bar-accurate
+   * evidence that the stop was hit — see the STOP FIDELITY note in r-lock.ts.
+   * Mutually exclusive with `exit`.
+   */
+  stopBreach: { atTime: number; price: number } | null;
   /** True when the fetched bars spanned the trade and the replay was used. */
   replayed: boolean;
   barsRead: number;
@@ -150,6 +157,7 @@ async function resolveLock(args: {
   let peakR = prev.peakR;
   let lockPrice = prev.lockPrice;
   let exit: LockResolution["exit"] = null;
+  let stopBreach: LockResolution["stopBreach"] = null;
   let replayed = false;
   let barsRead = 0;
 
@@ -173,10 +181,12 @@ async function resolveLock(args: {
     barsRead = r.barsRead;
     if (r.exit) {
       exit = { reason: r.exit.reason, rungPrice: r.exit.rungPrice, lockR: r.exit.lockR };
+    } else if (r.stopBreach) {
+      stopBreach = { atTime: r.stopBreach.atTime, price: r.stopBreach.price };
     }
   }
 
-  if (!exit) {
+  if (!exit && !stopBreach) {
     const s = rLockStep({
       side: args.side,
       entryPrice: args.entryPrice,
@@ -198,6 +208,7 @@ async function resolveLock(args: {
     lockPrice,
     changed: peakR !== prev.peakR || lockPrice !== prev.lockPrice,
     exit,
+    stopBreach,
     replayed,
     barsRead,
   };
@@ -258,6 +269,14 @@ export const layer2ExitTick = action({
     const openTrades: any[] = await ctx
       .runQuery(api.paperTrading.getOpenLayer2Trades)
       .catch(() => []);
+    // `armed` here means "this trade's CONFIG enables the lock" (trailStartR > 0),
+    // not "the lock has ratcheted" — every entry since 2026-09-20 carries
+    // trailStartR, so in practice it is all open trades. That matters beyond the
+    // lock: these are the bars the stop-breach check reads (see STOP FIDELITY in
+    // r-lock.ts), so a trade with the lock disabled falls back to the ticker
+    // sample for its stop. That is the pre-lock-era behaviour, kept deliberately
+    // — those 165 legacy rows ran under it. If the lock is ever switched off in
+    // config, paper's stops revert to 5-minute sampling with it.
     const armed = openTrades.filter((t: any) => rLockEnabled({ startR: t.trailStartR }));
     if (armed.length === 0) {
       // Nothing locked — straight through to the normal exit handling.
@@ -309,16 +328,35 @@ export const layer2ExitTick = action({
           .catch(() => {});
         peakAdvanced++;
       }
-      if (!step.exit) continue;
+      if (!step.exit && !step.stopBreach) continue;
 
-      // FILL AT THE SAMPLED PRICE, NOT AT THE RUNG. The rung decided WHEN to
-      // exit; the fill is a market order at whatever price this 5-minute tick
-      // sampled. The backtest books at the rung (it assumes a resting order),
-      // but booking that here would flatter the book and, worse, make paper
-      // disagree with what the live market order actually fills.
-      const exitPrice = isLong
-        ? price * (1 - EXIT_SLIP_BPS / 10_000)
-        : price * (1 + EXIT_SLIP_BPS / 10_000);
+      // Two ways out of this branch, and they do NOT share a fill rule.
+      //
+      // RUNG BREACH: fill at the SAMPLED price, not at the rung. The rung
+      // decided WHEN to exit; the fill is a market order at whatever price this
+      // 5-minute tick sampled. The backtest books at the rung (it assumes a
+      // resting order), but booking that here would flatter the book and,
+      // worse, make paper disagree with what the live market order fills.
+      //
+      // STOP BREACH: the opposite rule applies, and this branch is the whole
+      // point of the fix. The replay saw the bar's ADVERSE extreme cross
+      // slPrice, which is where a resting stop order fills — and the SAMPLED
+      // price is precisely the thing that missed it. So this books the stop
+      // level plus the same stop-exit slippage `resolveLayer2Exits` uses for
+      // its own SL fills, and stamps the BREACH BAR's closeTime (not `now`),
+      // so the row's session/hour attribution matches when price actually
+      // traded there rather than when the cron happened to notice.
+      const stopOut = !step.exit;
+      const slip = EXIT_SLIP_BPS / 10_000;
+      const exitPrice = stopOut
+        ? isLong
+          ? trade.slPrice * (1 - slip)
+          : trade.slPrice * (1 + slip)
+        : isLong
+          ? price * (1 - slip)
+          : price * (1 + slip);
+      const reason = stopOut ? "Stop Loss" : step.exit!.reason;
+      const exitTime = stopOut ? step.stopBreach!.atTime : now;
       const risk = Math.abs(trade.entryPrice - trade.slPrice);
       const side = isLong ? 1 : -1;
       const notional = trade.entryPrice * trade.sizeCoin;
@@ -329,15 +367,15 @@ export const layer2ExitTick = action({
       const pnlPercent = (pnlUsd / marginUsd) * 100;
       const move = side * (exitPrice - trade.entryPrice);
       const realizedR = risk > 0 ? move / risk : 0;
-      const barsHeld = Math.round((now - trade.entryTime) / 900_000);
+      const barsHeld = Math.round((exitTime - trade.entryTime) / 900_000);
 
       let closeOk = true;
       await ctx
         .runMutation(api.paperTrading.closeTrade, {
           id: trade._id,
           exitPrice,
-          exitTime: now,
-          reason: step.exit.reason,
+          exitTime,
+          reason,
           pnlUsd,
           pnlPercent,
           // The lock tracked the running peak all trade, so it IS the MFE —
@@ -362,9 +400,13 @@ export const layer2ExitTick = action({
       if (!closeOk) continue;
       closed++;
       results.push(
-        `${trade.coin}: ${step.exit.reason} — rung ${step.exit.lockR.toFixed(2)}R breached, filled at ` +
-          `market ${exitPrice.toFixed(4)} (peak ${step.peakR.toFixed(2)}R · ` +
-          `${realizedR.toFixed(2)}R realised)`,
+        stopOut
+          ? `${trade.coin}: STOP — bar ${new Date(exitTime).toISOString().slice(11, 16)}Z ` +
+            `traded ${step.stopBreach!.price.toFixed(6)} through sl ${trade.slPrice.toFixed(6)} ` +
+            `(booked ${exitPrice.toFixed(6)} · ${realizedR.toFixed(2)}R)`
+          : `${trade.coin}: ${reason} — rung ${step.exit!.lockR.toFixed(2)}R breached, filled at ` +
+            `market ${exitPrice.toFixed(4)} (peak ${step.peakR.toFixed(2)}R · ` +
+            `${realizedR.toFixed(2)}R realised)`,
       );
     }
 

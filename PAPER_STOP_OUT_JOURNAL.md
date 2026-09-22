@@ -667,3 +667,145 @@ New surface: `src/lib/run-2sided-score-lab.ts` + `bun run backtest:2sided`.
 - shipped state: **no engine or config change** · `bun tsc -b --noEmit` clean ·
   `bun run test` 32 files / **467 tests passing** (count unchanged — no engine pin was
   added because no engine behaviour changed)
+
+---
+
+## ADDENDUM 2026-09-22 (3) — the paper book's stop could not be hit (`lab:stopfidelity`)
+
+**The question.** Why is the paper book's win rate (54.0%, 335 closed) 11 points above the
+live book's (43.0%, 86 closed)? Restricting paper to the live's window explains only ~3 of
+those points (50.8%, n=193). On the 46 signals BOTH books took, paper won **43.5%** where
+live won **39.1%**, at a mean **−0.214 R/trade**. So most of the gap is not the window and
+not selection. It is execution, on identical signals.
+
+**The answer is mechanical, and it is in the exit path.**
+
+| | how its stop is enforced |
+|---|---|
+| **live** | a real SL/TP bracket resting on MEXC (`exchangeStop`); the 15m exit tick is a *backstop* ("the SL/TP brackets are attached ON the exchange — this tick is the backstop, not the primary protection"). A wick fills it. |
+| **paper** | **no bracket at all.** `rLockExit.ts`: "Paper has NO exchange bracket, so this tick is its only exit path." The stop is `price <= slPrice` against a batched ticker snapshot polled every **5 minutes** (`layer2-exit-tick` → `resolveLayer2Exits`, `fetchAllTickers`). |
+
+So a wick that touches the stop and recovers inside a 5-minute window is **visible to live
+and invisible to paper**.
+
+**The proof case — DOGE, entered 2026-09-21 23:33 UTC** (bars pulled from MEXC, not inferred):
+
+| | stop | outcome |
+|---|---|---|
+| paper | 0.0983424 | exited 04:12 @ 0.10453 → **+3.13R** (Trail Lock) |
+| live | 0.0982341 | exited 01:33 @ 0.0982 → **−1.02R** |
+| **actual 01:15 bar** | — | **low 0.09791** (through BOTH stops), **close 0.09950** (above both) |
+
+Live was right. Paper's sampler never saw the wick and rode the 04:00 rally to +3.13R — a
+4.15R swing on one trade, entirely an artifact of the poll interval.
+
+**The replay was already computing the answer, and throwing it away.** `rLockBarStep` tests
+`bar.low <= slPrice` on EVERY 5-minute bar — and `rLockStep` step 0 then "stands down and
+lets the book's own stop logic own the outcome". That is correct in principle: the backtest
+books −1R on such a bar, and the live book's bracket fills it. But the paper book's "own
+stop logic" WAS the ticker sample. Paper was the one book where the documented rule was not
+executed.
+
+Note the bias is **one-sided, and in the flattering direction**: paper's trailing *peak* is
+rebuilt from 5-minute bar replay (so it sees favorable wicks) while its *stop* is a ticker
+sample (so it misses adverse ones).
+
+**The live book's own labels corroborate it from the other side.** 36 of 86 live exits carry
+the shrug `"Closed on exchange (manual / TP-SL / liquidation)"`, and **23 of those 36 exited
+at or below their own recorded stop price** — real stop-outs arriving through the exchange
+bracket rather than the engine's label. Paper had **zero** unlabeled exits (all 335
+engine-labeled).
+
+### The fix — paper only, live untouched
+
+`stopBreached` is now a reported fact rather than a discarded one:
+
+- `src/lib/r-lock.ts` — `rLockStep` returns `stopBreached` on every path (including the
+  disabled-lock early return, since a stop is a property of the sample, not the lock
+  params); `rLockBarStep` surfaces it; `rLockReplayBars` returns `stopBreach
+  { atTime, price }` for the first bar whose adverse extreme crossed the stop and **ends the
+  replay there** (later bars must not ratchet the peak of a position that no longer exists).
+- `src/convex/rLockExit.ts` — `resolveLock` surfaces it; `layer2ExitTick` (paper) books a
+  Stop Loss at the **stop level + slippage** (not at the sampled price, which is the thing
+  that missed the breach) and stamps the **breach bar's `closeTime`**, so the row's
+  session/hour attribution matches when price actually traded rather than when the cron
+  noticed.
+- `liveRLockTick` is **unchanged**: its bracket already owns the stop.
+- **Lock-era semantics are untouched.** A bar that reaches BOTH the armed rung and the stop
+  in one 5-minute window stays rung-favouring — the behaviour the lock's +0.026 R/t edge was
+  measured under. That residual is counted by the lab, not silently repriced.
+
+### The measurement (`lab:stopfidelity`, this 10-day window)
+
+Replays every closed paper trade's real 5-minute bars through the same `rLockReplayBars` the
+engines run. **Coverage 335/335** — nothing excluded, nothing guessed.
+
+| | n | WR | net R | R/trade |
+|---|---|---|---|---|
+| as booked (all rows) | 335 | **54.0%** | 154.4 | 0.461 |
+| bar-accurate stop | 335 | **50.4%** | 119.3 | 0.356 |
+| as booked (lock era, 09-20→09-22) | 171 | 53.2% | 76.9 | 0.450 |
+| bar-accurate stop | 171 | **48.5%** | 52.6 | 0.307 |
+
+**12 trades (3.6%) survived a bar that traded through their own stop — and all 12 were
+booked as WINS.** They carried +22.8R as booked; the bar-accurate rule books −12.2R. Δ
+**−35.1R** (−23% of the book's R). 8 were labelled Trail Lock, 4 Take Profit.
+
+The four largest flips:
+
+| coin | entry (UTC) | booked | corrected |
+|---|---|---|---|
+| ARB | 2026-09-21 11:33 | +3.91R | −1.02R |
+| DOGE | 2026-09-21 23:33 | +3.13R | −1.02R |
+| ARB | 2026-09-20 17:48 | +1.94R | −1.02R |
+| WIF | 2026-09-22 11:48 | +1.77R | −1.02R |
+
+**Sensitivity — the result is not carried by one thin breach**, but it IS concentrated in
+thin ones (the thinnest is 0.015% past the stop, i.e. 1-2 ticks):
+
+| breach depth | flips | WR | net R | Δ |
+|---|---|---|---|---|
+| > 0.00% | 12 | 50.4% | 119.3 | −35.1R |
+| > 0.05% | 8 | 51.6% | 131.9 | −22.5R |
+| > 0.10% | 6 | 52.2% | 136.8 | −17.6R |
+| > 0.25% | 2 | 53.4% | 147.8 | −6.6R |
+
+So the defensible range is **50.4% – 51.6%**, and roughly half the R impact sits in breaches
+shallower than 0.05%. Stated plainly: **~3 points of the paper book's headline win rate is a
+polling artifact**, which is about half the in-window gap to live's 43.0% — the rest being
+live's 7-slot concurrency cap, which took 86 of paper's 193 signals and, on paper's numbers,
+skipped the better half (the skipped rows won 53.1% versus 43.5% on the shared 46).
+
+**Scope limits.** One 10-day window, one book. The lock era only starts 2026-09-20, and 4 of
+the 12 flips are pre-lock-era rows that exited on a fixed Take Profit — so this is not a
+statement about the lock, it is a statement about the stop. The corrected WR is not a
+prediction of the live book: live also pays real entry slippage (entry prices differ from
+paper's on 34 of the 46 shared signals, up to 0.132%) and runs a capacity-constrained
+portfolio, so the corrected paper book is *more comparable*, not *equal*.
+
+## VERIFICATION — paper stop fidelity vs the ticker sample (2026-09-22)
+- date / harness / window / universe: `lab:stopfidelity` (`src/lib/run-paper-stop-fidelity-lab.ts`),
+  `paperTrades` book=layer2 closed with a booked outcome, 2026-09-13 23:31 → 2026-09-22 21:42,
+  30 pairs, **335/335 rows replayed** against real MEXC 5-minute bars
+- parity anchors: the lab reproduces the hand-checked case exactly — DOGE 2026-09-21 23:33,
+  stop 0.0983424, breach at the 01:20Z bar low 0.0979100, corrected −1.02R (live's bracket
+  filled −1.02R; paper booked +3.13R). Second independent agreement: DOGE 2026-09-21 16:18,
+  lab breach bar 16:40Z vs live's recorded exchange fill at 16:48
+- the rule is pinned by tests, not by the lab: `src/lib/__tests__/r-lock.test.ts` — 39 tests,
+  including the wick-and-recover case, the breach-ends-the-replay case, mutual exclusion with
+  lock exits, the same-bar rung-wins residual, the SHORT mirror, and the disabled-lock return.
+  `r-lock-engine-parity.test.ts` (4 tests, 40,000 randomised bars) still shows 0 mismatches,
+  confirming the added field does not move `exit`/`peakR`/`lockPrice` — so the lock's measured
+  edge and the backtest are untouched
+- promotion bar: **NOT APPLICABLE / NOT met as a strategy change** — nothing was promoted.
+  This is a fidelity fix plus its cost measurement. No gate, no parameter, no entry rule changed
+- autopsy: 12 rows (3.6%) flipped; those 12 were 12/12 winners worth +22.8R booked, −12.2R
+  corrected. Kept cohort (323 rows) unchanged. Delta −35.1R on the full book, −22.5R ignoring
+  breaches shallower than 0.05%. No pair/side skew beyond LONG dominance (11 of 12 LONG; the
+  paper book is 304/335 LONG)
+- shipped state: **armed for future paper trades** (bar-accurate stop in `layer2ExitTick`); the
+  historical 335 rows are NOT rewritten — the recorded book stays the record, and the delta is
+  reported by the lab. Live path deliberately untouched. Pre-lock-era trades with the lock
+  disabled still fall back to the ticker sample (documented at the `armed` gate in `rLockExit.ts`)
+- checks: `bun convex dev --once` clean · `bun tsc -b --noEmit` clean ·
+  `bun run test` **36 files / 545 tests passing** (was 36 / 536 — +9 new pins)
