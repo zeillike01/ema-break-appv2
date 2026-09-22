@@ -27,14 +27,14 @@ asia `00:00–06:59`, london `07:00–12:59`, **ldn-ny `13:00–16:59`**, ny `17
 
 ## 2. The session profile
 
-| session | LIVE n | WR | net R | avg R | pooled n | WR | avg R |
-|---|---|---|---|---|---|---|---|
-| asia | 25 | 44.0% | +5.98 | +0.239 | 62 | 58.1% | +0.612 |
-| london | 18 | 55.6% | +10.46 | +0.581 | 56 | 62.5% | **+0.722** |
-| **ldn-ny** | **10** | **0.0%** | **−10.25** | **−1.025** | **30** | **33.3%** | **−0.128** |
-| ny | 24 | 50.0% | +8.75 | +0.365 | 48 | 58.3% | +0.603 |
-| late | 9 | 44.4% | +2.58 | +0.287 | 16 | 50.0% | +0.466 |
-| **total** | **86** | **43.0%** | **+17.52** | +0.204 | **212** | 55.2% | +0.523 |
+| session | UTC | **PHT (UTC+8)** | LIVE n | WR | net R | avg R | pooled n | WR | avg R |
+|---|---|---|---|---|---|---|---|---|---|
+| asia | 00–06:59 | 08:00–14:59 | 25 | 44.0% | +5.98 | +0.239 | 62 | 58.1% | +0.612 |
+| london | 07–12:59 | 15:00–20:59 | 18 | 55.6% | +10.46 | +0.581 | 56 | 62.5% | **+0.722** |
+| **ldn-ny** | **13–16:59** | **21:00–00:59** | **10** | **0.0%** | **−10.25** | **−1.025** | **30** | **33.3%** | **−0.128** |
+| ny | 17–21:59 | 01:00–05:59 | 24 | 50.0% | +8.75 | +0.365 | 48 | 58.3% | +0.603 |
+| late | 22–23:59 | 06:00–07:59 | 9 | 44.4% | +2.58 | +0.287 | 16 | 50.0% | +0.466 |
+| **total** | — | — | **86** | **43.0%** | **+17.52** | +0.204 | **212** | 55.2% | +0.523 |
 
 `ldn-ny` is the only negative bucket in **both** books. Pooled, ldn-ny vs the other four buckets:
 gap **−0.758R, one-sided permutation p = 0.0036** (n=30).
@@ -56,6 +56,13 @@ That is exactly "no entries 13:00–16:59Z" — **no code change needed**. The g
 (`strategyEngine` blocks a side when `allowedSessions.length > 0` and the entry's session is not in
 the list; an empty list is unrestricted, which is the current live row). One call:
 `updateConfig { book: "live", longSessions: [...] }`.
+
+**In Philippine time (UTC+8, no DST — fixed year-round):** the blocked window is
+**9:00 PM – 12:59 AM PHT**, and the run window is **1:00 AM – 8:59 PM PHT**. Every one of live's ten
+`ldn-ny` losses falls between **21:03 PHT and 00:48 PHT**. The wider 12:00–17:59Z alternative is
+**8:00 PM – 1:59 AM PHT**. Best single hour pooled is 10:00Z = **6:00 PM PHT** (n=16, 81% WR,
++1.278 avgR); the overnight block 20:00–21:00Z = **4:00–5:00 AM PHT** is the next best (+1.114,
++1.379), so the hours a Manila-based trader would sleep through are among the book's best.
 
 **Set the paper row to match**, or the two books diverge on a *strategy* knob immediately after the
 blocklist divergence was closed — and paper's record stops being evidence about live.
