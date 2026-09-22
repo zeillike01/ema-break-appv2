@@ -410,3 +410,221 @@ cluster *and* the runners that pay for it.
   replayed under the CURRENT config (a consistent lens, per the existing backfill's own note)
 - checks: `bun convex dev --once` clean · `bun tsc -b --noEmit` clean · `bun run test` → 31 files /
   444 tests passing
+
+---
+
+# AUDIT 2026-09-22 — full live ledger re-audit (75 rows / 72 closed / 3 open)
+
+**Source:** `liveEngine:getLiveTradesRaw` (75 rows) cross-checked against `getLiveClosedStats`
+(72 closed · 32 wins · +$2.35). Window **2026-09-19 17:03 → 2026-09-22 05:03** (2.5 days).
+This supersedes the 61-trade read-through above — the ledger grew by 11 closes, and one defect
+found here is new.
+
+## 0. Headline
+
+| metric | value |
+|---|---|
+| closed / open | 72 / 3 |
+| net | **+20.79R · +$2.35** |
+| win rate | 44.4% (32W / 40L) — break-even at these averages is **34.7%**, cushion 9.7 pts |
+| avg win / avg loss | +1.93R / −1.03R |
+| max drawdown | **7.11R** |
+| leverage / stop | 33× on every row · stop **exactly 1.500%** on all 75 (≈1.43 ATR(15m)) |
+| risk per trade | $0.127 – $0.176 (flat 1.5% of balance — uniform, no sizing defect) |
+| cron health | `live-rlock-tick` **330 runs, zero missed 5-min slots**; `live-exit` 109; `live-entry` 110 |
+
+## 1. The ledger is internally consistent — and its entry risk is clean
+
+Before the defects, the things that check out:
+
+- **R arithmetic**: `realizedR == (exitPrice − entryPrice) / riskPx` on **72 of 72** rows (0 mismatches).
+- **No duplicate trades**: 0 duplicate `externalOid`, 0 duplicate `orderId`, 0 rows sharing
+  `coin + signalTime`.
+- **Sizing is uniform**: risk USD per trade spans 1.38× ($0.127–$0.176) — no outsized bet.
+- **Stop geometry holds**: 35 of 40 losers exit within 0.1R of −1.00R; the four worse ones are
+  −1.11/−1.13/−1.11/−1.22R (slippage, not rule breaks). No winner exceeds the 6R max target.
+- **Cron integrity**: `live-rlock-tick` ran 330 times across 329 expected 5-minute slots — the
+  trail monitor did **not** stall. `cronHeartbeats` confirms it.
+
+## 2. DEFECT — 6 winning exits contradict their own stored trail state (+15.40R = 74% of net)
+
+This is the finding that matters. Six closed winners carry trail state that is **arithmetically
+impossible** for a trail the 5-minute monitor observed:
+
+| coin | exit (UTC) | lockR | fillR | peakR | fill − lock | exitOrderId |
+|---|---|---|---|---|---|---|
+| SUI | 09-21 00:33 | 1.50 | **3.16** | 1.71 | **+1.66** | **none** |
+| SUI | 09-21 06:33 | 1.75 | **2.77** | 1.97 | +1.02 | **none** |
+| TAO | 09-21 08:48 | 2.25 | **2.70** | 2.34 | +0.45 | **none** |
+| APT | 09-21 11:18 | 1.75 | **2.10** | 1.85 | +0.35 | **none** |
+| SUI | 09-21 11:18 | 1.50 | **2.25** | 1.56 | +0.75 | **none** |
+| SUI | 09-22 00:33 | 2.00 | **2.41** | 2.02 | +0.41 | **none** |
+
+Why each part is a contradiction:
+
+1. **`realizedR > trailPeakR`.** `setLiveTrailState` writes `trailPeakR` and `trailLockPrice` in
+   **one atomic patch**, and the peak is a running max. A fill above the recorded peak means the
+   monitor never saw the price the position actually exited at.
+2. **The fill is ABOVE the recorded lock.** The r-lock closes at **market on a lock breach**
+   (price ≤ lock for a long), so a rung-triggered fill lands *at or below* the rung — which is
+   exactly what the 20 correctly-labelled rows show. A fill 0.35–1.66R **above** the rung cannot
+   be the lock firing.
+3. **No `exitOrderId`.** The 20 rung-labelled rows all carry one; these six carry none, so the
+   bot recorded placing **no close order**. They are labelled *"Closed on exchange (manual /
+   TP-SL / liquidation)"* and reconciled from deal history.
+4. **The exchange bracket doesn't explain it either**: on these rows the exchange SL is the crash
+   floor at −1R and the TP sits at the 6R max target. The fill is in neither place.
+
+**Provenance is not recoverable from the ledger.** Only two modules can place real orders
+(`liveBroker.ts`, `rLockExit.ts`) — the proxy/paper books are simulated, so no second engine can
+have closed them. That leaves a manual close on MEXC or an unrecorded exchange event, and the
+DB stores **no per-tick audit trail** (only a job heartbeat, not a per-run outcome) to say which.
+
+**Impact:** these six rows are **+15.40R of the book's +20.79R**. The honest sentence is not
+"the lock banked +49.85R" — it is **"the lock banked the rungs it recorded, and 74% of the book
+was realised on exits above those rungs, unattributed."** The cash is real (reconciled from deal
+history, R-consistent to the row's own riskPx); the *causal claim* is not yet supported.
+
+## 3. DEFECT — the trail's stored peak under-records what the position did (14 of 23)
+
+Recomputed each trail trade's true maximum favourable excursion from **MEXC 5-minute bars**
+between entry and exit and compared it to the ledger's `trailPeakR`:
+
+- **14 of 23** measurable trail trades under-record the peak; **7 of them by more than 0.75R**
+  (largest gaps: SUI 09-20 23:48 **2.27R**, SUI 09-21 05:03 **1.16R**, SUI 09-21 22:33 **1.13R**,
+  AVAX 09-20 20:03 **1.13R**, APT 09-21 10:03 **1.29R**).
+- The six rows in §2 are exactly the large-gap rows — so §2 and §3 are one mechanism, not two.
+
+**Cause is the design, not a stalled job** (heartbeat proved 330/330 runs): the tick samples **one
+price per 5 minutes**, and `r-lock.ts` checks a *stored-lock breach* **before** it may ratchet the
+peak — so a spike-and-return inside one interval is invisible to both the peak and the rung. A
+5-minute bar *high* is by construction ≥ any single sample inside it.
+
+**Why it matters:** the trail is the entire edge (see §5). Its stored peak is the number every
+"the lock is why this works" claim is measured on, and it is a **lower bound**, not a record.
+
+### The measurable cost of the sampled fill (on the 20 correctly-labelled rows)
+
+The r-lock closes at market, not at the rung. Fill vs rung on the 20 rung-labelled exits:
+**−0.04R to −0.90R, average −0.31R, −6.13R total.** That is the price of a 5-minute poll on a
+breached rung, now quantified instead of assumed. (The six §2 rows run the other way, +4.64R
+*above* their rungs — and are unattributed, so they do not offset it in any explained way.)
+
+## 4. DEFECT (unchanged, third audit) — 47% of exits still carry the generic label
+
+| label | n | reconciled as |
+|---|---|---|
+| `Closed on exchange (manual / TP-SL / liquidation)` | **34 (47%)** | 24 SL · 4 TP · **6 trail** |
+| `Stop Loss` | 16 | 16 SL |
+| `Trail Lock` | 20 | 20 trail |
+| `Take Profit` | 2 | 2 TP |
+
+All 34 are reconstructable by comparing the fill to the row's own bracket — the one-line fix
+proposed in the first audit. It is still the cheapest defect in the book, and §2 shows it now
+also hides real inconsistency rather than merely a label.
+
+## 5. Where the P&L actually comes from (true families, reconciled)
+
+| family | n | net R | WR | share of net |
+|---|---|---|---|---|
+| Stop loss (fixed −1.5%) | 40 | **−41.03** | 0% | −197% |
+| Take profit (all pre-lock, fixed 2R) | 6 | **+11.96** | 100% | 58% |
+| Trail family (rung + above-rung) | 26 | **+49.85** | 100% | **240%** |
+
+The trail family is **>100% of the book** and is the only reason it is positive. Two era notes:
+
+- **All 6 TP exits are pre-r-lock rows** (`trailStartR` unset, TP placed at 2.00R). The r-lock era
+  places TP at the 6R max target instead — so the fixed-TP regime is the 17-row-era, and it nets
+  +0.48R over 17 trades vs **+20.31R over 55** in the r-lock era. Same venue, same period: the
+  lock is the whole difference.
+- **0 of 29 r-lock-era losers ever reached a 1.5R peak** — the lock never armed on a single loss.
+  It is structurally incapable of causing one; only 5 losers touched even 1.0R.
+
+### And the only variable that separates winners from losers is TIME
+
+Every entry feature is flat again (wins vs losses, t-stat): ATR 1.172/1.186 (t=−0.15), book
+imbalance 0.500/0.467 (t=1.06), spread 0.0150/0.0171 (t=−0.85), dist-to-swing-S/R 3.48/2.71
+(t=1.42), funding identical, OI t=0.50, 4H-EMA distance t=−1.06. **Hold time separates at
+t=2.70**, and the buckets are strictly monotone:
+
+| hold | n | net R | WR |
+|---|---|---|---|
+| < 1h | 19 | **−7.65** | 21% |
+| 1–2h | 19 | +6.35 | 42% |
+| 2–4h | 24 | +10.90 | 54% |
+| > 4h | 10 | **+11.20** | **70%** |
+
+The book's losses are trades that died inside an hour; its profits are trades that were given time.
+That is the same conclusion as the entry-lever audits (vol gate, cooldown, breaker, 4H threshold,
+veto latch, StochRSI, RSI pullback): **nothing visible on the entry candle predicts the outcome.**
+
+## 6. The mistakes, ranked
+
+1. **The six above-lock winners (§2)** — +15.40R, **74% of net**, no provenance and no audit trail.
+   The single most valuable fix: assert `realizedR ≤ trailPeakR` at close and label any breach
+   above the recorded rung as its own reason instead of the generic string.
+2. **The generic exit label (§4)** — 47%, third audit running, one-line bracket comparison.
+3. **Peak under-recording (§3)** — 14 of 23 trail trades, one of them by 2.27R. Either shorten the
+   r-lock cadence or record the bar high between samples; today the stored peak is a lower bound.
+4. **The sampled fill costs 0.31R per rung exit** (§5) — −6.13R over 20 rows, and it grows with the
+   poll interval. Worth paired against the r-lock cadence.
+5. **Zero shorts in 75 entries.** The short rules have **no live evidence at all** — untested, not
+   validated. Every number in this journal is a long-only result.
+6. **TIA: −6.64R over 9 trades, WR 11%** — the only structurally negative pair; SUI +10.79R,
+   DOGE +7.95R, PUMP +4.25R, TAO +2.06R are all green. Same shape as the paper book's TIA problem.
+7. **London–NY overlap: 8 trades, −8.22R, WR 0%.** A clean 0-for-8. Small n, but it is the only
+   session bucket that is both large enough to see and uniformly negative (asia 38% WR, ny 50%,
+   london 73%).
+8. **`btcTrendAtEntry = "chop"`: 7 trades, −4.37R, WR 14%** — the only regime tag that loses.
+   Note only 7 of 72 rows carry it, so this is a tag the entry filter almost never produces.
+
+### Still acquitted (do not "fix" these)
+
+- **Entry features** — §5, flat for the fourth time.
+- **Churn / re-entry** — 35 same-coin re-entries inside 4h net **+14.30R**; 8 bars took more than
+  one entry (max 5 at 09-19 17:00: AVAX/INJ/SUI/TIA/TAO). Same as before: do **not** port the
+  paper book's anti-churn rule.
+- **Sizing** — flat 1.5% risk, 33×, $0.13–$0.18/trade: no defect.
+- **Funding** — positive on **70 of 70** entries (longs always pay), mean 7.9e-5/8h ≈ $0.0001 on a
+  $10 notional. Immaterial at this size.
+
+## 7. The drawdown is unchanged and still one run
+
+max drawdown **7.11R**: peak **+22.03R at 09-21 15:17**, trough at 17:48, seven consecutive losers
+of −1.00 to −1.02R (INJ, SUI, DOGE, TAO, APT, TIA, SUI). Same 09-21 15:00 cluster as the previous
+audit — the earlier conclusion (a market-wide one-bar whipsaw with the stop at 1.43 ATR) stands and
+is not re-litigated here.
+
+## 8. Not reconcilable — cash vs ledger
+
+The ledger says net **+$2.35**; the wallet reads **$11.16**. The DB stores no starting balance,
+no deposit/withdrawal record and no settlement table, and the same wallet holds unrelated assets
+(STETH, CRO, MXSOL, TAO, PAXG, CRV, SHIB). **"The book is up $2.35 in cash" is unverified.** If the
+book is meant to be auditable in money as well as in R, the account needs a recorded baseline.
+
+## 9. The three open rows (excluded from all numbers above)
+
+| coin | entry | since | peak | lock |
+|---|---|---|---|---|
+| TIA | 0.438 | 09-21 23:03 | 1.08R | unarmed |
+| PUMP | 0.004419 | 09-22 04:18 | 1.16R | unarmed |
+| TAO | 311.24 | 09-22 04:18 | 0.45R | unarmed |
+
+All three below the 1.5R arming threshold — consistent with §5 (the lock never arms on a loser).
+
+## VERIFICATION — full live ledger audit
+- date / source / window: 2026-09-22 · `liveEngine:getLiveTradesRaw` (75 rows) + `getLiveClosedStats`
+  (72 closed / 32 wins / +$2.35) · 2026-09-19 17:03 → 2026-09-22 05:03 (2.5 days)
+- internal consistency: R arithmetic **72/72 exact** (`realizedR == (exit−entry)/riskPx`); 0 duplicate
+  oids / orderIds / coin+signalTime; stop **exactly 1.500%** on all 75 rows; risk $0.127–$0.176
+- reconcile method: fill vs the row's own `slPrice`/`tpPrice`/`trailLockPrice` at 0.5% tolerance →
+  40 SL / 6 TP / 26 trail; generic label 34/72 (47%) = 24 SL + 4 TP + 6 trail
+- §2 evidence: 6 rows with `realizedR > trailPeakR`, none with `exitOrderId`, fill 0.35–1.66R above
+  recorded lock. Only `liveBroker.ts` and `rLockExit.ts` can place orders (proxy/paper simulated),
+  so no second engine is implicated; provenance **not determinable** from stored data
+- §3 evidence: MEXC 5-minute bars, entry→exit, true MFE vs `trailPeakR`; 14/23 under-recorded,
+  7 by >0.75R. `cronHeartbeats`: `live-rlock-tick` **330 runs vs 329 expected slots** → no stall
+- shipped state: **no code changed by this audit** (read-only). Defects 1–4 are proposals, not edits
+- caveats: 2.5 days, 72 closes, **long-only** (no short evidence); sessions/coins are single-digit n
+  except SUI (14); cash reconciliation impossible (no baseline, §8)
+- checks: not re-run — this audit touched no source file
