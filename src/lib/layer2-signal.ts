@@ -9,10 +9,18 @@
  * Keeping this module pure (no Convex imports, no I/O) means the live engine
  * can import it from a "use node" action file, and any change to scoring or
  * defaults lands on paper + live together. The live book intentionally runs
- * the exact same config doc (strategyConfig "ema-momentum") that the paper
- * Layer 2 panel edits, so a live entry is what paper would have printed if
- * orders were real.
+ * the same SCORING here, but NOT the same stored config doc: since 2026-09-08
+ * each book reads its own row (paper "ema-momentum", live "live"), so a panel
+ * edit on one book cannot leak into the other. The one exception is the
+ * blocklist, which getConfig unions across both rows at read time — policy
+ * lists must not diverge per book (2026-09-22: they had diverged 2 vs 21 and
+ * the paper book spent 57% of its entries on pairs live refuses).
  */
+
+import { wilderRsi } from "./wilder-rsi";
+
+// Re-exported so every existing importer keeps resolving it from here.
+export { wilderRsi };
 
 export interface StrategyConfig {
   emaFast: number;
@@ -725,34 +733,6 @@ export interface SignalResult {
   rsiLongBlocked: boolean; // RSI(7) wick-guard veto fired (long side only)
   rsiPullbackBlocked: boolean; // RSI pullback band veto fired (either side)
   trendBlocked: boolean;   // hard EMA trend gate fired (either side)
-}
-
-/**
- * Wilder-smoothed RSI over a full close series, anchored to the last bar.
- * The SAME recursion the RSI(7) wick guard uses inline and the one
- * htf-advisor's `rsiSeries` walks — seeded from the first `period` changes and
- * then smoothed (6/7)^k, so a 400-bar series is indistinguishable from a
- * 1000-bar replay (the 2026-09-10 wick-guard audit). Returns null when the
- * series is too short to carry a reading: the callers treat null as NO
- * OPINION (fail open), never as a silent veto.
- */
-export function wilderRsi(closes: number[], period: number): number | null {
-  if (!(period > 1) || closes.length < period + 2) return null;
-  let avgG = 0;
-  let avgL = 0;
-  for (let i = 1; i <= period && i < closes.length; i++) {
-    const ch = closes[i] - closes[i - 1];
-    if (ch >= 0) avgG += ch;
-    else avgL -= ch;
-  }
-  avgG /= period;
-  avgL /= period;
-  for (let i = period + 1; i < closes.length; i++) {
-    const ch = closes[i] - closes[i - 1];
-    avgG = (avgG * (period - 1) + Math.max(ch, 0)) / period;
-    avgL = (avgL * (period - 1) + Math.max(-ch, 0)) / period;
-  }
-  return avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
 }
 
 export function computeLayer2Signal(
