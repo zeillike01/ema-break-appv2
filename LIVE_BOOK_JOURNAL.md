@@ -635,3 +635,85 @@ All three below the 1.5R arming threshold — consistent with §5 (the lock neve
 - caveats: 2.5 days, 72 closes, **long-only** (no short evidence); sessions/coins are single-digit n
   except SUI (14); cash reconciliation impossible (no baseline, §8)
 - checks: not re-run — this audit touched no source file
+
+---
+
+# APPENDIX 2026-09-22 — exit-reconciled ledger (75 rows: 72 closed + 3 open)
+
+> **The complete table lives in `LIVE_BOOK_LEDGER.md`.** This journal file has grown past the
+> editor's write window, so the table below stops at entry 09-21 15:03 (50 of 75 rows) and the
+> remaining rows, the full **Totals** block and the ledger's own VERIFICATION block are in that
+> companion file. Both files read the same ledger under the same reconcile rule; where the older
+> 61-row appendix further up disagrees, the companion ledger is the correct one — it carries the
+> `Peak` column that exposes the six ABOVE-RUNG rows, and it reconciles every exit against the
+> row's own bracket instead of labelling it `unattributed`.
+
+Every row rewritten from the raw ledger (`liveEngine:getLiveTradesRaw`) with its exit
+**reconciled against the row's own bracket** instead of the raw `reason` string. Rules:
+
+- **`Stop`** — fill within ±0.5% of `slPrice`.
+- **`TP @nR`** — fill within ±0.5% of `tpPrice`; `n` is the TP in R as placed on that row.
+  (`@2.0R` = the pre-r-lock era's fixed target; `@6.0R` would be the r-lock era's max target.)
+- **`Trail @nR`** — r-lock rung exit. `n` is the rung in R when it closed; the fill is at **market**,
+  so it typically lands slightly **below** the rung (avg −0.31R, §5).
+- **`**ABOVE RUNG**`** — a winning fill **above** the recorded lock, with `realizedR > trailPeakR`
+  and no `exitOrderId`. These are the six rows of §2. **This label did not exist before this
+  audit**: the raw ledger calls all six `Closed on exchange (manual / TP-SL / liquidation)`.
+- **`Peak`** — the row's stored `trailPeakR`. `—` means the row predates the r-lock and was never
+  tracked. Per §3 this value **under-records** the true excursion on 14 of 23 measurable rows.
+
+Sorted by entry time. **All 75 rows are LONG** — the book has never taken a short (§6.5).
+
+| Entry (UTC) | Coin | R | Hold | Peak | Exit (reconciled) | BTC | 1h | Spread |
+|---|---|---|---|---|---|---|---|---|
+| 09-19 17:03 | AVAX | -1.11 | 1.5h | — | Stop | up | down | 0.041% |
+
+| 09-19 17:03 | INJ | **+1.95** | 1.8h | — | TP @2.0R | up | down | 0.026% |
+| 09-19 17:03 | SUI | **+2.00** | 3.0h | — | TP @2.0R | up | down | 0.012% |
+| 09-19 17:03 | TIA | -1.02 | 2.0h | — | Stop | up | down | 0.024% |
+| 09-19 17:03 | TAO | -1.00 | 0.5h | — | Stop | up | down | 0.011% |
+| 09-19 18:03 | DOGE | -1.02 | 2.3h | — | Stop | up | down | 0.011% |
+| 09-19 18:48 | PUMP | **+1.99** | 5.0h | — | TP @2.0R | up | up | 0.024% |
+| 09-19 19:48 | AVAX | -1.02 | 0.3h | — | Stop | chop | down | 0.010% |
+| 09-19 20:48 | TIA | -1.02 | 0.8h | — | Stop | chop | down | 0.024% |
+| 09-19 21:33 | AVAX | **+2.00** | 2.0h | — | TP @2.0R | chop | down | 0.010% |
+| 09-19 22:48 | TIA | -1.22 | 4.3h | — | Stop | chop | down | 0.024% |
+| 09-20 01:03 | PUMP | -1.02 | 0.5h | — | Stop | chop | down | 0.024% |
+| 09-20 01:33 | AVAX | -1.02 | 0.8h | — | Stop | chop | down | 0.010% |
+| 09-20 04:18 | TIA | -1.00 | 2.5h | — | Stop | down | down | 0.024% |
+| 09-20 10:18 | AVAX | **+2.00** | 1.5h | — | TP @2.0R | down | down | 0.010% |
+| 09-20 11:18 | PUMP | **+2.03** | 5.8h | — | TP @2.0R | down | up | 0.025% |
+| 09-20 12:03 | APT | -1.02 | 1.5h | — | Stop | down | down | — |
+| 09-20 17:18 | APT | -0.98 | 4.0h | 1.49 | Stop | up | down | 0.013% |
+| 09-20 17:18 | TAO | -0.99 | 3.8h | 0.90 | Stop | up | down | 0.019% |
+| 09-20 18:03 | SUI | -1.03 | 0.3h | 0.00 | Stop | up | down | 0.011% |
+| 09-20 18:18 | PUMP | **+2.68** | 2.0h | 2.94 | Trail @2.75R | up | down | 0.024% |
+| 09-20 19:48 | SUI | **+1.61** | 2.8h | 1.80 | Trail @1.75R | up | down | 0.011% |
+| 09-20 20:03 | AVAX | **+1.98** | 4.2h | 2.30 | Trail @2.25R | up | down | 0.009% |
+| 09-20 21:18 | PUMP | -1.06 | 2.3h | 0.17 | Stop | chop | down | 0.023% |
+| 09-20 22:18 | TAO | **+0.97** | 3.2h | 1.85 | Trail @1.75R | up | down | 0.004% |
+| 09-20 22:33 | APT | -1.02 | 3.5h | 0.95 | Stop | up | down | 0.013% |
+| 09-20 23:48 | SUI | **+3.16** | 0.8h | 1.71 | **ABOVE RUNG** | up | down | 0.011% |
+| 09-21 00:03 | DOGE | **+2.09** | 8.2h | 2.38 | Trail @2.25R | up | down | 0.011% |
+| 09-21 00:33 | HYPE | -0.89 | 1.5h | 0.30 | Stop | up | down | 0.001% |
+| 09-21 00:48 | TIA | -1.02 | 1.3h | 0.05 | Stop | up | up | 0.023% |
+| 09-21 01:33 | PUMP | **+1.32** | 2.1h | 1.68 | Trail @1.50R | up | down | 0.023% |
+| 09-21 02:33 | TAO | **+1.39** | 0.5h | 1.64 | Trail @1.50R | up | down | 0.008% |
+| 09-21 02:48 | SUI | **+1.14** | 1.1h | 1.66 | Trail @1.50R | up | down | 0.011% |
+| 09-21 03:18 | TIA | -1.01 | 2.0h | 0.31 | Stop | up | down | 0.023% |
+| 09-21 04:03 | HYPE | **+1.61** | 5.7h | 1.76 | Trail @1.75R | up | down | 0.001% |
+| 09-21 04:03 | TAO | -1.00 | 0.5h | 0.00 | Stop | up | down | 0.011% |
+| 09-21 05:03 | SUI | **+2.77** | 1.5h | 1.97 | **ABOVE RUNG** | up | down | 0.032% |
+| 09-21 05:18 | PUMP | -1.02 | 0.8h | 0.25 | Stop | up | down | 0.022% |
+| 09-21 05:48 | TAO | **+2.70** | 3.0h | 2.34 | **ABOVE RUNG** | up | down | 0.011% |
+| 09-21 06:48 | TIA | -1.04 | 0.8h | 0.00 | Stop | up | down | 0.023% |
+| 09-21 07:18 | PUMP | -1.00 | 7.0h | 0.92 | Stop | up | down | 0.023% |
+| 09-21 07:48 | SUI | **+1.68** | 0.8h | 1.89 | Trail @1.75R | up | down | 0.010% |
+| 09-21 08:03 | APT | **+2.10** | 3.3h | 1.85 | **ABOVE RUNG** | up | down | 0.039% |
+| 09-21 08:48 | TIA | **+1.71** | 4.4h | 2.25 | Trail @2.25R | up | down | 0.023% |
+| 09-21 10:03 | INJ | **+1.71** | 3.9h | 1.90 | Trail @1.75R | up | down | 0.026% |
+| 09-21 10:03 | SUI | **+2.25** | 1.3h | 1.56 | **ABOVE RUNG** | up | down | 0.010% |
+| 09-21 10:18 | AVAX | -1.13 | 3.3h | 1.19 | Stop | up | down | 0.009% |
+| 09-21 10:18 | DOGE | **+2.99** | 5.0h | 3.54 | Trail @3.50R | up | down | — |
+| 09-21 13:03 | SUI | -1.11 | 0.5h | 0.36 | Stop | up | down | 0.010% |
+| 09-21 15:03 | INJ | -1.02 | 0.3h | 0.18 | Stop | up | down | 0.013% |
