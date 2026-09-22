@@ -266,6 +266,28 @@ export interface StrategyConfig {
   shortTrendGate: boolean;
 }
 
+/**
+ * Union of two blocklists — sorted, de-duplicated.
+ *
+ * Used by the paper row's convergence to the live row's list
+ * (ensureLayer2BlocklistParity, strategyEngine.ts). Per-book config rows are
+ * right for strategy knobs (sessions, side switches, EMAs — that is why the
+ * console edits one book at a time) and wrong for a SAFETY list: by 2026-09-19
+ * the live row blocked 21 pairs while the paper row blocked 2, so the paper
+ * book — the bed every gate is validated on — took 115 of its next 201 entries
+ * (57%) on pairs the live book refuses to trade at all.
+ *
+ * The union is MONOTONE: it can only grow. Adding a pair to either list blocks
+ * it on both, while REMOVING one takes an edit to both. A list that can shrink
+ * from one side alone is how the divergence happened in the first place.
+ */
+export function blocklistUnion(
+  a: readonly string[],
+  b: readonly string[],
+): string[] {
+  return [...new Set([...a, ...b])].sort();
+}
+
 export const DEFAULT_CONFIG: StrategyConfig = {
   // EMA speed (2026-09-08): 7/30 → 5/20 now that the HTF advisor gates
   // entries. Measured on the run-ema-fast-sweep counterfactual over 245

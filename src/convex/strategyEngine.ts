@@ -42,6 +42,7 @@ import {
   resolveConfig,
   resolvePaperConfig,
   resolveFundingRate,
+  blocklistUnion,
 } from "../lib/layer2-signal";
 // R-lock trailing exit (2026-09-20) — see src/lib/r-lock.ts.
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
@@ -197,6 +198,44 @@ export const getConfig = query({
     const existing = await readConfigRow(ctx, name);
     if (existing) {
       const merged = { ...DEFAULT_CONFIG, ...existing }; // default-merge so docs predating a new field never surface undefined/0
+      // ── BLOCKLIST PARITY (2026-09-22) ──
+      // Per-book config rows are right for strategy knobs (sessions, side
+      // switches, EMA periods) — that is why the console edits one book at a
+      // time. They are WRONG for a SAFETY list, and this is where that broke:
+      // by 2026-09-19 the live row blocked 21 pairs while the paper row blocked
+      // 2 (ENA, JASMY), so the paper book — the bed every gate in this system is
+      // validated on — took 115 of its next 201 entries (57%) on pairs the live
+      // book refuses to trade at all.
+      //
+      // Measured out-of-sample on paper's own record (src/lib/run-portfolio-gate-lab.ts,
+      // --since=2026-09-19T04:27Z, the stamp on the live list):
+      //   blocked cohort  115 trades  WR 45.3%  +0.223 R/trade
+      //   kept cohort      86 trades  WR 55.8%  +0.556 R/trade
+      //   as booked       201 trades  maxDD 14.09R  R/DD  5.22
+      //   blocked          86 trades  maxDD  6.16R  R/DD  7.77
+      // The full 8.9-day book agrees (R/DD 10.82 → 16.83; WR 53.7% → 64.9%), and
+      // the universe cut carries a structural side effect the lab measured too:
+      // with 10 tradeable crypto pairs a book CANNOT hold more than 10 at once,
+      // against a measured peak of 25 on the 30-pair universe — the exposure
+      // that produced the 2026-09-21 giveback. A concurrency cap on top of it
+      // changes nothing (the lab's "blocklist + ranked cap 10" is identical to
+      // "blocklist" alone), while the cap on its own makes risk-adjusted return
+      // WORSE, FIFO or ranked.
+      //
+      // Resolved at READ time rather than migrated into the row: no writes, no
+      // cron, no race with the tick, and the panel shows the list the gate
+      // actually enforces. Union, and PAPER ONLY — the live row is never
+      // written, so this can never widen what the trading book may do. The
+      // union is monotone: adding a pair to either list blocks it on both, and
+      // REMOVING one takes an edit to both rows. A safety list that can shrink
+      // from one side alone is how this divergence happened.
+      if (name !== "live") {
+        const liveRow = await readConfigRow(ctx, "live");
+        merged.blocklist = blocklistUnion(
+          ((existing as any).blocklist ?? []) as string[],
+          ((liveRow as any)?.blocklist ?? []) as string[],
+        );
+      }
       // HTF advisor default (2026-09-08): paper is the validation bed and
       // live is wired with the same veto layer (2026-09-08, replay-validated
       // on the paper book) — both books start with the advisor ENFORCED;

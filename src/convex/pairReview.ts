@@ -17,6 +17,7 @@
  * Read-only — no cron, no writes, cheap enough to re-run anytime.
  */
 import { query } from "./_generated/server";
+import { blocklistUnion } from "../lib/layer2-signal";
 
 function avg(nums: number[]): number | null {
   if (nums.length === 0) return null;
@@ -44,10 +45,23 @@ interface CoinAgg {
 export const reviewLayer2 = query({
   args: {},
   handler: async (ctx) => {
+    // BOTH layer-2 rows. This review DECIDES the blocklist, and the two books
+    // read different rows (paper "ema-momentum", live "live"), so reporting
+    // one list silently hides the other. 2026-09-22: the lists had diverged
+    // 2 vs 21 and nothing in this panel could show it.
     const cfg = await ctx.db
       .query("strategyConfig")
       .withIndex("by_name", (q) => q.eq("name", "ema-momentum"))
       .first();
+    const liveCfg = await ctx.db
+      .query("strategyConfig")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    const paperList = ((cfg as any)?.blocklist ?? []) as string[];
+    const liveList = ((liveCfg as any)?.blocklist ?? []) as string[];
+    const blocklistDivergence = [...new Set([...paperList, ...liveList])]
+      .filter((p) => !(paperList.includes(p) && liveList.includes(p)))
+      .sort();
 
     const trades = await ctx.db
       .query("paperTrades")
@@ -162,7 +176,18 @@ export const reviewLayer2 = query({
     return {
       config: cfg
         ? {
-            blocklist: (cfg as any).blocklist ?? [],
+            /** What the PAPER gate ENFORCES. getConfig resolves the union of
+             *  the two stored rows at read time, so this is deliberately NOT
+             *  the stored paper row — that would under-report the gate. */
+            blocklist: blocklistUnion(paperList, liveList),
+            /** The raw stored paper row (what a panel save writes back). */
+            paperBlocklist: paperList,
+            /** The raw stored live row — the one that was divergent. */
+            liveBlocklist: liveList,
+            /** Pairs blocked by exactly one book. Non-empty = the paper book is
+             *  trading (or refusing) pairs the live book does not, and no
+             *  measurement taken here transfers. */
+            blocklistDivergence,
             fundingWeight: (cfg as any).fundingWeight ?? null,
             updatedAt: (cfg as any).updatedAt ?? null,
           }
