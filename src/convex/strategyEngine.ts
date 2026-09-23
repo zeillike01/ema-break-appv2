@@ -643,9 +643,17 @@ export const logVeto = mutation({
  * setups a gate REFUSED — the missing half of every A/B in this repo.
  *
  * Bounded: one batched call per tick, capped at MAX_REJECTION_ROWS_PER_TICK
- * rows, and admission-filtered by NEAR_MISS_BAND in processPair. Retention is
- * shorter than the entry log (see cleanup.pruneStrategyRejections) because
- * these rows outnumber entries by roughly two orders of magnitude.
+ * rows, and admission-filtered by NEAR_MISS_BAND in processPair. No separate
+ * prune: these rows ride pruneStrategySignals' 60-day pass like every other
+ * row (a 21-day cap was written first and removed — it could not fire; see the
+ * header note in cleanup.ts).
+ *
+ * MEASURED VOLUME (2026-09-23, 2.2h live): ~5 rows/tick ≈ 500/day at 789B
+ * each ≈ 390 KB/day, against ~68 entries/day. So the gates refuse roughly
+ * SEVEN candidates for every one they accept — ~87% of the decision surface
+ * was unrecorded before this. (The first estimate here — "~29 pairs × 96
+ * ticks ≈ 2,800/day" — assumed every evaluated pair produced a row; the
+ * near-miss band and the blocker test cut it to the observed 5.)
  */
 export const logRejections = mutation({
   args: {

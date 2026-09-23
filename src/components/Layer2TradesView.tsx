@@ -219,11 +219,15 @@ export function Layer2TradesView() {
     (latest: number, state: any) => Math.max(latest, Number(state?.fetchedAt ?? 0)),
     0,
   ) || undefined;
-  // Veto rows (side="VETO") are journal entries, not signals — exclude from
-  // the "Latest signal" health readout so a blocked-only stretch doesn't
-  // report a fresh signal that never traded.
+  // Rows that never opened a trade are NOT signals for the "Latest signal"
+  // health readout: the batched veto journal is tagged side="VETO", and the
+  // numeric decision record (logRejections, 2026-09-23) carries a REAL side
+  // with `entered: false`. Filtering on the side alone — the original test —
+  // therefore counted rejected candidates as fresh signals, which is exactly
+  // the reading this filter exists to prevent. Gate on `entered` instead: a
+  // signal is a row that actually traded.
   const latestSignalAt = signals
-    ?.filter((s: any) => s?.side !== "VETO")
+    ?.filter((s: any) => s?.entered === true)
     .reduce(
       (latest: number, signal: any) => Math.max(latest, Number(signal?.timestamp ?? 0)),
       0,

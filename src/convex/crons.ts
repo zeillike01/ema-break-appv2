@@ -343,13 +343,29 @@ if (CRONS_ENABLED) {
   // ── LIVE CLOSE-ANALYTICS BACKFILL (2026-09-23) ──
   // Fills the paper-parity close-side fields on live rows that lack them
   // (excursion profile, MFE capture, duration, vol delta, cross-asset move,
-  // churn at exit). `mfeR == null` is the work queue, a few rows per run, and
-  // it is idempotent with no cursor — a missed run simply resumes next time.
-  // No-op once caught up. This is a RECORDING job: it changes no gate, no
-  // threshold and no entry, and it never touches an open position.
+  // churn at exit). "Missing any of those three" is the work queue, a few rows
+  // per run, and it is idempotent with no cursor — a missed run simply resumes
+  // next time. No-op once caught up. This is a RECORDING job: it changes no
+  // gate, no threshold and no entry, and it never touches an open position.
+  //
+  // HOURLY, not every 30 min (2026-09-23). This is a REPAIR path, not the
+  // forward path: a trade that closes now gets its analytics inline in
+  // markLiveClosed, so the only rows this job ever sees are ones whose inline
+  // pass failed, plus the pre-parity backlog it has already drained. Its idle
+  // cost is not zero even when the queue is empty — the queue lives in the
+  // action (there is no index on "missing a reading"), so every fire reads the
+  // newest 120 closed live rows to find nothing: 48 fires/day was ~5,800 doc
+  // reads/day for a job with no work, at the same order as the paper exit
+  // tick's entire read line. Nothing downstream gates on these fields and
+  // nothing reads a repair's latency, so halving the cadence is free.
+  //
+  // NOT heartbeat-wrapped, deliberately — and the reason is the audit: this
+  // job stalled silently for 3 hours while its cron fired on time (a queue
+  // head it could never satisfy). A liveness stamp would have looked perfect.
+  // Its honest health signal is the `filled/skipped/remaining` it returns.
   crons.interval(
     "live-close-analytics-backfill",
-    { minutes: 30 },
+    { hours: 1 },
     api.liveEngine.backfillLiveCloseAnalytics,
     {},
   );
@@ -381,16 +397,13 @@ if (CRONS_ENABLED) {
     internal.cleanup.pruneStrategySignals,
     {},
   );
-  // Separate, SHORTER cap for the numeric decision record (logRejections):
-  // those rows are written per evaluated candidate per tick, so they greatly
-  // outnumber entries. Deletes only rows tagged with `veto`, so it can never
-  // remove an entry. See the note on pruneStrategyRejections.
-  crons.interval(
-    "cleanup-strategy-rejections",
-    { hours: 24 },
-    internal.cleanup.pruneStrategyRejections,
-    {},
-  );
+  // REJECTION RETENTION (2026-09-23): there is deliberately NO second prune
+  // here. A 21-day `cleanup-strategy-rejections` job existed for one day and
+  // never deleted a row — one table, one timestamp index, so the pass paged
+  // the oldest 2,000 docs below its cutoff, which are entry/veto rows it must
+  // not touch, and the reject rows it targeted stayed out of reach. Rejects now
+  // ride the 60-day pass above. See the header note in cleanup.ts for the
+  // measured inflow (~370/day) and why 60 days is the cheaper default anyway.
 
   // SCALPER — DISABLED
   // crons.interval(

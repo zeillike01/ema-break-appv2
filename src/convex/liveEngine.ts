@@ -1015,7 +1015,27 @@ export const repairLiveCloseAnalytics = mutation({
  * Processes a few of the newest rows lacking mfeR per run so it can never
  * become a burst of MEXC calls, and self-heals: a run that never happened is
  * simply picked up by the next one (no cursor, like the R-lock bar replay).
+ *
+ * WRITES BOUND THE RUN, SCANS ARE BOUNDED SEPARATELY (2026-09-23, found by
+ * audit). The first version sliced the queue to `limit` and counted every
+ * processed row as filled — which combined into a permanent stall:
+ *   - the queue is sorted NEWEST first, and the newest rows all needed
+ *     `volRatioAtEntry`, whose computation silently returned nothing because
+ *     the kline window (ageBars + 20) landed exactly 20 bars before the fill
+ *     and the guard needs 21. See the window note below.
+ *   - so the same 6 rows sat at the head of the queue, were re-scanned, wrote
+ *     nothing, and reported `filled: 6` — leaving the 29 rows behind them
+ *     never reached.
+ * Two consecutive manual runs proved it: `filled: 6, remaining: 0` with the
+ * pending count and the populated-field count BOTH unchanged. At the cron's
+ * then-cadence that was ~290 MEXC kline fetches/day for zero progress, forever.
+ *
+ * Now: `filled` counts WRITES, `skipped` counts scans that produced nothing to
+ * write, and the scan head is allowed to run MAX_SCANS_PER_WRITE× the write
+ * budget deep, so an unsatisfiable row cannot starve the rows behind it.
  */
+const MAX_SCANS_PER_WRITE = 4;
+
 export const backfillLiveCloseAnalytics = action({
   args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
@@ -1026,7 +1046,7 @@ export const backfillLiveCloseAnalytics = action({
     // and the live book is disarmed — so a forward-only queue would leave live
     // with parity fields on nothing at all. Widening it here backfills them
     // from the klines this job already fetches, at no extra MEXC cost.
-    const pending = closed
+    const queue = closed
       .filter(
         (t) =>
           (t.mfeR == null || t.volRatioAtEntry == null || t.fundingCostUsd == null) &&
@@ -1034,13 +1054,17 @@ export const backfillLiveCloseAnalytics = action({
           t.exitTime &&
           t.entryTime,
       )
-      .sort((a, b) => (b.exitTime ?? 0) - (a.exitTime ?? 0))
-      .slice(0, limit);
-    if (pending.length === 0) return { status: "ok", filled: 0, remaining: 0 };
+      .sort((a, b) => (b.exitTime ?? 0) - (a.exitTime ?? 0));
+    // See the header note: the scan head must be wider than the write budget,
+    // or a row that can never be satisfied holds the head of the queue forever.
+    const pending = queue.slice(0, limit * MAX_SCANS_PER_WRITE);
+    if (pending.length === 0) return { status: "ok", filled: 0, skipped: 0, remaining: 0 };
 
     let filled = 0;
+    let skipped = 0;
     const results: string[] = [];
     for (const t of pending) {
+      if (filled >= limit) break;
       try {
         // ANCHOR THE WINDOW AT THE EXIT — `endMs` is not optional here.
         // fetchKlines defaults `endMs` to Date.now(), and this job runs for
@@ -1053,8 +1077,15 @@ export const backfillLiveCloseAnalytics = action({
         // zero" forbids. It also made volAtExit read TODAY's ATR and the
         // cross-asset move read the last N hours rather than the trade's life.
         // Same off-by-one class as the signal-fill lab's; found by audit.
+        // WINDOW: ageBars + 45, not + 20 (2026-09-23). `volRatioAtEntry` below
+        // needs 21 CLOSED bars at or before the fill (20 for the SMA + the entry
+        // bar itself), and this window ends at the exit — so the pre-entry
+        // budget is 20 bars, exactly one short. Six rows sat unfillable in the
+        // queue because of it and stalled the whole job. Paper's equivalent
+        // (backfillKlineFields) fetches a flat 500 bars for the same reason: the
+        // window is not what bounds the cost, the row count is.
         const ageBars = Math.max(1, Math.ceil((t.exitTime - t.entryTime) / 900_000));
-        const k15: any[] = await fetchKlines(t.coin, "15m", ageBars + 20, t.exitTime);
+        const k15: any[] = await fetchKlines(t.coin, "15m", ageBars + 45, t.exitTime);
         // Structural guard against re-introducing the above: if the fetched
         // window does not even reach the trade (a very new listing, a gappy
         // page), record nothing rather than a zero.
@@ -1149,8 +1180,9 @@ export const backfillLiveCloseAnalytics = action({
         // row that already carries one keeps it — which is also what lets the
         // queue include rows that were closed before the volRatio/funding
         // fields existed without disturbing their excursion record.
-        await ctx.runMutation(api.liveEngine.patchLiveCloseAnalytics, {
-          id: t._id,
+        // Nothing to write? Then it was not progress — do not claim a fill, and
+        // let the scan move on so this row cannot starve the queue behind it.
+        const patch: Record<string, any> = {
           ...(t.mfeR == null
             ? {
                 mfeR: exc.mfeR,
@@ -1173,9 +1205,14 @@ export const backfillLiveCloseAnalytics = action({
                 churnTradedUsdAtExit: churn?.churnTradedUsd,
               }
             : {}),
-          ...(t.volRatioAtEntry == null ? { volRatioAtEntry } : {}),
-          ...(t.fundingCostUsd == null ? { fundingCostUsd } : {}),
-        });
+          ...(t.volRatioAtEntry == null && volRatioAtEntry != null ? { volRatioAtEntry } : {}),
+          ...(t.fundingCostUsd == null && fundingCostUsd != null ? { fundingCostUsd } : {}),
+        };
+        if (Object.keys(patch).length === 0) {
+          skipped++;
+          continue;
+        }
+        await ctx.runMutation(api.liveEngine.patchLiveCloseAnalytics, { id: t._id, ...patch });
         filled++;
       } catch (e: any) {
         results.push(`${t.coin}: ${e?.message ?? e}`);
@@ -1184,7 +1221,8 @@ export const backfillLiveCloseAnalytics = action({
     return {
       status: "ok",
       filled,
-      remaining: Math.max(0, pending.length - filled),
+      skipped,
+      remaining: Math.max(0, queue.length - filled),
       results,
     };
   },

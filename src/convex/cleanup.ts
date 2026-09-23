@@ -91,36 +91,28 @@ export const pruneStrategySignals = internalMutation({
 });
 
 /**
- * Rejection rows keep SHORTER (2026-09-23).
+ * Rejection rows ride the SAME 60-day pass as entries.
  *
- * The decision record (logRejections) writes one row per EVALUATED candidate
- * per tick, so it outnumbers the entry log by roughly two orders of magnitude:
- * ~29 pairs × 96 ticks/day ≈ 2,800/day against ~34 entries/day. Holding those
- * at the 60-day entry retention would be ~170k extra docs, so they get their
- * own 21-day cap — still ~59k rows, and long enough to cover a full
- * walk-forward window on a book whose entire history is 10 days.
+ * 2026-09-23 (first draft): a separate 21-day cron (pruneStrategyRejections)
+ * was added here to cap the decision record below the entry log. It was
+ * REMOVED the next morning because it could not fire — the same measurement
+ * that justified the shorter cap also made it unreachable:
  *
- * Only rows carrying `veto` are deleted here, so this pass can never eat an
- * entry row: entry rows are identified by `entered: true` and are left to
- * pruneStrategySignals above. The two prunes are order-independent.
+ *   - `strategySignals` has ONE index (by_timestamp), so the only way to reach
+ *     old reject rows is a page of the OLDEST rows below the cutoff.
+ *   - That band (21-60 days old) is dominated by non-reject rows: the entry
+ *     log plus the batched veto journal are ~164 rows/day, i.e. ~6,400 rows
+ *     across the band, against MAX_DELETIONS_PER_RUN = 2,000.
+ *   - So the page filled with rows the pass refuses to delete (`veto == null`),
+ *     returned `deleted: 0`, and the rejects it was written to cap sat just
+ *     past the page forever. A daily read of 2,000 docs that deleted nothing.
+ *
+ * Volume was never the problem it was assumed to be either. MEASURED inflow
+ * (2026-09-23, not the estimated ceiling): ~4 reject rows per tick ≈ 370/day,
+ * against ~68 entries/day — so 60-day retention is ~22k reject rows, a few MB
+ * on a table already bounded at ~33k rows by the pass above. The entry log's
+ * retention bounds the whole table, and it is the only prune this table needs.
+ *
+ * Keeping the reject rows LONGER is also the better default for the reason
+ * they exist (mining refused setups), so nothing was lost by removing the cap.
  */
-const REJECTION_MAX_AGE_MS = 21 * 24 * 60 * 60 * 1000;
-
-export const pruneStrategyRejections = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const cutoff = Date.now() - REJECTION_MAX_AGE_MS;
-    const old = await ctx.db
-      .query("strategySignals")
-      .withIndex("by_timestamp", (q) => q.lt("timestamp", cutoff))
-      .take(MAX_DELETIONS_PER_RUN);
-    let deleted = 0;
-    for (const row of old) {
-      if (row.veto != null) {
-        await ctx.db.delete(row._id);
-        deleted++;
-      }
-    }
-    return { deleted, cutoff };
-  },
-});
