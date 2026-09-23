@@ -55,8 +55,9 @@ import {
   betaCapBlocks,
 } from "../lib/btc-beta";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
-import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
+import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiShadowTags } from "../lib/h4-shadow";
 import { getH4ShadowCached } from "./h4ShadowCache";
+import { getUbiCached } from "./ubiCache";
 
 // ── Constants ──
 
@@ -813,6 +814,8 @@ async function processPair(
   },
   /** Out-param: filled with the candidate's numbers when the scan did not enter it. */
   sink: { rejection?: RejectionRow } = {},
+  /** Shared per-tick UBI reading (2026-09-23, shadow-only — ubiCache.ts). */
+  ubiState?: { value: number; pairs: number; computedAt: number } | null,
 ): Promise<{ pair: string; result: string }> {
   try {
     // Check cooldown — was there a recent trade on this pair?
@@ -905,12 +908,20 @@ async function processPair(
       extAtrApprox(shadowSide, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct) <
         PULLBACK_EXT_ATR;
     const shadow = evalShadowTags({ h4: h4Shadow, rsi7: shadowRsi7, pullback: shadowPullback });
+    // UBI side-alignment tag (2026-09-23, SHADOW-ONLY — ubiShadowTags never
+    // blocks): LONG while UBI < 0 / SHORT while UBI > 0 = the lab's losing
+    // alignment; the tag accumulates the forward record.
+    const shadowSideForUbi: "LONG" | "SHORT" | null =
+      signal.side ?? (signal.longScore >= signal.shortScore ? "LONG" : "SHORT");
+    const ubiTags =
+      shadowSideForUbi != null ? ubiShadowTags(ubiState ?? null, shadowSideForUbi) : [];
     const shadowFields = {
-      shadowTags: shadow.tags,
+      shadowTags: [...shadow.tags, ...ubiTags],
       // null readings stay null — a missing reading is never rendered as zero.
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
       ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
+      ...(ubiState ? { ubiAtDecision: ubiState.value } : {}),
     };
 
     // ── DECISION RECORD (2026-09-23) ──────────────────────────────────────
@@ -1683,6 +1694,13 @@ export const strategyTick = action({
       btcRegime = await getBtcRegimeCached(ctx);
     }
 
+
+    // UBI SHADOW CONTEXT (2026-09-23, record-only — DD_REDUCTION_JOURNAL):
+    // the Universe Breadth Index is computed at most once per 30 min and
+    // SHARED across both books (src/convex/ubiCache.ts). Nothing gates on it;
+    // the side-alignment tag rides the decision/entry rows so the forward
+    // record accumulates under the standing promotion bar.
+    const ubiState = await getUbiCached(ctx, freshMetrics.map((m: any) => m.pair));
     // FACTOR-EXPOSURE CAP (2026-09-23) — mirrors liveBroker. Disabled by
     // default (maxNetBtcBeta = 0): the tick then measures nothing and
     // fetches no BTC bars. Armed, it seeds the book's signed net beta from
@@ -1712,7 +1730,7 @@ export const strategyTick = action({
       const batchSinks: { rejection?: RejectionRow }[] = batch.map(() => ({}));
       const batchResults = await Promise.all(
         batch.map((metrics: any, i: number) =>
-          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime, exposure, batchSinks[i])
+          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime, exposure, batchSinks[i], ubiState)
         ),
       );
       for (let i = 0; i < batchResults.length; i++) {

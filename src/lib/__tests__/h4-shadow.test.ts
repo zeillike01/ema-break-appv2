@@ -17,6 +17,10 @@ import {
   SHADOW_TAG_DEAD_PB,
   SHADOW_TAG_RSI70,
   SHADOW_TAG_RSI80,
+  SHADOW_TAG_UBI_LONG_AGAINST,
+  SHADOW_TAG_UBI_SHORT_AGAINST,
+  computeUbi,
+  ubiShadowTags,
   type H4GateCfg,
 } from "../h4-shadow";
 
@@ -253,5 +257,62 @@ describe("h4GateBlocks — paper quality gates (2026-09-23)", () => {
     const h4 = H(6, 4); // both climax AND big
     const block = h4GateBlocks({ h4, extAtr: 0.3, rsi7: 85, side: "LONG", cfg: ON });
     expect(block).toMatch(/volume climax/);
+  });
+});
+
+describe("UBI — Universe Breadth Index (shadow-only, 2026-09-23)", () => {
+  /** A pair series: flat for 80 bars, then a linear drift over the last 20. */
+  const S = (drift: number) => {
+    const closeTimes = Array.from({ length: 100 }, (_, i) => i * 900_000);
+    const closes = Array.from({ length: 100 }, (_, i) =>
+      i < 80 ? 100 : 100 * (1 + (drift * (i - 79)) / 20),
+    );
+    // crude EMA50 surrogate: since the first 80 bars are flat, the EMA at
+    // j≈99 vs j−16 tracks the drift direction exactly.
+    const ema50 = closes.map((_, i) => {
+      const window = closes.slice(Math.max(0, i - 49), i + 1);
+      return window.reduce((s, v) => s + v, 0) / window.length;
+    });
+    return { closeTimes, ema50 };
+  };
+
+  it("returns +1 when every pair rises, −1 when every pair falls", () => {
+    const allUp = computeUbi([S(0.1), S(0.2), S(0.05)], 100 * 900_000)!;
+    expect(allUp.value).toBe(1);
+    expect(allUp.pairs).toBe(3);
+    const allDown = computeUbi([S(-0.1), S(-0.2)], 100 * 900_000)!;
+    expect(allDown.value).toBe(-1);
+  });
+
+  it("averages mixed universes proportionally", () => {
+    const mixed = computeUbi([S(0.2), S(-0.2)], 100 * 900_000)!;
+    expect(mixed.value).toBe(0);
+  });
+
+  it("excludes pairs without enough history (fail-open to fewer pairs, never fake data)", () => {
+    const short = { closeTimes: Array.from({ length: 50 }, (_, i) => i * 900_000), ema50: Array(50).fill(100) };
+    const st = computeUbi([S(0.1), short], 100 * 900_000)!;
+    expect(st.pairs).toBe(1);
+    expect(st.value).toBe(1);
+  });
+
+  it("returns null when no pair has history", () => {
+    expect(computeUbi([], 1)).toBeNull();
+  });
+
+  it("ubiShadowTags: long against a falling universe is tagged; short with it is not", () => {
+    const down = { value: -0.6, pairs: 20, computedAt: 1 };
+    const up = { value: 0.6, pairs: 20, computedAt: 1 };
+    expect(ubiShadowTags(down, "LONG")).toContain(SHADOW_TAG_UBI_LONG_AGAINST);
+    expect(ubiShadowTags(down, "SHORT")).toEqual([]); // short WITH the falling universe = aligned
+    expect(ubiShadowTags(up, "SHORT")).toContain(SHADOW_TAG_UBI_SHORT_AGAINST);
+    expect(ubiShadowTags(up, "LONG")).toEqual([]);
+    expect(ubiShadowTags(null, "LONG")).toEqual([]); // missing reading = no tag
+  });
+
+  it("zero UBI (perfect chop) tags neither side", () => {
+    const flat = { value: 0, pairs: 20, computedAt: 1 };
+    expect(ubiShadowTags(flat, "LONG")).toEqual([]);
+    expect(ubiShadowTags(flat, "SHORT")).toEqual([]);
   });
 });

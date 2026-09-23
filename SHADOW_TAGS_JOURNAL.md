@@ -15,6 +15,33 @@ record clears the pre-committed promotion bar at journal time.
 `enabled: false`). Paper continues trading exactly as before. Nothing blocked, no
 gate, no threshold, no score changed.**
 
+## §0c. UBI — the invented breadth indicator joins the shadow set (2026-09-23, latest)
+
+User decision: "UBI as a shadow tag today. Wire this in live also as shadow."
+
+The Universe Breadth Index (DD_REDUCTION_JOURNAL, `lab:dd`) — share of
+tracked pairs whose 15m EMA50 rose over the last 4h minus the falling share,
+in [-1, +1] — is now recorded on BOTH books as a SHADOW tag (blocks nothing):
+
+- `ubi-long-against` — LONG entered while UBI < 0 (the lab's losing alignment:
+  −0.09 R/t)
+- `ubi-short-against` — SHORT while UBI > 0 (+0.01 R/t, also unaligned)
+- raw `ubiAtDecision` number rides every tagged row for finer cuts later.
+
+Wiring: pure `computeUbi`/`ubiShadowTags` in src/lib/h4-shadow.ts (6 unit
+tests); one shared 30-min-bucket cache (src/convex/ubiCache.ts, ~48
+recomputes/day across BOTH books, ~0 marginal per tick); tags ride the same
+shadowFields path as the h4 tags on paper decisions, paper entries, live
+entries, and the strategySignals decision rows. `lab:shadowcheck` prices them
+automatically (it iterates every tag it finds). Promotion bar unchanged:
+≥30 tagged rows AND day-paired t ≥ 2.5, or >95% random-control beat.
+
+What the forward test arbitrates: the lab's side-split (longs against a
+falling universe lose) was directionally strong but failed paired-t on 17
+days (0.84–1.36). If the alignment tags keep pricing losers on fresh data,
+the candidate gate is side-alignment (longs need UBI ≥ 0, shorts ≤ 0) — NOT
+the naive blanket veto the lab rejected.
+
 ## §0b. FINAL DECISION (2026-09-23, latest): "Keep all the gates run for now — wire it in the live also, monitor at every journaling"
 
 Supersedes §0's paper-only scope. All FOUR gates are now enforced on BOTH

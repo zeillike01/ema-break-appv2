@@ -213,6 +213,10 @@ const schema = defineSchema(
       // src/lib/h4-shadow.ts). Nothing reads them to block or score; a lab
       // prices each tag's forward record at journal time (lab:shadowcheck).
       shadowTags: v.optional(v.array(v.string())),
+      // UBI at decision time (2026-09-23, shadow-only): Universe Breadth
+      // Index in [-1, +1] — share of tracked pairs with a rising 15m EMA50
+      // (4h slope) minus the falling share. Missing = no reading that bucket.
+      ubiAtDecision: v.optional(v.number()),
       shadowH4RangePct: v.optional(v.number()), // null = no 4h reading (fail-open)
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
@@ -429,6 +433,17 @@ const schema = defineSchema(
       volLog2: v.number(),     // log2(volume / prior-20 median)
       fetchedAt: v.number(),
     }).index("by_pair", ["pair"]).index("by_fetched", ["fetchedAt"]),
+
+    // ── UBI SHADOW CACHE (2026-09-23) ──
+    // One shared Universe Breadth Index reading per 30-min bucket
+    // (src/convex/ubiCache.ts): share of tracked pairs whose 15m EMA50 rose
+    // over the last 4h minus the share that fell. SHADOW-ONLY — recorded on
+    // decision/entry rows, no gate reads it. Pruned at 8 days.
+    ubiCache: defineTable({
+      value: v.number(),   // UBI in [-1, +1]
+      pairs: v.number(),   // pairs contributing to this reading
+      computedAt: v.number(),
+    }).index("by_computedAt", ["computedAt"]),
 
     // ── Layer 2 cooldown tracker (I/O optimization, 2026-09) ──
     // Exactly ONE document in this table. Per-pair last-signal time lives in
@@ -904,6 +919,10 @@ const schema = defineSchema(
       // Same contract as paperTrades: which candidate filters WOULD have
       // fired at entry. Data, not rules — no gate reads these.
       shadowTags: v.optional(v.array(v.string())),
+      // UBI at decision time (2026-09-23, shadow-only): Universe Breadth
+      // Index in [-1, +1] — share of tracked pairs with a rising 15m EMA50
+      // (4h slope) minus the falling share. Missing = no reading that bucket.
+      ubiAtDecision: v.optional(v.number()),
       shadowH4RangePct: v.optional(v.number()),
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
@@ -951,6 +970,7 @@ const schema = defineSchema(
       shadowH4RangePct: v.optional(v.number()),
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
+      ubiAtDecision: v.optional(v.number()),
     }).index("by_timestamp", ["timestamp"]),
 
     // ── PROXY SIGNAL MONITOR (2026-09-14) ──

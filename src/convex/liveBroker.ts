@@ -62,8 +62,9 @@ import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
-import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
+import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiShadowTags } from "../lib/h4-shadow";
 import { getH4ShadowCached } from "./h4ShadowCache";
+import { getUbiCached } from "./ubiCache";
 import { buildTradeEnrichment } from "./paperTrading";
 // Factor-exposure cap (2026-09-23) — pure beta estimator + signed net exposure.
 import {
@@ -695,6 +696,8 @@ async function processPairLive(
   // tick and shared by every pair. Empty/omitted when the cap is off, in which
   // case no beta is measured and the gate is a no-op.
   btcCloses?: readonly { openTime: number; close: number }[],
+  // Shared per-tick UBI reading (2026-09-23, shadow-only — ubiCache.ts).
+  ubiState?: { value: number; pairs: number; computedAt: number } | null,
 ): Promise<{ pair: string; result: string; entered: boolean }> {
   try {
     // Cooldown (1h per pair since last live entry on this coin).
@@ -761,12 +764,15 @@ async function processPairLive(
       extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct) <
       PULLBACK_EXT_ATR;
     const shadow = evalShadowTags({ h4: h4Shadow, rsi7: shadowRsi7, pullback: shadowPullback });
+    // UBI side-alignment tag (2026-09-23, SHADOW-ONLY — blocks nothing).
+    const ubiTags = ubiShadowTags(ubiState ?? null, signal.side);
     const shadowFields = {
-      shadowTags: shadow.tags,
+      shadowTags: [...shadow.tags, ...ubiTags],
       // null readings stay absent — a missing reading is never rendered as zero.
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
       ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
+      ...(ubiState ? { ubiAtDecision: ubiState.value } : {}),
     };
     // ── H4 QUALITY GATES (2026-09-23, PAPER + LIVE — user decision: "keep
     // all the gates run for now, wire it in the live also; monitor at every
@@ -1510,6 +1516,10 @@ export const liveEntryTick = action({
         advisor1hState && now - advisor1hState.timestamp < ADVISOR_MAX_AGE_MS
           ? advisor1hState.metrics
           : null;
+      // UBI SHADOW CONTEXT (2026-09-23, record-only — ubiCache.ts): shared
+      // per-tick reading, at most one recompute per 30 min across both
+      // books. Shadow-only: no live gate reads it.
+      const ubiState = await getUbiCached(ctx, freshMetrics.map((m: any) => m.pair));
       // BTC regime verdict (layer2-v3): BTC's 4h series fetched ONCE per
       // tick, shared by every pair — zero extra per-entry MEXC calls.
       // Fail-open: undefined verdict leaves the gate inactive.
@@ -1710,6 +1720,7 @@ export const liveEntryTick = action({
               advisor1hMap,
               btcRegime,
               btcCloses,
+              ubiState,
             ),
           ),
         );

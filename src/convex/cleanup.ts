@@ -87,7 +87,18 @@ export const pruneH4ShadowCache = internalMutation({
       await ctx.db.delete(row._id);
       deleted++;
     }
-    return { deleted, cutoff };
+    // UBI shadow cache rides the same daily prune (2026-09-23): 8-day
+    // retention, ~384 docs max (one per 30-min bucket).
+    const ubiRows = await ctx.db
+      .query("ubiCache")
+      .withIndex("by_computedAt", (q) => q.lt("computedAt", cutoff))
+      .take(MAX_DELETIONS_PER_RUN);
+    let ubiDeleted = 0;
+    for (const row of ubiRows) {
+      await ctx.db.delete(row._id);
+      ubiDeleted++;
+    }
+    return { deleted, cutoff, ubiDeleted };
   },
 });
 

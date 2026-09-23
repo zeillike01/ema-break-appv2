@@ -68,6 +68,57 @@ export const SHADOW_TAG_DEAD_PB = "h4-dead-before-pullback";
 export const SHADOW_TAG_RSI70 = "rsi-heat-70";
 export const SHADOW_TAG_RSI80 = "rsi-heat-80";
 
+// ── UBI — Universe Breadth Index (invented 2026-09-23, DD_REDUCTION_JOURNAL)
+// ──
+// Share of tracked pairs whose 15m EMA50 rose over the last 4h minus the
+// share that fell, in [-1, +1]. A whole-universe trend-health read. The lab's
+// side-split: longs with UBI < −0.2 LOST (−0.09 R/t), shorts with UBI < −0.2
+// WON (+0.26) — the candidate rule is side-ALIGNMENT, not a blanket veto.
+// SHADOW-ONLY (user decision): recorded on decisions/entries, blocks nothing.
+export const UBI_ALIGN_LONG = 0; // longs want the universe agreeing (UBI ≥ 0)
+export const UBI_ALIGN_SHORT = 0; // shorts want it disagreeing (UBI ≤ 0)
+export const SHADOW_TAG_UBI_LONG_AGAINST = "ubi-long-against"; // LONG while UBI < 0
+export const SHADOW_TAG_UBI_SHORT_AGAINST = "ubi-short-against"; // SHORT while UBI > 0
+
+export type UbiState = { value: number; pairs: number; computedAt: number };
+
+/**
+ * UBI from per-pair {closeTime, ema50} series (the caller supplies the cache;
+ * pure math lives here so it is unit-testable). `at` is the decision time;
+ * a pair contributes only when its last closed bar at/before `at` has ≥60
+ * bars of history and a bar 16 bars (4h) earlier to compare against.
+ */
+export function computeUbi(
+  series: ReadonlyArray<{ closeTimes: readonly number[]; ema50: readonly number[] }>,
+  at: number,
+  lookbackBars = 16,
+): UbiState | null {
+  let up = 0, down = 0, n = 0;
+  for (const s of series) {
+    let j = s.closeTimes.length - 1;
+    while (j >= 0 && s.closeTimes[j]! > at) j--;
+    const k = j - lookbackBars;
+    if (j < 60 || k < 0) continue;
+    n++;
+    if (s.ema50[j]! > s.ema50[k]!) up++;
+    else if (s.ema50[j]! < s.ema50[k]!) down++;
+  }
+  if (n === 0) return null;
+  return { value: (up - down) / n, pairs: n, computedAt: at };
+}
+
+/**
+ * The UBI side-alignment tags. Pure: given UBI and the candidate's side,
+ * returns the tag(s) — recorded only, never read by a gate.
+ */
+export function ubiShadowTags(ubi: UbiState | null, side: "LONG" | "SHORT"): string[] {
+  if (!ubi) return [];
+  const tags: string[] = [];
+  if (side === "LONG" && ubi.value < UBI_ALIGN_LONG) tags.push(SHADOW_TAG_UBI_LONG_AGAINST);
+  if (side === "SHORT" && ubi.value > UBI_ALIGN_SHORT) tags.push(SHADOW_TAG_UBI_SHORT_AGAINST);
+  return tags;
+}
+
 /**
  * 4h shadow numbers from a CLOSED-bar 4h kline series (oldest→newest).
  * Uses only bars with closeTime ≤ nowMs — the caller's fetcher already

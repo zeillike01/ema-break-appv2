@@ -559,6 +559,7 @@ export const recordLiveEntry = mutation({
     shadowH4RangePct: v.optional(v.number()),
     shadowH4VolLog2: v.optional(v.number()),
     shadowRsi7: v.optional(v.number()),
+    ubiAtDecision: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     // Duplicate signal (same closed-bar key, any status) — identical to the
@@ -632,6 +633,7 @@ export const recordLiveEntry = mutation({
       shadowH4RangePct: args.shadowH4RangePct,
       shadowH4VolLog2: args.shadowH4VolLog2,
       shadowRsi7: args.shadowRsi7,
+      ...(args.ubiAtDecision != null ? { ubiAtDecision: args.ubiAtDecision } : {}),
     });
 
     // Bump entry counter on the account.
