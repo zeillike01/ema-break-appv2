@@ -176,6 +176,59 @@ harness in this repo can replay a score-core knob. So: strong evidence **against
 proof that layer2's own entries would lose. Either way the rule is not shippable on the evidence it has, and
 the module stays in the tree, OFF, with its verdict attached — the chop-gate precedent.
 
+## 8. EMA 7 INSIDE THE RUN WINDOW — the behaviour, and the answer (2026-09-23)
+
+Asked after §7: *the live book only runs 17:00 → 12:59Z — what is EMA 7 doing THERE, and can
+whatever we find go into the scoring?* Measured on the same anchor book (§7), split by the clock.
+
+**Behaviour — EMA 7 does the same thing on both sides of the clock.** No window-specific signature:
+
+| window | side | n | WR | net R | net/t | mean stretch | % under EMA7 |
+|---|---|---|---|---|---|---|---|
+| 17:00–12:59Z **kept** | LONG | 1,294 | 40.0% | +4.0 | +0.003 | **−0.226%** | **75.6%** |
+| 17:00–12:59Z **kept** | SHORT | 1,486 | 41.9% | +46.0 | +0.031 | −0.158% | 76.6% |
+| 13:00–16:59Z **blocked** | LONG | 219 | 43.4% | +27.0 | +0.123 | −0.205% | 71.7% |
+| 13:00–16:59Z **blocked** | SHORT | 213 | 41.3% | +5.9 | +0.028 | −0.133% | 74.6% |
+
+The mean stretch differs by 0.02pp and the under-EMA share by 3.9pp — the same shape in both windows.
+The entry bar sits under the fast EMA **~3 times out of 4 in the window the book RUNS**, because the core
+enters at the HL/LH confirmation ~5 bars after the pivot, by which time price has pulled back through a
+7-period EMA. "Under the fast EMA" is therefore the **base rate of the core, not a condition** — which is
+why a floor on it deletes 73% of the book instead of selecting a bad cohort.
+
+**Cohort shape inside the run window** (net/t; the bands a scoring change would cut on):
+
+| window | side | under EMA7 | 0…+0.25% | ≥ +0.25% |
+|---|---|---|---|---|
+| kept 17:00–12:59Z | LONG | −0.007 (n=978) | −0.053 (n=239) | **+0.306** (n=77) |
+| kept 17:00–12:59Z | SHORT | **+0.046** (n=1,139) | −0.003 (n=284) | −0.091 (n=63) |
+| blocked 13:00–16:59Z | LONG | +0.106 (n=157) | +0.108 (n=41) | +0.279 (n=21) |
+| blocked 13:00–16:59Z | SHORT | +0.091 (n=159) | −0.107 (n=45) | −0.420 (n=9) |
+
+Two things kill the idea. Inside the run window the only positive LONG band sits **above** the fast EMA
+while its neighbour (0…+0.25%) is negative — **no gradient, one sparse bucket** (77 trades in 6 months).
+And the SHORT mirror's worst-looking band is the one the shipped floor would NOT block: `under EMA7` shorts
+inside the window are **+0.046 net/t on 1,139 trades**, i.e. the biggest short cohort is a winner.
+
+**Window-conditional arms** (the floor applied ONLY at 17:00–12:59Z — the form that would actually ship):
+
+| arm | blocked | Δ net/t | paired-day t | clears? |
+|---|---|---|---|---|
+| `stretch < 0% · both · IN-WINDOW` (the shipped rule, windowed) | 2,008 | **−0.041** | −0.10 | no |
+| `stretch < 0% · LONG · IN-WINDOW` | 926 | −0.004 | −0.78 | no |
+| `stretch < 0% · SHORT · IN-WINDOW` | 1,075 | −0.020 | −0.75 | no |
+| `stretch < −0.75% · both · IN-WINDOW` | 131 | −0.000 | 0.89 | no |
+| `stretch < +0.25% · LONG · IN-WINDOW` (minimum-stretch, the one positive cohort) | 1,166 | −0.003 | −0.33 | no |
+| `stretch < +0.25% · both · IN-WINDOW` | 2,554 | −0.047 | −1.22 | no |
+| CONTROL `−5% · both · IN-WINDOW` | 1 | −0.002 | −1.00 | no-op ✔ |
+
+**Answer: nothing here goes into the scoring.** Restricting the rule to the hours the book actually trades
+makes it *worse* (−0.041 vs −0.025 globally, because the blocked window was the milder cohort), and the one
+respectable-looking bucket fails as a rule. The session cut keeps its standing as the only window-level
+change with support, and EMA 7's information stays where it already is: the alignment term (+16 / −10
+per side), the separation bonus, and the hard trend gate. A 0% floor on top of those three is not a new
+signal — it is the same EMA read counted a fourth time, as a veto.
+
 ---
 
 ## VERIFICATION
@@ -196,8 +249,12 @@ the module stays in the tree, OFF, with its verdict attached — the chop-gate p
   keeping the cohort that reads 64% WR / +0.82R; pooled net R is essentially unchanged at the 0% floor
   (169.8 → 170.2 at −0.75%, 0.431 → 0.567 avgR at 0%), so the gain is risk-per-trade, not raw P&L.
 - **6-month A/B:** `bun run backtest:stretchfloor` — anchor parity exact (3,212t · +0.026 R/t and
-  3,071t · −0.065 fixed-2R both reproduced), 9 arms, control a no-op (1 trade blocked, Δ−0.002). PRIMARY
-  and every other arm fail the promotion bar (§7). Run takes ~3.4s on the local 25-pair cache.
+  3,071t · −0.065 fixed-2R both reproduced), **16 arms** (global, EMA30-slope, window-conditional and two
+  no-op controls), controls a no-op (1 trade blocked, Δ−0.002). PRIMARY and every other arm fail the
+  promotion bar (§7, §8). ~8s on the local 25-pair cache, `localOnly: true`.
+- **window split (§8):** the anchor book re-cut at 17:00–12:59Z vs 13:00–16:59Z — EMA 7's behaviour is the
+  same either side (mean stretch −0.226% vs −0.205%; 75.6% vs 71.7% of entry bars under the fast EMA), so
+  the feature is not window-specific, and every window-conditional arm is ≤ 0.
 - **shipped state:** **wired, UNARMED, and PARKED.** `stretchFloorEnabled` defaults false in
   `DEFAULT_CONFIG`, no config row was written, both books keep their current behaviour, and the panel
   section now states the failed A/B instead of promising a forward test. The live book remains disarmed.

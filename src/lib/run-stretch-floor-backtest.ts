@@ -150,6 +150,15 @@ function slope30At(pre: Precomp, i: number): number | undefined {
 
 // ── Arms ─────────────────────────────────────────────────────────────────────
 
+/** The BOOK-RUN WINDOW the session journal fixed: 17:00 → 12:59Z (1:00 AM – 8:59 PM
+ *  PHT). Entries at 13:00–16:59Z are the blocked `ldn-ny` bucket. */
+function inRunWindow(ms: number): boolean {
+  const h = new Date(ms).getUTCHours();
+  return h >= 17 || h <= 12;
+}
+
+const windowName = (inWin: boolean) => (inWin ? "17:00-12:59Z KEPT" : "13:00-16:59Z BLOCKED");
+
 type Arm = {
   label: string;
   /** Blocks when the side-signed stretch is below this % (the shipped shape). */
@@ -158,6 +167,8 @@ type Arm = {
   only?: "LONG" | "SHORT";
   /** EMA30-slope arm: block the side that fights the slow EMA's slope. */
   slope?: "counter" | "with";
+  /** Only act inside the run window (the gate the user asked about). */
+  onlyInWindow?: boolean;
   /** Near-unreachable floor — the harness sanity control. */
   control?: boolean;
 };
@@ -179,6 +190,23 @@ const ARMS: Arm[] = [
   // Control: 5% below the fast EMA. On this book that is a near-no-op; if it
   // still lifts the book, the harness is flattering every arm above.
   { label: "CONTROL floor −5% · both", floor: -5, control: true },
+  // ── WINDOW-CONDITIONAL (the user's question: the live book only runs
+  //    17:00–12:59Z, so does the floor work THERE, where the entries actually
+  //    are? A gate that only earns its keep outside the run window is not a
+  //    scoring change — it is a session cut the session journal already made.)
+  { label: "stretch < 0% · both · IN-WINDOW", floor: 0, onlyInWindow: true },
+  { label: "stretch < 0% · LONG · IN-WINDOW", floor: 0, only: "LONG", onlyInWindow: true },
+  { label: "stretch < 0% · SHORT · IN-WINDOW", floor: 0, only: "SHORT", onlyInWindow: true },
+  { label: "stretch < −0.75% · both · IN-WINDOW", floor: -0.75, onlyInWindow: true },
+  { label: "CONTROL −5% · both · IN-WINDOW", floor: -5, onlyInWindow: true, control: true },
+  // ── The ONE positive in-window cohort (see the behaviour table below): entry
+  //    bars sitting ≥ +0.25% ABOVE the fast EMA, inside the run window, read
+  //    ~+0.31 net/t. That is a MINIMUM-stretch rule — the opposite sign to the
+  //    floor — so it is priced here rather than described. n is small (77 in
+  //    the anchor) and its neighbour band (0…+0.25%) is NEGATIVE, i.e. no
+  //    gradient, so this is a sparse bucket until the A/B says otherwise.
+  { label: "stretch < +0.25% · LONG · IN-WINDOW", floor: 0.25, only: "LONG", onlyInWindow: true },
+  { label: "stretch < +0.25% · both · IN-WINDOW", floor: 0.25, onlyInWindow: true },
 ];
 
 type Precomp = {
@@ -192,7 +220,10 @@ type Precomp = {
 /** Build the entryVeto for one pair + arm. Reads the SIGNAL bar (closed by
  *  decision time); any missing read fails OPEN (allow). */
 function makeVeto(pre: Precomp, arm: Arm): NonNullable<BacktestConfig["entryVeto"]> {
-  return ({ side, signalIndex }) => {
+  return ({ side, signalIndex, signalTime }) => {
+    // Window-conditional arms: outside the run window the gate does not exist
+    // (the book is not trading there anyway — the session cut handles that).
+    if (arm.onlyInWindow && !inRunWindow(signalTime)) return false;
     if (arm.only && side !== arm.only) return false;
     if (arm.slope) {
       const sl = slope30At(pre, signalIndex);
@@ -413,6 +444,47 @@ async function main(): Promise<void> {
     }
     console.log("");
   }
+
+  // ── EMA 7 BEHAVIOUR BY WINDOW — the user's actual question ─────────────────
+  // Is the fast EMA doing something different in the hours the book runs
+  // (17:00–12:59Z) from the hours it blocks (13:00–16:59Z)? Everything below is
+  // read on the SAME anchor trades, so the only variable is the clock.
+  console.log("── EMA7 BEHAVIOUR BY RUN WINDOW · anchor trades, no gate applied ──");
+  console.log("window              side      n     WR      net R  net/t   meanStretch  %underEMA");
+  for (const win of [true, false]) {
+    for (const side of ["LONG", "SHORT"] as const) {
+      const rows = off.filter((t) => inRunWindow(t.entryTime) === win && t.side === side);
+      if (!rows.length) continue;
+      const s = stats(rows);
+      const reads = rows.filter((t) => t.stretch !== undefined).map((t) => t.stretch!);
+      const mean = reads.length ? reads.reduce((a, b) => a + b, 0) / reads.length : NaN;
+      const under = reads.length ? (100 * reads.filter((v) => v < 0).length) / reads.length : NaN;
+      console.log(
+        `${windowName(win).padEnd(19)} ${side.padEnd(7)} ${String(s.n).padStart(4)} ${pct(s.wr).padStart(7)} ${r3(s.net).padStart(8)} ${r3(s.netPerT).padStart(6)} ${num(mean, 3).padStart(12)} ${pct(under).padStart(10)}`,
+      );
+    }
+  }
+  console.log("\n(coarse stretch bands per window — the cohort shape, inside vs outside the run window)");
+  console.log("window              side      band            n     WR      net/t");
+  for (const win of [true, false]) {
+    for (const side of ["LONG", "SHORT"] as const) {
+      for (const [name, f] of [
+        ["under EMA7 (<0%)", (v: number) => v < 0],
+        ["0…+0.25%", (v: number) => v >= 0 && v < 0.25],
+        ["≥ +0.25%", (v: number) => v >= 0.25],
+      ] as Array<[string, (v: number) => boolean]>) {
+        const rows = off.filter(
+          (t) => inRunWindow(t.entryTime) === win && t.side === side && t.stretch !== undefined && f(t.stretch),
+        );
+        if (!rows.length) continue;
+        const s = stats(rows);
+        console.log(
+          `${windowName(win).padEnd(19)} ${side.padEnd(7)} ${name.padEnd(16)} ${String(s.n).padStart(4)} ${pct(s.wr).padStart(7)} ${r3(s.netPerT).padStart(6)}`,
+        );
+      }
+    }
+  }
+  console.log("");
 
   // ── The arms ───────────────────────────────────────────────────────────────
   console.log("── ARMS · R-LOCK exit, the stretch floor as the only variable ──");
