@@ -6,6 +6,7 @@ import {
   H4_BIG_PCT,
   H4_DEAD_PCT,
   H4_VOL_CLIMAX_LOG2,
+  h4GateBlocks,
   h4ShadowFromKlines,
   PULLBACK_EXT_ATR,
   RSI_HEAT,
@@ -16,6 +17,7 @@ import {
   SHADOW_TAG_DEAD_PB,
   SHADOW_TAG_RSI70,
   SHADOW_TAG_RSI80,
+  type H4GateCfg,
 } from "../h4-shadow";
 
 /** n identical flat 4h bars with per-bar volume overrides. */
@@ -164,5 +166,92 @@ describe("evalShadowTags", () => {
       expect.arrayContaining([SHADOW_TAG_CLIMAX, SHADOW_TAG_BIG_PB, SHADOW_TAG_RSI70, SHADOW_TAG_RSI80]),
     );
     expect(t.tags).toHaveLength(4);
+  });
+});
+
+describe("h4GateBlocks — paper quality gates (2026-09-23)", () => {
+  const H = (rangePct: number, volLog2: number) => ({
+    barOpenTime: 1,
+    rangePct,
+    volLog2,
+  });
+  const ON: H4GateCfg = {
+    h4VolClimaxBlock: true,
+    h4PullbackBigBlock: true,
+    h4PullbackDeadBlock: true,
+    rsiHeatMax: 80,
+  };
+  const OFF: H4GateCfg = {
+    h4VolClimaxBlock: false,
+    h4PullbackBigBlock: false,
+    h4PullbackDeadBlock: false,
+    rsiHeatMax: 0,
+  };
+
+  it("blocks any entry after a 4h volume climax (≥4× median), regardless of side or pullback state", () => {
+    const h4 = H(6, 4); // log2 ≥ 2 → climax
+    for (const side of ["LONG", "SHORT"] as const) {
+      expect(h4GateBlocks({ h4, extAtr: 2.0, rsi7: 50, side, cfg: ON })).toMatch(/volume climax/);
+      // Climax applies to momentum entries too — unlike the size gates.
+      expect(h4GateBlocks({ h4, extAtr: 3.0, rsi7: 50, side, cfg: ON })).toMatch(/volume climax/);
+    }
+  });
+
+  it("does not block a normal 4h bar (1–4% range, normal volume) for any entry", () => {
+    const h4 = H(2, 1); // 2% range, 1× volume
+    expect(h4GateBlocks({ h4, extAtr: 0.3, rsi7: 50, side: "LONG", cfg: ON })).toBeNull();
+    expect(h4GateBlocks({ h4, extAtr: 3.0, rsi7: 50, side: "SHORT", cfg: OFF })).toBeNull();
+  });
+
+  it("blocks pullback entries after a big 4h candle and spares momentum entries", () => {
+    const h4 = H(5, 1); // 5% ≥ H4_BIG_PCT, normal volume
+    expect(h4GateBlocks({ h4, extAtr: 0.3, rsi7: 50, side: "LONG", cfg: ON })).toMatch(/candle-size gate/);
+    expect(h4GateBlocks({ h4, extAtr: 0.5, rsi7: 50, side: "SHORT", cfg: ON })).toMatch(/candle-size gate/);
+    // Same bar, momentum entry: allowed.
+    expect(h4GateBlocks({ h4, extAtr: 1.5, rsi7: 50, side: "LONG", cfg: ON })).toBeNull();
+  });
+
+  it("blocks pullback entries after a dead 4h candle and spares momentum entries", () => {
+    const h4 = H(0.6, 1); // 0.6% < H4_DEAD_PCT
+    expect(h4GateBlocks({ h4, extAtr: 0.2, rsi7: 50, side: "SHORT", cfg: ON })).toMatch(/dead-candle gate/);
+    expect(h4GateBlocks({ h4, extAtr: 1.0, rsi7: 50, side: "LONG", cfg: ON })).toBeNull();
+  });
+
+  it("enforces the RSI heat ceiling side-aligned, both sides", () => {
+    expect(h4GateBlocks({ h4: H(2, 1), extAtr: 0.3, rsi7: 85, side: "LONG", cfg: ON })).toMatch(/RSI heat/);
+    // Side-aligned: a SHORT at RSI 15 is the symmetric washout (100−15=85).
+    expect(h4GateBlocks({ h4: H(2, 1), extAtr: 0.3, rsi7: 15, side: "SHORT", cfg: ON })).toMatch(/RSI heat/);
+    // Just below the ceiling: allowed.
+    expect(h4GateBlocks({ h4: H(2, 1), extAtr: 0.3, rsi7: 79.9, side: "LONG", cfg: ON })).toBeNull();
+    expect(h4GateBlocks({ h4: H(2, 1), extAtr: 0.3, rsi7: 21, side: "SHORT", cfg: ON })).toBeNull();
+  });
+
+  it("fails OPEN on missing readings — null h4 / extAtr / rsi7 never blocks", () => {
+    expect(h4GateBlocks({ h4: null, extAtr: 0.3, rsi7: 50, side: "LONG", cfg: ON })).toBeNull();
+    // Size gates fail open without an extension reading (RSI still enforces).
+    expect(h4GateBlocks({ h4: H(5, 0), extAtr: null, rsi7: 90, side: "LONG", cfg: ON })).toMatch(/RSI heat/);
+    expect(h4GateBlocks({ h4: H(5, 0), extAtr: null, rsi7: 50, side: "LONG", cfg: ON })).toBeNull();
+    expect(h4GateBlocks({ h4: null, extAtr: 0.3, rsi7: null, side: "SHORT", cfg: ON })).toBeNull();
+  });
+
+  it("respects the per-gate config toggles", () => {
+    expect(h4GateBlocks({ h4: H(6, 4), extAtr: 0.3, rsi7: 50, side: "LONG", cfg: { ...ON, h4VolClimaxBlock: false } })).toMatch(/candle-size gate/);
+    expect(h4GateBlocks({ h4: H(5, 1), extAtr: 0.3, rsi7: 50, side: "LONG", cfg: { ...ON, h4PullbackBigBlock: false } })).toBeNull();
+    expect(h4GateBlocks({ h4: H(0.6, 1), extAtr: 0.2, rsi7: 50, side: "SHORT", cfg: { ...ON, h4PullbackDeadBlock: false } })).toBeNull();
+    expect(h4GateBlocks({ h4: H(2, 1), extAtr: 0.3, rsi7: 85, side: "LONG", cfg: { ...ON, rsiHeatMax: 0 } })).toBeNull();
+  });
+
+  it("boundary: exactly 4% is big, exactly 1% is NOT dead, exactly 4× volume is climax", () => {
+    // H(4,·): rangePct exactly 4 → big fires (>=), dead does not (strict <).
+    expect(h4GateBlocks({ h4: H(4, 1), extAtr: 0.3, rsi7: 50, side: "LONG", cfg: ON })).toMatch(/candle-size gate/);
+    expect(h4GateBlocks({ h4: H(4, 1), extAtr: 0.3, rsi7: 50, side: "LONG", cfg: { ...ON, h4PullbackBigBlock: false } })).toBeNull();
+    // H(1,·): exactly 1% is not < 1.
+    expect(h4GateBlocks({ h4: H(1, 1), extAtr: 0.3, rsi7: 50, side: "SHORT", cfg: ON })).toBeNull();
+  });
+
+  it("priority: climax fires before the size gates when several qualify", () => {
+    const h4 = H(6, 4); // both climax AND big
+    const block = h4GateBlocks({ h4, extAtr: 0.3, rsi7: 85, side: "LONG", cfg: ON });
+    expect(block).toMatch(/volume climax/);
   });
 });

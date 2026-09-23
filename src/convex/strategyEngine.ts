@@ -55,7 +55,7 @@ import {
   betaCapBlocks,
 } from "../lib/btc-beta";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
-import { evalShadowTags, extAtrApprox, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
+import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
 import { getH4ShadowCached } from "./h4ShadowCache";
 
 // ── Constants ──
@@ -530,6 +530,19 @@ export const updateConfig = mutation({
     // good short cohort — every short-side arm removed WINNERS). Live engine
     // does not read this knob until the paper forward record confirms.
     btcRegimeLongSlopeMin: v.optional(v.number()),
+    // H4 QUALITY GATES (2026-09-23, PAPER ONLY — exhaustion + volume-size
+    // labs, src/lib/h4-shadow.ts h4GateBlocks). Defaults live in processPair:
+    // blank/undefined = the lab-measured defaults (all blocks ON, RSI heat 80).
+    // h4VolClimaxBlock: block any entry after a ≥4×-median-volume 4h bar
+    //   (−0.39 R/t, 22.6% WR in the lab).
+    // h4PullbackBigBlock / h4PullbackDeadBlock: block PULLBACK entries after a
+    //   ≥4% / <1% 4h candle (0.07 / 0.12 R/t; the healthy band is 1–4%).
+    // rsiHeatMax: block both sides when side-aligned RSI(7) ≥ this (80;
+    //   0 = off). Measured bucket: −0.19 R/t, 29.5% WR.
+    h4VolClimaxBlock: v.optional(v.boolean()),
+    h4PullbackBigBlock: v.optional(v.boolean()),
+    h4PullbackDeadBlock: v.optional(v.boolean()),
+    rsiHeatMax: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;
@@ -949,6 +962,48 @@ async function processPair(
                       : "score margin",
       ...shadowFields,
     };
+    }
+
+    // ── H4 QUALITY GATES (2026-09-23, PAPER ONLY — user decision: real
+    // gates, no shadowing) ────────────────────────────────────────────────
+    // The three strongest findings from the exhaustion + volume-size labs
+    // (EXHAUSTION_JOURNAL.md §3-4, VOLUME_SIZE_JOURNAL.md §3-3b), enforced
+    // for real on this book. Same convention as btcRegimeLongSlopeMin:
+    // liveBroker never reads these knobs until a paper forward record earns
+    // the live bump. Missing readings fail OPEN (a gate with no 4h row or
+    // no RSI never blocks) — src/lib/h4-shadow.ts h4GateBlocks, unit-tested.
+    // Runs BEFORE the price fetch so a blocked candidate also skips that
+    // MEXC call, and AFTER the decision record above so the gated candidate
+    // is journaled with its full score vector (the "blocked — " result shape
+    // is picked up by the tick's veto-journal regex).
+    if (signal.side) {
+      const h4GateCfg = {
+        // Default ON (2026-09-23): the lab's cleanest deletion — entries after
+        // a ≥4×-median-volume 4h bar lost −0.39 R/t at 22.6% WR.
+        h4VolClimaxBlock: (cfg as any).h4VolClimaxBlock ?? true,
+        // Default ON: pullback entries after a ≥4% 4h candle: 0.07 R/t, 38.4% WR.
+        h4PullbackBigBlock: (cfg as any).h4PullbackBigBlock ?? true,
+        // Default ON: pullback entries after a <1% 4h candle: 0.12 R/t.
+        h4PullbackDeadBlock: (cfg as any).h4PullbackDeadBlock ?? true,
+        // Default 80, both sides: side-aligned RSI(7) ≥80 bucket −0.19 R/t at
+        // 29.5% WR. The shipped long-side 78 guard already covers most longs;
+        // this gate's measured margin is the short side. 0 = off.
+        rsiHeatMax: (cfg as any).rsiHeatMax ?? 80,
+      };
+      const gateExtAtr = extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct);
+      const gateBlock = h4GateBlocks({
+        h4: h4Shadow,
+        extAtr: gateExtAtr,
+        rsi7: shadowRsi7,
+        side: signal.side,
+        cfg: h4GateCfg,
+      });
+      if (gateBlock) {
+        return {
+          pair,
+          result: `${pair}: ${signal.side} blocked — ${gateBlock}`,
+        };
+      }
     }
 
     if (!signal.side) {

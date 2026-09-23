@@ -122,6 +122,57 @@ export function extAtrApprox(
 }
 
 /**
+ * PAPER QUALITY GATES (2026-09-23, user decision): the three strongest
+ * findings from the exhaustion / volume-size labs, ENFORCED on the paper book
+ * (never live — same convention as btcRegimeLongSlopeMin until a forward
+ * record earns the live bump). Pure function: returns the block reason for
+ * the first gate that fires, or null to allow. Missing readings fail OPEN —
+ * a gate with no 4h row or no RSI never blocks.
+ *
+ * Inputs use the LAB estimators exactly: `extAtr` is candFeatures' extension
+ * beyond EMA(21) in ATR units (the lab's pullback test), `rsi7` is Wilder
+ * RSI(7) — so the paper book enforces precisely what the labs measured.
+ */
+export type H4GateCfg = {
+  h4VolClimaxBlock: boolean;
+  h4PullbackBigBlock: boolean;
+  h4PullbackDeadBlock: boolean;
+  /** side-aligned RSI(7) ceiling, both sides; 0 = off */
+  rsiHeatMax: number;
+};
+
+export function h4GateBlocks(input: {
+  h4: H4Shadow | null;
+  extAtr: number | null;
+  rsi7: number | null;
+  side: "LONG" | "SHORT";
+  cfg: H4GateCfg;
+}): string | null {
+  const { h4, extAtr, rsi7, side, cfg } = input;
+  // 1. 4h volume climax (strongest finding): any entry after a ≥4×-median 4h bar.
+  if (cfg.h4VolClimaxBlock && h4 && h4.volLog2 >= H4_VOL_CLIMAX_LOG2) {
+    return `4h volume climax gate (bar volume 2^${h4.volLog2.toFixed(1)} of its 20-bar median, ≥ ${2 ** H4_VOL_CLIMAX_LOG2}× = climax)`;
+  }
+  // 2/3. 4h candle-size before a PULLBACK entry (the bell: 1–4% is healthy).
+  const pullback = extAtr != null && extAtr < PULLBACK_EXT_ATR;
+  if (h4 && pullback) {
+    if (cfg.h4PullbackBigBlock && h4.rangePct >= H4_BIG_PCT) {
+      return `4h candle-size gate (last 4h range ${h4.rangePct.toFixed(1)}% ≥ ${H4_BIG_PCT}% before a pullback entry)`;
+    }
+    if (cfg.h4PullbackDeadBlock && h4.rangePct < H4_DEAD_PCT) {
+      return `4h dead-candle gate (last 4h range ${h4.rangePct.toFixed(1)}% < ${H4_DEAD_PCT}% before a pullback entry)`;
+    }
+  }
+  // 4. RSI heat, both sides (the shipped 78 long guard already covers most of
+  // the long half; on paper this gate's live margin is the short side).
+  const aligned = rsi7 != null ? (side === "LONG" ? rsi7 : 100 - rsi7) : null;
+  if (cfg.rsiHeatMax > 0 && aligned != null && aligned >= cfg.rsiHeatMax) {
+    return `RSI heat gate (side-aligned RSI(7) ${aligned.toFixed(1)} ≥ ${cfg.rsiHeatMax})`;
+  }
+  return null;
+}
+
+/**
  * Evaluate the shadow tags. All inputs are decision-time-knowable; nothing
  * here blocks or scores. `pullback` should come from `extAtrApprox < PULLBACK_EXT_ATR`
  * for the side being considered.

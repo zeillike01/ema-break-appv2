@@ -1,5 +1,10 @@
 # SHADOW TAGS — the record-only forward test (wired 2026-09-23)
 
+> **SUPERSEDED same day (user decision, §0 below): the three strongest tags are
+> now REAL GATES on the paper book. The shadow tags remain in place and still
+> accumulate — they are the measuring stick the gates must justify themselves
+> against at every journal check.**
+
 **Decision this implements.** "Wire it in both, just check it every time we journal.
 I'll just disarm the live for now." The three candidate entry filters from this
 session's labs are wired to BOTH books as SHADOW TAGS: recorded on every decision
@@ -9,6 +14,39 @@ record clears the pre-committed promotion bar at journal time.
 **Status: live book remains disarmed (untouched by this change — it was already
 `enabled: false`). Paper continues trading exactly as before. Nothing blocked, no
 gate, no threshold, no score changed.**
+
+## §0. SUPERSEDING DECISION (2026-09-23, later): "Just wire it in the paper. No shadowing"
+
+User decision: enforce the three strongest findings as REAL gates on the PAPER
+book only; live keeps no gate (and stays disarmed). The shadow tags stay wired on
+both books — they remain the journal-time evidence that the gates are behaving
+as the labs predicted (and the measuring stick if one needs to be switched off).
+
+**What is enforced now (paper only, `strategyEngine.processPair`, via
+`h4GateBlocks` in src/lib/h4-shadow.ts):**
+
+| gate | rule | lab evidence (17-day replay) |
+|---|---|---|
+| 4h volume climax | block ANY entry while the newest closed 4h bar's volume ≥ 4× its prior-20 median | −0.39 R/t, 22.6% WR (n=115) |
+| 4h big-before-pullback | block PULLBACK entries (extAtr < 0.55 ATR beyond EMA21) when the last closed 4h range ≥ 4% | 0.07 R/t, 38.4% WR (n=331) |
+| 4h dead-before-pullback | block PULLBACK entries when the last closed 4h range < 1% | 0.12 R/t, 42.7% WR (n=218) |
+| RSI heat | block both sides when side-aligned RSI(7) ≥ 80 | −0.19 R/t, 29.5% WR (n=129) |
+
+- **Fail-open everywhere**: a missing 4h reading or RSI never blocks (tested).
+- **Config knobs (all default to the lab-measured ON values)**:
+  `h4VolClimaxBlock` / `h4PullbackBigBlock` / `h4PullbackDeadBlock` (booleans),
+  `rsiHeatMax` (number, 0 = off) — paper config panel/`updateConfig` only; the
+  live engine's code path never reads them.
+- **Ordering**: the gates run AFTER the decision record is captured and BEFORE
+  the price fetch, so a gated candidate is journaled with its full score vector
+  (shadow tags + fields) and also lands in the veto journal via the standard
+  "LONG/SHORT blocked —" result shape. No extra MEXC call on a block.
+- **The paper vs live difference is now deliberate and documented**: paper
+  carries these three quality gates + longSlopeMin; live carries the shipped
+  stack. Compare books knowing that.
+- **9 new unit tests** for `h4GateBlocks` (24 total in the file): boundaries
+  (4% is big, 1% is not dead, 4× is climax), fail-open on null readings,
+  per-gate toggles, side alignment, priority (climax first).
 
 ## The tags (src/lib/h4-shadow.ts — pure, 15 unit tests)
 
