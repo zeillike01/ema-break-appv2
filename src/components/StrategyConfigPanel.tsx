@@ -129,6 +129,13 @@ const FIELDS: FieldDef[] = [
   // EMA-stretch veto (2026-09-09, both books): 0 = off. Blocks a side when
   // price is more than this % from the fast EMA on the closed signal candle.
   { key: "maxEmaStretchPct", label: "Max EMA stretch (0 = off)", type: "number", min: 0, max: 5, step: 0.1, group: "Filters", suffix: "%" },
+  // Stretch FLOOR (2026-09-22, ships OFF): the ceiling's mirror — the minimum
+  // distance price must sit from the fast EMA on the signal bar, so a LONG
+  // entered UNDER the EMA (the worst cohort in both books) is vetoed. 0 is a
+  // real floor; the enable toggle lives in its own section below. Short is
+  // blank = shared.
+  { key: "stretchFloorPct", label: "Min EMA stretch · long", type: "number", min: -5, max: 5, step: 0.1, group: "Filters", suffix: "%" },
+  { key: "stretchFloorPctShort", label: "Min EMA stretch · short (blank = shared)", type: "number", min: -5, max: 5, step: 0.1, group: "Filters", suffix: "%", emptyIsNull: true },
   // Circuit breaker (2026-09-08, paper only): WR20 floor is 0.30 = 30%.
   { key: "breakerMinWr", label: "Min win rate (20 closes)", type: "number", min: 0, max: 0.6, step: 0.01, group: "Breaker" },
   { key: "breakerMaxDailyLossPct", label: "Max daily loss (of balance)", type: "number", min: 0, max: 0.2, step: 0.01, group: "Breaker" },
@@ -244,6 +251,10 @@ export function StrategyConfigPanel() {
   // BOTH sides while the pair's own 4H tape is a sideways weave. The numbers
   // (period / floor) ride the shared FIELDS save path in the Filters group.
   const [chopGateEnabled, setChopGateEnabled] = useState(false);
+  // STRETCH FLOOR (2026-09-22, ships OFF): the lower bound on price-vs-fast-
+  // EMA distance — the mirror of the anti-chase stretch ceiling. The numbers
+  // (long floor / short override) ride the shared FIELDS save path in Filters.
+  const [stretchFloorEnabled, setStretchFloorEnabled] = useState(false);
   const liveBreaker = {
     enabled: liveBreakerEnabled,
     pausedUntil: (liveAccount as any)?.liveBreakerPausedUntil ?? null,
@@ -312,6 +323,7 @@ export function StrategyConfigPanel() {
     setLiveBreakerEnabled((config as any).liveBreakerEnabled !== false);
     setChaseGuardEnabled((config as any).chaseGuardEnabled === true);
     setChopGateEnabled((config as any).chopGateEnabled === true);
+    setStretchFloorEnabled((config as any).stretchFloorEnabled === true);
     setAdvisorEnabled((config as any).advisorEnabled === true);
     setAdvisorMode((config as any).advisorMode ?? "both");
     setAdvisor1hEnabled((config as any).advisor1hEnabled === true);
@@ -421,6 +433,22 @@ export function StrategyConfigPanel() {
       setChaseFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setChaseSaving(false);
+    }
+  };
+
+  const toggleStretchFloor = async () => {
+    if (!(await askLiveConfirm("Changing the EMA stretch floor — when on, a side entered on the WRONG side of the fast EMA (LONG under it, SHORT above it) is blocked on this book."))) return;
+    const next = !stretchFloorEnabled;
+    setStretchFloorEnabled(next);
+    setSessionSaving(true);
+    try {
+      await updateConfig({ book, stretchFloorEnabled: next } as any);
+      setSessionFlash(`EMA stretch floor ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setStretchFloorEnabled(!next);
+      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setSessionSaving(false);
     }
   };
 
@@ -729,6 +757,7 @@ export function StrategyConfigPanel() {
       setLiveBreakerEnabled(result.config.liveBreakerEnabled !== false);
       setChaseGuardEnabled(result.config.chaseGuardEnabled === true);
       setChopGateEnabled(result.config.chopGateEnabled === true);
+      setStretchFloorEnabled(result.config.stretchFloorEnabled === true);
       setAdvisorEnabled(result.config.advisorEnabled === true);
       setAdvisorMode(result.config.advisorMode ?? "both");
       setAdvisor1hMode(result.config.advisor1hMode ?? "");
