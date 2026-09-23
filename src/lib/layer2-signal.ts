@@ -286,6 +286,18 @@ export interface StrategyConfig {
   // closed 15m bars the scan already fetched (src/lib/btc-beta.ts), falls back
   // to 1.0 when it cannot be fit, and is stamped on the row for audit.
   maxNetBtcBeta: number;
+  /**
+   * H4 QUALITY GATES (2026-09-23, exhaustion + volume-size labs,
+   * src/lib/h4-shadow.ts h4GateBlocks): default-ON on BOTH books (user
+   * decision "keep all the gates run for now, wire it in the live also").
+   * Only an explicit stored `false` turns a block off. Missing 4h/RSI
+   * readings fail open inside the gate itself.
+   */
+  h4VolClimaxBlock: boolean;
+  h4PullbackBigBlock: boolean;
+  h4PullbackDeadBlock: boolean;
+  /** side-aligned RSI(7) ceiling, both sides; 0 = off. Lab default 80. */
+  rsiHeatMax: number;
 }
 
 /**
@@ -495,6 +507,11 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // construction — it bounds correlated exposure instead of deleting setups.
   // It stays off until a set threshold clears a promotion bar; 0 = disabled.
   maxNetBtcBeta: 0,
+  // H4 quality gates (2026-09-23): the lab-measured posture, default-ON.
+  h4VolClimaxBlock: true,
+  h4PullbackBigBlock: true,
+  h4PullbackDeadBlock: true,
+  rsiHeatMax: 80,
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -637,6 +654,18 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       typeof c.maxNetBtcBeta === "number" && Number.isFinite(c.maxNetBtcBeta)
         ? c.maxNetBtcBeta
         : DEFAULT_CONFIG.maxNetBtcBeta,
+    // H4 QUALITY GATES (2026-09-23): default-ON (the lab-measured posture the
+    // user keeps on both books) — only an EXPLICIT stored false turns a block
+    // off. rsiHeatMax keeps 0-preservation (0 = off) with the lab default 80.
+    // These MUST be mapped here: resolveConfig's literal otherwise strips the
+    // fields and the engine's toggles become dead knobs (found by audit).
+    h4VolClimaxBlock: c.h4VolClimaxBlock !== false,
+    h4PullbackBigBlock: c.h4PullbackBigBlock !== false,
+    h4PullbackDeadBlock: c.h4PullbackDeadBlock !== false,
+    rsiHeatMax:
+      typeof c.rsiHeatMax === "number" && Number.isFinite(c.rsiHeatMax)
+        ? c.rsiHeatMax
+        : DEFAULT_CONFIG.rsiHeatMax,
   };
 }
 

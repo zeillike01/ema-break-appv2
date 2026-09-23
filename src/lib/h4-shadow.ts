@@ -14,14 +14,20 @@
  * The candidate families and their lab numbers:
  *   h4-vol-climax   — just-closed 4h bar's volume ≥ 4× its prior-20 median
  *                     (log2 ≥ 2). Entered-with-tag: 115 trades, −0.39 R/t,
- *                     22.6% WR (worst bucket measured).
+ *                     22.6% WR (worst bucket measured). HELD over 3 months
+ *                     (lab:gate3m: −0.135 R/t, 35.9% WR).
  *   h4-big-before-pullback — 4h range ≥ 4% of price AND the entry is a
  *                     pullback (extAtr < 0.55). Pullback entries after such a
- *                     candle: 331 trades, 0.07 R/t, 38.4% WR.
+ *                     candle: 331 trades, 0.07 R/t, 38.4% WR. REVERSED over
+ *                     3 months (lab:gate3m: +0.074 R/t deleted) — kept ON by
+ *                     user decision, monitored at every journal check; the
+ *                     3-month window used EMA21-based extAtr while the scored
+ *                     book uses the slower signal EMA, so populations differ.
  *   h4-dead-before-pullback — 4h range < 1% AND pullback. 218 trades,
- *                     0.12 R/t, 42.7% WR.
+ *                     0.12 R/t, 42.7% WR. Same 3-month caveat (small n).
  *   rsi-heat-70 / rsi-heat-80 — side-aligned 15m RSI(7) ≥ 70 / ≥ 80 on the
  *                     signal bar. ≥80: 129 trades, −0.19 R/t, 29.5% WR.
+ *                     HELD over 3 months (−0.655 R/t, 16.7% WR, n=12).
  *
  * All thresholds are exported constants so the forward test measures exactly
  * what the labs measured. Pure functions only — no I/O, no Convex imports.
@@ -122,12 +128,12 @@ export function extAtrApprox(
 }
 
 /**
- * PAPER QUALITY GATES (2026-09-23, user decision): the three strongest
- * findings from the exhaustion / volume-size labs, ENFORCED on the paper book
- * (never live — same convention as btcRegimeLongSlopeMin until a forward
- * record earns the live bump). Pure function: returns the block reason for
- * the first gate that fires, or null to allow. Missing readings fail OPEN —
- * a gate with no 4h row or no RSI never blocks.
+ * QUALITY GATES (2026-09-23, user decision — superseding the paper-only
+ * posture of the same day): the four strongest findings from the exhaustion /
+ * volume-size labs, ENFORCED on BOTH books (paper + live) and monitored at
+ * every journal check via the shadow-tag record. Pure function: returns the
+ * block reason for the first gate that fires, or null to allow. Missing
+ * readings fail OPEN — a gate with no 4h row or no RSI never blocks.
  *
  * Inputs use the LAB estimators exactly: `extAtr` is candFeatures' extension
  * beyond EMA(21) in ATR units (the lab's pullback test), `rsi7` is Wilder

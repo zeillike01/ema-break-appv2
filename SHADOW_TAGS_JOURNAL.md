@@ -15,6 +15,23 @@ record clears the pre-committed promotion bar at journal time.
 `enabled: false`). Paper continues trading exactly as before. Nothing blocked, no
 gate, no threshold, no score changed.**
 
+## §0b. FINAL DECISION (2026-09-23, latest): "Keep all the gates run for now — wire it in the live also, monitor at every journaling"
+
+Supersedes §0's paper-only scope. All FOUR gates are now enforced on BOTH
+books (paper + live) with the same `h4GateBlocks` code and the same
+resolveConfig defaults (default-ON; explicit stored `false` disables one).
+The 3-month backtest (`H4GATE_3MONTH_JOURNAL.md`, `lab:gate3m`) held the
+climax and RSI-heat gates (−0.135 / −0.655 R/t deleted) but REVERSED the two
+size gates (they deleted +0.074 / +0.117 R/t cohorts on engine entries, t too
+low to confirm either way); the user chose to keep them all running and let
+the journal-time shadow record arbitrate — if a bucket keeps being profitable
+on fresh data, flip its toggle off (config, no code).
+
+Audit note (fixed same day): `resolveConfig` originally STRIPPED the four
+fields (fixed literal), which made the toggles dead knobs and the engines ran
+gates at defaults regardless of the config row. Now mapped in the resolver
+and covered by the read-back verification below.
+
 ## §0. SUPERSEDING DECISION (2026-09-23, later): "Just wire it in the paper. No shadowing"
 
 User decision: enforce the three strongest findings as REAL gates on the PAPER

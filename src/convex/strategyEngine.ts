@@ -964,31 +964,24 @@ async function processPair(
     };
     }
 
-    // ── H4 QUALITY GATES (2026-09-23, PAPER ONLY — user decision: real
-    // gates, no shadowing) ────────────────────────────────────────────────
-    // The three strongest findings from the exhaustion + volume-size labs
-    // (EXHAUSTION_JOURNAL.md §3-4, VOLUME_SIZE_JOURNAL.md §3-3b), enforced
-    // for real on this book. Same convention as btcRegimeLongSlopeMin:
-    // liveBroker never reads these knobs until a paper forward record earns
-    // the live bump. Missing readings fail OPEN (a gate with no 4h row or
-    // no RSI never blocks) — src/lib/h4-shadow.ts h4GateBlocks, unit-tested.
+    // ── H4 QUALITY GATES (2026-09-23, PAPER + LIVE — user decision: "keep
+    // all the gates run for now, wire it in the live also; monitor at every
+    // journaling") ─────────────────────────────────────────────────────────
+    // The four gates from the exhaustion + volume-size labs, enforced for
+    // real on BOTH books via h4GateBlocks (src/lib/h4-shadow.ts, unit-tested).
+    // Config knobs resolve in layer2-signal.resolveConfig (default-ON; an
+    // explicit stored false turns a block off; rsiHeatMax 0 = off). Missing
+    // readings fail OPEN — a gate with no 4h row or no RSI never blocks.
     // Runs BEFORE the price fetch so a blocked candidate also skips that
     // MEXC call, and AFTER the decision record above so the gated candidate
     // is journaled with its full score vector (the "blocked — " result shape
     // is picked up by the tick's veto-journal regex).
     if (signal.side) {
       const h4GateCfg = {
-        // Default ON (2026-09-23): the lab's cleanest deletion — entries after
-        // a ≥4×-median-volume 4h bar lost −0.39 R/t at 22.6% WR.
-        h4VolClimaxBlock: (cfg as any).h4VolClimaxBlock ?? true,
-        // Default ON: pullback entries after a ≥4% 4h candle: 0.07 R/t, 38.4% WR.
-        h4PullbackBigBlock: (cfg as any).h4PullbackBigBlock ?? true,
-        // Default ON: pullback entries after a <1% 4h candle: 0.12 R/t.
-        h4PullbackDeadBlock: (cfg as any).h4PullbackDeadBlock ?? true,
-        // Default 80, both sides: side-aligned RSI(7) ≥80 bucket −0.19 R/t at
-        // 29.5% WR. The shipped long-side 78 guard already covers most longs;
-        // this gate's measured margin is the short side. 0 = off.
-        rsiHeatMax: (cfg as any).rsiHeatMax ?? 80,
+        h4VolClimaxBlock: cfg.h4VolClimaxBlock,
+        h4PullbackBigBlock: cfg.h4PullbackBigBlock,
+        h4PullbackDeadBlock: cfg.h4PullbackDeadBlock,
+        rsiHeatMax: cfg.rsiHeatMax,
       };
       const gateExtAtr = extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct);
       const gateBlock = h4GateBlocks({

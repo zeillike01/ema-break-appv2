@@ -119,6 +119,10 @@ const FIELDS: FieldDef[] = [
   { key: "spreadTight", label: "Spread tight", type: "number", min: 0, max: 0.5, step: 0.01, group: "Filters", suffix: "%" },
   { key: "spreadWide", label: "Spread wide block", type: "number", min: 0, max: 1, step: 0.01, group: "Filters", suffix: "%" },
   { key: "atrSpikeMult", label: "ATR spike blocker", type: "number", min: 1, max: 5, step: 0.1, group: "Filters", suffix: "×" },
+  // H4 quality gate RSI ceiling (2026-09-23): side-aligned RSI(7) ≥ this
+  // blocks BOTH sides (80 = lab default; 0 = off). The three boolean H4
+  // gates live in their own switch section above.
+  { key: "rsiHeatMax", label: "RSI heat ceiling (0 = off)", type: "number", min: 0, max: 95, step: 1, group: "Filters" },
   // HTF gate EMA periods — see the HTF 1H gate section for what each vetoes.
   { key: "htfShortEma", label: "HTF gate EMA · short", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
   { key: "htfLongEma", label: "HTF gate EMA · long", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
@@ -231,6 +235,14 @@ export function StrategyConfigPanel() {
   const [shortFlowGate, setShortFlowGate] = useState(true);
   const [flowSaving, setFlowSaving] = useState(false);
   const [flowFlash, setFlowFlash] = useState<string | null>(null);
+  // H4 QUALITY GATES (2026-09-23, paper + live shared): the exhaustion +
+  // volume-size lab filters, default-ON on both books. An explicit stored
+  // false turns a block off; the journal's lab:shadowcheck prices each one.
+  const [h4VolClimaxBlock, setH4VolClimaxBlock] = useState(true);
+  const [h4PullbackBigBlock, setH4PullbackBigBlock] = useState(true);
+  const [h4PullbackDeadBlock, setH4PullbackDeadBlock] = useState(true);
+  const [h4GateSaving, setH4GateSaving] = useState(false);
+  const [h4GateFlash, setH4GateFlash] = useState<string | null>(null);
   // Hard EMA trend gates (2026-09-10, paper + live shared): LONG requires
   // emaFast > emaSlow, SHORT requires emaFast < emaSlow (hard gates).
   const [longTrendGate, setLongTrendGate] = useState(true);
@@ -315,6 +327,9 @@ export function StrategyConfigPanel() {
     setHtfShortEma((config as any).htfShortEma ?? 75);
     setHtfLongEma((config as any).htfLongEma ?? 75);
     setShortFlowGate((config as any).shortFlowGate !== false);
+    setH4VolClimaxBlock((config as any).h4VolClimaxBlock !== false);
+    setH4PullbackBigBlock((config as any).h4PullbackBigBlock !== false);
+    setH4PullbackDeadBlock((config as any).h4PullbackDeadBlock !== false);
     setLongTrendGate((config as any).longTrendGate !== false);
     setShortTrendGate((config as any).shortTrendGate !== false);
     setBreakerEnabled((config as any).breakerEnabled !== false);
@@ -609,6 +624,24 @@ export function StrategyConfigPanel() {
       setFlowFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setFlowSaving(false);
+    }
+  };
+
+  // H4 quality gates (2026-09-23): one toggle per lab filter. Both books
+  // share the same lab defaults; a flip writes the boolean to the book's row.
+  const toggleH4Gate = async (key: "h4VolClimaxBlock" | "h4PullbackBigBlock" | "h4PullbackDeadBlock", cur: boolean, set: (v: boolean) => void) => {
+    if (!(await askLiveConfirm("Changing an H4 quality gate — these block entries after extreme 4h bars / RSI heat (see the journal labs)."))) return;
+    const next = !cur;
+    set(next);
+    setH4GateSaving(true);
+    try {
+      await updateConfig({ book, [key]: next } as any);
+      setH4GateFlash(`${key} ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      set(!next);
+      setH4GateFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setH4GateSaving(false);
     }
   };
 
@@ -1385,6 +1418,48 @@ export function StrategyConfigPanel() {
             disabled={flowSaving}
             onToggle={toggleShortFlowGate}
           />
+        </section>
+
+        {/* ── H4 QUALITY GATES (2026-09-23, paper + live) ── */}
+        <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+          <div className="mb-1.5 flex items-center justify-between">
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">H4 quality gates</h4>
+            {h4GateSaving ? (
+              <span className="text-[10px] text-slate-400">saving…</span>
+            ) : h4GateFlash ? (
+              <span className={cn("text-[10px] font-medium", h4GateFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
+                {h4GateFlash}
+              </span>
+            ) : null}
+          </div>
+          <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
+            Entry filters from the exhaustion + volume-size labs, measured on the 17-day L1 replay and re-tested over 3
+            months (lab:gate3m). Climax and RSI-heat held; the two size gates reversed there but stay on per decision —
+            the shadow-tag record (lab:shadowcheck) prices every bucket at journal time. Missing 4h/RSI readings never block.
+          </p>
+          <div className="space-y-2">
+            <GateRow
+              title="Block entries after a 4h volume climax"
+              blurb={h4VolClimaxBlock ? "no entry while the last closed 4h bar traded ≥4× its 20-bar median (−0.39 R/t, 22.6% WR in the lab)" : "climax bars ignored"}
+              on={h4VolClimaxBlock}
+              disabled={h4GateSaving}
+              onToggle={() => toggleH4Gate("h4VolClimaxBlock", h4VolClimaxBlock, setH4VolClimaxBlock)}
+            />
+            <GateRow
+              title="Block pullback entries after a big 4h candle (≥4%)"
+              blurb={h4PullbackBigBlock ? "pullback entries skipped when the last 4h candle ranged ≥4% (0.07 R/t, 38.4% WR in the lab)" : "big 4h candles ignored"}
+              on={h4PullbackBigBlock}
+              disabled={h4GateSaving}
+              onToggle={() => toggleH4Gate("h4PullbackBigBlock", h4PullbackBigBlock, setH4PullbackBigBlock)}
+            />
+            <GateRow
+              title="Block pullback entries after a dead 4h candle (<1%)"
+              blurb={h4PullbackDeadBlock ? "pullback entries skipped when the last 4h candle ranged <1% (0.12 R/t in the lab)" : "dead 4h candles ignored"}
+              on={h4PullbackDeadBlock}
+              disabled={h4GateSaving}
+              onToggle={() => toggleH4Gate("h4PullbackDeadBlock", h4PullbackDeadBlock, setH4PullbackDeadBlock)}
+            />
+          </div>
         </section>
 
         {/* ── Number groups ── */}

@@ -62,7 +62,7 @@ import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
-import { evalShadowTags, extAtrApprox, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
+import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
 import { getH4ShadowCached } from "./h4ShadowCache";
 import { buildTradeEnrichment } from "./paperTrading";
 // Factor-exposure cap (2026-09-23) — pure beta estimator + signed net exposure.
@@ -768,6 +768,35 @@ async function processPairLive(
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
       ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
     };
+    // ── H4 QUALITY GATES (2026-09-23, PAPER + LIVE — user decision: "keep
+    // all the gates run for now, wire it in the live also; monitor at every
+    // journaling") ─────────────────────────────────────────────────────────
+    // Same four gates as the paper book, same code path (h4GateBlocks), same
+    // lab-measured defaults via resolveConfig. Placed AFTER the shadow
+    // context is computed (reuses h4Shadow/shadowRsi7 — no extra reads) and
+    // BEFORE the ticker fetch, so a blocked candidate skips that MEXC call
+    // exactly like every other veto here. Missing readings fail open.
+    {
+      const h4GateBlock = h4GateBlocks({
+        h4: h4Shadow,
+        extAtr: extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct),
+        rsi7: shadowRsi7,
+        side: signal.side,
+        cfg: {
+          h4VolClimaxBlock: cfg.h4VolClimaxBlock,
+          h4PullbackBigBlock: cfg.h4PullbackBigBlock,
+          h4PullbackDeadBlock: cfg.h4PullbackDeadBlock,
+          rsiHeatMax: cfg.rsiHeatMax,
+        },
+      });
+      if (h4GateBlock) {
+        return {
+          pair,
+          result: `${pair}: ${signal.side} blocked — ${h4GateBlock}`,
+          entered: false,
+        };
+      }
+    }
     if (signal.side === "LONG" && !cfg.allowLong) {
       return { pair, result: `${pair}: no LONG entry — long side disabled (manual switch)`, entered: false };
     }
