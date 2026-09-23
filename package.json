@@ -36,7 +36,8 @@
     "lab:signalfill:live": "bun convex data liveTrades --limit 1000 --format jsonLines | bun run src/lib/run-signal-fill-lab.ts --book=live",
     "lab:betacap": "bun convex data paperTrades --limit 3000 --format jsonLines | bun run src/lib/run-beta-cap-lab.ts --book=paper",
     "lab:betacap:live": "bun convex data liveTrades --limit 1000 --format jsonLines | bun run src/lib/run-beta-cap-lab.ts --book=live",
-    "lab:armcheck": "bun run src/lib/check-arm-readiness.ts"
+    "lab:armcheck": "bun run src/lib/check-arm-readiness.ts",
+    "lab:candidatescore": "bun run src/lib/run-candidate-score-lab.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",
