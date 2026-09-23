@@ -1036,6 +1036,43 @@ export function StrategyConfigPanel() {
           />
         </section>
 
+        {/* ── EMA STRETCH FLOOR (2026-09-22, ships OFF) ── */}
+        <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+          <div className="mb-1.5 flex items-center justify-between">
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              EMA stretch floor <span className="text-slate-300">· wrong-side veto</span>
+            </h4>
+            {sessionSaving ? (
+              <span className="text-[10px] text-slate-400">saving…</span>
+            ) : sessionFlash ? (
+              <span className={cn("text-[10px] font-medium", sessionFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
+                {sessionFlash}
+              </span>
+            ) : null}
+          </div>
+          <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
+            The missing LOWER bound on price vs the fast EMA{local.emaFast ?? "?"}. The score has always capped stretch from the top
+            (max {local.maxEmaStretchPct ?? "?"}% above it = the chase guard); this vetoes the opposite shape — a LONG entered while
+            price sits <strong className="font-semibold text-slate-500">under</strong> the fast EMA, and the SHORT mirror. Measured on
+            394 closed LONGs (<code className="rounded bg-white/60 px-1">bun run lab:emashape</code>): the under-EMA cohort reads 41% WR
+            / +0.13 avgR against 64% / +0.82 for the top decile, and a 0% floor lifts pooled avgR 0.43 → 0.57 while the live book keeps
+            the same net R on 38% fewer entries. Ships{" "}
+            <strong className="font-semibold text-slate-500">OFF</strong> — a new layer-2 gate forward-tests on paper before it arms on
+            live, and the 6-month harness cannot settle it (that replay runs the EMA50 core, which has no stretch term at all).
+          </p>
+          <GateRow
+            title="Enable EMA stretch floor"
+            blurb={
+              stretchFloorEnabled
+                ? `an entry must sit at least ${local.stretchFloorPct ?? "?"}% clear of the fast EMA · short ${local.stretchFloorPctShort ?? local.stretchFloorPct ?? "?"}%`
+                : "entries allowed on either side of the fast EMA"
+            }
+            on={stretchFloorEnabled}
+            disabled={sessionSaving}
+            onToggle={toggleStretchFloor}
+          />
+        </section>
+
         {/* ── HTF 1H trend gates ── */}
         <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
           <div className="mb-1.5 flex items-center justify-between">

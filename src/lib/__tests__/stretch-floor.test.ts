@@ -1,16 +1,23 @@
 /**
  * STRETCH FLOOR — the lower bound on price-vs-fast-EMA distance that the score
- * has never had. See src/lib/stretch-floor.ts for the measurement and why this
- * is a gate rather than a score weight.
+ * has never had. See src/lib/stretch-floor.ts for the measurement, and the
+ * "STRETCH FLOOR" note on StrategyConfig for why this is a gate and not a
+ * score weight.
  *
- * NOTE ON ARMING: the module is UNARMED — nothing in the engine calls it yet
- * (same status `src/lib/displacement.ts` shipped with). Wiring it is a two-line
- * change inside `computeLayer2Signal`, beside the existing ceiling veto.
+ * TWO LAYERS OF COVERAGE:
+ *   1. `stretchFloorVerdict` — the pure verdict (off state, both sides, the
+ *      per-side override, the fail-open contract, module purity).
+ *   2. `computeLayer2Signal` — the WIRING: the veto now runs inside the shared
+ *      scoring function, so both engines (paper strategyTick, live entry) get
+ *      it from their own config row. SHIPS DISABLED: the default is off, and
+ *      the last test pins that, because a new layer-2 gate forward-tests on
+ *      paper before it arms on live.
  */
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { stretchFloorVerdict, type StretchFloorConfig } from "../stretch-floor";
+import { DEFAULT_CONFIG, computeLayer2Signal, resolveConfig } from "../layer2-signal";
 
 const cfg = (over: Partial<StretchFloorConfig> = {}): StretchFloorConfig => ({
   stretchFloorEnabled: false,
@@ -99,6 +106,94 @@ describe("stretchFloorVerdict — fail-open conventions", () => {
   });
 });
 
+// ── ENGINE WIRING ───────────────────────────────────────────────────────────
+//
+// Real shapes, hand-checked against the engine's own EMA/RSI math:
+//   uptrend 100.0→119.5 then a 1.5 dip  → close 118.00, EMA5 118.33, EMA20 115.15.
+//     Emas stay bullish (LONG candidate), RSI(7) 66.7 (no wick veto), and the
+//     close now sits 0.28% UNDER the fast EMA — the cohort the floor catches.
+//   the mirror (120.0→100.5 then a +1.5 bounce) → close 102.00, EMA5 101.67,
+//     EMA20 104.85: bearish alignment, price 0.33% ABOVE the fast EMA.
+
+const rise = (n = 40) => Array.from({ length: n }, (_, i) => 100 + i * 0.5);
+const fall = (n = 40) => Array.from({ length: n }, (_, i) => 120 - i * 0.5);
+const UPTREND_PULLBACK = [...rise(), 118.0];
+const DOWNTREND_BOUNCE = [...fall(), 102.0];
+
+/** Layer-1 side inputs that clear minScore/minGap on the side under test. */
+const longInputs = [1, 1] as const; // imbalance, flowBias
+const shortInputs = [-1, -1] as const;
+
+function signal(closes: number[], over: Partial<typeof DEFAULT_CONFIG> = {}) {
+  const cfgIn = { ...DEFAULT_CONFIG, ...over };
+  const [imbalance, flowBias] = closes[0] > closes[closes.length - 1] ? shortInputs : longInputs;
+  return computeLayer2Signal(closes, imbalance, flowBias, 0, 0.5, 0.5, 0.01, 1_000_000, cfgIn);
+}
+
+describe("computeLayer2Signal — stretch floor wiring", () => {
+  it("ships OFF, so the under-EMA long is still taken by default", () => {
+    const r = signal(UPTREND_PULLBACK);
+    expect(r.side).toBe("LONG");
+    expect(r.stretchFloorBlocked).toBe(false);
+  });
+
+  it("a 0% floor vetoes exactly that entry, and says why", () => {
+    const r = signal(UPTREND_PULLBACK, { stretchFloorEnabled: true, stretchFloorPct: 0 });
+    expect(r.side).toBeNull();
+    expect(r.stretchFloorBlocked).toBe(true);
+    expect(r.stretchBlocked).toBe(false); // the CEILING did not fire
+    expect(r.reasons.join(" | ")).toContain("under the stretch floor");
+    expect(r.reasons.some((x) => x.includes("LONG entry blocked"))).toBe(true);
+  });
+
+  it("a -0.75% floor keeps it — the measured 'same money, fewer trades' variant", () => {
+    const r = signal(UPTREND_PULLBACK, { stretchFloorEnabled: true, stretchFloorPct: -0.75 });
+    expect(r.side).toBe("LONG");
+    expect(r.stretchFloorBlocked).toBe(false);
+  });
+
+  it("mirrors on the SHORT side (price above the fast EMA is the bad shape)", () => {
+    const base = signal(DOWNTREND_BOUNCE);
+    expect(base.side).toBe("SHORT");
+
+    const floor = signal(DOWNTREND_BOUNCE, { stretchFloorEnabled: true, stretchFloorPct: 0 });
+    expect(floor.side).toBeNull();
+    expect(floor.stretchFloorBlocked).toBe(true);
+    expect(floor.reasons.some((x) => x.includes("SHORT entry blocked"))).toBe(true);
+
+    // The per-side override is what the SHORT leg actually reads.
+    const overridden = signal(DOWNTREND_BOUNCE, {
+      stretchFloorEnabled: true,
+      stretchFloorPct: 0,
+      stretchFloorPctShort: -0.5,
+    });
+    expect(overridden.side).toBe("SHORT");
+  });
+
+  it("is inert while disabled, whatever the floor says", () => {
+    const r = signal(UPTREND_PULLBACK, { stretchFloorEnabled: false, stretchFloorPct: 9 });
+    expect(r.side).toBe("LONG");
+    expect(r.stretchFloorBlocked).toBe(false);
+  });
+});
+
+describe("stretch floor config plumbing", () => {
+  it("stages a 0% floor but keeps the gate OFF in the shared defaults", () => {
+    expect(DEFAULT_CONFIG.stretchFloorEnabled).toBe(false);
+    expect(DEFAULT_CONFIG.stretchFloorPct).toBe(0);
+    expect(DEFAULT_CONFIG.stretchFloorPctShort).toBeNull();
+  });
+
+  it("preserves a stored 0 floor and a stored null override through resolveConfig", () => {
+    // `??` must not treat the real 0 floor as "unset" — the same trap the
+    // trailLockStartR note describes.
+    const stored = resolveConfig({ stretchFloorEnabled: true, stretchFloorPct: 0 });
+    expect(stored.stretchFloorEnabled).toBe(true);
+    expect(stored.stretchFloorPct).toBe(0);
+    expect(stored.stretchFloorPctShort).toBeNull();
+  });
+});
+
 describe("module shape", () => {
   it("is pure — no imports, so both engines can use it", () => {
     const src = fs.readFileSync(path.join(__dirname, "..", "stretch-floor.ts"), "utf8");
@@ -111,5 +206,15 @@ describe("module shape", () => {
     // rationale in the doc comment needs revisiting.
     const engine = fs.readFileSync(path.join(__dirname, "..", "layer2-signal.ts"), "utf8");
     expect(engine).toContain("maxEmaStretchPct");
+  });
+
+  it("is actually wired into the scoring path, not just re-exported", () => {
+    // The unarmed-module trap: a spec that passes while nothing calls it. The
+    // floor must run inside computeLayer2Signal (the one function both engines
+    // share), and it must be reachable from the config row.
+    const engine = fs.readFileSync(path.join(__dirname, "..", "layer2-signal.ts"), "utf8");
+    expect(engine).toContain('const floor = stretchFloorVerdict(longStretchPct, "LONG", cfg);');
+    expect(engine).toContain('const floor = stretchFloorVerdict(shortStretchPct, "SHORT", cfg);');
+    expect(engine).toContain("stretchFloorBlocked,");
   });
 });

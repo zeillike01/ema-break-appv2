@@ -46,6 +46,14 @@
  * original EMA50 core (ema15m: 50), which has no stretch term at all, so no
  * layer-2 score knob is covered by the 6-month instrument.
  *
+ * WHERE IT RUNS (wired 2026-09-22). Inside `computeLayer2Signal`, beside the
+ * ceiling it mirrors — the one scoring function both engines share, so a book
+ * arms it by setting `stretchFloorEnabled` on its own config row (panel row:
+ * "EMA stretch floor", knobs `stretchFloorPct` / `stretchFloorPctShort`). The
+ * result also carries `stretchFloorBlocked`, so the signal log can tell this
+ * veto from the anti-chase ceiling (`stretchBlocked`). SHIPS OFF by default:
+ * one config write arms it per book, no code change.
+ *
  * Pure logic — no I/O, no clock. Fail OPEN on a missing/non-finite reading,
  * the same convention as the volatility and chop gates.
  */
