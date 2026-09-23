@@ -208,6 +208,14 @@ const schema = defineSchema(
       // auditable and a lab can price it on the recorded book.
       btcBetaAtEntry: v.optional(v.number()),
       netBtcBetaAtEntry: v.optional(v.number()),
+      // ── H4 SHADOW TAGS (2026-09-23, record-only forward test) ──
+      // Which candidate filters WOULD have fired at entry (see
+      // src/lib/h4-shadow.ts). Nothing reads them to block or score; a lab
+      // prices each tag's forward record at journal time (lab:shadowcheck).
+      shadowTags: v.optional(v.array(v.string())),
+      shadowH4RangePct: v.optional(v.number()), // null = no 4h reading (fail-open)
+      shadowH4VolLog2: v.optional(v.number()),
+      shadowRsi7: v.optional(v.number()),
     })
       .index("by_status", ["status"])
       .index("by_book", ["book"])
@@ -408,6 +416,19 @@ const schema = defineSchema(
       regime: v.string(),      // "up" | "down" | "chop"
       fetchedAt: v.number(),
     }),
+
+    // ── H4 SHADOW CACHE (2026-09-23) ──
+    // Per-pair shadow numbers of the newest CLOSED 4h bar (range %, volume
+    // log2 vs prior-20 median), feeding the record-only forward-test tags in
+    // src/lib/h4-shadow.ts. Bar-guarded like btcRegimeCache: at most one 4h
+    // fetch per pair per 4h bar, shared by BOTH books. Pruned at 8 days.
+    h4ShadowCache: defineTable({
+      pair: v.string(),
+      barOpenTime: v.number(), // newest CLOSED 4h bar at fetch time (validity key)
+      rangePct: v.number(),    // bar range as % of its close
+      volLog2: v.number(),     // log2(volume / prior-20 median)
+      fetchedAt: v.number(),
+    }).index("by_pair", ["pair"]).index("by_fetched", ["fetchedAt"]),
 
     // ── Layer 2 cooldown tracker (I/O optimization, 2026-09) ──
     // Exactly ONE document in this table. Per-pair last-signal time lives in
@@ -879,6 +900,13 @@ const schema = defineSchema(
       // Factor-exposure cap (2026-09-23) — see the paperTrades fields.
       btcBetaAtEntry: v.optional(v.number()),
       netBtcBetaAtEntry: v.optional(v.number()),
+      // ── H4 SHADOW TAGS (2026-09-23, record-only forward test) ──
+      // Same contract as paperTrades: which candidate filters WOULD have
+      // fired at entry. Data, not rules — no gate reads these.
+      shadowTags: v.optional(v.array(v.string())),
+      shadowH4RangePct: v.optional(v.number()),
+      shadowH4VolLog2: v.optional(v.number()),
+      shadowRsi7: v.optional(v.number()),
     })
       .index("by_status", ["status"])
       .index("by_status_entryTime", ["status", "entryTime"]) // closed list (desc)
@@ -915,6 +943,14 @@ const schema = defineSchema(
       // why 5+ entry filters have been judged on reconstructed proxies.
       signalBarClose: v.optional(v.number()),    // closeTime of the signal 15m bar
       veto: v.optional(v.string()),              // the gate that fired, in its own words
+      // ── H4 SHADOW TAGS (2026-09-23, record-only forward test) ──
+      // Written on entry AND rejection rows so the tags price against the
+      // full decision surface (the trades we took AND the ones the gates
+      // refused — see DECISION RECORD above).
+      shadowTags: v.optional(v.array(v.string())),
+      shadowH4RangePct: v.optional(v.number()),
+      shadowH4VolLog2: v.optional(v.number()),
+      shadowRsi7: v.optional(v.number()),
     }).index("by_timestamp", ["timestamp"]),
 
     // ── PROXY SIGNAL MONITOR (2026-09-14) ──

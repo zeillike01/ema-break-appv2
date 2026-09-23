@@ -61,6 +61,9 @@ import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc
 // R-lock trailing exit (2026-09-20) — see src/lib/r-lock.ts.
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { getBtcRegimeCached } from "./btcRegimeCache";
+// H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
+import { evalShadowTags, extAtrApprox, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
+import { getH4ShadowCached } from "./h4ShadowCache";
 import { buildTradeEnrichment } from "./paperTrading";
 // Factor-exposure cap (2026-09-23) — pure beta estimator + signed net exposure.
 import {
@@ -746,6 +749,25 @@ async function processPairLive(
         entered: false,
       };
     }
+
+    // ── H4 SHADOW CONTEXT (2026-09-23, record-only — src/lib/h4-shadow.ts) ──
+    // Paper-parity of the forward-test tags: one bar-guarded 4h cache read
+    // (shared with the paper book, ≤1 fetch per pair per 4h bar) + RSI(7) of
+    // the closes already in memory. Nothing here blocks or scores; the tags
+    // ride on the entry row so live's forward record accumulates when armed.
+    const h4Shadow = await getH4ShadowCached(ctx, pair);
+    const shadowRsi7 = rsi7FromCloses(closes);
+    const shadowPullback =
+      extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct) <
+      PULLBACK_EXT_ATR;
+    const shadow = evalShadowTags({ h4: h4Shadow, rsi7: shadowRsi7, pullback: shadowPullback });
+    const shadowFields = {
+      shadowTags: shadow.tags,
+      // null readings stay absent — a missing reading is never rendered as zero.
+      ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
+      ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
+      ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
+    };
     if (signal.side === "LONG" && !cfg.allowLong) {
       return { pair, result: `${pair}: no LONG entry — long side disabled (manual switch)`, entered: false };
     }
@@ -1208,6 +1230,8 @@ async function processPairLive(
       // off, since no beta is measured then.
       btcBetaAtEntry: entryBeta,
       netBtcBetaAtEntry: entryBeta != null ? +(cap.netBeta ?? 0).toFixed(4) : undefined,
+      // H4 shadow tags (2026-09-23): record-only forward test, paper parity.
+      ...shadowFields,
     });
 
     if (!rec.inserted) {

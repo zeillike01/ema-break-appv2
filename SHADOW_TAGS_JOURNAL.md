@@ -1,0 +1,71 @@
+# SHADOW TAGS — the record-only forward test (wired 2026-09-23)
+
+**Decision this implements.** "Wire it in both, just check it every time we journal.
+I'll just disarm the live for now." The three candidate entry filters from this
+session's labs are wired to BOTH books as SHADOW TAGS: recorded on every decision
+row and entry row, read by nothing. A tag arms as a real gate only when its forward
+record clears the pre-committed promotion bar at journal time.
+
+**Status: live book remains disarmed (untouched by this change — it was already
+`enabled: false`). Paper continues trading exactly as before. Nothing blocked, no
+gate, no threshold, no score changed.**
+
+## The tags (src/lib/h4-shadow.ts — pure, 15 unit tests)
+
+| tag | fires when | lab evidence (17-day replay) |
+|---|---|---|
+| `h4-vol-climax` | newest closed 4h bar volume ≥ 4× its prior-20 median (log2 ≥ 2) | 115 trades, −0.39 R/t, 22.6% WR |
+| `h4-big-before-pullback` | 4h range ≥ 4% of price AND entry is a pullback (extAtr < 0.55) | 331 pullback trades, 0.07 R/t, 38.4% WR |
+| `h4-dead-before-pullback` | 4h range < 1% AND pullback | 218 pullback trades, 0.12 R/t, 42.7% WR |
+| `rsi-heat-70` / `rsi-heat-80` | side-aligned 15m RSI(7) ≥ 70 / ≥ 80 on the signal bar | ≥80: 129 trades, −0.19 R/t, 29.5% WR |
+
+Thresholds are exported constants measuring exactly what the labs measured.
+
+## How it's wired (zero extra MEXC load beyond ~192 fetches/day)
+
+- **`src/lib/h4-shadow.ts`** — pure tag evaluation. No I/O, no Convex imports.
+- **`src/convex/h4ShadowCache.ts`** — bar-guarded per-pair cache of the newest
+  closed 4h bar's (rangePct, volLog2), the `btcRegimeCache` pattern generalized
+  per pair: cached while the 4h bucket is current (hit = byte-identical to a
+  fetch), else one 21-bar 4h fetch + best-effort store. Shared by BOTH books.
+  Worst case ≈ 32 pairs × 6 bars/day = ~192 fetches/day, ~0.13 req/min, against
+  the ~19,200/day the stack already spends (≈1% — and ~0 marginal on the live
+  book while disarmed, since disarmed ticks scan nothing).
+- **Paper** (`strategyEngine.processPair`): shadow context computed once per
+  gated candidate → written into the decision-record rows (`strategySignals`,
+  both entries and rejections) AND onto `paperTrades` via `insertTrade`.
+- **Live** (`liveBroker.processPairLive`): same context → `recordLiveEntry`
+  (fields are optional in the mutation args; old rows stay valid).
+- **Schema**: `shadowTags: string[]` + `shadowH4RangePct` / `shadowH4VolLog2` /
+  `shadowRsi7` (optional) on `paperTrades`, `liveTrades`, `strategySignals`; new
+  `h4ShadowCache` table (by_pair, by_fetched indexes).
+- **Retention**: `cleanup.pruneH4ShadowCache`, daily, 8-day retention (~1.5k rows).
+  Stale rows are never trusted (bar-guarded), so pruning only reclaims space.
+- **Missing readings stay missing** — no 4h reading → no tags fire, fields absent.
+  A null is never rendered as zero.
+
+## The journal-time check
+
+```
+bun run lab:shadowcheck
+```
+
+Read-only. Per book: tag coverage (a wiring failure shows up as 0% coverage, not
+as a null result), fire counts, and per-tag pricing of the deleted population
+(n, netR, R/t, WR) with the day-paired kept-vs-deleted t — over the closed
+tagged trades only.
+
+**Pre-committed promotion bar (agreed before any data):** a tag becomes a real
+config gate only if, with ≥30 deleted rows, its day-paired t ≥ 2.5 — or its
+deletion beats 95% of matched random deletions. Expected accumulation at paper's
+~68 entries/day: first readable review in ~1 week, clean 2.5-t review in ~3–4
+weeks. Live accumulates only while armed.
+
+## Verification
+
+- 15 new unit tests (thresholds, closed-bar filtering, fail-open, tag matrix).
+- Convex ready · `tsc -b --noEmit` clean · full suite 634 tests / 42 files.
+- End-to-end: a manual `strategyEngine:strategyTick` invocation correctly
+  returned `stale-metrics` (the market-data cron's own freshness guard, pre-
+  existing) — the tags ride the first real tick after metrics resume.
+- Nothing armed; live `enabled: false` untouched; no config row written.

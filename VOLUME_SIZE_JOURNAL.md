@@ -63,7 +63,7 @@ adverse selection, not momentum.**
 | range/ATR(14) | buckets 0.17→0.30→0.11 | **non-monotone**: entries after a 1–1.5-ATR 4h candle are the *best* (n=1,308, R/t 0.30, WR 47.9%); tiny (<0.5) and huge (≥2.5) candles are the worst. Cut "del ≥2.5" deletes 162 @ 0.11 (t 1.39, n too small to promote) |
 | body share ≥ 0.8 | n=427 | **0.37 R/t, 49.6% WR — the best bucket in the lab.** A decisive 4h candle in the entry's favour is *good*, contradicting "big candle = exhaustion" |
 | close position ≥ 0.8 | n=1,080 | 0.34 R/t, 49.4% WR — closes near the extreme are *good*, same contradiction |
-| **4h volExp ≥ +2** | **n=115** | **−0.39 R/t, 22.6% WR.** The single worst bucket measured in any lab this session. Cut: kept netR **1,239.6 (+45R)** with maxDD **291 vs 297**, deleted −0.39 R/t, paired t 1.43 |
+| **4h volExp ≥ +2 (log2 = ≥4× median)** | **n=115** | **−0.39 R/t, 22.6% WR.** The single worst bucket measured in any lab this session. Cut: kept netR **1,239.6 (+45R)** with maxDD **291 vs 297**, deleted −0.39 R/t, paired t 1.43 |
 | dir agree | 0.23 vs 0.17 | mild confirmation value (+0.06 R/t) but the cut grows maxDD (331 vs 297) — it deletes downside hedges |
 | 4h ATR% ≥ 4 | n=659 | flat (0.23 vs 0.21) — regime heat doesn't rank entries |
 
@@ -97,7 +97,7 @@ user-hypothesis shape for the forward-test file alongside h4VolClimaxBlock.
 Best R/t cut = "req 4h close-dir agree" (0.23): paired t **0.55**, maxDD **grows**
 −11.8% vs control p90 16.1%. **VERDICT: NULL.** The lab's real candidate is different:
 
-### Forward-test candidate: `h4VolClimaxBlock` (block entries when the just-closed 4h bar's volume ≥ 2× its 20-bar median)
+### Forward-test candidate: `h4VolClimaxBlock` (block entries when the just-closed 4h bar's volume ≥ 4× its 20-bar median, i.e. log2 ≥ 2)
 
 - deleted bucket: n=115, **−0.39 R/t, 22.6% WR** — a *pure loser* population, the
   cleanest deletion profile seen in the four labs this session

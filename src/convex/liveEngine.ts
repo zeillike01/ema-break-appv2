@@ -554,6 +554,11 @@ export const recordLiveEntry = mutation({
     // book's signed net beta after admitting it.
     btcBetaAtEntry: v.optional(v.number()),
     netBtcBetaAtEntry: v.optional(v.number()),
+    // H4 shadow tags (2026-09-23, record-only forward test — src/lib/h4-shadow.ts).
+    shadowTags: v.optional(v.array(v.string())),
+    shadowH4RangePct: v.optional(v.number()),
+    shadowH4VolLog2: v.optional(v.number()),
+    shadowRsi7: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     // Duplicate signal (same closed-bar key, any status) — identical to the
@@ -622,6 +627,11 @@ export const recordLiveEntry = mutation({
       churnTradedUsdAtEntry: args.churnTradedUsdAtEntry,
       btcBetaAtEntry: args.btcBetaAtEntry,
       netBtcBetaAtEntry: args.netBtcBetaAtEntry,
+      // H4 shadow tags (2026-09-23): record-only forward test, paper parity.
+      shadowTags: args.shadowTags,
+      shadowH4RangePct: args.shadowH4RangePct,
+      shadowH4VolLog2: args.shadowH4VolLog2,
+      shadowRsi7: args.shadowRsi7,
     });
 
     // Bump entry counter on the account.

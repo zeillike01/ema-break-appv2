@@ -54,6 +54,9 @@ import {
   signedBeta,
   betaCapBlocks,
 } from "../lib/btc-beta";
+// H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
+import { evalShadowTags, extAtrApprox, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
+import { getH4ShadowCached } from "./h4ShadowCache";
 
 // ── Constants ──
 
@@ -674,6 +677,10 @@ export const logRejections = mutation({
         atrPct: v.number(),
         signalBarClose: v.number(),
         veto: v.string(),
+        shadowTags: v.optional(v.array(v.string())),
+        shadowH4RangePct: v.optional(v.number()),
+        shadowH4VolLog2: v.optional(v.number()),
+        shadowRsi7: v.optional(v.number()),
       }),
     ),
     timestamp: v.number(),
@@ -747,6 +754,12 @@ export interface RejectionRow {
   atrPct: number;
   signalBarClose: number;
   veto: string;
+  // H4 shadow tags (2026-09-23, record-only forward test — src/lib/h4-shadow.ts):
+  // which candidate filters WOULD have fired on this candidate. Data, not rules.
+  shadowTags?: string[];
+  shadowH4RangePct?: number;
+  shadowH4VolLog2?: number;
+  shadowRsi7?: number;
 }
 
 /**
@@ -865,6 +878,28 @@ async function processPair(
       cfg,
     );
 
+    // ── H4 SHADOW CONTEXT (2026-09-23, record-only — src/lib/h4-shadow.ts) ──
+    // One bar-guarded 4h cache read (≤1 fetch per pair per 4h bar, shared with
+    // live) + the RSI(7) of the closes already in memory. NOTHING here blocks
+    // or scores: the tags ride on the decision record and the entry row so the
+    // forward test can price each candidate filter at journal time.
+    const h4Shadow = await getH4ShadowCached(ctx, pair);
+    const shadowRsi7 = rsi7FromCloses(closes);
+    const shadowSide: "LONG" | "SHORT" | null =
+      signal.side ?? (signal.longScore >= signal.shortScore ? "LONG" : "SHORT");
+    const shadowPullback =
+      shadowSide != null &&
+      extAtrApprox(shadowSide, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct) <
+        PULLBACK_EXT_ATR;
+    const shadow = evalShadowTags({ h4: h4Shadow, rsi7: shadowRsi7, pullback: shadowPullback });
+    const shadowFields = {
+      shadowTags: shadow.tags,
+      // null readings stay null — a missing reading is never rendered as zero.
+      ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
+      ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
+      ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
+    };
+
     // ── DECISION RECORD (2026-09-23) ──────────────────────────────────────
     // Capture the numeric vector HERE, the one place where the full score
     // vector is still alive. The tick fills in `veto` from the gate that ends
@@ -908,12 +943,12 @@ async function processPair(
                       ? "below minScore"
                       // Both sides cleared minScore but the winner could not
                       // clear minGap. The first live decision row (2026-09-23,
-                      // SOL L9.8/S10.2, margin 0.4) shows this is NOT the dead
-                      // knob the minGap doc comment claims it is: the comparison
+                      // SOL L9.8/S10.2, margin 0.4) shows this is NOT the dead                      // knob the minGap doc comment claims it is: the comparison
                       // CAN decide a trade when the EMA term is not the only
                       // contributor. Recorded rather than assumed.
                       : "score margin",
-      };
+      ...shadowFields,
+    };
     }
 
     if (!signal.side) {
@@ -1314,6 +1349,8 @@ async function processPair(
       ...(metrics.churnPct !== undefined ? { churnPctAtEntry: metrics.churnPct } : {}),
       ...(metrics.churnRatio !== undefined ? { churnRatioAtEntry: metrics.churnRatio } : {}),
       ...(metrics.churnTradedUsd !== undefined ? { churnTradedUsdAtEntry: metrics.churnTradedUsd } : {}),
+      // H4 shadow tags (2026-09-23): record-only, see src/lib/h4-shadow.ts.
+      ...shadowFields,
     });
 
     // Log the signal

@@ -67,6 +67,31 @@ export const pruneMarketMetrics = internalMutation({
 });
 
 /**
+ * Cap the h4ShadowCache (2026-09-23). One row per (pair, 4h bar): ~32 pairs ×
+ * 6 bars/day = ~192 writes/day ≈ 26 B/row. 8 days of retention ≈ 1,536 rows —
+ * the tags only need to match entries recorded in the last week, and a stale
+ * per-pair row is re-fetched (never trusted) once its 4h bucket passes, so
+ * old rows are pure dead weight. indexed by_fetched makes this a cheap range
+ * scan.
+ */
+export const pruneH4ShadowCache = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const cutoff = Date.now() - 8 * 24 * 60 * 60 * 1000;
+    const rows = await ctx.db
+      .query("h4ShadowCache")
+      .withIndex("by_fetched", (q) => q.lt("fetchedAt", cutoff))
+      .take(MAX_DELETIONS_PER_RUN);
+    let deleted = 0;
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+      deleted++;
+    }
+    return { deleted, cutoff };
+  },
+});
+
+/**
  * Cap the strategySignals audit log.
  *
  * NOTE (updated 2026-09-17): the log now carries BOTH entry rows (logSignal,

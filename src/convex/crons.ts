@@ -388,6 +388,15 @@ if (CRONS_ENABLED) {
     internal.cleanup.pruneMarketMetrics,
     {},
   );
+  // Cap the h4ShadowCache (shadow-tag forward test, 2026-09-23): ~192 rows/day,
+  // 8-day retention ≈ 1.5k rows. Stale rows are never trusted (bar-guarded),
+  // so pruning only reclaims space.
+  crons.interval(
+    "cleanup-h4-shadow-cache",
+    { hours: 24 },
+    internal.cleanup.pruneH4ShadowCache,
+    {},
+  );
   // Cap the strategySignals audit log. NOTE: logSignal only runs on ENTRY
   // (never for gate-blocked signals), so a quiet log means no entries — not
   // a stalled scanner. See the note on pruneStrategySignals for the details.
