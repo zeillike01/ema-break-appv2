@@ -18,7 +18,7 @@
  */
 
 import { wilderRsi } from "./wilder-rsi";
-import { stretchFloorVerdict } from "./stretch-floor";
+import { STRETCH_FLOOR_DEFAULTS, stretchFloorVerdict } from "./stretch-floor";
 
 // Re-exported so every existing importer keeps resolving it from here.
 export { wilderRsi };
@@ -161,11 +161,20 @@ export interface StrategyConfig {
   // inert exactly on the trades it exists to catch. The instrument that
   // changes the decision is the veto, the same shape as the ceiling it mirrors.
   //
-  // WHY IT SHIPS OFF: per the project convention (a new layer-2 gate
-  // forward-tests on paper before it arms on live) the 9-day measurement is a
-  // prior, not a verdict. Note `backtest:6m` CANNOT settle it — that harness
-  // replays src/lib/strategy.ts's original EMA50 core, which has no stretch
-  // term at all. Pure logic + spec in src/lib/stretch-floor.ts.
+  // AND THE 6-MONTH A/B FAILED IT (2026-09-23). `bun run backtest:stretchfloor`
+  // re-simulates the rule through the audited `entryVeto` hook (same harness,
+  // window and anchors as the chop gate's A/B, parity reproduced exactly):
+  // floor 0% both sides → Δnet/t −0.025, 73% of the book blocked, paired-day
+  // t 0.48, negative in BOTH halves, 1,015 winners dropped to remove 1,420
+  // losers. No arm clears the bar (−0.75% Δ0.000 t 0.78; LONG-only 0% Δ+0.005
+  // t −0.64; EMA30-slope arms Δ≤0). A −5% CONTROL floor blocked 1 trade, so
+  // the harness is not manufacturing a lift. The 9-day counterfactual above
+  // could only re-read trades already taken — it cannot take the displaced
+  // entry or see the entry the gate would allow, which is why it and the A/B
+  // disagree. Caveat: the A/B's core is the EMA50-break proxy (no harness here
+  // can replay a score-core knob), so this argues against ARMING the floor,
+  // not proof that layer2's own entries lose. It stays in the tree, OFF,
+  // re-runnable. Pure logic + spec in src/lib/stretch-floor.ts.
   //
   // 0 is a REAL floor ("block only what is under the EMA"), so the switch is a
   // separate boolean rather than a sentinel; a stored null on the short
@@ -435,8 +444,10 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // 394-trade measurement and why the 0% floor is staged but unarmed until the
   // paper forward record confirms it.
   stretchFloorEnabled: false,
-  stretchFloorPct: 0,
-  stretchFloorPctShort: null,
+  // Read from the module that owns the measurement, so the staged floor and
+  // the arm `backtest:stretchfloor` tests cannot drift apart.
+  stretchFloorPct: STRETCH_FLOOR_DEFAULTS.floorPct,
+  stretchFloorPctShort: STRETCH_FLOOR_DEFAULTS.floorPctShort,
   rsiLongGuard: true,
   maxRsiLong: 78,
   // RSI pullback term (2026-09-21): SHIPS OFF. The 6-month gate grid

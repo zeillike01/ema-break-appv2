@@ -9,9 +9,12 @@
  *      per-side override, the fail-open contract, module purity).
  *   2. `computeLayer2Signal` — the WIRING: the veto now runs inside the shared
  *      scoring function, so both engines (paper strategyTick, live entry) get
- *      it from their own config row. SHIPS DISABLED: the default is off, and
- *      the last test pins that, because a new layer-2 gate forward-tests on
- *      paper before it arms on live.
+ *      it from their own config row. SHIPS DISABLED, and now PARKED: the
+ *      6-month A/B (`bun run backtest:stretchfloor`, 2026-09-23) FAILED the
+ *      promotion bar for the floor-0% rule (Δnet/t −0.025, paired-day t 0.48,
+ *      negative in both halves; no arm clears). The wiring tests below assert
+ *      the MECHANISM, not an edge, and the last test pins the shipped-off
+ *      default — see STRETCH_FLOOR_JOURNAL.md §7.
  */
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";

@@ -356,7 +356,11 @@ export const updateConfig = mutation({
     // Stretch FLOOR (2026-09-22, both books, ships OFF): the ceiling's mirror —
     // blocks a LONG entered while price sits UNDER the fast EMA (the worst
     // cohort in both books: 41% WR / +0.127 avgR vs 64% / +0.819 for the top
-    // decile) and the SHORT mirror. `stretchFloorEnabled` is the master switch
+    // decile) and the SHORT mirror. The 6-month A/B (backtest:stretchfloor,
+    // 2026-09-23) FAILED that rule — Δnet/t −0.025, paired-day t 0.48, negative
+    // in both halves, no arm clearing — so the gate is staged and parked, not
+    // recommended; see STRETCH_FLOOR_JOURNAL.md §7 before arming it.
+    // `stretchFloorEnabled` is the master switch
     // and 0 is a REAL floor ("block only what is under the EMA"), not "off" —
     // which is why the switch is separate. Null on the short override clears it
     // so the side falls back to stretchFloorPct. Enforced inside

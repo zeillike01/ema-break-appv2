@@ -1053,12 +1053,15 @@ export function StrategyConfigPanel() {
           <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
             The missing LOWER bound on price vs the fast EMA{local.emaFast ?? "?"}. The score has always capped stretch from the top
             (max {local.maxEmaStretchPct ?? "?"}% above it = the chase guard); this vetoes the opposite shape — a LONG entered while
-            price sits <strong className="font-semibold text-slate-500">under</strong> the fast EMA, and the SHORT mirror. Measured on
-            394 closed LONGs (<code className="rounded bg-white/60 px-1">bun run lab:emashape</code>): the under-EMA cohort reads 41% WR
-            / +0.13 avgR against 64% / +0.82 for the top decile, and a 0% floor lifts pooled avgR 0.43 → 0.57 while the live book keeps
-            the same net R on 38% fewer entries. Ships{" "}
-            <strong className="font-semibold text-slate-500">OFF</strong> — a new layer-2 gate forward-tests on paper before it arms on
-            live, and the 6-month harness cannot settle it (that replay runs the EMA50 core, which has no stretch term at all).
+            price sits <strong className="font-semibold text-slate-500">under</strong> the fast EMA, and the SHORT mirror. A 9-day
+            counterfactual (<code className="rounded bg-white/60 px-1">bun run lab:emashape</code>, 394 closed LONGs) suggested it: the
+            under-EMA cohort read 41% WR / +0.13 avgR against 64% / +0.82 for the top decile. The{" "}
+            <strong className="font-semibold text-slate-500">6-month A/B disagreed and failed it</strong> —{" "}
+            <code className="rounded bg-white/60 px-1">bun run backtest:stretchfloor</code> (2026-09-23) re-simulates the rule with freed
+            slots: floor 0% blocks 73% of 3,212 trades for Δnet/t −0.025, paired-day t 0.48, negative in both halves, and 1,015 winners
+            dropped to remove 1,420 losers. No arm clears the bar. The mechanism works and the cohort claim shows no gradient over 6
+            months, so this ships{" "}
+            <strong className="font-semibold text-slate-500">OFF as a parked, re-runnable experiment</strong> — not an edge.
           </p>
           <GateRow
             title="Enable EMA stretch floor"

@@ -630,7 +630,13 @@ const schema = defineSchema(
       // price sits under the fast EMA (the worst measured cohort in both
       // books) and the SHORT mirror. Pure logic in src/lib/stretch-floor.ts;
       // measured by run-ema-shape-lab.ts (`bun run lab:emashape`, 394 closed
-      // LONGs). ENFORCED inside computeLayer2Signal — the same scoring path
+      // LONGs — a counterfactual on trades already taken, which the 6-month
+      // A/B then overruled). That A/B is run-stretch-floor-backtest.ts
+      // (`bun run backtest:stretchfloor`, 2026-09-23) and it FAILED the
+      // promotion bar for the floor-0% rule: Δnet/t −0.025, paired-day t 0.48,
+      // negative in both halves, no arm clearing — so this ships OFF and
+      // PARKED, exactly like the 4H chop gate. See STRETCH_FLOOR_JOURNAL.md §7.
+      // ENFORCED inside computeLayer2Signal — the same scoring path
       // both engines already run — so flipping `stretchFloorEnabled` on a
       // book's row is the only step needed to arm it there. Defaults live in
       // layer2-signal DEFAULT_CONFIG (enabled=false, floor 0%, shared).

@@ -19,7 +19,7 @@ trade on telling us anything we are not already scoring?"
 | EMA **7** on 15m — slope | **No.** Spearman −0.028 (noise). |
 | EMA **7** on 15m — **distance from the close** | **Yes.** The only EMA-shape feature with any order: Spearman **+0.132**. |
 | Is it a session artifact? | **No.** It holds in both halves of the run window independently (§4), so it stacks with the session cut instead of repackaging it. |
-| Shipped | A new layer-2 veto, `src/lib/stretch-floor.ts`, enforced inside `computeLayer2Signal`, config-gated per book, **disabled by default**. |
+| Shipped | A new layer-2 veto, `src/lib/stretch-floor.ts`, enforced inside `computeLayer2Signal`, config-gated per book, **disabled by default** — and **parked**, because the 6-month A/B (§7) failed it. |
 
 The requested "add it to the scoring system" was satisfied — but **not as a score weight**, and §3 shows why
 a weight is structurally impossible here.
@@ -109,16 +109,13 @@ same slots and the same stop cluster. The −0.75% floor is the "free" variant i
   `updateConfig { book, stretchFloorEnabled: true, stretchFloorPct: 0 }`.
 - `SignalResult` gains `stretchFloorBlocked`; both engines' scan lines now report `· EMA-floor veto` (the
   paper engine also carries the reason string), so a silent stop of entries is visible.
-- Panel: new "EMA stretch floor" section with the measurement inline, mirroring the chop-gate section.
-
-**Ships OFF on purpose.** Per project convention a new layer-2 gate forward-tests on paper before it arms on
-live, and the 9-day measurement above is a prior, not a verdict. Note also that **`backtest:6m` cannot
-settle this one**: that harness replays `src/lib/strategy.ts`'s original EMA50 core, which has no stretch
-term at all — no layer-2 score knob is covered by the 6-month instrument. The forward record is the test.
+- Panel: new "EMA stretch floor" section with the measurement inline, mirroring the chop-gate section.**Ships OFF — and now parked.** It shipped off pending the 6-month A/B; **that A/B ran on 2026-09-23 and failed**
+(§7). The 9-day measurement above is a counterfactual on trades already taken, and it is superseded:
+section 7 is the verdict of record.
 
 ---
 
-## 6. Caveats — read before arming
+## 6. Caveats — read before arming (superseded by §7: do not arm)
 
 1. **n = 394 LONGs / 9 days, one regime.** This is a cross-sectional decile read on a short window, not a
    6-month A/B. It is the same evidence class as the chop gate (which then failed its own 6-month test) —
@@ -133,6 +130,53 @@ term at all — no layer-2 score knob is covered by the 6-month instrument. The 
    written; this feature is a hypothesis to settle *before* scaling, exactly like the session cut.
 5. **The 0% floor removes 151 of 394 trades.** That is a big universe cut; if the paper forward record
    disagrees, the −0.75% variant is the fallback that costs ~nothing in net R.
+
+## 7. THE 6-MONTH A/B — **FAILED** (2026-09-23)
+
+`bun run backtest:stretchfloor` → `src/lib/run-stretch-floor-backtest.ts`. Same harness, window
+(2026-03-20 → 2026-09-20), universe (25 pairs), cost model, `confirmLag` and R-LOCK exit as the chop gate's
+A/B, with the floor fed through the audited `entryVeto` hook so the book is **re-simulated with freed
+slots** instead of filtered after the fact. Parity reproduced exactly, so the instrument is on the
+documented engine:
+
+```
+gate OFF anchor:  3,212 trades · net/t +0.026   (documented: 3,212 · +0.026)  → PARITY OK
+fixed 2R:         3,071 trades · net/t −0.065   (documented: 3,071 · −0.065)
+```
+
+**Arms (Δ = gated minus anchor; bar is Δnet/t > 0 AND paired-day |t| ≥ 2):**
+
+| arm | blocked | Δ net R | Δ net/t | paired-day t | clears? |
+|---|---|---|---|---|---|
+| **PRIMARY `stretch < 0% · both`** (the shipped rule) | 2,361 (73%) | −82.3 | **−0.025** | 0.48 | **NO** |
+| `stretch < −0.75% · both` | 163 | −4.2 | 0.000 | 0.78 | no |
+| `stretch < −0.25% · both` | 1,040 | −55.7 | −0.013 | 0.96 | no |
+| `stretch < 0% · LONG` | 1,105 | −17.2 | +0.005 | −0.64 | no |
+| `stretch < 0% · SHORT` | 1,246 | −71.5 | −0.020 | −0.46 | no |
+| `EMA30 slope · block LONG` | 36 | −19.8 | −0.006 | −2.13 | no (negative) |
+| `EMA30 slope · block SHORT` | 1,650 | −42.1 | 0.000 | −0.84 | no |
+| CONTROL `floor −5% · both` | 1 | −5.6 | −0.002 | −1.00 | no — **no-op as designed** |
+
+- **Primary splits fail too:** Δnet/t **−0.009 in the first half, −0.041 in the second**, positive in only
+  4 of 7 months. There is no half of the window where the rule pays.
+- **Autopsy:** the rule removes **1,015 winners worth 1,665.9R** to remove **1,420 losers worth −1,586.0R**.
+  Worst-hit pairs (AVAX −28.5R/106t, DOGE −17.9R, ARB −17.6R) and best-hit (PUMP +31.9R, WLD +29.1R,
+  SUI +22.2R) look like coin selection, not a tape condition the veto identifies.
+- **The cohort claim does not survive 3,212 trades.** LONG net/t by stretch band: `s<−0.75%` **+0.073**,
+  `−0.75…−0.25` +0.010, `−0.25…0` **−0.006**, `0…+0.25` −0.029, `+0.25…+0.75` **+0.378**, `≥+0.75` −0.210.
+  Non-monotone, with the best long band sitting ABOVE the fast EMA — the §2 decile curve was 9-day noise.
+- **The EMA 30 question, re-measured on the real book:** the strongest LONG cohort is `EMA30 slope ≤ 0`
+  (**+0.423 net/t**, n=39) and the strongest SHORT cohort is `slope > 0` (+0.390, n=31). Blocking either —
+  which is what "EMA30 is dead weight, gate on its slope" would do — is **costing money**, exactly as the
+  Spearman +0.016 predicted. EMA 30 stays out.
+
+**What this does and does not settle.** The A/B's entry core is the EMA50-break proxy (`ema15m: 50`), not
+layer2's scored entry, so the stretch distribution it filters is not literally the live book's — and no
+harness in this repo can replay a score-core knob. So: strong evidence **against arming** the floor, not
+proof that layer2's own entries would lose. Either way the rule is not shippable on the evidence it has, and
+the module stays in the tree, OFF, with its verdict attached — the chop-gate precedent.
+
+---
 
 ## VERIFICATION
 
@@ -151,7 +195,11 @@ term at all — no layer-2 score knob is covered by the 6-month instrument. The 
 - **autopsy:** the veto removes 151 LOW-quality longs (D1–D6 of the stretch distribution: 41–52% WR) while
   keeping the cohort that reads 64% WR / +0.82R; pooled net R is essentially unchanged at the 0% floor
   (169.8 → 170.2 at −0.75%, 0.431 → 0.567 avgR at 0%), so the gain is risk-per-trade, not raw P&L.
-- **shipped state:** **wired and UNARMED.** `stretchFloorEnabled` defaults false in `DEFAULT_CONFIG`, no
-  config row was written, and both books keep their current behaviour. The live book remains disarmed.
+- **6-month A/B:** `bun run backtest:stretchfloor` — anchor parity exact (3,212t · +0.026 R/t and
+  3,071t · −0.065 fixed-2R both reproduced), 9 arms, control a no-op (1 trade blocked, Δ−0.002). PRIMARY
+  and every other arm fail the promotion bar (§7). Run takes ~3.4s on the local 25-pair cache.
+- **shipped state:** **wired, UNARMED, and PARKED.** `stretchFloorEnabled` defaults false in
+  `DEFAULT_CONFIG`, no config row was written, both books keep their current behaviour, and the panel
+  section now states the failed A/B instead of promising a forward test. The live book remains disarmed.
 - **checks:** `bun convex dev --once` clean · `bun tsc -b --noEmit` clean · **579 tests / 39 files passing**
   (was 560/38; +19 in `stretch-floor.test.ts`, incl. the wiring and "ships off" assertions).
