@@ -18,9 +18,11 @@
 
 import { describe, it, expect } from "vitest";
 import {
+  LEGACY_EXIT_REASON,
   dealSidesFor,
   detectAttributionAnomaly,
   nameExitFromFill,
+  planLiveExitRelabel,
 } from "../live-math";
 import { computeFlowMetrics } from "../mexc/metrics";
 import { gateReachabilityWarnings, resolveConfig } from "../layer2-signal";
@@ -240,5 +242,90 @@ describe("gateReachabilityWarnings — no threshold that cannot bind", () => {
     const before = cfg.minGap;
     gateReachabilityWarnings(cfg);
     expect(cfg.minGap).toBe(before);
+  });
+});
+
+describe("planLiveExitRelabel — naming the exits that closed before attribution existed", () => {
+  // entry 100, 1.5% stop -> sl 98.5 (1R = 1.50) ; 2R target -> tp 103 ; 1.5R lock -> 102.25
+  const shrug = (over: Record<string, unknown>) => ({
+    reason: LEGACY_EXIT_REASON,
+    entryPrice: 100,
+    slPrice: 98.5,
+    tpPrice: 103,
+    ...over,
+  });
+
+  it("names a stop from the fill that landed on it", () => {
+    expect(planLiveExitRelabel(shrug({ exitPrice: 98.3, realizedR: -1.13 })).reason).toBe("Stop Loss");
+  });
+
+  it("names a target from the fill that landed on it", () => {
+    expect(planLiveExitRelabel(shrug({ exitPrice: 103.1, realizedR: 2.07 })).reason).toBe("Take Profit");
+  });
+
+  it("names a lock from the fill that landed on it", () => {
+    const p = planLiveExitRelabel(shrug({ trailLockPrice: 102.25, exitPrice: 102.1, realizedR: 1.4 }));
+    expect(p.reason).toBe("Trail Lock");
+  });
+
+  it("refuses to launder an unmatched fill into a plausible cause", () => {
+    const p = planLiveExitRelabel(
+      shrug({ trailLockPrice: 102.25, exitPrice: 104.74, realizedR: 3.16, trailPeakR: 1.71 }),
+    );
+    expect(p.reason).toBe("Closed off-engine (fill matches no bracket)");
+  });
+
+  it("flags the six-row case: a fill above the trade's OWN recorded peak", () => {
+    // This is the shape that hid +15.40R — and it is only reachable by
+    // relabelling first, because the shrug is not in the invariant's check set.
+    const withoutRelabel = planLiveExitRelabel(
+      shrug({ trailLockPrice: 102.25, exitPrice: 104.74, realizedR: 3.16, trailPeakR: 1.71 }),
+    );
+    expect(withoutRelabel.attributionAnomaly).toContain("exceeds trailPeakR");
+
+    const alreadyOnShrug = detectAttributionAnomaly({
+      realizedR: 3.16,
+      trailPeakR: 1.71,
+      reason: LEGACY_EXIT_REASON,
+    });
+    expect(alreadyOnShrug).toBeUndefined();
+  });
+
+  it("leaves a reason the engine set from an order it placed", () => {
+    for (const reason of ["Stop Loss", "Take Profit", "Trail Lock", "R-Lock Max", "Manual close"]) {
+      expect(planLiveExitRelabel(shrug({ reason, exitPrice: 98.3, realizedR: -1.13 })).reason).toBeUndefined();
+    }
+  });
+
+  it("cannot name a row with no recovered fill, and writes nothing", () => {
+    expect(planLiveExitRelabel(shrug({ exitPrice: undefined }))).toEqual({});
+    expect(planLiveExitRelabel(shrug({ exitPrice: 0 }))).toEqual({});
+  });
+
+  it("never overwrites a verdict already stored", () => {
+    const p = planLiveExitRelabel(
+      shrug({
+        reason: "Trail Lock",
+        exitPrice: 104.74,
+        realizedR: 3.16,
+        trailPeakR: 1.71,
+        attributionAnomaly: "realizedR 3.16 exceeds trailPeakR 1.71 — exit provenance unexplained",
+      }),
+    );
+    expect(p).toEqual({});
+  });
+
+  it("stays quiet on a healthy rung exit", () => {
+    const p = planLiveExitRelabel(
+      shrug({ reason: "Trail Lock", exitPrice: 102.1, realizedR: 1.4, trailPeakR: 1.6 }),
+    );
+    expect(p).toEqual({});
+  });
+
+  it("is idempotent: applying the plan twice changes nothing the second time", () => {
+    const row = shrug({ trailLockPrice: 102.25, exitPrice: 104.74, realizedR: 3.16, trailPeakR: 1.71 });
+    const first = planLiveExitRelabel(row);
+    const applied = { ...row, ...first };
+    expect(planLiveExitRelabel(applied)).toEqual({});
   });
 });

@@ -238,6 +238,77 @@ export type LiveExitName =
 
 export const LIVE_EXIT_MATCH_TOL_PCT = 0.5;
 
+/**
+ * RELABEL PLANNER (2026-09-23) — what the historical rows should say.
+ *
+ * `nameExitFromFill` names NEW closes (wired 2026-09-22 in liveBroker's two
+ * reconciliation paths). It cannot help the rows that closed BEFORE it existed:
+ * 36 of the live book's 86 exits still read "Closed on exchange (manual /
+ * TP-SL / liquidation)" — the shrug that names four causes and identifies
+ * none. Every one of them has a recovered fill (`exitPrice` + `realizedR`), so
+ * the evidence to name them is already on the row; what was missing is a pass
+ * that applies the rule backwards.
+ *
+ * Pure and single-purpose, so the repair mutation is a thin applier and this
+ * policy is unit-testable without a database:
+ *   1. Name the exit from its own fill, ONLY for rows still wearing the legacy
+ *      shrug. A reason the engine set from an order it PLACED is itself
+ *      evidence and is never overwritten — the pass cannot rewrite history it
+ *      did not produce, and re-running it converges instead of churning.
+ *   2. Store the attribution verdict once, for every row that never got one
+ *      (the invariant shipped 2026-09-22, so all 86 predate it). Passing the
+ *      NEW reason through matters: six winners only become checkable after (1)
+ *      renames them off the shrug, which is precisely the case the invariant
+ *      was written for and could not see.
+ *
+ * Labels and verdicts only. Prices, R, PnL and fees are never touched — the
+ * repair changes what the ledger SAYS about an exit, never what it earned.
+ */
+export const LEGACY_EXIT_REASON = "Closed on exchange (manual / TP-SL / liquidation)";
+
+export type LiveExitRelabelRow = {
+  reason?: string | null;
+  exitPrice?: number | null;
+  slPrice?: number | null;
+  tpPrice?: number | null;
+  trailLockPrice?: number | null;
+  realizedR?: number | null;
+  trailPeakR?: number | null;
+  attributionAnomaly?: string | null;
+};
+
+export function planLiveExitRelabel(t: LiveExitRelabelRow): {
+  reason?: LiveExitName;
+  attributionAnomaly?: string;
+} {
+  const patch: { reason?: LiveExitName; attributionAnomaly?: string } = {};
+
+  let reason = t.reason ?? undefined;
+  if (t.reason === LEGACY_EXIT_REASON && typeof t.exitPrice === "number" && t.exitPrice > 0) {
+    const named = nameExitFromFill({
+      fillPrice: t.exitPrice,
+      slPrice: t.slPrice,
+      tpPrice: t.tpPrice,
+      trailLockPrice: t.trailLockPrice,
+    });
+    if (named.name !== reason) {
+      patch.reason = named.name;
+      reason = named.name;
+    }
+  }
+
+  if (t.attributionAnomaly == null) {
+    const anomaly = detectAttributionAnomaly({
+      realizedR: t.realizedR,
+      trailPeakR: t.trailPeakR,
+      reason,
+    });
+    if (anomaly) patch.attributionAnomaly = anomaly;
+  }
+
+  return patch;
+}
+
 export function nameExitFromFill(opts: {
   fillPrice: number;
   slPrice?: number | null;

@@ -6,13 +6,23 @@
  *
  *   bun convex data liveTrades --limit 1000 --format jsonLines | bun run src/lib/audit-live-book.ts
  *
- * WHY IT EXISTS. The live ledger's `reason` string is a shrug on ~half the rows
- * ("Closed on exchange (manual / TP-SL / liquidation)") because the engine only
- * labels an exit it placed itself. A ledger where 47% of exits are unlabelled
- * cannot answer "where does the money actually go?", which is the only question
- * that matters for improving R and profit factor. This script re-derives each
- * exit from the row's OWN bracket (slPrice / tpPrice / trailLockPrice) and the
- * recorded fill, then measures the book against the levers that could move it.
+ * WHY IT EXISTS. The live ledger's `reason` string used to be a shrug on ~half
+ * the rows ("Closed on exchange (manual / TP-SL / liquidation)") because the
+ * engine only labels an exit it placed itself, and a ledger where 47% of exits
+ * are unlabelled cannot answer "where does the money actually go?" — the only
+ * question that matters for improving R and profit factor. This script
+ * re-derives each exit from the row's OWN bracket (slPrice / tpPrice /
+ * trailLockPrice) and the recorded fill, then measures the book against the
+ * levers that could move it.
+ *
+ * 2026-09-23 UPDATE: the shrug is extinct. The forward path names a reconciled
+ * close from its fill (liveBroker → nameExitFromFill, 2026-09-22) and the
+ * pre-existing rows were relabelled by liveEngine.relabelLiveExitProvenance, so
+ * **78 of 86 live exits (91%) now carry a real cause**, six of them with a
+ * stored attributionAnomaly. The fill is still the evidence, so this script
+ * keeps re-deriving rather than trusting the label — which is exactly how the
+ * original shrug was caught, and now doubles as a check that the label and the
+ * fill agree.
  *
  * It is a REPORT, not a strategy change: nothing here edits config. Every
  * counterfactual it prints is a bound with its assumptions stated, because a

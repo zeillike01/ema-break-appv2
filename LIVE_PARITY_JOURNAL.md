@@ -125,6 +125,54 @@ on *both* books (`consecutiveStreak`, `drawdownPct`, `portfolioHeat`,
 `liquidationProx`). Those are declared-and-never-written on paper too, so parity
 is not the missing piece there — a writer is.
 
+## 6b. EXIT PROVENANCE — the second half of parity (2026-09-23)
+
+Fields were only half the problem. Parity of *data* does not make two books
+comparable if one of them cannot say why a position closed, and paper labelled
+**389/389** exits while live labelled **50/86** — the other 36 carried
+"Closed on exchange (manual / TP-SL / liquidation)", a string naming four causes
+and identifying none.
+
+The forward fix already existed (`nameExitFromFill`, 2026-09-22, wired into both
+of liveBroker's reconciliation paths) but could not reach rows that had already
+closed. `liveEngine.relabelLiveExitProvenance` applies the same pure rule
+backwards — name the exit from the recovered fill against the row's own stored
+bracket — and stores the attribution verdict the six anomalies never got. Labels
+only: no price, R, PnL or fee was touched.
+
+| exit | before | after |
+|---|---|---|
+| attributable | 50/86 (58%) | **78/86 (91%)** |
+| Stop Loss | 25 · avgR −1.019 | **49 · −1.024** |
+| Trail Lock | 22 · +1.711 | **23 · +1.728** |
+| Take Profit | 2 · +2.000 | **6 · +1.994** |
+| "fill matches no bracket" (unnamed, honest) | 1 | **8 · +1.997, six flagged** |
+
+And the payoff — the fill-versus-level table can now be read on both books, at
+reason level, on the same rule:
+
+| exit | level | paper | live |
+|---|---|---|---|
+| Stop Loss | `slPrice` | −3.00 bps (n=184) | **−3.00 bps (n=49)** |
+| Take Profit | `tpPrice` | −0.00 bps (n=105) | −0.23 bps (n=6) |
+| Trail Lock | `trailLockPrice` | −30.31 bps (n=99) | −22.83 bps (n=23) |
+
+Paper books −3.00 bps because `EXIT_SLIP_BPS = 3` is its model. Live's **49 real
+exchange stop fills** land on the same number, and the labelled stop population
+quadrupled. The six `realizedR > trailPeakR` winners (+15.40R) are no longer
+invisible: they are the unnamed bucket, each carrying its anomaly string.
+
+The remaining 8 are honestly unnamed — their fill matches no bracket within the
+0.5% tolerance, so the ledger says that instead of guessing. They are all ~+2R
+winners, i.e. fills past the 1.5R rung where the exchange closed a position the
+5-minute monitor never sampled.
+
+The shrug string is now **extinct in the live ledger (0 of 86)** and no writer
+emits it: the only surviving occurrence is the `LEGACY_EXIT_REASON` constant the
+repair reads. That is what makes the two books comparable at exit level — and
+why "will paper and live behave the same when armed" is now a question the
+ledger can answer rather than hide.
+
 ## 7. Field inventory after the change
 
 Paper-only fields remaining: 19, and every one is either paper-specific by design

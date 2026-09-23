@@ -19,7 +19,7 @@ import { action, mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import { api } from "./_generated/api";
 import { tryAcquireLease } from "../lib/strategy-utils";
-import { detectAttributionAnomaly } from "../lib/live-math";
+import { detectAttributionAnomaly, planLiveExitRelabel } from "../lib/live-math";
 // Shared pure analytics — the SAME helpers paperTrading uses, so live and
 // paper produce identical close-side numbers from identical bars.
 import {
@@ -1007,6 +1007,61 @@ export const repairLiveCloseAnalytics = mutation({
       });
     }
     return { status: "ok", scanned: rows.length, repaired: bad.length };
+  },
+});
+
+/**
+ * RELABEL LIVE EXIT PROVENANCE (2026-09-23) — one-shot repair, idempotent.
+ *
+ * THE GAP. Exit attribution shipped 2026-09-22: `nameExitFromFill` names a
+ * close from the exchange's own fill against the row's stored bracket, and
+ * `detectAttributionAnomaly` stores a verdict when a close realizes more R than
+ * the position's own recorded peak (arithmetically impossible for a rung exit).
+ * Neither could help the rows that closed BEFORE it: 36 of the live book's 86
+ * exits still read "Closed on exchange (manual / TP-SL / liquidation)" — a
+ * label naming four causes and identifying none — and none of the 86 carries an
+ * attribution verdict at all.
+ *
+ * That shrug is not cosmetic. It is why the two books' exits could not be
+ * compared at reason level (paper labels 389/389), and it is what hid six
+ * winners worth +15.40R — 74% of the live book's net profit — whose fills sat
+ * 0.35R to 1.66R ABOVE their own recorded trail lock. Every one of those rows
+ * has a recovered fill, so the evidence was always on the row.
+ *
+ * WHAT IT WRITES: `reason` and `attributionAnomaly` only, via the pure planner
+ * in live-math.ts (policy + tests there). Prices, realizedR, PnL and fees are
+ * never touched — this changes what the ledger SAYS about an exit, never what
+ * it earned. A row whose reason the engine set from an order it placed is left
+ * alone, so re-running converges rather than churning, and the forward path in
+ * liveBroker remains the only writer for new closes.
+ */
+export const relabelLiveExitProvenance = mutation({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(Math.max(args.limit ?? 100, 1), 200);
+    const rows = await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status_entryTime", (q) => q.eq("status", "closed"))
+      .order("desc")
+      .take(200);
+    const results: string[] = [];
+    let relabelled = 0;
+    let flagged = 0;
+    for (const t of rows) {
+      if (relabelled + flagged >= limit) break;
+      const patch = planLiveExitRelabel(t as any);
+      if (patch.reason === undefined && patch.attributionAnomaly === undefined) continue;
+      await ctx.db.patch(t._id, patch as any);
+      if (patch.reason !== undefined) {
+        relabelled++;
+        results.push(`${t.coin}: "${t.reason}" -> "${patch.reason}"`);
+      }
+      if (patch.attributionAnomaly !== undefined) {
+        flagged++;
+        results.push(`${t.coin}: FLAGGED ${patch.attributionAnomaly}`);
+      }
+    }
+    return { status: "ok", scanned: rows.length, relabelled, flagged, results: results.slice(0, 60) };
   },
 });
 
