@@ -212,6 +212,38 @@ export const getLatestLayer1Tick = query({
   },
 });
 
+/**
+ * Depth-churn gauges for one pair at a specific moment (2026-09-23).
+ *
+ * The batched L1 export (exportLayer1Ticks) carries only the nine scoring
+ * fields, so the churn gauges were unreachable by time — which is why the
+ * live book could record churn at entry (from the scan's own metrics) but had
+ * no way to record it at the close. This resolves the newest tick at or before
+ * `atMs` and returns that pair's churn trio, so a backfill that runs hours
+ * later still reads the window the close actually saw rather than today's tape.
+ * Returns null when the tick or the pair's reading is absent — a missing
+ * reading is never rendered as zero.
+ */
+export const getLayer1ChurnAt = query({
+  args: { pair: v.string(), atMs: v.number() },
+  handler: async (ctx, args) => {
+    const tick: any = await ctx.db
+      .query("layer1Ticks")
+      .withIndex("by_timestamp", (q) => q.lte("timestamp", args.atMs))
+      .order("desc")
+      .first();
+    const m: any = tick?.metrics?.[args.pair];
+    if (!m) return null;
+    return {
+      timestamp: tick.timestamp,
+      churnPct: m.churnPct,
+      churnRatio: m.churnRatio,
+      churnTradedUsd: m.churnTradedUsd,
+      churnWindowMin: m.churnWindowMin,
+    };
+  },
+});
+
 export const getMarketMetrics = query({
   args: { pair: v.string() },
   handler: async (ctx, args) => {

@@ -15,10 +15,21 @@
  * liveAccount.lastScanResult.
  */
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { action, mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
+import { api } from "./_generated/api";
 import { tryAcquireLease } from "../lib/strategy-utils";
 import { detectAttributionAnomaly } from "../lib/live-math";
+// Shared pure analytics — the SAME helpers paperTrading uses, so live and
+// paper produce identical close-side numbers from identical bars.
+import {
+  excursionR,
+  durationBucketOf,
+  captureRatioOf,
+  slippageBpsOf,
+  movePctOf,
+} from "../lib/trade-analytics";
+import { fetchKlines } from "../lib/mexc/mexcFetchers";
 
 // Built-in seeds for a brand-new live account. These are a SAFETY-NET
 // fallback: whenever a liveAccount row is created the engine prefers the
@@ -529,6 +540,20 @@ export const recordLiveEntry = mutation({
     openInterestDelta: v.optional(v.number()),
     bidAskImbalance: v.optional(v.number()),
     pairVsBtc1h: v.optional(v.number()),
+    // ── Paper parity, entry side (2026-09-23) ──
+    // The score vector and churn gauges are in hand at entry, but the live
+    // book used to send them only to strategySignals, leaving the trade row
+    // unable to answer any question about what the decision looked like.
+    longScore: v.optional(v.number()),
+    shortScore: v.optional(v.number()),
+    dayOfWeek: v.optional(v.number()),
+    churnPctAtEntry: v.optional(v.number()),
+    churnRatioAtEntry: v.optional(v.number()),
+    churnTradedUsdAtEntry: v.optional(v.number()),
+    // Factor-exposure cap (2026-09-23): estimated BTC beta at entry and the
+    // book's signed net beta after admitting it.
+    btcBetaAtEntry: v.optional(v.number()),
+    netBtcBetaAtEntry: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     // Duplicate signal (same closed-bar key, any status) — identical to the
@@ -589,6 +614,14 @@ export const recordLiveEntry = mutation({
       openInterestDelta: args.openInterestDelta,
       bidAskImbalance: args.bidAskImbalance,
       pairVsBtc1h: args.pairVsBtc1h,
+      longScore: args.longScore,
+      shortScore: args.shortScore,
+      dayOfWeek: args.dayOfWeek ?? new Date(args.entryTime).getUTCDay(),
+      churnPctAtEntry: args.churnPctAtEntry,
+      churnRatioAtEntry: args.churnRatioAtEntry,
+      churnTradedUsdAtEntry: args.churnTradedUsdAtEntry,
+      btcBetaAtEntry: args.btcBetaAtEntry,
+      netBtcBetaAtEntry: args.netBtcBetaAtEntry,
     });
 
     // Bump entry counter on the account.
@@ -848,5 +881,206 @@ export const markLiveClosed = mutation({
       await recomputeLiveStats(ctx);
     }
     return { ok: true };
+  },
+});
+
+/**
+ * PAPER PARITY — close-side analytics (2026-09-23).
+ *
+ * The live book has always recorded the ENTRY half of paper's context but
+ * none of the close-side fields (excursion, capture, duration, vol delta,
+ * cross-asset move, churn at exit). Everything this project has actually
+ * measured about exits — the give-back cohort (53.5% of losers were ≥ +0.5R in
+ * profit before dying), MFE capture, time-to-peak — was therefore paper-only
+ * and could never be confirmed on the independent real-money book.
+ *
+ * The 7 close call sites in liveBroker/rLockExit cannot compute these inline
+ * (some close on a reconstructed exchange fill, some on a bracket breach) so
+ * they are filled by a bounded, idempotent backfill instead: `mfeR == null` is
+ * the work queue, `patchLiveCloseAnalytics` is the writer. Missing readings
+ * stay missing — never zero.
+ */
+export const patchLiveCloseAnalytics = mutation({
+  args: {
+    id: v.id("liveTrades"),
+    mfeR: v.optional(v.number()),
+    maeR: v.optional(v.number()),
+    timeToMfe: v.optional(v.number()),
+    timeToMae: v.optional(v.number()),
+    mfeCaptureRatio: v.optional(v.number()),
+    barsHeld: v.optional(v.number()),
+    durationBucket: v.optional(v.string()),
+    entrySlippageBps: v.optional(v.number()),
+    volAtExit: v.optional(v.number()),
+    volDelta: v.optional(v.number()),
+    volRatioAtEntry: v.optional(v.number()),
+    fundingCostUsd: v.optional(v.number()),
+    btcMoveDuringTrade: v.optional(v.number()),
+    ethMoveDuringTrade: v.optional(v.number()),
+    churnPctAtExit: v.optional(v.number()),
+    churnRatioAtExit: v.optional(v.number()),
+    churnTradedUsdAtExit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade) return { ok: false, reason: "not-found" };
+    const patch: Record<string, any> = {};
+    for (const [k, val] of Object.entries(args)) {
+      if (k !== "id" && val != null) patch[k] = val;
+    }
+    // volAtEntry mirrors the row's stored entry volatility — paper stores
+    // volPct at entry and derives volAtEntry from it, so live parity means the
+    // same derivation rather than a second measurement.
+    if (trade.volPct != null) patch.volAtEntry = trade.volPct;
+    if (Object.keys(patch).length > 0) await ctx.db.patch(args.id, patch);
+    return { ok: true };
+  },
+});
+
+/**
+ * Bounded, idempotent backfill of the live close-side analytics above.
+ * Processes a few of the newest rows lacking mfeR per run so it can never
+ * become a burst of MEXC calls, and self-heals: a run that never happened is
+ * simply picked up by the next one (no cursor, like the R-lock bar replay).
+ */
+export const backfillLiveCloseAnalytics = action({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(Math.max(args.limit ?? 6, 1), 30);
+    const closed: any[] = await ctx.runQuery(api.liveEngine.getLiveClosedTrades, { limit: 120 });
+    // The queue is "missing ANY close-side reading", not just mfeR. The live
+    // ledger's 86 already-closed rows predate volRatioAtEntry/fundingCostUsd,
+    // and the live book is disarmed — so a forward-only queue would leave live
+    // with parity fields on nothing at all. Widening it here backfills them
+    // from the klines this job already fetches, at no extra MEXC cost.
+    const pending = closed
+      .filter(
+        (t) =>
+          (t.mfeR == null || t.volRatioAtEntry == null || t.fundingCostUsd == null) &&
+          t.entryPrice > 0 &&
+          t.exitTime &&
+          t.entryTime,
+      )
+      .sort((a, b) => (b.exitTime ?? 0) - (a.exitTime ?? 0))
+      .slice(0, limit);
+    if (pending.length === 0) return { status: "ok", filled: 0, remaining: 0 };
+
+    let filled = 0;
+    const results: string[] = [];
+    for (const t of pending) {
+      try {
+        // Full-life 15m bars, completed candles only (closeTime <= exit).
+        const ageBars = Math.max(1, Math.ceil((t.exitTime - t.entryTime) / 900_000));
+        const k15: any[] = await fetchKlines(t.coin, "15m", ageBars + 20);
+        // A row only missing volRatioAtEntry/fundingCostUsd needs k15 and
+        // nothing else — so the excursion profile and its cross-asset/churn
+        // I/O are skipped rather than paid for and discarded.
+        const needExcursion = t.mfeR == null;
+        const held = k15.filter((k) => k.closeTime > t.entryTime && k.closeTime <= t.exitTime);
+        const exc = excursionR(t.type, t.entryPrice, t.slPrice, held);
+        const barsHeld = Math.round((t.exitTime - t.entryTime) / 900_000);
+
+        // volRatioAtEntry — the entry bar's volume against the 20-bar SMA
+        // BEFORE it, the same definition the paper backfill uses. `held` cannot
+        // serve here (it starts after entry), so read the entry bar off k15
+        // directly: the newest bar CLOSED at or before the fill.
+        let volRatioAtEntry: number | undefined;
+        {
+          const closed = k15.filter((k: any) => k.closeTime <= t.entryTime);
+          if (closed.length >= 21) {
+            let volSum = 0;
+            for (let i = closed.length - 21; i < closed.length - 1; i++) volSum += closed[i].volume;
+            const volSma = volSum / 20;
+            if (volSma > 0) volRatioAtEntry = +(closed[closed.length - 1].volume / volSma).toFixed(3);
+          }
+        }
+
+        // fundingCostUsd — the paper book's own model (FUNDING_COST_PER_8H in
+        // paperTrading), so the two books' cost accounting is comparable rather
+        // than merely both non-zero. Needs the notional the live row carries.
+        const held8hWindows = Math.floor((t.exitTime - t.entryTime) / (8 * 3_600_000));
+        const fundingCostUsd =
+          t.notionalUsd > 0 ? held8hWindows * 0.0001 * t.notionalUsd : undefined;
+
+        // volAtExit: ATR(14) as % of the newest close (same formula paper uses).
+        let volAtExit: number | undefined;
+        if (needExcursion && k15.length >= 15) {
+          let sum = 0;
+          for (let i = k15.length - 14; i < k15.length; i++) {
+            sum += Math.max(
+              k15[i].high - k15[i].low,
+              Math.abs(k15[i].high - k15[i - 1].close),
+              Math.abs(k15[i].low - k15[i - 1].close),
+            );
+          }
+          const lastClose = k15[k15.length - 1].close;
+          if (lastClose > 0) volAtExit = +((sum / 14 / lastClose) * 100).toFixed(4);
+        }
+
+        // Cross-asset move across the trade's life (1h bars, like paper).
+        const tradeHours = Math.max(2, Math.ceil((t.exitTime - t.entryTime) / 3_600_000));
+        const bars = Math.min(tradeHours + 2, 100);
+        const btcMoveDuringTrade = needExcursion
+          ? await fetchKlines("BTC", "1h", bars).then(movePctOf).catch(() => undefined)
+          : undefined;
+        const ethMoveDuringTrade = needExcursion
+          ? await fetchKlines("ETH", "1h", bars).then(movePctOf).catch(() => undefined)
+          : undefined;
+
+        // Churn at the CLOSE: the newest L1 tick at or before the exit — the
+        // same "read the newest snapshot when the position closes" rule the
+        // paper exit path uses, resolved by time so a late backfill still reads
+        // the right window instead of today's tape.
+        const churn: any = needExcursion
+          ? await ctx
+              .runQuery(api.marketData.getLayer1ChurnAt, { pair: t.coin, atMs: t.exitTime })
+              .catch(() => null)
+          : null;
+        const volAtEntry = t.volPct ?? undefined;
+
+        // NEVER overwrite a reading that exists. Two writers touch these rows
+        // (this backfill and rLockExit's monitor path, which stamps its own
+        // peak-derived mfeR) and the two are not the same measurement, so a
+        // row that already carries one keeps it — which is also what lets the
+        // queue include rows that were closed before the volRatio/funding
+        // fields existed without disturbing their excursion record.
+        await ctx.runMutation(api.liveEngine.patchLiveCloseAnalytics, {
+          id: t._id,
+          ...(t.mfeR == null
+            ? {
+                mfeR: exc.mfeR,
+                maeR: exc.maeR,
+                timeToMfe: exc.timeToMfe,
+                timeToMae: exc.timeToMae,
+                mfeCaptureRatio: captureRatioOf(t.realizedR ?? 0, exc.mfeR),
+                barsHeld,
+                durationBucket: durationBucketOf(barsHeld),
+                entrySlippageBps: slippageBpsOf(t.entryPrice, t.signalPrice),
+                volAtExit,
+                volDelta:
+                  volAtEntry != null && volAtExit != null
+                    ? +(volAtExit - volAtEntry).toFixed(4)
+                    : undefined,
+                btcMoveDuringTrade,
+                ethMoveDuringTrade,
+                churnPctAtExit: churn?.churnPct,
+                churnRatioAtExit: churn?.churnRatio,
+                churnTradedUsdAtExit: churn?.churnTradedUsd,
+              }
+            : {}),
+          ...(t.volRatioAtEntry == null ? { volRatioAtEntry } : {}),
+          ...(t.fundingCostUsd == null ? { fundingCostUsd } : {}),
+        });
+        filled++;
+      } catch (e: any) {
+        results.push(`${t.coin}: ${e?.message ?? e}`);
+      }
+    }
+    return {
+      status: "ok",
+      filled,
+      remaining: Math.max(0, pending.length - filled),
+      results,
+    };
   },
 });

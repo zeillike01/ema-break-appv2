@@ -340,6 +340,20 @@ if (CRONS_ENABLED) {
     {},
   );
 
+  // ── LIVE CLOSE-ANALYTICS BACKFILL (2026-09-23) ──
+  // Fills the paper-parity close-side fields on live rows that lack them
+  // (excursion profile, MFE capture, duration, vol delta, cross-asset move,
+  // churn at exit). `mfeR == null` is the work queue, a few rows per run, and
+  // it is idempotent with no cursor — a missed run simply resumes next time.
+  // No-op once caught up. This is a RECORDING job: it changes no gate, no
+  // threshold and no entry, and it never touches an open position.
+  crons.interval(
+    "live-close-analytics-backfill",
+    { minutes: 30 },
+    api.liveEngine.backfillLiveCloseAnalytics,
+    {},
+  );
+
   // ── DAILY DATA PRUNE ──
   // Convex has no TTL index, so history growth is bounded by an explicit
   // scheduled mutation: legacy layer1Ticks rows and other recurring tables

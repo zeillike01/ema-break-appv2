@@ -200,6 +200,14 @@ const schema = defineSchema(
       btcMoveDuringTrade: v.optional(v.number()), // BTC % change from entry to exit
       ethMoveDuringTrade: v.optional(v.number()), // ETH % change from entry to exit
       pairVsBtc1h: v.optional(v.number()),        // pair return vs BTC return over 1H at entry
+      // ── Factor-exposure cap (2026-09-23) ──
+      // The pair's estimated BTC beta at this entry (OLS of its 15m returns on
+      // BTC's over the same closed bars; 1.0 when it could not be fit) and the
+      // book's SIGNED net beta after admitting it. Recorded whenever the scan
+      // measured them — even while the cap is off — so the rule's path is
+      // auditable and a lab can price it on the recorded book.
+      btcBetaAtEntry: v.optional(v.number()),
+      netBtcBetaAtEntry: v.optional(v.number()),
     })
       .index("by_status", ["status"])
       .index("by_book", ["book"])
@@ -826,6 +834,51 @@ const schema = defineSchema(
       // canceled), instead of letting the position ride past its SL forever.
       // Cleared when price recovers between the levels.
       bracketBreachSince: v.optional(v.number()),
+      // ── PAPER PARITY, ANALYTICAL FIELDS (2026-09-23) ─────────────────────
+      // The live book carried only the ENTRY half of paper's context: every
+      // finding this project has measured (churn, excursion, capture, scores)
+      // lived on paperTrades and could never be confirmed on the independent
+      // real-money book, because these fields did not exist here at all.
+      // All optional and best-effort — a missing reading stays missing, never
+      // becomes zero. Semantics are identical to the paperTrades field of the
+      // same name (shared helpers live in src/lib/trade-analytics.ts).
+      // Decision vector at entry (was logged only to strategySignals).
+      longScore: v.optional(v.number()),
+      shortScore: v.optional(v.number()),
+      dayOfWeek: v.optional(v.number()),        // 0=Sun … 6=Sat (UTC)
+      // Depth churn at entry / exit (same gauges as paper).
+      churnPctAtEntry: v.optional(v.number()),
+      churnRatioAtEntry: v.optional(v.number()),
+      churnTradedUsdAtEntry: v.optional(v.number()),
+      churnPctAtExit: v.optional(v.number()),
+      churnRatioAtExit: v.optional(v.number()),
+      churnTradedUsdAtExit: v.optional(v.number()),
+      // Excursion profile at close (retrace / give-back tuning data).
+      mfeR: v.optional(v.number()),
+      maeR: v.optional(v.number()),
+      timeToMfe: v.optional(v.number()),
+      timeToMae: v.optional(v.number()),
+      mfeCaptureRatio: v.optional(v.number()),
+      barsHeld: v.optional(v.number()),
+      durationBucket: v.optional(v.string()),   // "fast" | "medium" | "slow"
+      entrySlippageBps: v.optional(v.number()),
+      // Volatility + cross-asset context at close.
+      volAtEntry: v.optional(v.number()),
+      volAtExit: v.optional(v.number()),
+      volDelta: v.optional(v.number()),
+      btcMoveDuringTrade: v.optional(v.number()),
+      ethMoveDuringTrade: v.optional(v.number()),
+      // Paper parity (2026-09-23): participation into the entry bar — the
+      // breakout bar's volume against the 20-bar SMA before it — and the
+      // modelled funding cost of the hold. Both are derivable from data the
+      // close-side backfill already fetches (k15 + notionalUsd), so live was
+      // recording neither only because nothing computed them.
+      volRatioAtEntry: v.optional(v.number()),
+      fundingCostUsd: v.optional(v.number()),
+      totalFeesUsd: v.optional(v.number()),      // mirror of feesUsd, paper's name
+      // Factor-exposure cap (2026-09-23) — see the paperTrades fields.
+      btcBetaAtEntry: v.optional(v.number()),
+      netBtcBetaAtEntry: v.optional(v.number()),
     })
       .index("by_status", ["status"])
       .index("by_status_entryTime", ["status", "entryTime"]) // closed list (desc)

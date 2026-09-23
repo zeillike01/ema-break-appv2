@@ -18,6 +18,9 @@ import { PAIR_CONFIGS } from "../lib/pair-config";
 import { toMexcSymbol } from "../lib/tracked-pairs";
 import { latestTradeTimeByCoin, bookSeedBalance } from "../lib/trade-utils";
 import { duplicateRejection } from "../lib/strategy-utils";
+// Shared pure analytics (excursion profile etc.) so paper and live compute the
+// identical number from identical bars — see src/lib/trade-analytics.ts.
+import { excursionR } from "../lib/trade-analytics";
 import { fetchFundingRateHistory, fundingRateAtEntry } from "../lib/mexc/mexcFetchers";
 // Book identity lives in ONE place — see src/lib/books.ts for why a duplicated
 // literal is a silent-failure hazard rather than a style preference.
@@ -677,6 +680,24 @@ export const getLayer2OpenCoins = query({
 });
 
 /**
+ * Layer 2 book: the OPEN positions' factor-exposure inputs (side + entry BTC
+ * beta). Feeds the factor-exposure cap (2026-09-23) — the signed sum of
+ * per-position beta across the open book is the quantity that cap bounds,
+ * which a position COUNT cannot express. `btcBetaAtEntry` is absent while the
+ * cap is off; the pure helper charges a conservative 1.0 for a missing beta.
+ */
+export const getLayer2OpenRisk = query({
+  args: {},
+  handler: async (ctx) => {
+    const rows = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_coin", (q) => q.eq("book", "layer2").eq("status", "open"))
+      .collect();
+    return rows.map((r) => ({ coin: r.coin, side: r.type, beta: r.btcBetaAtEntry }));
+  },
+});
+
+/**
  * Internal: find or create the Layer 2 book account.
  *
  * The layer2 account was missing entirely — layer2 closes used to call
@@ -883,40 +904,8 @@ async function fullLifeKlines(coin: string, entryTime: number, now: number): Pro
   return fetchMexcKlines(coin, "15m", ageBars + 20);
 }
 
-/**
- * Max favorable / adverse excursion in R across a trade's life, plus the
- * 15m-bar index (bars after entry, 0-based) at which each extreme occurred
- * (timeToMfe / timeToMae). This is the retrace-profile data used for ratchet
- * tuning: "at which R did price pull back before continuing?"
- */
-function excursionRFull(
-  type: "LONG" | "SHORT",
-  entryPrice: number,
-  slPrice: number,
-  bars: Kline[],
-): { mfeR: number; maeR: number; timeToMfe?: number; timeToMae?: number } {
-  const riskDist = Math.abs(entryPrice - slPrice);
-  if (!(riskDist > 0)) return { mfeR: 0, maeR: 0 };
-  let mfe = 0, mae = 0;
-  let timeToMfe: number | undefined;
-  let timeToMae: number | undefined;
-  let barIdx = 0;
-  for (const bar of bars) {
-    if (type === "LONG") {
-      const fav = (bar.high - entryPrice) / riskDist;
-      const adv = (entryPrice - bar.low) / riskDist;
-      if (fav > mfe) { mfe = fav; timeToMfe = barIdx; }
-      if (adv > mae) { mae = adv; timeToMae = barIdx; }
-    } else {
-      const fav = (entryPrice - bar.low) / riskDist;
-      const adv = (bar.high - entryPrice) / riskDist;
-      if (fav > mfe) { mfe = fav; timeToMfe = barIdx; }
-      if (adv > mae) { mae = adv; timeToMae = barIdx; }
-    }
-    barIdx++;
-  }
-  return { mfeR: Math.max(0, mfe), maeR: Math.max(0, mae), timeToMfe, timeToMae };
-}
+// The excursion profile now lives in src/lib/trade-analytics.ts (shared with
+// the live book); `excursionRFull` was its private copy here.
 
 async function closePaperTrade(
   ctx: any,
@@ -1063,6 +1052,13 @@ export const insertTrade = mutation({
     pairVsBtc1h: v.optional(v.number()),
     longScore: v.optional(v.number()),
     shortScore: v.optional(v.number()),
+    // Factor-exposure cap (2026-09-23): the pair's estimated BTC beta at
+    // this entry, and the book's signed net beta AFTER admitting it. Both
+    // are recorded whenever the scan measured them (a beta row is written
+    // even while the cap is off) so the rule's path is auditable and the
+    // lab can price it on the recorded book.
+    btcBetaAtEntry: v.optional(v.number()),
+    netBtcBetaAtEntry: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";
@@ -1579,7 +1575,7 @@ export const closeTradeManual = action({
     // (k.closeTime <= now drops the in-progress candle).
     const k15 = await fullLifeKlines(found.coin, found.entryTime, now);
     const held = k15.filter((k: any) => k.closeTime > found.entryTime && k.closeTime <= now);
-    const exc = excursionRFull(
+    const exc = excursionR(
       found.type as "LONG" | "SHORT",
       found.entryPrice,
       found.slPrice,

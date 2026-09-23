@@ -272,6 +272,20 @@ export interface StrategyConfig {
   // extension<=1ATR) measured profit-NEGATIVE and was rejected.
   longTrendGate: boolean;
   shortTrendGate: boolean;
+  // ── FACTOR-EXPOSURE CAP (2026-09-23, both books, SHIPS OFF) ──
+  // Caps the SIGNED sum of per-position BTC-beta across open positions, i.e.
+  // correlated exposure to the one factor the book actually concentrates in.
+  // The count cap (`maxOpenPositions`, live only) bounds the wrong quantity:
+  // measured on this book it cut max drawdown 21.7% against a volume-matched
+  // random block's 27.9% median — worse than deleting the same number of
+  // trades at random — because the damage was one correlated cluster, not
+  // "too many positions". Longs add to the sum, shorts subtract, so a hedged
+  // book may carry more positions than a one-sided one at equal exposure.
+  // `<= 0` = OFF (the shipped default): the check short-circuits, nothing is
+  // recorded and nothing is blocked. Beta is estimated per pair from the same
+  // closed 15m bars the scan already fetched (src/lib/btc-beta.ts), falls back
+  // to 1.0 when it cannot be fit, and is stamped on the row for audit.
+  maxNetBtcBeta: number;
 }
 
 /**
@@ -476,6 +490,11 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   trailLockStepR: 0.25,
   trailLockMaxR: 6,
   riskPct: 1, // 1% of balance per trade (was the hardcoded RISK_PCT constant, 2026-09-09)
+  // Factor-exposure cap (2026-09-23): SHIPS OFF. The mechanism is the only
+  // entry-side candidate this project has found that removes NO trades by
+  // construction — it bounds correlated exposure instead of deleting setups.
+  // It stays off until a set threshold clears a promotion bar; 0 = disabled.
+  maxNetBtcBeta: 0,
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -611,6 +630,13 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
         ? c.trailLockMaxR
         : DEFAULT_CONFIG.trailLockMaxR,
     riskPct: c.riskPct ?? DEFAULT_CONFIG.riskPct,
+    // Factor-exposure cap (2026-09-23): 0-preservation matters — `??` alone
+    // would resurrect a non-zero default and the panel switch could never turn
+    // the cap OFF again. Anything non-finite resolves to 0 (off).
+    maxNetBtcBeta:
+      typeof c.maxNetBtcBeta === "number" && Number.isFinite(c.maxNetBtcBeta)
+        ? c.maxNetBtcBeta
+        : DEFAULT_CONFIG.maxNetBtcBeta,
   };
 }
 

@@ -106,6 +106,15 @@ const FIELDS: FieldDef[] = [
   { key: "trailLockStepR", label: "R-lock · ratchet step", type: "number", min: 0.05, max: 1, step: 0.05, group: "Risk", suffix: "R" },
   { key: "trailLockMaxR", label: "R-lock · max target", type: "number", min: 1, max: 20, step: 0.5, group: "Risk", suffix: "R" },
   { key: "feePct", label: "Fees (round trip)", type: "number", min: 0, max: 1, step: 0.01, group: "Risk", suffix: "%" },
+  // FACTOR-EXPOSURE CAP (2026-09-23, both books, SHIPS OFF). Caps the SIGNED
+  // sum of open positions' estimated BTC beta — correlated exposure, which a
+  // position count cannot express. Longs add, shorts subtract, so a hedged
+  // book may carry more positions than a one-sided one at equal exposure.
+  // 0 = off: the engines then measure no beta and fetch no BTC bars. The
+  // count cap on the Live page bounds positions; this bounds the factor they
+  // are all exposed to, which is what actually produced the book's drawdown.
+  // Ships off until a threshold clears a promotion bar (src/lib/btc-beta.ts).
+  { key: "maxNetBtcBeta", label: "Max net BTC beta (0 = off)", type: "number", min: 0, max: 20, step: 0.5, group: "Risk", suffix: "β" },
   // Filters
   { key: "spreadTight", label: "Spread tight", type: "number", min: 0, max: 0.5, step: 0.01, group: "Filters", suffix: "%" },
   { key: "spreadWide", label: "Spread wide block", type: "number", min: 0, max: 1, step: 0.01, group: "Filters", suffix: "%" },

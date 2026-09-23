@@ -47,6 +47,13 @@ import {
 // R-lock trailing exit (2026-09-20) — see src/lib/r-lock.ts.
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { buildTradeEnrichment } from "./paperTrading";
+// Factor-exposure cap (2026-09-23) — pure beta estimator + signed net exposure.
+import {
+  estimateBtcBeta,
+  netBtcBeta,
+  signedBeta,
+  betaCapBlocks,
+} from "../lib/btc-beta";
 
 // ── Constants ──
 
@@ -342,6 +349,13 @@ export const updateConfig = mutation({
     // Paper engine sizes as balance × riskPct/100 (compounding); live keeps
     // its own UI knob on the liveAccount doc.
     riskPct: v.optional(v.number()),
+    // FACTOR-EXPOSURE CAP (2026-09-23, both books, SHIPS OFF): cap on the
+    // SIGNED sum of open positions' estimated BTC beta. 0/blank = off (the
+    // default) — the engines then measure no beta and fetch no BTC bars.
+    // Longs add, shorts subtract, so a hedged book may hold more positions
+    // than a one-sided one at the same correlated exposure. See
+    // src/lib/btc-beta.ts and the note on StrategyConfig.maxNetBtcBeta.
+    maxNetBtcBeta: v.optional(v.number()),
     // Chase guard (2026-09-07, live only): skip cap-delayed entries that
     // drifted past maxSignalDriftPct from the first signal, or whose first
     // signal is older than signalMaxAgeMin. `chaseGuardEnabled` (2026-09-20)
@@ -752,6 +766,17 @@ async function processPair(
   ctx: any,
   advisor1h?: Record<string, any> | null, // 1H advisor verdicts (2026-09-12, optional layer)
   btcRegime?: BtcRegime, // BTC 4h regime verdict (layer2-v3, computed once per tick; undefined = fail-open)
+  /**
+   * Shared per-tick factor-exposure state (2026-09-23). `undefined` =
+   * disabled: no beta is measured and the gate is a no-op. `net` is
+   * mutated in place as candidates are admitted, so the tick bounds the
+   * whole book rather than each pair in isolation.
+   */
+  exposure?: {
+    cap: number;
+    net: number;
+    btcCloses: readonly { openTime: number; close: number }[];
+  },
   /** Out-param: filled with the candidate's numbers when the scan did not enter it. */
   sink: { rejection?: RejectionRow } = {},
 ): Promise<{ pair: string; result: string }> {
@@ -1164,6 +1189,34 @@ async function processPair(
       return { pair, result: `${pair}: skip (no price)` };
     }
 
+    // FACTOR-EXPOSURE CAP (2026-09-23) — the paper twin of liveBroker's
+    // gate. Runs BEFORE sizing/enrichment so a blocked candidate costs
+    // nothing further. Beta comes from the same closed 15m bars the signal
+    // was computed on, regressed on BTC's over the same timestamps. The
+    // check and the increment are synchronous (no await between them), so
+    // sibling pairs in the same parallel batch cannot both pass.
+    let entryBeta: number | undefined;
+    if (exposure && exposure.cap > 0) {
+      entryBeta = estimateBtcBeta(klines, exposure.btcCloses);
+      const next = exposure.net + signedBeta(signal.side, entryBeta);
+      if (
+        betaCapBlocks({
+          net: exposure.net,
+          side: signal.side,
+          beta: entryBeta,
+          cap: exposure.cap,
+        })
+      ) {
+        return {
+          pair,
+          result:
+            `${pair}: ${signal.side} blocked — factor-exposure cap (net BTC-beta ` +
+            `${exposure.net.toFixed(2)} → ${next.toFixed(2)} > ${exposure.cap} · this pair β ${entryBeta.toFixed(2)})`,
+        };
+      }
+      exposure.net = next;
+    }
+
     // Calculate SL/TP from config. Per-side SHORT TP (2026-09-09): shorts
     // use shortTakeProfitPct when set (live: 2.25 = 1.5R), else the shared
     // takeProfitPct. LONG always uses the shared TP.
@@ -1241,6 +1294,12 @@ async function processPair(
       dayOfWeek: new Date(now).getUTCDay(),
       longScore: signal.longScore,
       shortScore: signal.shortScore,
+      // Factor-exposure cap (2026-09-23): the beta this entry was admitted
+      // on and the book's signed net beta after it. Both undefined while the
+      // cap is off, since no beta is measured then.
+      btcBetaAtEntry: entryBeta,
+      netBtcBetaAtEntry:
+        entryBeta != null && exposure ? +exposure.net.toFixed(4) : undefined,
       // Depth churn at entry (2026-09-16): the stress gauge readings from
       // this tick's Layer-1 snapshot. Undefined before the second tick —
       // journals treat missing as "no reading", never as zero.
@@ -1464,6 +1523,12 @@ export const strategyTick = action({
     // openCoinSet skip.
     const openCoins = await ctx.runQuery(api.paperTrading.getLayer2OpenCoins, {});
     const openCoinSet = new Set(openCoins);
+    // Factor-exposure cap (2026-09-23): the open book's per-position side +
+    // entry beta. One extra small read per tick; unused (and unpaid for
+    // beyond the read) while the cap is off.
+    const openRisk: { coin: string; side: string; beta?: number }[] = await ctx
+      .runQuery(api.paperTrading.getLayer2OpenRisk, {})
+      .catch(() => []);
 
     // HTF advisor state: newest advisorTicks doc read ONCE per run, then
     // indexed per pair inside processPair — zero extra MEXC calls per pair.
@@ -1525,6 +1590,27 @@ export const strategyTick = action({
       btcRegime = await getBtcRegimeCached(ctx);
     }
 
+    // FACTOR-EXPOSURE CAP (2026-09-23) — mirrors liveBroker. Disabled by
+    // default (maxNetBtcBeta = 0): the tick then measures nothing and
+    // fetches no BTC bars. Armed, it seeds the book's signed net beta from
+    // the open positions and shares BTC's 15m closes across the scan, so
+    // each candidate's beta is one regression against bars in memory.
+    const betaCap =
+      typeof cfg.maxNetBtcBeta === "number" && cfg.maxNetBtcBeta > 0
+        ? cfg.maxNetBtcBeta
+        : 0;
+    let btcCloses: { openTime: number; close: number }[] = [];
+    if (betaCap > 0) {
+      btcCloses = await fetchKlines("BTC", "15m", EMA_KLINE_BARS)
+        .then((ks) => ks.map((k) => ({ openTime: k.openTime, close: k.close })))
+        .catch(() => []);
+    }
+    const exposure = {
+      cap: betaCap,
+      net: netBtcBeta(openRisk.map((r) => ({ side: r.side, beta: r.beta }))),
+      btcCloses,
+    };
+
     // Process pairs in parallel batches (max PARALLEL_BATCH_SIZE concurrent)
     for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
       const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
@@ -1533,7 +1619,7 @@ export const strategyTick = action({
       const batchSinks: { rejection?: RejectionRow }[] = batch.map(() => ({}));
       const batchResults = await Promise.all(
         batch.map((metrics: any, i: number) =>
-          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime, batchSinks[i])
+          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime, exposure, batchSinks[i])
         ),
       );
       for (let i = 0; i < batchResults.length; i++) {

@@ -62,6 +62,14 @@ import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { buildTradeEnrichment } from "./paperTrading";
+// Factor-exposure cap (2026-09-23) — pure beta estimator + signed net exposure.
+import {
+  estimateBtcBeta,
+  netBtcBeta,
+  signedBeta,
+  betaCapBlocks,
+  BTC_BETA_FALLBACK,
+} from "../lib/btc-beta";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
 import {
   resolveConfig,
@@ -666,7 +674,12 @@ async function processPairLive(
   openCoinSet: Set<string>,
   recentTimes: Map<string, number>,
   pendingSignals: Map<string, PendingSignal>, // chase-guard anchors (shared per tick)
-  cap: { max: number; used: number }, // shared per-tick position-cap state
+  // Shared per-tick exposure state. `used/max` is the position-count cap;
+  // `netBeta/betaCap` is the factor-exposure cap (2026-09-23) — the SIGNED sum
+  // of admitted positions' BTC beta, so a hedged book may hold more positions
+  // than a one-sided one at the same correlated exposure. `betaCap <= 0`
+  // disables it and no beta is even measured (zero extra I/O).
+  cap: { max: number; used: number; betaCap?: number; netBeta?: number },
   errors: {
     count: number;
     messages: string[];
@@ -675,6 +688,10 @@ async function processPairLive(
   advisorMap: Record<string, any> | null, // HTF advisor verdicts (shared per tick, fails open)
   advisor1hMap?: Record<string, any> | null, // 1H advisor verdicts (2026-09-12, optional layer)
   btcRegime?: BtcRegime, // BTC 4h regime verdict (layer2-v3, computed once per tick; undefined = fail-open)
+  // BTC's own closed 15m closes for the beta regression — fetched ONCE per
+  // tick and shared by every pair. Empty/omitted when the cap is off, in which
+  // case no beta is measured and the gate is a no-op.
+  btcCloses?: readonly { openTime: number; close: number }[],
 ): Promise<{ pair: string; result: string; entered: boolean }> {
   try {
     // Cooldown (1h per pair since last live entry on this coin).
@@ -993,6 +1010,36 @@ async function processPairLive(
         entered: false,
       };
     }
+    // FACTOR-EXPOSURE CAP (2026-09-23). Runs BEFORE the order and before the
+    // chase guard so a blocked candidate costs nothing downstream. The beta is
+    // estimated from the SAME closed 15m bars the signal came from, regressed
+    // on BTC's over the same timestamps; an unfittable window charges the
+    // conservative fallback (1.0) rather than zero. Only evaluated when a cap
+    // is configured — with the cap off this is a no-op and no BTC bars are
+    // fetched at all.
+    const netBeta = cap.netBeta ?? 0;
+    const betaCap = cap.betaCap ?? 0;
+    let entryBeta: number | undefined;
+    if (betaCap > 0) {
+      entryBeta = estimateBtcBeta(klines, btcCloses ?? []);
+      if (
+        betaCapBlocks({
+          net: netBeta,
+          side: signal.side,
+          beta: entryBeta,
+          cap: betaCap,
+        })
+      ) {
+        const next = netBeta + signedBeta(signal.side, entryBeta);
+        return {
+          pair,
+          result:
+            `${pair}: ${signal.side} skipped — factor-exposure cap (net BTC-beta ` +
+            `${netBeta.toFixed(2)} → ${next.toFixed(2)} > ${betaCap} · this pair β ${entryBeta.toFixed(2)})`,
+          entered: false,
+        };
+      }
+    }
     // CHASE GUARD verdict — only reached when a slot is actually free, so a
     // blocked tick never churns the anchor. Skips entries whose price has run
     // more than maxSignalDriftPct from the pair's FIRST signal, or whose
@@ -1017,6 +1064,7 @@ async function processPairLive(
       }
     }
     cap.used++;
+    if (entryBeta != null) cap.netBeta = (cap.netBeta ?? 0) + signedBeta(signal.side, entryBeta);
     let order: any;
     try {
       // PLAIN market open — MEXC rejects stopLossPrice / takeProfitPrice on
@@ -1036,6 +1084,7 @@ async function processPairLive(
       });
     } catch (e: any) {
       cap.used--; // release the claimed slot — the order never filled
+      if (entryBeta != null) cap.netBeta = (cap.netBeta ?? 0) - signedBeta(signal.side, entryBeta);
       throw e;
     }
     const orderId = String(order?.orderId ?? "");
@@ -1143,6 +1192,22 @@ async function processPairLive(
       externalOid,
       session: entrySession,
       exchangeStop,
+      // Paper parity, entry side (2026-09-23): the score vector and the churn
+      // gauges were previously sent only to strategySignals, so the trade row
+      // itself could not answer what the decision looked like.
+      longScore: signal.longScore,
+      shortScore: signal.shortScore,
+      dayOfWeek: new Date(now).getUTCDay(),
+      ...(metrics.churnPct !== undefined ? { churnPctAtEntry: metrics.churnPct } : {}),
+      ...(metrics.churnRatio !== undefined ? { churnRatioAtEntry: metrics.churnRatio } : {}),
+      ...(metrics.churnTradedUsd !== undefined
+        ? { churnTradedUsdAtEntry: metrics.churnTradedUsd }
+        : {}),
+      // Factor-exposure cap (2026-09-23): the beta this entry was admitted on
+      // and the book's signed net beta after it — undefined while the cap is
+      // off, since no beta is measured then.
+      btcBetaAtEntry: entryBeta,
+      netBtcBetaAtEntry: entryBeta != null ? +(cap.netBeta ?? 0).toFixed(4) : undefined,
     });
 
     if (!rec.inserted) {
@@ -1503,7 +1568,27 @@ export const liveEntryTick = action({
       // Conservative pressure = whichever count is higher; entries only ever
       // ADD to it, so starting at the max of the two can't under-guard.
       const maxOpen = account.maxOpenPositions ?? LIVE_DEFAULT_MAX_OPEN_POSITIONS;
-      const cap = { max: maxOpen, used: Math.max(openTrades.length, exchangeCount) };
+      // FACTOR-EXPOSURE CAP (2026-09-23): seed the net BTC-beta from the open
+      // book (each position charged its recorded entry beta, falling back to
+      // 1.0) and fetch BTC's 15m closes ONCE for the whole tick, so every
+      // candidate's beta is a pure regression against bars already in memory.
+      // When the cap is off this fetches nothing and measures nothing.
+      const betaCap =
+        typeof cfg.maxNetBtcBeta === "number" && cfg.maxNetBtcBeta > 0 ? cfg.maxNetBtcBeta : 0;
+      let btcCloses: { openTime: number; close: number }[] = [];
+      if (betaCap > 0) {
+        btcCloses = await fetchKlines("BTC", "15m", EMA_KLINE_BARS)
+          .then((ks) => ks.map((k) => ({ openTime: k.openTime, close: k.close })))
+          .catch(() => []);
+      }
+      const cap = {
+        max: maxOpen,
+        used: Math.max(openTrades.length, exchangeCount),
+        betaCap,
+        netBeta: netBtcBeta(
+          openTrades.map((t: any) => ({ side: t.type, beta: t.btcBetaAtEntry })),
+        ),
+      };
       if (cap.used >= cap.max) {
         const note = exchangeOk ? "" : " · exchange count unknown — ledger only";
         // CHASE GUARD dry scan: while capped, keep evaluating signals (klines
@@ -1571,6 +1656,7 @@ export const liveEntryTick = action({
               advisorMap,
               advisor1hMap,
               btcRegime,
+              btcCloses,
             ),
           ),
         );
