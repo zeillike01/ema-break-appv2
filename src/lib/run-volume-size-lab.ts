@@ -62,11 +62,14 @@ type Entry = {
   volExp: number;
   /** 4h signal candle (just closed at decision time) */
   h4RangeAtr: number; // range / own ATR(14)
+  h4RangePct: number; // range as % of price (plain-English "candle size")
   h4BodyShare: number; // |close-open| / range
   h4ClosePos: number; // (close-low)/range, [0, 1]
   h4VolExp: number; // log2 volume vs median(20)
   h4Dir: number; // +1 closed up vs prior close, −1 down
   h4AtrPct: number; // 4h ATR(14) as % of price
+  /** exhaustion coordinate of the entry itself (side-aligned by caller) */
+  extAtr: number;
 };
 
 // ── Feature computation (pure, unit-tested shapes) ───────────────────────────
@@ -120,7 +123,7 @@ export function medianVol(bars: CachedKline[], end: number, n: number): number |
 export function h4Features(
   h4: CachedKline[],
   tMs: number,
-): Pick<Entry, "h4RangeAtr" | "h4BodyShare" | "h4ClosePos" | "h4VolExp" | "h4Dir" | "h4AtrPct"> | null {
+): Pick<Entry, "h4RangeAtr" | "h4RangePct" | "h4BodyShare" | "h4ClosePos" | "h4VolExp" | "h4Dir" | "h4AtrPct"> | null {
   let lo = 0;
   let hi = h4.length - 1;
   let best = -1;
@@ -142,6 +145,7 @@ export function h4Features(
   const prev = h4[best - 1]!.close;
   return {
     h4RangeAtr: range / atr,
+    h4RangePct: (range / bar.close) * 100,
     h4BodyShare: range > 0 ? Math.abs(bar.close - bar.open) / range : 0,
     h4ClosePos: range > 0 ? (bar.close - bar.low) / range : 0.5,
     h4VolExp: Math.log2(Math.max(bar.volume / medV, 1e-9)),
@@ -201,7 +205,9 @@ function buildEntries(bars: BaseBar[], h4ByPair: Map<string, CachedKline[]>): {
       nv8: netVolBias(closes, vols, 8),
       nv16: netVolBias(closes, vols, 16),
       volExp: volExpansion(vols),
+      extAtr: o.extAtr,
       h4RangeAtr: h4f.h4RangeAtr,
+      h4RangePct: h4f.h4RangePct,
       h4BodyShare: h4f.h4BodyShare,
       h4ClosePos: h4f.h4ClosePos,
       h4VolExp: h4f.h4VolExp,
@@ -280,11 +286,13 @@ function runScoreArm(bars: BaseBar[], entriesByT: Map<string, Entry>, arm: Score
         reason: ex.reason,
         ownScore: o.ownScore,
         oppScore: o.oppScore,
-        nv4: NaN,
-        nv8: NaN,
-        nv16: NaN,
-        volExp: NaN,
+      nv4: NaN,
+      nv8: NaN,
+      nv16: NaN,
+      volExp: NaN,
+      extAtr: NaN,
         h4RangeAtr: NaN,
+        h4RangePct: NaN,
         h4BodyShare: NaN,
         h4ClosePos: NaN,
         h4VolExp: NaN,
@@ -338,9 +346,9 @@ async function main(): Promise<void> {
   // ── Part 1: bucket attribution ────────────────────────────────────────────
   w("── PART 1 · FEATURE BUCKETS on shipped entries (avg R per bucket) ──");
   const bucketLines: string[] = [];
-  const bucket = (title: string, key: (e: Entry) => number, edges: number[]): void => {
+  const bucket = (title: string, key: (e: Entry) => number, edges: number[], set: Entry[] = shipped): void => {
     const buckets = new Map<string, { n: number; sum: number; wins: number }>();
-    for (const e of shipped) {
+    for (const e of set) {
       const v = key(e);
       if (!Number.isFinite(v)) continue;
       let label = `≥${edges[edges.length - 1]}`;
@@ -356,8 +364,12 @@ async function main(): Promise<void> {
       if (e.r > 0) rec.wins++;
       buckets.set(label, rec);
     }
-    const order = (l: string): number =>
-      l.startsWith("<") ? -1e9 : l.startsWith("≥") ? 1e9 : parseFloat(l.replace(/[\[\],]/g, ""));
+    const order = (l: string): number => {
+      if (l.startsWith("<")) return -1e9;
+      if (l.startsWith("≥")) return 1e9;
+      const first = l.replace(/^[\[]/, "").split(",")[0] ?? "0";
+      return parseFloat(first) || 0;
+    };
     const line = [...buckets.entries()]
       .sort((a, b) => order(a[0]) - order(b[0]))
       .map(([label, b]) => `${label}: n=${b.n} R/t ${f2(b.sum / Math.max(1, b.n))} WR ${f1((b.wins / Math.max(1, b.n)) * 100)}%`)
@@ -378,10 +390,31 @@ async function main(): Promise<void> {
   bucket("4h ATR% (regime heat)", (e) => e.h4AtrPct, [0.5, 1, 2, 4]);
   w();
 
+  // ── Part 1b: the candle BEFORE the pullback (user question, plain %) ──────
+  w("── PART 1b · 4H CANDLE SIZE *BEFORE* THE ENTRY — pullback vs momentum ──");
+  const isPullback = (e: Entry): boolean => (e.side === "LONG" ? e.extAtr : -e.extAtr) < 0.55;
+  const pb = shipped.filter(isPullback);
+  const mo = shipped.filter((e) => !isPullback(e));
+  w(`  pullback-type entries (entering near/into the slow EMA): n=${pb.length} · R/t ${f2(metrics(pb).rPerTrade)}`);
+  w(`  momentum-type entries (entering extended beyond it):     n=${mo.length} · R/t ${f2(metrics(mo).rPerTrade)}`);
+  bucket("PULLBACK entries — last 4h candle range, % of price", (e) => e.h4RangePct, [1, 2, 4], pb);
+  bucket("MOMENTUM entries — last 4h candle range, % of price", (e) => e.h4RangePct, [1, 2, 4], mo);
+  bucket("ALL entries — last 4h candle range, % of price", (e) => e.h4RangePct, [1, 2, 4]);
+  w();
+
   // ── Part 2: overlay cuts ──────────────────────────────────────────────────
   w("── PART 2 · OVERLAY CUTS on the fixed shipped entry set ──");
   type Cut = { name: string; del: (e: Entry) => boolean };
+  const isPb = (e: Entry): boolean => (e.side === "LONG" ? e.extAtr : -e.extAtr) < 0.55;
   const cuts: Cut[] = [
+    {
+      name: "block PULLBACK when 4h ≥4%",
+      del: (e) => isPb(e) && e.h4RangePct >= 4,
+    },
+    {
+      name: "block PULLBACK when 4h <1% or ≥4%",
+      del: (e) => isPb(e) && (e.h4RangePct < 1 || e.h4RangePct >= 4),
+    },
     { name: "del net-vol≥0.5 against", del: (e) => aligned(e) <= -0.5 },
     { name: "del net-vol≥0.2 against", del: (e) => aligned(e) <= -0.2 },
     { name: "req net-vol≥0.2 with", del: (e) => aligned(e) < 0.2 },

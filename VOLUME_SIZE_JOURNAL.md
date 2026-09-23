@@ -72,6 +72,26 @@ adverse selection, not momentum.**
 conviction without volume climax = trend continuation; volume climax = the crowd's last
 mark. That is a coherent microstructure story and it survives both books' direction.
 
+## 3b. Follow-up: the candle BEFORE the pullback (user question, plain % sizes)
+
+Re-cut at the user's actual intent: pullback-type entries only (extAtr < 0.55,
+n=2,003, 0.20 R/t), grouped by the just-closed 4h candle's range as a plain % of price:
+
+| last 4h candle | n | R/t | WR |
+|---|---|---|---|
+| tiny (<1%) | 218 | 0.12 | 42.7% |
+| **1–2% (the bell's sweet spot)** | 663 | **0.28** | **47.7%** |
+| 2–4% | 791 | 0.22 | 44.6% |
+| huge (≥4%) | 331 | **0.07** | **38.4%** |
+
+A bell: pullbacks entered after a **normal-sized** 4h candle are the book's best
+pullbacks; pullbacks after a dead (<1%) or explosive (≥4%) 4h candle are the worst.
+Momentum entries show the opposite shape (<1% → 0.27), so the effect is specific to
+pullback timing. The overlay cuts ("block pullback when 4h ≥4%": deletes 331 @ 0.07;
+"<1% or ≥4%": deletes 549 @ 0.09) improve R/t cross-sectionally but the day-paired
+test does not rank them (t −0.17 / 0.23) — not armable on 17 days, recorded as the
+user-hypothesis shape for the forward-test file alongside h4VolClimaxBlock.
+
 ## 4. Promotion bar — the literal best cut fails
 
 Best R/t cut = "req 4h close-dir agree" (0.23): paired t **0.55**, maxDD **grows**
