@@ -192,6 +192,10 @@ export type BaseBar = {
   atrPct: number; // L1 atr gauge (matches computeLayer2Signal input)
   rangePct: number; // L1 range gauge
   vol24: number;
+  /** Resolved L1 funding read (undefined when the gauge was missing/invalid;
+   *  the funding-extreme lab reads this — the sentinel-0 conflation noted
+   *  there does not apply since this is the PRE-coalesced value). */
+  fundingRate?: number;
   /** candidate exhaustion features (candFeatures) */
   extAtr: number; // (price - slowEMA)/ATR, signed
   run: number; // signed close streak, capped ±6
@@ -339,6 +343,7 @@ export async function buildBaseBars(verbose = false): Promise<BuildReport> {
         atrPct: atr,
         rangePct: range,
         vol24: vol,
+        fundingRate: funding,
         extAtr: f.extAtr,
         run: f.run,
         rsi7: f.rsi7,
