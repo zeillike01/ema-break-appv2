@@ -617,6 +617,59 @@ export const logVeto = mutation({
   },
 });
 
+/**
+ * DECISION RECORD (2026-09-23): one row per candidate the scan did NOT take,
+ * with the SAME numeric vector an entry row carries.
+ *
+ * This is the numeric companion to logVeto. logVeto batches the tick's veto
+ * reasons into one prose row with every number zeroed (the scan had already
+ * collapsed each pair to a string by then), which makes the journal readable
+ * but not screenable. Here each rejected candidate keeps its scores, EMA
+ * values and Layer-1 snapshot, so a feature can finally be measured on the
+ * setups a gate REFUSED — the missing half of every A/B in this repo.
+ *
+ * Bounded: one batched call per tick, capped at MAX_REJECTION_ROWS_PER_TICK
+ * rows, and admission-filtered by NEAR_MISS_BAND in processPair. Retention is
+ * shorter than the entry log (see cleanup.pruneStrategyRejections) because
+ * these rows outnumber entries by roughly two orders of magnitude.
+ */
+export const logRejections = mutation({
+  args: {
+    rows: v.array(
+      v.object({
+        pair: v.string(),
+        side: v.string(),
+        longScore: v.number(),
+        shortScore: v.number(),
+        reasons: v.array(v.string()),
+        blockers: v.array(v.string()),
+        emaFast: v.number(),
+        emaSlow: v.number(),
+        imbalance: v.number(),
+        flowBias: v.number(),
+        fundingRate: v.number(),
+        spreadPct: v.number(),
+        atrPct: v.number(),
+        signalBarClose: v.number(),
+        veto: v.string(),
+      }),
+    ),
+    timestamp: v.number(),
+  },
+  handler: async (ctx, args) => {
+    if (args.rows.length === 0) return;
+    for (const row of args.rows) {
+      // entryPrice 0 mirrors the veto journal: a rejection has no fill.
+      await ctx.db.insert("strategySignals", {
+        ...row,
+        entryPrice: 0,
+        entered: false,
+        timestamp: args.timestamp,
+      });
+    }
+  },
+});
+
 // Signal Logging Query
 
 export const getRecentSignals = query({
@@ -642,6 +695,50 @@ function sessionOf(ms: number): string {
   return "late";
 }
 
+/**
+ * A candidate the scan evaluated but did NOT enter, carrying its numbers.
+ *
+ * THE GAP THIS CLOSES (2026-09-23). `processPair` used to reduce every pair to
+ * a `result` STRING before any gate ran, and the tick then recovered the veto
+ * list by regex-parsing that string. So `logVeto` could only write zeros into
+ * every numeric column, and the ONLY complete decision record in the database
+ * was the trades we actually took (344 rows over 10 days). That is the root
+ * cause of a pattern that has cost this project repeatedly: every candidate
+ * feature has to be judged on a RECONSTRUCTED proxy, so nothing a filter
+ * blocks can ever be screened, and every conclusion lands in-sample.
+ *
+ * This is a RECORD, not a rule. It changes no gate, no threshold and no entry.
+ */
+export interface RejectionRow {
+  pair: string;
+  side: string;
+  longScore: number;
+  shortScore: number;
+  reasons: string[];
+  blockers: string[];
+  emaFast: number;
+  emaSlow: number;
+  imbalance: number;
+  flowBias: number;
+  fundingRate: number;
+  spreadPct: number;
+  atrPct: number;
+  signalBarClose: number;
+  veto: string;
+}
+
+/**
+ * How far below `minScore` the better side may sit and still be recorded as a
+ * near-miss. Every evaluated pair is NOT logged: at ~29 pairs × 96 ticks/day
+ * that would be ~2,800 rows/day. The band keeps the informative misses (a
+ * side that nearly qualified, or one a guard blocked after it did qualify) and
+ * drops the obviously dead pairs, which carry no screening information.
+ */
+const NEAR_MISS_BAND = 3;
+
+/** Per-tick ceiling on decision-record rows, so one wide scan cannot flood the table. */
+const MAX_REJECTION_ROWS_PER_TICK = 60;
+
 /** Process a single pair: fetch klines, compute signal, optionally enter trade. */
 async function processPair(
   pair: string,
@@ -655,6 +752,8 @@ async function processPair(
   ctx: any,
   advisor1h?: Record<string, any> | null, // 1H advisor verdicts (2026-09-12, optional layer)
   btcRegime?: BtcRegime, // BTC 4h regime verdict (layer2-v3, computed once per tick; undefined = fail-open)
+  /** Out-param: filled with the candidate's numbers when the scan did not enter it. */
+  sink: { rejection?: RejectionRow } = {},
 ): Promise<{ pair: string; result: string }> {
   try {
     // Check cooldown — was there a recent trade on this pair?
@@ -732,6 +831,57 @@ async function processPair(
       metrics.vol24h,
       cfg,
     );
+
+    // ── DECISION RECORD (2026-09-23) ──────────────────────────────────────
+    // Capture the numeric vector HERE, the one place where the full score
+    // vector is still alive. The tick fills in `veto` from the gate that ends
+    // up firing; the no-signal path sets its own reason below. Purely a write:
+    // nothing downstream reads `sink` to make a decision.
+    const bestScore = Math.max(signal.longScore, signal.shortScore);
+    // A pair is worth recording when it produced a side, when a BLOCKER fired
+    // (an explicit rejection — a shared penalty like wide spread or an ATR
+    // spike suppresses both scores, so a score-band test alone would silently
+    // drop precisely the candidates the veto journal lists), or when it came
+    // within NEAR_MISS_BAND of qualifying.
+    if (signal.side != null || signal.blockers.length > 0 || bestScore >= cfg.minScore - NEAR_MISS_BAND) {
+      sink.rejection = {
+        pair,
+        side: signal.side ?? (signal.longScore >= signal.shortScore ? "LONG" : "SHORT"),
+        longScore: signal.longScore,
+        shortScore: signal.shortScore,
+        reasons: signal.reasons,
+        blockers: signal.blockers,
+        emaFast: signal.emaFast,
+        emaSlow: signal.emaSlow,
+        imbalance: metrics.imbalance,
+        flowBias: metrics.flowBias,
+        fundingRate: resolveFundingRate(metrics.fundingRate, metrics.fundingValid) ?? 0,
+        spreadPct: metrics.spreadPct,
+        atrPct: metrics.atrPct,
+        signalBarClose: signalBarTime,
+        veto: signal.side != null
+          ? ""
+          : signal.stretchBlocked
+            ? "ema-stretch veto"
+            : signal.rsiLongBlocked
+              ? "RSI wick veto"
+              : signal.rsiPullbackBlocked
+                ? "RSI band veto"
+                : signal.trendBlocked
+                  ? "trend-gate veto"
+                  : signal.blockers.length > 0
+                    ? "blocker"
+                    : bestScore < cfg.minScore
+                      ? "below minScore"
+                      // Both sides cleared minScore but the winner could not
+                      // clear minGap. The first live decision row (2026-09-23,
+                      // SOL L9.8/S10.2, margin 0.4) shows this is NOT the dead
+                      // knob the minGap doc comment claims it is: the comparison
+                      // CAN decide a trade when the EMA term is not the only
+                      // contributor. Recorded rather than assumed.
+                      : "score margin",
+      };
+    }
 
     if (!signal.side) {
       return {
@@ -1190,6 +1340,8 @@ export const strategyTick = action({
     let entryCount = 0;
     // Veto journal accumulator: qualified candidates blocked by a gate.
     const vetoes: { pair: string; side: string; reason: string }[] = [];
+    // Numeric decision record for candidates this tick does NOT take.
+    const rejections: RejectionRow[] = [];
 
     // One-time variant migration for the HTF gate era (idempotent; runs once
     // per variant bump). The user request wired the 4H timeframe on 09-13;
@@ -1376,12 +1528,16 @@ export const strategyTick = action({
     // Process pairs in parallel batches (max PARALLEL_BATCH_SIZE concurrent)
     for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
       const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
+      // One sink per pair: processPair fills it in place with the candidate's
+      // numbers when the scan does not enter it (see RejectionRow above).
+      const batchSinks: { rejection?: RejectionRow }[] = batch.map(() => ({}));
       const batchResults = await Promise.all(
-        batch.map((metrics: any) =>
-          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime)
+        batch.map((metrics: any, i: number) =>
+          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime, batchSinks[i])
         ),
       );
-      for (const r of batchResults) {
+      for (let i = 0; i < batchResults.length; i++) {
+        const r = batchResults[i];
         results.push(r.result);
         if (r.result.includes("ENTERED")) entryCount++;
         // Count QUALIFIED signals, not silent pairs (see NO_SIGNAL_RE).
@@ -1389,6 +1545,14 @@ export const strategyTick = action({
         // Veto journal: qualified candidate blocked by a gate.
         const vm = r.result.match(/^(\S+): (LONG|SHORT) blocked — (.+)$/);
         if (vm) vetoes.push({ pair: vm[1], side: vm[2], reason: vm[3] });
+        // DECISION RECORD: the same candidate, with its numbers intact. The
+        // gate's own words replace the placeholder when a gate fired.
+        const rej = batchSinks[i].rejection;
+        if (rej && !r.result.includes("ENTERED")) {
+          if (rejections.length < MAX_REJECTION_ROWS_PER_TICK) {
+            rejections.push(vm ? { ...rej, veto: vm[3] } : rej);
+          }
+        }
       }
     }
 
@@ -1396,6 +1560,15 @@ export const strategyTick = action({
     if (vetoes.length > 0) {
       await ctx
         .runMutation(api.strategyEngine.logVeto, { vetoes, timestamp: now })
+        .catch(() => {});
+    }
+
+    // One batched decision-record write per tick. Fails SILENT like the veto
+    // journal: this is an audit trail, and a logging error must never be able
+    // to block, delay or fail a tick that would otherwise enter.
+    if (rejections.length > 0) {
+      await ctx
+        .runMutation(api.strategyEngine.logRejections, { rows: rejections, timestamp: now })
         .catch(() => {});
     }
 

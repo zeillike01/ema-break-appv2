@@ -89,3 +89,38 @@ export const pruneStrategySignals = internalMutation({
     return { deleted: old.length, cutoff };
   },
 });
+
+/**
+ * Rejection rows keep SHORTER (2026-09-23).
+ *
+ * The decision record (logRejections) writes one row per EVALUATED candidate
+ * per tick, so it outnumbers the entry log by roughly two orders of magnitude:
+ * ~29 pairs × 96 ticks/day ≈ 2,800/day against ~34 entries/day. Holding those
+ * at the 60-day entry retention would be ~170k extra docs, so they get their
+ * own 21-day cap — still ~59k rows, and long enough to cover a full
+ * walk-forward window on a book whose entire history is 10 days.
+ *
+ * Only rows carrying `veto` are deleted here, so this pass can never eat an
+ * entry row: entry rows are identified by `entered: true` and are left to
+ * pruneStrategySignals above. The two prunes are order-independent.
+ */
+const REJECTION_MAX_AGE_MS = 21 * 24 * 60 * 60 * 1000;
+
+export const pruneStrategyRejections = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const cutoff = Date.now() - REJECTION_MAX_AGE_MS;
+    const old = await ctx.db
+      .query("strategySignals")
+      .withIndex("by_timestamp", (q) => q.lt("timestamp", cutoff))
+      .take(MAX_DELETIONS_PER_RUN);
+    let deleted = 0;
+    for (const row of old) {
+      if (row.veto != null) {
+        await ctx.db.delete(row._id);
+        deleted++;
+      }
+    }
+    return { deleted, cutoff };
+  },
+});

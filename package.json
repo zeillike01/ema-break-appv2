@@ -31,7 +31,9 @@
     "lab:emashape": "bun run src/lib/run-ema-shape-lab.ts",
     "backtest:stretchfloor": "bun run src/lib/run-stretch-floor-backtest.ts",
     "lab:entryfamily": "bun convex data paperTrades --limit 3000 --format jsonLines | bun run src/lib/run-entry-family-lab.ts --book=paper",
-    "lab:entryfamily:live": "bun convex data liveTrades --limit 1000 --format jsonLines | bun run src/lib/run-entry-family-lab.ts --book=live"
+    "lab:entryfamily:live": "bun convex data liveTrades --limit 1000 --format jsonLines | bun run src/lib/run-entry-family-lab.ts --book=live",
+    "lab:signalfill": "bun convex data paperTrades --limit 3000 --format jsonLines | bun run src/lib/run-signal-fill-lab.ts --book=paper",
+    "lab:signalfill:live": "bun convex data liveTrades --limit 1000 --format jsonLines | bun run src/lib/run-signal-fill-lab.ts --book=live"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",

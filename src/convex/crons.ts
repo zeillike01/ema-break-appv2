@@ -367,6 +367,16 @@ if (CRONS_ENABLED) {
     internal.cleanup.pruneStrategySignals,
     {},
   );
+  // Separate, SHORTER cap for the numeric decision record (logRejections):
+  // those rows are written per evaluated candidate per tick, so they greatly
+  // outnumber entries. Deletes only rows tagged with `veto`, so it can never
+  // remove an entry. See the note on pruneStrategyRejections.
+  crons.interval(
+    "cleanup-strategy-rejections",
+    { hours: 24 },
+    internal.cleanup.pruneStrategyRejections,
+    {},
+  );
 
   // SCALPER — DISABLED
   // crons.interval(

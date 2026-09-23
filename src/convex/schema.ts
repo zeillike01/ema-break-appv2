@@ -849,6 +849,19 @@ const schema = defineSchema(
       atrPct: v.number(),
       entered: v.boolean(),                      // whether a trade was actually opened
       timestamp: v.number(),
+      // ── DECISION RECORD (2026-09-23) ────────────────────────────────────
+      // Optional so every existing row stays valid. Set only on REJECTION
+      // rows: a candidate the scan evaluated and did not take, written with
+      // the same numeric vector as an entry row (entered: false).
+      //
+      // Why: before this the SCAN reduced each pair to a string before any
+      // gate ran, so logVeto could only store zeros and every numeric input
+      // of a rejected setup was destroyed. The only complete decision record
+      // was therefore the trades we actually took — which is why every
+      // candidate feature in this repo is confined to in-sample analysis, and
+      // why 5+ entry filters have been judged on reconstructed proxies.
+      signalBarClose: v.optional(v.number()),    // closeTime of the signal 15m bar
+      veto: v.optional(v.string()),              // the gate that fired, in its own words
     }).index("by_timestamp", ["timestamp"]),
 
     // ── PROXY SIGNAL MONITOR (2026-09-14) ──
