@@ -18,7 +18,6 @@
  */
 
 import { wilderRsi } from "./wilder-rsi";
-import { STRETCH_FLOOR_DEFAULTS, stretchFloorVerdict } from "./stretch-floor";
 
 // Re-exported so every existing importer keeps resolving it from here.
 export { wilderRsi };
@@ -135,53 +134,6 @@ export interface StrategyConfig {
   // loosened from 1.0% after the TP target was cut to 1:1.5R, so stretched
   // entries now reach a smaller TP more often).
   maxEmaStretchPct: number;
-  // ── STRETCH FLOOR (2026-09-22, both books, SHIPS OFF) ──
-  // The MIRROR of the ceiling above: a side is blocked when price sits LESS
-  // than `stretchFloorPct` away from the fast EMA — below it for a LONG,
-  // above it for a SHORT — on the just-closed signal candle.
-  //
-  // MEASURED (src/lib/run-ema-shape-lab.ts, `bun run lab:emashape`; 394 closed
-  // LONGs, 29 coins, paper 09-13→09-22 + live 09-19→09-22, real 15m series
-  // with the EMAs recomputed at each trade's signal bar): Spearman(close vs
-  // EMA7, realized R) = +0.132 is the ONLY EMA-shape feature with any order —
-  // gap magnitude +0.031, |gap|/ATR +0.100, EMA30 slope +0.016, EMA7 slope
-  // −0.028 and bars-since-cross +0.088 are all noise. Decile D1 (−2.46%…
-  // −0.71%) 41% WR / +0.127 avgR against D7 (+0.34%…+0.46%) 64% / +0.819.
-  //
-  // The floor at 0% lifts pooled avgR 0.431 → 0.567 (n=394 → 243) and LIVE
-  // avgR 0.204 → 0.370 while net R stays put (19.6 vs 17.5) on 38% fewer
-  // entries — which is what a capacity-capped book (live holds 7) wants. It
-  // holds in both session windows independently (keep 17:00–12:59Z 0.521 →
-  // 0.646, block 13:00–16:59Z 0.001 → 0.167), so it is not a repackaged
-  // session rule.
-  //
-  // WHY A VETO AND NOT A SCORE WEIGHT: an aligned candidate already banks
-  // +16 (EMA fast > slow) + 6 (gap) = 22 against minScore 8, so demoting it by
-  // a few points can never push it under the threshold — a negative weight is
-  // inert exactly on the trades it exists to catch. The instrument that
-  // changes the decision is the veto, the same shape as the ceiling it mirrors.
-  //
-  // AND THE 6-MONTH A/B FAILED IT (2026-09-23). `bun run backtest:stretchfloor`
-  // re-simulates the rule through the audited `entryVeto` hook (same harness,
-  // window and anchors as the chop gate's A/B, parity reproduced exactly):
-  // floor 0% both sides → Δnet/t −0.025, 73% of the book blocked, paired-day
-  // t 0.48, negative in BOTH halves, 1,015 winners dropped to remove 1,420
-  // losers. No arm clears the bar (−0.75% Δ0.000 t 0.78; LONG-only 0% Δ+0.005
-  // t −0.64; EMA30-slope arms Δ≤0). A −5% CONTROL floor blocked 1 trade, so
-  // the harness is not manufacturing a lift. The 9-day counterfactual above
-  // could only re-read trades already taken — it cannot take the displaced
-  // entry or see the entry the gate would allow, which is why it and the A/B
-  // disagree. Caveat: the A/B's core is the EMA50-break proxy (no harness here
-  // can replay a score-core knob), so this argues against ARMING the floor,
-  // not proof that layer2's own entries lose. It stays in the tree, OFF,
-  // re-runnable. Pure logic + spec in src/lib/stretch-floor.ts.
-  //
-  // 0 is a REAL floor ("block only what is under the EMA"), so the switch is a
-  // separate boolean rather than a sentinel; a stored null on the short
-  // override falls back to the shared floor.
-  stretchFloorEnabled: boolean;
-  stretchFloorPct: number;
-  stretchFloorPctShort: number | null;
   // RSI WICK GUARD (2026-09-09, LONG side only): block a LONG when 15m
   // RSI(7) on the just-closed signal candle exceeds maxRsiLong — the bot
   // was entering blow-off wicks. Measured on the 303-trade paper ledger:
@@ -440,14 +392,6 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // closed signal candle, both books (user config 2026-09-09, loosened from
   // 1.0% after TP dropped to 1:1.5R). 0 = off.
   maxEmaStretchPct: 1.5,
-  // Stretch floor (2026-09-22): SHIPS OFF — see the interface note for the
-  // 394-trade measurement and why the 0% floor is staged but unarmed until the
-  // paper forward record confirms it.
-  stretchFloorEnabled: false,
-  // Read from the module that owns the measurement, so the staged floor and
-  // the arm `backtest:stretchfloor` tests cannot drift apart.
-  stretchFloorPct: STRETCH_FLOOR_DEFAULTS.floorPct,
-  stretchFloorPctShort: STRETCH_FLOOR_DEFAULTS.floorPctShort,
   rsiLongGuard: true,
   maxRsiLong: 78,
   // RSI pullback term (2026-09-21): SHIPS OFF. The 6-month gate grid
@@ -576,11 +520,6 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     maxSignalDriftPct: c.maxSignalDriftPct ?? DEFAULT_CONFIG.maxSignalDriftPct,
     signalMaxAgeMin: c.signalMaxAgeMin ?? DEFAULT_CONFIG.signalMaxAgeMin,
     maxEmaStretchPct: c.maxEmaStretchPct ?? DEFAULT_CONFIG.maxEmaStretchPct,
-    // Stretch floor (2026-09-22): `??` preserves a stored 0 (a real floor, not
-    // "off") and a stored null on the short override ("blank = shared").
-    stretchFloorEnabled: c.stretchFloorEnabled ?? DEFAULT_CONFIG.stretchFloorEnabled,
-    stretchFloorPct: c.stretchFloorPct ?? DEFAULT_CONFIG.stretchFloorPct,
-    stretchFloorPctShort: c.stretchFloorPctShort ?? DEFAULT_CONFIG.stretchFloorPctShort,
     rsiLongGuard: c.rsiLongGuard ?? DEFAULT_CONFIG.rsiLongGuard,
     maxRsiLong: c.maxRsiLong ?? DEFAULT_CONFIG.maxRsiLong,
     // RSI pullback term (2026-09-21): mode is validated (an unknown stored
@@ -791,7 +730,6 @@ export interface SignalResult {
   longFundingBlocked: boolean;
   shortFundingBlocked: boolean;
   stretchBlocked: boolean; // EMA-stretch CEILING veto fired (side forced to null)
-  stretchFloorBlocked: boolean; // EMA-stretch FLOOR veto fired (side forced to null)
   rsiLongBlocked: boolean; // RSI(7) wick-guard veto fired (long side only)
   rsiPullbackBlocked: boolean; // RSI pullback band veto fired (either side)
   trendBlocked: boolean;   // hard EMA trend gate fired (either side)
@@ -983,7 +921,6 @@ export function computeLayer2Signal(
   // Determine side
   let side: "LONG" | "SHORT" | null = null;
   let stretchBlocked = false;
-  let stretchFloorBlocked = false;
   let rsiLongBlocked = false;
   let rsiPullbackBlocked = false;
   let trendBlocked = false;
@@ -1013,19 +950,6 @@ export function computeLayer2Signal(
     side = null;
     stretchBlocked = true;
   }
-  // STRETCH FLOOR (2026-09-22): the ceiling's mirror, run immediately after it
-  // so the two distance vetoes stay adjacent and a stretched entry reports the
-  // distance (primary cause) rather than a downstream RSI symptom. The
-  // distances above are already side-signed, so the pure verdict can cover both
-  // sides with one comparison (see stretch-floor.ts).
-  if (side === "LONG") {
-    const floor = stretchFloorVerdict(longStretchPct, "LONG", cfg);
-    if (floor.blocked) {
-      reasons.push(`${floor.reason} — LONG entry blocked`);
-      side = null;
-      stretchFloorBlocked = true;
-    }
-  }
   // RSI guard runs AFTER the stretch veto so a stretched entry reports the
   // distance veto (primary cause) rather than the RSI symptom.
   if (side === "LONG" && cfg.rsiLongGuard && cfg.maxRsiLong > 0 && rsi7 != null && rsi7 > cfg.maxRsiLong) {
@@ -1050,18 +974,6 @@ export function computeLayer2Signal(
     side = null;
     stretchBlocked = true;
   }
-  // SHORT mirror of the stretch floor — same one-comparison verdict, run after
-  // the short ceiling so the two distance vetoes stay adjacent (see the LONG
-  // block above: a side entered on the WRONG side of the fast EMA is the shape
-  // the floor exists to catch).
-  if (side === "SHORT") {
-    const floor = stretchFloorVerdict(shortStretchPct, "SHORT", cfg);
-    if (floor.blocked) {
-      reasons.push(`${floor.reason} — SHORT entry blocked`);
-      side = null;
-      stretchFloorBlocked = true;
-    }
-  }
 
   return {
     side,
@@ -1074,7 +986,6 @@ export function computeLayer2Signal(
     longFundingBlocked,
     shortFundingBlocked,
     stretchBlocked,
-    stretchFloorBlocked, // the stretch FLOOR's flag (the ceiling's is `stretchBlocked`)
     rsiLongBlocked,
     rsiPullbackBlocked,
     trendBlocked,

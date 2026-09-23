@@ -129,13 +129,6 @@ const FIELDS: FieldDef[] = [
   // EMA-stretch veto (2026-09-09, both books): 0 = off. Blocks a side when
   // price is more than this % from the fast EMA on the closed signal candle.
   { key: "maxEmaStretchPct", label: "Max EMA stretch (0 = off)", type: "number", min: 0, max: 5, step: 0.1, group: "Filters", suffix: "%" },
-  // Stretch FLOOR (2026-09-22, ships OFF): the ceiling's mirror — the minimum
-  // distance price must sit from the fast EMA on the signal bar, so a LONG
-  // entered UNDER the EMA (the worst cohort in both books) is vetoed. 0 is a
-  // real floor; the enable toggle lives in its own section below. Short is
-  // blank = shared.
-  { key: "stretchFloorPct", label: "Min EMA stretch · long", type: "number", min: -5, max: 5, step: 0.1, group: "Filters", suffix: "%" },
-  { key: "stretchFloorPctShort", label: "Min EMA stretch · short (blank = shared)", type: "number", min: -5, max: 5, step: 0.1, group: "Filters", suffix: "%", emptyIsNull: true },
   // Circuit breaker (2026-09-08, paper only): WR20 floor is 0.30 = 30%.
   { key: "breakerMinWr", label: "Min win rate (20 closes)", type: "number", min: 0, max: 0.6, step: 0.01, group: "Breaker" },
   { key: "breakerMaxDailyLossPct", label: "Max daily loss (of balance)", type: "number", min: 0, max: 0.2, step: 0.01, group: "Breaker" },
@@ -251,10 +244,6 @@ export function StrategyConfigPanel() {
   // BOTH sides while the pair's own 4H tape is a sideways weave. The numbers
   // (period / floor) ride the shared FIELDS save path in the Filters group.
   const [chopGateEnabled, setChopGateEnabled] = useState(false);
-  // STRETCH FLOOR (2026-09-22, ships OFF): the lower bound on price-vs-fast-
-  // EMA distance — the mirror of the anti-chase stretch ceiling. The numbers
-  // (long floor / short override) ride the shared FIELDS save path in Filters.
-  const [stretchFloorEnabled, setStretchFloorEnabled] = useState(false);
   const liveBreaker = {
     enabled: liveBreakerEnabled,
     pausedUntil: (liveAccount as any)?.liveBreakerPausedUntil ?? null,
@@ -323,7 +312,6 @@ export function StrategyConfigPanel() {
     setLiveBreakerEnabled((config as any).liveBreakerEnabled !== false);
     setChaseGuardEnabled((config as any).chaseGuardEnabled === true);
     setChopGateEnabled((config as any).chopGateEnabled === true);
-    setStretchFloorEnabled((config as any).stretchFloorEnabled === true);
     setAdvisorEnabled((config as any).advisorEnabled === true);
     setAdvisorMode((config as any).advisorMode ?? "both");
     setAdvisor1hEnabled((config as any).advisor1hEnabled === true);
@@ -433,22 +421,6 @@ export function StrategyConfigPanel() {
       setChaseFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setChaseSaving(false);
-    }
-  };
-
-  const toggleStretchFloor = async () => {
-    if (!(await askLiveConfirm("Changing the EMA stretch floor — when on, a side entered on the WRONG side of the fast EMA (LONG under it, SHORT above it) is blocked on this book."))) return;
-    const next = !stretchFloorEnabled;
-    setStretchFloorEnabled(next);
-    setSessionSaving(true);
-    try {
-      await updateConfig({ book, stretchFloorEnabled: next } as any);
-      setSessionFlash(`EMA stretch floor ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
-    } catch (e: any) {
-      setStretchFloorEnabled(!next);
-      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
-    } finally {
-      setSessionSaving(false);
     }
   };
 
@@ -757,7 +729,6 @@ export function StrategyConfigPanel() {
       setLiveBreakerEnabled(result.config.liveBreakerEnabled !== false);
       setChaseGuardEnabled(result.config.chaseGuardEnabled === true);
       setChopGateEnabled(result.config.chopGateEnabled === true);
-      setStretchFloorEnabled(result.config.stretchFloorEnabled === true);
       setAdvisorEnabled(result.config.advisorEnabled === true);
       setAdvisorMode(result.config.advisorMode ?? "both");
       setAdvisor1hMode(result.config.advisor1hMode ?? "");
@@ -1033,46 +1004,6 @@ export function StrategyConfigPanel() {
             on={chopGateEnabled}
             disabled={sessionSaving}
             onToggle={toggleChopGate}
-          />
-        </section>
-
-        {/* ── EMA STRETCH FLOOR (2026-09-22, ships OFF) ── */}
-        <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
-          <div className="mb-1.5 flex items-center justify-between">
-            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              EMA stretch floor <span className="text-slate-300">· wrong-side veto</span>
-            </h4>
-            {sessionSaving ? (
-              <span className="text-[10px] text-slate-400">saving…</span>
-            ) : sessionFlash ? (
-              <span className={cn("text-[10px] font-medium", sessionFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
-                {sessionFlash}
-              </span>
-            ) : null}
-          </div>
-          <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
-            The missing LOWER bound on price vs the fast EMA{local.emaFast ?? "?"}. The score has always capped stretch from the top
-            (max {local.maxEmaStretchPct ?? "?"}% above it = the chase guard); this vetoes the opposite shape — a LONG entered while
-            price sits <strong className="font-semibold text-slate-500">under</strong> the fast EMA, and the SHORT mirror. A 9-day
-            counterfactual (<code className="rounded bg-white/60 px-1">bun run lab:emashape</code>, 394 closed LONGs) suggested it: the
-            under-EMA cohort read 41% WR / +0.13 avgR against 64% / +0.82 for the top decile. The{" "}
-            <strong className="font-semibold text-slate-500">6-month A/B disagreed and failed it</strong> —{" "}
-            <code className="rounded bg-white/60 px-1">bun run backtest:stretchfloor</code> (2026-09-23) re-simulates the rule with freed
-            slots: floor 0% blocks 73% of 3,212 trades for Δnet/t −0.025, paired-day t 0.48, negative in both halves, and 1,015 winners
-            dropped to remove 1,420 losers. No arm clears the bar. The mechanism works and the cohort claim shows no gradient over 6
-            months, so this ships{" "}
-            <strong className="font-semibold text-slate-500">OFF as a parked, re-runnable experiment</strong> — not an edge.
-          </p>
-          <GateRow
-            title="Enable EMA stretch floor"
-            blurb={
-              stretchFloorEnabled
-                ? `an entry must sit at least ${local.stretchFloorPct ?? "?"}% clear of the fast EMA · short ${local.stretchFloorPctShort ?? local.stretchFloorPct ?? "?"}%`
-                : "entries allowed on either side of the fast EMA"
-            }
-            on={stretchFloorEnabled}
-            disabled={sessionSaving}
-            onToggle={toggleStretchFloor}
           />
         </section>
 

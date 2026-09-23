@@ -19,7 +19,7 @@ trade on telling us anything we are not already scoring?"
 | EMA **7** on 15m — slope | **No.** Spearman −0.028 (noise). |
 | EMA **7** on 15m — **distance from the close** | **Yes.** The only EMA-shape feature with any order: Spearman **+0.132**. |
 | Is it a session artifact? | **No.** It holds in both halves of the run window independently (§4), so it stacks with the session cut instead of repackaging it. |
-| Shipped | A new layer-2 veto, `src/lib/stretch-floor.ts`, enforced inside `computeLayer2Signal`, config-gated per book, **disabled by default** — and **parked**, because the 6-month A/B (§7) failed it. |
+| Shipped | A new layer-2 veto, `src/lib/stretch-floor.ts`, enforced inside `computeLayer2Signal`, config-gated per book, **disabled by default** — then **removed from the tree on 2026-09-23** (§9) after the 6-month A/B (§7/§8) failed it. |
 
 The requested "add it to the scoring system" was satisfied — but **not as a score weight**, and §3 shows why
 a weight is structurally impossible here.
@@ -95,7 +95,7 @@ same slots and the same stop cluster. The −0.75% floor is the "free" variant i
 
 ---
 
-## 5. What shipped
+## 5. What shipped (and was afterwards removed — see §9)
 
 | knob | default | where |
 |---|---|---|
@@ -231,6 +231,34 @@ signal — it is the same EMA read counted a fourth time, as a veto.
 
 ---
 
+## 9. REMOVED — the gate and its whole config surface are gone (2026-09-23)
+
+Per the operator's call: a rule that fails its own 6-month A/B does not get to sit in the config
+surface "off by default" where it can be armed by a stray click. Deleted:
+
+| removed | detail |
+|---|---|
+| `src/lib/stretch-floor.ts` | the pure gate module (`stretchFloorVerdict`, `STRETCH_FLOOR_DEFAULTS`) |
+| `src/lib/__tests__/stretch-floor.test.ts` | 19 specs (tautish once the wiring is gone — the A/B is the real test) |
+| `StrategyConfig` | `stretchFloorEnabled` / `stretchFloorPct` / `stretchFloorPctShort` — interface, `DEFAULT_CONFIG`, `resolveConfig` |
+| `SignalResult` | `stretchFloorBlocked` + both veto sites inside `computeLayer2Signal` (the ceiling, the RSI guards and the trend gates are untouched) |
+| Convex | the three optional `strategyConfig` fields, the `updateConfig` args, and the `· EMA-floor veto` scan-log flag in both engines |
+| Panel | the "EMA stretch floor" section, its toggle handler, and the two Filters number fields |
+
+**Kept, deliberately:**
+
+- `src/lib/run-stretch-floor-backtest.ts` + `bun run backtest:stretchfloor` — the falsification record.
+  Its arm constants (`FAST_EMA = 7`, `FLOOR = 0`) are now inlined, and its header says why it outlives
+  the gate: **any future version of this idea has to clear it before it is believed.** Same precedent as
+  `backtest:chopgate` surviving the rejected chop gate.
+- This journal — the measurement, the counterfactual that misled, the A/B that killed it, and the
+  window analysis that finished it.
+
+**Checks after removal:** `bun convex dev --once` clean · `bun tsc -b --noEmit` clean · **560 tests / 38
+files passing** — exactly the pre-feature baseline, i.e. the removal left no residue.
+
+---
+
 ## VERIFICATION
 
 - **date / harness / window / universe:** 2026-09-22 · `bun run lab:emashape`
@@ -255,8 +283,9 @@ signal — it is the same EMA read counted a fourth time, as a veto.
 - **window split (§8):** the anchor book re-cut at 17:00–12:59Z vs 13:00–16:59Z — EMA 7's behaviour is the
   same either side (mean stretch −0.226% vs −0.205%; 75.6% vs 71.7% of entry bars under the fast EMA), so
   the feature is not window-specific, and every window-conditional arm is ≤ 0.
-- **shipped state:** **wired, UNARMED, and PARKED.** `stretchFloorEnabled` defaults false in
-  `DEFAULT_CONFIG`, no config row was written, both books keep their current behaviour, and the panel
-  section now states the failed A/B instead of promising a forward test. The live book remains disarmed.
-- **checks:** `bun convex dev --once` clean · `bun tsc -b --noEmit` clean · **579 tests / 39 files passing**
-  (was 560/38; +19 in `stretch-floor.test.ts`, incl. the wiring and "ships off" assertions).
+- **shipped state:** **REMOVED (2026-09-23, §9).** Module, spec, config fields, `updateConfig` args, panel
+  section and the scan-log flag are all gone; no config row was ever written, so both books ran unchanged
+  for the gate's whole life and the live book remains disarmed. `backtest:stretchfloor` and this journal
+  are the retained record.
+- **checks:** `bun convex dev --once` clean · `bun tsc -b --noEmit` clean · **560 tests / 38 files
+  passing** after the removal — the pre-feature baseline exactly (it was 579/39 while the gate existed).

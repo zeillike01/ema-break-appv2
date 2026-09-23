@@ -3,8 +3,8 @@
  * STRETCH FLOOR BACKTEST — does vetoing entries on the WRONG SIDE of the fast
  * EMA improve the book? (2026-09-23)
  *
- * WHY IT EXISTS. The gate shipped to the engines (`src/lib/stretch-floor.ts`,
- * wired into computeLayer2Signal) was validated only by a COUNTERFACTUAL: the
+ * WHY IT EXISTS. The stretch-floor gate (shipped 2026-09-22, REMOVED 2026-09-23
+ * after this lab failed it) was validated only by a COUNTERFACTUAL: the
  * EMA-shape lab filtered the books' own RECORDED trades by the feature and
  * re-read their R (394 closed LONGs, 9 days). That is not a backtest — it
  * cannot free a slot, cannot take the trade that the removed one displaced, and
@@ -23,8 +23,8 @@
  *   price-vs-EMA7 distance at the SIGNAL bar is below the 0% floor (LONG under
  *   the fast EMA, SHORT above it). EMA7 is the live row's fast EMA and the one
  *   feature the shape lab ranked (+0.132 Spearman); the floor is exactly what
- *   `stretchFloorVerdict` implements, so the measured arm and the shipped gate
- *   cannot drift.
+ *   the removed `stretchFloorVerdict` implemented, so the measured arm and the
+ *   shipped rule could not drift (the constants are inlined below).
  *
  *   EXPLORATORY (never a promotion basis, labelled as such in the output):
  *     - floor −0.25% / −0.75% (is 0% too strict on this book?)
@@ -47,7 +47,7 @@
  *   - both reads use the SIGNAL bar (already closed at decision time) and a
  *     causal prefix (EMA seeded on the first cached close, exactly like the
  *     engines' `ema()`); a missing/non-finite read → ALLOW, matching
- *     stretchFloorVerdict's fail-open contract.
+ *     the verdict's fail-open contract.
  *   - entry lag and costs are the harness defaults (confirmLag true, COSTS).
  *
  * Anchors (abort if anchor 1 fails — a grid off the documented engine is not
@@ -66,7 +66,6 @@ import type { Kline } from "./types";
 import { getCachedKlines, type CachedKline } from "./kline-cache";
 import { runBacktest, type BacktestConfig } from "./backtest";
 import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
-import { STRETCH_FLOOR_DEFAULTS } from "./stretch-floor";
 
 // ── Window / universe — byte-identical to the 6m / vol-gate / chop harness ───
 const WINDOW_START = Date.parse("2026-03-20T00:00:00Z");
@@ -117,9 +116,16 @@ function emaSeedFirst(closes: number[], period: number): number[] {
   return out;
 }
 
-/** The EMA the gate reads. 7 = the live row's fast EMA and the feature the
- *  shape lab ranked; the floor is defined against it, not against EMA50. */
-const FAST_EMA = STRETCH_FLOOR_DEFAULTS.emaPeriod;
+/**
+ * The measured arm, INLINED because the gate this lab tested was removed from
+ * the tree on 2026-09-23 — after this lab failed it (`STRETCH_FLOOR_JOURNAL.md`
+ * §7/§8). It is kept as the falsification record for the EMA-shape family: any
+ * future version of this idea must clear this harness before it is believed.
+ *   FAST_EMA = 7  — the live row's fast EMA, the period the arm was fitted on
+ *                   (the lab reads it directly; the removed gate read cfg.emaFast)
+ *   FLOOR    = 0  — block only what sits UNDER the fast EMA
+ */
+const FAST_EMA = 7;
 /** The period the USER asked about, for the slope arm. */
 const SLOW_EMA = 30;
 /** Slope lookback in closed 15m bars (6 = 90 min). */
@@ -173,7 +179,8 @@ type Arm = {
   control?: boolean;
 };
 
-const PRIMARY: Arm = { label: "stretch < 0% · both", floor: STRETCH_FLOOR_DEFAULTS.floorPct };
+const FLOOR = 0;
+const PRIMARY: Arm = { label: "stretch < 0% · both", floor: FLOOR };
 
 const ARMS: Arm[] = [
   PRIMARY,
@@ -233,7 +240,7 @@ function makeVeto(pre: Precomp, arm: Arm): NonNullable<BacktestConfig["entryVeto
     }
     const st = stretchAt(pre, signalIndex, side);
     if (st === undefined) return false; // fail-open
-    return st < (arm.floor ?? STRETCH_FLOOR_DEFAULTS.floorPct);
+    return st < (arm.floor ?? FLOOR);
   };
 }
 
@@ -361,7 +368,7 @@ async function main(): Promise<void> {
   const t0 = Date.now();
   console.log("══════ STRETCH FLOOR BACKTEST · 2026-03-20 → 2026-09-19 · R-LOCK exit ══════");
   console.log(`PRIMARY (pre-registered): side-signed close-vs-EMA${FAST_EMA} < 0% blocks that side —`);
-  console.log("the shipped gate (stretch-floor.ts, floor 0%). Exploratory: floors −0.25/−0.75, per-side");
+  console.log("the arm the gate shipped with (now removed; floor 0%). Exploratory: floors −0.25/−0.75, per-side");
   console.log("0%, EMA30-slope arms. Control: a −5% floor, which must be a near-no-op.");
   console.log("Bar: Δnet/t > 0 AND paired-|t| ≥ 2.\n");
   console.log(`⚠ The measured book is the EMA50-break core (ema15m 50) — the proxy every gate here`);

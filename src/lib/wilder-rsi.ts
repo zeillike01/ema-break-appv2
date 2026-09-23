@@ -11,7 +11,7 @@
  * MOVED OUT OF layer2-signal.ts (2026-09-22) unchanged, and re-exported from
  * there so every existing importer keeps working. It is pure and has no
  * dependency on the strategy config, which is the test this repo applies
- * elsewhere (`chop-gate.ts`, `stretch-floor.ts`, `r-lock.ts`).
+ * elsewhere (`chop-gate.ts`, `r-lock.ts`).
  */
 export function wilderRsi(closes: number[], period: number): number | null {
   if (!(period > 1) || closes.length < period + 2) return null;

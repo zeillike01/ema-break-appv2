@@ -353,21 +353,6 @@ export const updateConfig = mutation({
     // EMA-stretch veto (2026-09-09): max % price may run from the fast EMA
     // on the closed signal candle before a side is blocked. 0 = off.
     maxEmaStretchPct: v.optional(v.number()),
-    // Stretch FLOOR (2026-09-22, both books, ships OFF): the ceiling's mirror —
-    // blocks a LONG entered while price sits UNDER the fast EMA (the worst
-    // cohort in both books: 41% WR / +0.127 avgR vs 64% / +0.819 for the top
-    // decile) and the SHORT mirror. The 6-month A/B (backtest:stretchfloor,
-    // 2026-09-23) FAILED that rule — Δnet/t −0.025, paired-day t 0.48, negative
-    // in both halves, no arm clearing — so the gate is staged and parked, not
-    // recommended; see STRETCH_FLOOR_JOURNAL.md §7 before arming it.
-    // `stretchFloorEnabled` is the master switch
-    // and 0 is a REAL floor ("block only what is under the EMA"), not "off" —
-    // which is why the switch is separate. Null on the short override clears it
-    // so the side falls back to stretchFloorPct. Enforced inside
-    // computeLayer2Signal, so arming a book's row is the only step needed.
-    stretchFloorEnabled: v.optional(v.boolean()),
-    stretchFloorPct: v.optional(v.number()),
-    stretchFloorPctShort: v.optional(v.union(v.null(), v.number())),
     // RSI wick guard (2026-09-09, LONG side): block longs when 15m RSI(7)
     // on the signal bar exceeds maxRsiLong.
     rsiLongGuard: v.optional(v.boolean()),
@@ -751,7 +736,7 @@ async function processPair(
     if (!signal.side) {
       return {
         pair,
-        result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}${signal.stretchFloorBlocked ? " · EMA-floor veto" : ""}${signal.rsiLongBlocked ? " · RSI wick veto" : ""}${signal.trendBlocked ? " · trend-gate veto" : ""}`,
+        result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}${signal.rsiLongBlocked ? " · RSI wick veto" : ""}${signal.trendBlocked ? " · trend-gate veto" : ""}`,
       };
     }
 

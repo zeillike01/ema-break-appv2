@@ -624,25 +624,6 @@ const schema = defineSchema(
       // shared floor), same pattern as shortTakeProfitPct.
       chopGateFloorLong: v.optional(v.union(v.null(), v.number())),
       chopGateFloorShort: v.optional(v.union(v.null(), v.number())),
-      // STRETCH FLOOR (2026-09-22, layer2 paper + live rows, SHIPS OFF): the
-      // LOWER bound on price-vs-fast-EMA distance — the mirror of
-      // maxEmaStretchPct's anti-chase ceiling. Blocks a LONG entered while
-      // price sits under the fast EMA (the worst measured cohort in both
-      // books) and the SHORT mirror. Pure logic in src/lib/stretch-floor.ts;
-      // measured by run-ema-shape-lab.ts (`bun run lab:emashape`, 394 closed
-      // LONGs — a counterfactual on trades already taken, which the 6-month
-      // A/B then overruled). That A/B is run-stretch-floor-backtest.ts
-      // (`bun run backtest:stretchfloor`, 2026-09-23) and it FAILED the
-      // promotion bar for the floor-0% rule: Δnet/t −0.025, paired-day t 0.48,
-      // negative in both halves, no arm clearing — so this ships OFF and
-      // PARKED, exactly like the 4H chop gate. See STRETCH_FLOOR_JOURNAL.md §7.
-      // ENFORCED inside computeLayer2Signal — the same scoring path
-      // both engines already run — so flipping `stretchFloorEnabled` on a
-      // book's row is the only step needed to arm it there. Defaults live in
-      // layer2-signal DEFAULT_CONFIG (enabled=false, floor 0%, shared).
-      stretchFloorEnabled: v.optional(v.boolean()),
-      stretchFloorPct: v.optional(v.number()),
-      stretchFloorPctShort: v.optional(v.union(v.null(), v.number())),
       // Weighted-vote model (2026-09-08): strong tells (thin zones, bullish
       // divergence) weigh advisorStrongWeight; weak tells (RSI/OBV bearish
       // divergence) weigh advisorWeakWeight. Both = 1 = uniform.

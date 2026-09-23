@@ -725,7 +725,7 @@ async function processPairLive(
     if (!signal.side) {
       return {
         pair,
-        result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}${signal.stretchFloorBlocked ? " · EMA-floor veto" : ""}${signal.trendBlocked ? " · trend-gate veto" : ""}`,
+        result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}${signal.trendBlocked ? " · trend-gate veto" : ""}`,
         entered: false,
       };
     }
@@ -1260,7 +1260,7 @@ async function recordPendingAnchor(
   );
   if (!signal.side) {
     return {
-      result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}${signal.stretchFloorBlocked ? " · EMA-floor veto" : ""}${signal.trendBlocked ? " · trend-gate veto" : ""}`,
+      result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}${signal.trendBlocked ? " · trend-gate veto" : ""}`,
       pending: null,
     };
   }
