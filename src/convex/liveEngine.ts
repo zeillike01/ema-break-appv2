@@ -938,6 +938,79 @@ export const patchLiveCloseAnalytics = mutation({
 });
 
 /**
+ * REPAIR (2026-09-23 audit) — un-measure the rows a bug previously wrote
+ * zeros to, so the corrected backfill can redo them.
+ *
+ * The first version of backfillLiveCloseAnalytics called fetchKlines WITHOUT
+ * `endMs`, which defaults to Date.now(). For a trade closed days earlier the
+ * returned window did not contain the trade, so `held` was empty and
+ * excursionR — which returns `{mfeR: 0, maeR: 0}` for empty input, not
+ * undefined — wrote a literal zero. Because the work queue is `mfeR == null`,
+ * a written zero marks the row DONE: six live rows were frozen with
+ * `mfeR 0 / maeR 0`, including trades that closed at −1.01R and therefore had
+ * maeR ≥ 1 by construction.
+ *
+ * The marker is the PROVABLY-IMPOSSIBLE state `mfeR === 0 && maeR === 0` on a
+ * trade held for at least one completed bar: price is not exactly at entry on
+ * every bar of a real hold, so a completed bar always shows SOME excursion.
+ * (The `barsHeld > 0` condition keeps a genuinely sub-bar hold — no complete
+ * 15m candle inside the trade, where 0/0 IS the honest reading — out of the
+ * repair.) Clearing those fields to undefined puts the rows back in the queue;
+ * the anchored backfill refills them from the right window. fundingCostUsd is
+ * deliberately NOT cleared — it derives from the row's own duration and
+ * notional, so it was never affected.
+ *
+ * A second candidate test was TRIED AND REJECTED in the same audit:
+ * `maeR < |realizedR|` on a loser looks impossible — you cannot exit at your
+ * stop without having reached it — but it is not, because the excursion counts
+ * COMPLETED candles only (`closeTime <= exitTime`, paper's convention), so the
+ * partial bar in which a stop-out happens is excluded by construction. A trade
+ * that dies in its final bar legitimately reports maeR below |realizedR|. That
+ * test was in an earlier version of this mutation and it produced three false
+ * positives that re-flagged themselves after every refill, which is how the
+ * mistake was caught; it must not be reinstated.
+ */
+export const repairLiveCloseAnalytics = mutation({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(Math.max(args.limit ?? 50, 1), 200);
+    const rows = await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status_entryTime", (q) => q.eq("status", "closed"))
+      .take(200);
+    // "Held for at least one COMPLETED bar" — the same condition that makes 0/0
+    // impossible. Derived from the timestamps rather than `barsHeld`, whose
+    // rounding turns an 8-minute hold into "1 bar" while `held` (completed
+    // candles only) is still empty; using it would mis-classify sub-bar holds.
+    const spansCompletedBar = (t: any) => (t.exitTime ?? 0) - (t.entryTime ?? 0) >= 900_000;
+    const impossible = (t: any) => t.mfeR === 0 && t.maeR === 0 && spansCompletedBar(t);
+    const bad = rows.filter(impossible).slice(0, limit);
+    for (const t of bad) {
+      await ctx.db.patch(t._id, {
+        mfeR: undefined,
+        maeR: undefined,
+        timeToMfe: undefined,
+        timeToMae: undefined,
+        mfeCaptureRatio: undefined,
+        volAtEntry: undefined,
+        volAtExit: undefined,
+        volDelta: undefined,
+        volRatioAtEntry: undefined,
+        btcMoveDuringTrade: undefined,
+        ethMoveDuringTrade: undefined,
+        churnPctAtExit: undefined,
+        churnRatioAtExit: undefined,
+        churnTradedUsdAtExit: undefined,
+        barsHeld: undefined,
+        durationBucket: undefined,
+        entrySlippageBps: undefined,
+      });
+    }
+    return { status: "ok", scanned: rows.length, repaired: bad.length };
+  },
+});
+
+/**
  * Bounded, idempotent backfill of the live close-side analytics above.
  * Processes a few of the newest rows lacking mfeR per run so it can never
  * become a burst of MEXC calls, and self-heals: a run that never happened is
@@ -969,15 +1042,45 @@ export const backfillLiveCloseAnalytics = action({
     const results: string[] = [];
     for (const t of pending) {
       try {
-        // Full-life 15m bars, completed candles only (closeTime <= exit).
+        // ANCHOR THE WINDOW AT THE EXIT — `endMs` is not optional here.
+        // fetchKlines defaults `endMs` to Date.now(), and this job runs for
+        // trades closed days earlier, so an unanchored fetch returns a window
+        // that does not contain the trade at all: `held` is empty, excursionR
+        // returns a literal `{mfeR: 0, maeR: 0}` (it does NOT return undefined
+        // for empty input), the row is written `mfeR: 0`, and because the work
+        // queue is `mfeR == null` it is never revisited — a permanently wrong
+        // zero, which is exactly what "missing readings stay missing, never
+        // zero" forbids. It also made volAtExit read TODAY's ATR and the
+        // cross-asset move read the last N hours rather than the trade's life.
+        // Same off-by-one class as the signal-fill lab's; found by audit.
         const ageBars = Math.max(1, Math.ceil((t.exitTime - t.entryTime) / 900_000));
-        const k15: any[] = await fetchKlines(t.coin, "15m", ageBars + 20);
+        const k15: any[] = await fetchKlines(t.coin, "15m", ageBars + 20, t.exitTime);
+        // Structural guard against re-introducing the above: if the fetched
+        // window does not even reach the trade (a very new listing, a gappy
+        // page), record nothing rather than a zero.
+        if (!k15.length || k15[0].openTime > t.exitTime) {
+          results.push(`${t.coin}: no bars covering ${new Date(t.exitTime).toISOString()} — skipped`);
+          continue;
+        }
         // A row only missing volRatioAtEntry/fundingCostUsd needs k15 and
         // nothing else — so the excursion profile and its cross-asset/churn
         // I/O are skipped rather than paid for and discarded.
         const needExcursion = t.mfeR == null;
         const held = k15.filter((k) => k.closeTime > t.entryTime && k.closeTime <= t.exitTime);
-        const exc = excursionR(t.type, t.entryPrice, t.slPrice, held);
+        // RULER: measure in the SAME R as realizedR. The live book stamps
+        // `riskPx` (|entryPx − stop| at entry) precisely because
+        // `refineLiveEntry` later rewrites entryPrice to the exchange's average
+        // fill — which re-scales |entryPrice − slPrice| under the stored levels.
+        // Paper never refines its entries, so its excursionRFull/slPrice pair is
+        // self-consistent; live must anchor on riskPx or its excursions are
+        // quoted in a slightly different R than the R it reports.
+        const riskPx = typeof t.riskPx === "number" && t.riskPx > 0 ? t.riskPx : undefined;
+        const slForExcursion = riskPx
+          ? t.type === "LONG"
+            ? t.entryPrice - riskPx
+            : t.entryPrice + riskPx
+          : t.slPrice;
+        const exc = excursionR(t.type, t.entryPrice, slForExcursion, held);
         const barsHeld = Math.round((t.exitTime - t.entryTime) / 900_000);
 
         // volRatioAtEntry — the entry bar's volume against the 20-bar SMA
@@ -1020,11 +1123,13 @@ export const backfillLiveCloseAnalytics = action({
         // Cross-asset move across the trade's life (1h bars, like paper).
         const tradeHours = Math.max(2, Math.ceil((t.exitTime - t.entryTime) / 3_600_000));
         const bars = Math.min(tradeHours + 2, 100);
+        // Anchored at the exit like k15 — otherwise "move during trade" reports
+        // whatever the market did in the hours before the BACKFILL ran.
         const btcMoveDuringTrade = needExcursion
-          ? await fetchKlines("BTC", "1h", bars).then(movePctOf).catch(() => undefined)
+          ? await fetchKlines("BTC", "1h", bars, t.exitTime).then(movePctOf).catch(() => undefined)
           : undefined;
         const ethMoveDuringTrade = needExcursion
-          ? await fetchKlines("ETH", "1h", bars).then(movePctOf).catch(() => undefined)
+          ? await fetchKlines("ETH", "1h", bars, t.exitTime).then(movePctOf).catch(() => undefined)
           : undefined;
 
         // Churn at the CLOSE: the newest L1 tick at or before the exit — the
