@@ -1059,6 +1059,15 @@ export const insertTrade = mutation({
     // lab can price it on the recorded book.
     btcBetaAtEntry: v.optional(v.number()),
     netBtcBetaAtEntry: v.optional(v.number()),
+    // H4 shadow tags + UBI (2026-09-23, audit fix): WITHOUT these in the
+    // validator, v.object silently STRIPPED them from every paper entry —
+    // the forward-test tags never landed on paperTrades (live rows were
+    // unaffected: recordLiveEntry declares all five). Same fields as schema.
+    shadowTags: v.optional(v.array(v.string())),
+    shadowH4RangePct: v.optional(v.number()),
+    shadowH4VolLog2: v.optional(v.number()),
+    shadowRsi7: v.optional(v.number()),
+    ubiAtDecision: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";

@@ -695,6 +695,9 @@ export const logRejections = mutation({
         shadowH4RangePct: v.optional(v.number()),
         shadowH4VolLog2: v.optional(v.number()),
         shadowRsi7: v.optional(v.number()),
+        // UBI at decision time (2026-09-23, audit fix): was silently dropped
+        // before this field was declared — decisions stored no UBI reading.
+        ubiAtDecision: v.optional(v.number()),
       }),
     ),
     timestamp: v.number(),
@@ -774,6 +777,10 @@ export interface RejectionRow {
   shadowH4RangePct?: number;
   shadowH4VolLog2?: number;
   shadowRsi7?: number;
+  // UBI at decision time (2026-09-23, audit fix): was silently stripped by
+  // the logRejections validator (undclared arg) — same bug class as the
+  // paper insertTrade gap. Recorded on rows only when a reading existed.
+  ubiAtDecision?: number;
 }
 
 /**

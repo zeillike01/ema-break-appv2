@@ -130,14 +130,6 @@ async function main(): Promise<void> {
         k4h = await getCachedKlines(pair, "4h", { startMs: WARMUP_4H * TF_4H, localOnly: false });
       } catch { continue; }
     }
-    // DEBUG (temporary): show cache coverage vs earliest entry bar.
-    if (k4h.length) {
-      const t0 = k4h[0]!.openTime, t1 = k4h[k4h.length - 1]!.openTime;
-      const e0 = BAR_CLOSE_FLOOR(Math.min(...trades.map((x) => x.entryTime)));
-      console.log(`  [dbg] ${pair}: k4h ${k4h.length} bars ${new Date(t0).toISOString().slice(0, 10)}→${new Date(t1).toISOString().slice(0, 10)} · earliest entry barOpen ${new Date(e0).toISOString().slice(0, 16)}`);
-    } else {
-      console.log(`  [dbg] ${pair}: EMPTY k4h`);
-    }
     // Join on the last CLOSED 4h bar at entry time. klinesCache closes at
     // endMs=now, so entries near the newest closed bar can sit beyond the
     // cached tail — fall back to the newest bar whose openTime < entryTime.
