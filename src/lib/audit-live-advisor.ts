@@ -52,6 +52,10 @@ type LiveRow = {
   realizedR?: number;
   reason?: string;
   shadowTags?: string[];
+  // Needed to split the population by exit type (see the stop-out section).
+  slPrice?: number;
+  exitPrice?: number;
+  trailPeakR?: number;
 };
 
 async function fetchLiveRows(client: ConvexHttpClient): Promise<LiveRow[]> {
@@ -196,6 +200,41 @@ async function main(): Promise<void> {
   const sources = ["stochRsi-div", "obv-div", "ad-div", "cmf-div", "macd-flip", "vwap-exhaust", "thin-zone"];
   for (const src of sources) {
     price(src, tagged.filter((x) => x.flags.includes(src)));
+  }
+
+  // ── 2b. STOP-OUT CROSS-TAB (2026-09-24) ───────────────────────────────────
+  // The question: when a live position was STOPPED OUT, what had the advisor
+  // said about its side at entry? An advisor whose veto is concentrated in the
+  // stop population is doing its job; one that appears equally in the winners
+  // is noise wearing a signal's clothes. Stops are identified the same way
+  // audit-live-book.ts identifies them — the fill landed within ±0.5% of the
+  // row's own slPrice — so the two reports cannot disagree about which trades
+  // were stops.
+  const isStop = (t: LiveRow) => {
+    const px = t.exitPrice ?? 0;
+    return (t.slPrice ?? 0) > 0 && px > 0 && Math.abs(px - (t.slPrice as number)) / (t.slPrice as number) <= 0.005;
+  };
+  const stopTagged = tagged.filter((x) => isStop(x.row));
+  const noStopTagged = tagged.filter((x) => !isStop(x.row));
+  console.log(`\n── ADVISOR AT ENTRY · STOP-OUTS vs THE REST ──`);
+  console.log(`stop-outs ${stopTagged.length} · everything else ${noStopTagged.length}\n`);
+  console.log("inside the STOP population:");
+  price("  veto fired (would block)", stopTagged.filter((x) => x.status === "veto"));
+  price("  exactly 1 vote", stopTagged.filter((x) => x.status !== "veto" && x.votes >= 1));
+  price("  0 votes (clean)", stopTagged.filter((x) => x.votes < 1));
+  console.log("the same buckets outside the stop population:");
+  price("  veto fired (would block)", noStopTagged.filter((x) => x.status === "veto"));
+  price("  exactly 1 vote", noStopTagged.filter((x) => x.status !== "veto" && x.votes >= 1));
+  price("  0 votes (clean)", noStopTagged.filter((x) => x.votes < 1));
+  console.log("\nper-source, STOP population only:");
+  for (const src of sources) price(`  ${src}`, stopTagged.filter((x) => x.flags.includes(src)));
+  console.log("\nevery stop-out row, with the advisor's entry-time read:");
+  for (const x of [...stopTagged].sort((a, b) => a.row.entryTime - b.row.entryTime)) {
+    console.log(
+      `    ${new Date(x.row.entryTime).toISOString().slice(5, 16).replace("T", " ")} ` +
+        `${String(x.row.coin).padEnd(5)} ${f(x.row.realizedR!, 2).padStart(6)}R  ` +
+        `peak ${f(x.row.trailPeakR ?? 0, 2).padStart(5)}  ${x.status.padEnd(5)} v${x.votes}  [${x.flags.join(", ")}]`,
+    );
   }
 
   // ── 3. What-if: had LONG needed 2 vs SHORT 1 (the shipped rule) — count ────
