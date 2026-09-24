@@ -9,7 +9,7 @@
  *
  * Values in this module are deliberately PARITY-PINNED by unit tests: a
  * change here changes what the live bot sends to the exchange, so each rule
- * has a test in src/lib/__tests__/live-math.test.ts.
+ * has a test in src/lib/live-math.test.ts.
  */
 
 // Estimated taker fee per side (0.06% from the MEXC contract detail). Only
@@ -99,11 +99,34 @@ export type OrderSizeResult =
  * here must keep the paper engine's sizing semantics identical.
  */
 export function computeOrderSize(input: OrderSizeInput): OrderSizeResult {
-  const slPct = input.stopLossPct / 100;
-  const tpPct =
+  // ── CONFIG VALIDATION (2026-09-24 live stop audit) ─────────────────────────
+  // A zero/negative stop or target distance used to reach the sizing math and
+  // fail only BY ACCIDENT — a 0% stop divides notional by zero and limps out
+  // through the volume range check with a confusing "Infinity contracts"
+  // message, and a non-positive target lands the TP at or THROUGH entry, where
+  // every exit check reads it as an instant "Take Profit". Garbage stop/TP
+  // config is refused with the reason named instead of limping through.
+  const tpPctRaw =
     input.side === "SHORT" && input.shortTakeProfitPct != null
-      ? input.shortTakeProfitPct / 100
-      : input.takeProfitPct / 100;
+      ? input.shortTakeProfitPct
+      : input.takeProfitPct;
+  if (!(Number.isFinite(input.stopLossPct) && input.stopLossPct > 0)) {
+    return {
+      ok: false,
+      reason: `invalid stopLossPct ${input.stopLossPct} — must be a positive percent (a non-positive stop has no loss side)`,
+    };
+  }
+  if (!(Number.isFinite(tpPctRaw) && tpPctRaw > 0)) {
+    return {
+      ok: false,
+      reason: `invalid take-profit ${tpPctRaw}% — must be a positive percent (a non-positive target sits at/through entry and would trigger instantly)`,
+    };
+  }
+  if (!(Number.isFinite(input.entryPrice) && input.entryPrice > 0)) {
+    return { ok: false, reason: `invalid entryPrice ${input.entryPrice}` };
+  }
+  const slPct = input.stopLossPct / 100;
+  const tpPct = tpPctRaw / 100;
   const slPrice =
     input.side === "LONG" ? input.entryPrice * (1 - slPct) : input.entryPrice * (1 + slPct);
   const tpPrice =
@@ -136,6 +159,28 @@ export function computeOrderSize(input: OrderSizeInput): OrderSizeResult {
     };
   }
   return { ok: true, slPrice, tpPrice, vol, notionalUsd, marginUsd };
+}
+
+// ── POSITION MATCHING (2026-09-24 live stop audit) ───────────────────────────
+// fetchOpenPositions keys every exchange position row as `${symbol}_${side}`
+// plus a `${symbol}_0` ambiguous-side fallback. A consumer acting on ONE trade
+// must pick the row for THAT trade's side: findNewPosition used to take the
+// first map key whose string merely STARTED WITH the symbol, so (a) the `_0`
+// shadow or the OPPOSITE side's row of a hedge-mode account could win the
+// match and receive another trade's TP/SL bracket, and (b) any symbol sharing
+// a string prefix matched too. Exact keys, own side first, ambiguous-side
+// fallback only — pure so the rule is unit-testable without an exchange.
+export function matchPositionEntry<T>(
+  entries: Iterable<readonly [string, T]>,
+  sym: string,
+  sideNum: 1 | 2,
+): T | null {
+  let ambiguous: T | null = null;
+  for (const [key, val] of entries) {
+    if (key === `${sym}_${sideNum}`) return val;
+    if (key === `${sym}_0` && ambiguous == null) ambiguous = val;
+  }
+  return ambiguous;
 }
 
 export type ExitTrigger = "Stop Loss" | "Take Profit";

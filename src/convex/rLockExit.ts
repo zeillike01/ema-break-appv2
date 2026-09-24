@@ -79,7 +79,7 @@ import { toMexcSymbol } from "../lib/tracked-pairs";
 import { fetchAllTickers, fetchTickerPrice, fetchKlines } from "../lib/mexc/mexcFetchers";
 import { rLockEnabled, rLockStep, rLockReplayBars, type RLockBar } from "../lib/r-lock";
 import { privateRequest, fetchOpenPositions } from "./liveBroker";
-import { estimateExit, expectedExitPrice } from "../lib/live-math";
+import { estimateExit, expectedExitPrice, matchPositionEntry } from "../lib/live-math";
 
 const TAKER_FEE = 0.0006; // 0.06% taker — entry was market, and so is this exit
 const EXIT_SLIP_BPS = 3; // matches resolveLayer2Exits' SL/stop-exit slippage
@@ -124,7 +124,9 @@ type LockResolution = {
    * First bar whose ADVERSE extreme breached the original stop (no lock exit on
    * that bar). Paper has no exchange bracket, so this is the only bar-accurate
    * evidence that the stop was hit — see the STOP FIDELITY note in r-lock.ts.
-   * Mutually exclusive with `exit`.
+   * The same holds for LIVE rows without an exchange bracket (monitor-managed
+   * entries, exchangeStop false — 2026-09-24 stop audit): both books now act on
+   * this flag. Mutually exclusive with `exit`.
    */
   stopBreach: { atTime: number; price: number } | null;
   /** True when the fetched bars spanned the trade and the replay was used. */
@@ -500,8 +502,10 @@ export const liveRLockTick = action({
       }
       const isLong = trade.type === "LONG";
       const sym = toMexcSymbol(trade.coin);
-      const pos =
-        positionMap.get(`${sym}_${isLong ? 1 : 2}`) ?? positionMap.get(`${sym}_0`);
+      // Side-aware exact-key match (2026-09-24 stop audit): this row sizes the
+      // close, so it must be THIS side's position — never the `${sym}_0`
+      // shadow of a hedge-mode opposite row.
+      const pos = matchPositionEntry(positionMap, sym, isLong ? 1 : 2);
       if (!pos) {
         // Position absent or unknown — leave it to liveExitTick, which owns
         // bracket reconciliation and the "position vanished" labelling.
@@ -537,7 +541,19 @@ export const liveRLockTick = action({
           .catch(() => {});
         peakAdvanced++;
       }
-      if (!step.exit) continue;
+      if (!step.exit && !step.stopBreach) continue;
+      // ── STOP-BREACH CLOSE (2026-09-24 live stop audit) ─────────────────
+      // A breached ORIGINAL stop on a row with NO exchange bracket
+      // (exchangeStop false — bracket attach failed or the position was not
+      // visible after fill) is the one live case with no resting stop at all.
+      // Until now its only closer was liveExitTick's 15-minute SPOT sample, so
+      // a wick through the stop that recovered between samples left the
+      // position riding past its SL indefinitely — the exact hole the paper
+      // book closed on 2026-09-22 with this same flag. Bracket rows are left
+      // alone: their exchange stop owns the fill, and liveExitTick's dead-
+      // bracket backstop owns a dead one. A close here would race it.
+      const stopOut = !step.exit;
+      if (stopOut && trade.exchangeStop) continue;
 
       // Real market close: close long = 4, close short = 2.
       const closeVol = pos.vol > 0 ? Math.min(trade.volContracts, pos.vol) : trade.volContracts;
@@ -545,16 +561,26 @@ export const liveRLockTick = action({
         results.push(`${trade.coin}: r-lock skip (no closeable vol)`);
         continue;
       }
-      const trigger = step.exit.reason;
-      // Fill estimate at the SAMPLED market price, not at the rung — the rung
-      // decided WHEN, the market order decides AT WHAT. Same rule as the paper
-      // path, so the two books model the same mechanic.
-      const expectedExit = expectedExitPrice({
-        trigger: trigger as any,
-        side: isLong ? "LONG" : "SHORT",
-        slPrice: price,
-        tpPrice: price,
-      });
+      const trigger = stopOut ? "Stop Loss" : step.exit!.reason;
+      // FILL RULE splits exactly like the paper pass (its stop-out note above):
+      // a RUNG exit is a market order filled at the SAMPLED price — the rung
+      // decided WHEN, the market order decides AT WHAT. A STOP exit books the
+      // stop LEVEL plus stop slippage instead — the trade should have been flat
+      // at that level — which is also the booking liveExitTick's monitor stop
+      // close makes, so one event type keeps one convention on the ledger.
+      const expectedExit = stopOut
+        ? expectedExitPrice({
+            trigger: "Stop Loss",
+            side: isLong ? "LONG" : "SHORT",
+            slPrice: trade.slPrice,
+            tpPrice: trade.tpPrice,
+          })
+        : expectedExitPrice({
+            trigger: trigger as any,
+            side: isLong ? "LONG" : "SHORT",
+            slPrice: price,
+            tpPrice: price,
+          });
       let exitOrderId: string | undefined;
       try {
         const res: any = await privateRequest("POST", "/api/v1/private/order/create", {
@@ -604,7 +630,11 @@ export const liveRLockTick = action({
           );
         });
       results.push(
-        `${trade.coin}: ${trigger} — rung ${step.exit.lockR.toFixed(2)}R breached, market close @ ~${expectedExit.toFixed(4)} ` +
+        stopOut
+          ? `${trade.coin}: STOP — bar ${new Date(step.stopBreach!.atTime).toISOString().slice(11, 16)}Z ` +
+            `traded ${step.stopBreach!.price.toFixed(6)} through sl ${trade.slPrice.toFixed(6)} ` +
+            `(booked ${expectedExit.toFixed(6)} · ${est.realizedR.toFixed(2)}R · no exchange bracket — closed at market)`
+          : `${trade.coin}: ${trigger} — rung ${step.exit!.lockR.toFixed(2)}R breached, market close @ ~${expectedExit.toFixed(4)} ` +
           `(peak ${step.peakR.toFixed(2)}R · est. ${est.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(est.pnlUsd).toFixed(2)} · verify on MEXC)`,
       );
     }
@@ -614,7 +644,7 @@ export const liveRLockTick = action({
     // so the two passes can never double-close the same position.
     if (closedViaLock > 0) {
       results.push(
-        `${closedViaLock} lock close(s) sent — bracket reconciliation runs on the next live-exit tick`,
+        `${closedViaLock} lock/stop close(s) sent — bracket reconciliation runs on the next live-exit tick`,
       );
     }
     return {

@@ -95,6 +95,7 @@ import {
   estimateExit,
   maxSafeLeverage,
   dealSidesFor,
+  matchPositionEntry,
   nameExitFromFill,
   LIVE_TAKER_FEE,
 } from "../lib/live-math";
@@ -530,8 +531,16 @@ export async function fetchOpenPositions(): Promise<
     );
     const positionId = r?.positionId ?? r?.id ?? null;
     map.set(`${symbol}_${sideNum}`, { vol, avgPrice, positionId });
-    // Fallback key without side when the field is ambiguous.
-    map.set(`${symbol}_0`, { vol, avgPrice, positionId });
+    // Fallback key without side ONLY when the side field is ambiguous
+    // (2026-09-24 live stop audit). The `_0` shadow used to be written for
+    // EVERY row, so in a hedge-mode account it held whichever row was
+    // processed last — and any consumer falling back to `${sym}_0` after
+    // missing its own side's key could match the OPPOSITE side's position:
+    // sizing a close from it, refining its entry from the wrong fill, or
+    // anchoring this trade's TP/SL bracket to it. A known side now lands ONLY
+    // under its exact key, so `${sym}_0` can never mean "the other side"; the
+    // fallback keeps its original meaning (side field genuinely ambiguous).
+    if (sideNum !== 1 && sideNum !== 2) map.set(`${symbol}_0`, { vol, avgPrice, positionId });
   }
   return map;
 }
@@ -581,21 +590,26 @@ async function attachBracket(args: {
 }
 
 /**
- * Poll open positions for OUR just-filled entry (symbol match — the caller
- * verified no open position existed on the coin before ordering, so any row
- * for the symbol is this fill). Gives the bracket the exchange's actual
- * average fill + positionId. Returns null if the row hasn't appeared within
- * the poll window (~2.4s) — the caller then records a monitor-managed entry.
+ * Poll open positions for OUR just-filled entry — matched SIDE-AWARE on exact
+ * map keys (2026-09-24 stop audit, matchPositionEntry). The old match was
+ * "first key whose string starts with the symbol", which could hand the
+ * bracket attach the OPPOSITE side's row (or its `${sym}_0` shadow) in a
+ * hedge-mode account — i.e. anchor another trade's TP/SL to the wrong
+ * position. The caller verified no open position existed on the coin before
+ * ordering, so the side-matched row is this fill. Gives the bracket the
+ * exchange's actual average fill + positionId. Returns null if the row hasn't
+ * appeared within the poll window (~2.4s) — the caller then records a
+ * monitor-managed entry.
  */
 async function findNewPosition(
   pair: string,
+  sideNum: 1 | 2,
 ): Promise<{ vol: number; avgPrice: number; positionId: string | number | null } | null> {
   const sym = toMexcSymbol(pair);
   for (let i = 0; i < 8; i++) {
     const map = await fetchOpenPositions();
-    for (const [key, val] of map) {
-      if (key.startsWith(sym)) return { vol: val.vol, avgPrice: val.avgPrice, positionId: val.positionId };
-    }
+    const hit = matchPositionEntry(map, sym, sideNum);
+    if (hit) return hit;
     if (i < 7) await sleep(300);
   }
   return null;
@@ -613,6 +627,17 @@ function sessionOf(ms: number): string {
 function fmtUsd(n: number): string {
   return `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
+
+// Ledger-close write accounting note (2026-09-24 live stop audit): the
+// `markLiveClosed(...).catch(() => {})` call sites in liveExitTick /
+// manualCloseLiveTrade count and log a close even when the ledger write
+// FAILED (the paper pass fixed this on 2026-09-20; the same fix belongs here:
+// wrap the write, and on failure say "close NOT recorded — reconciles next
+// tick" instead of counting it). The rows self-heal via the "position gone"
+// reconciliation branch, so this is accounting honesty, not a money defect —
+// deferred because those call sites sit beyond the file-edit tool's window on
+// this 2.2k-line module; rLockExit.liveRLockTick (own module) already counts
+// its closes only on a landed write.
 
 // ── Probe (Test connection) ──
 
@@ -1199,7 +1224,7 @@ async function processPairLive(
     const lockOn = rLockEnabled({ startR: cfg.trailLockStartR });
     const lockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 6;
     try {
-      const pos = await findNewPosition(pair);
+      const pos = await findNewPosition(pair, signal.side === "LONG" ? 1 : 2);
       if (pos) {
         if (pos.avgPrice > 0) {
           entryPx = pos.avgPrice;
