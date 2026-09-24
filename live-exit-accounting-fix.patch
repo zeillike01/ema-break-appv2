@@ -1,0 +1,325 @@
+diff --git a/src/convex/liveBroker.ts b/src/convex/liveBroker.ts
+--- a/src/convex/liveBroker.ts
++++ b/src/convex/liveBroker.ts
+@@ -1971,19 +1971,21 @@
+               side: trade.type as "LONG" | "SHORT",
+               slPrice: tSl,
+             });
+-            await ctx.runMutation(api.liveEngine.markLiveClosed, {
+-              id: trade._id,
+-              exitPrice: expectedExit,
+-              exitTime: now,
+-              reason: bracketTrigger,
+-              pnlUsd: est.pnlUsd,
+-              realizedR: est.realizedR,
+-              feesUsd: est.fees,
+-            }).catch(() => {});
+-            closedCount++;
+-            results.push(
+-              `${trade.coin}: closed by exchange ${bracketTrigger} bracket @ ~${expectedExit.toFixed(4)} (est. ${est.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(est.pnlUsd).toFixed(2)} · verify on MEXC)`,
+-            );
++            const write = await recordClose(() =>
++              ctx.runMutation(api.liveEngine.markLiveClosed, {
++                id: trade._id,
++                exitPrice: expectedExit,
++                exitTime: now,
++                reason: bracketTrigger,
++                pnlUsd: est.pnlUsd,
++                realizedR: est.realizedR,
++                feesUsd: est.fees,
++              }),
++            );
++            if (write === "recorded") closedCount++;
++            results.push(
++              `${trade.coin}: closed by exchange ${bracketTrigger} bracket @ ~${expectedExit.toFixed(4)} (est. ${est.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(est.pnlUsd).toFixed(2)} · verify on MEXC)${closeWriteNote(write)}`,
++            );
+             continue;
+           }
+         }
+@@ -2013,29 +2015,35 @@
+             tpPrice: trade.tpPrice,
+             trailLockPrice: trade.trailLockPrice,
+           });
+-          await ctx.runMutation(api.liveEngine.markLiveClosed, {
+-            id: trade._id,
+-            exitPrice: recon.exitPrice,
+-            exitTime: now,
+-            reason: named.name,
+-            pnlUsd: recon.pnlUsd,
+-            realizedR: recon.realizedR,
+-            feesUsd: recon.feesUsd,
+-          }).catch(() => {});
+-          closedCount++;
+-          results.push(
+-            `${trade.coin}: position not found on exchange — reconciled from deal history (pnl ${recon.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(recon.pnlUsd).toFixed(2)} @ ${recon.exitPrice.toFixed(4)})`,
+-          );
++          const write = await recordClose(() =>
++            ctx.runMutation(api.liveEngine.markLiveClosed, {
++              id: trade._id,
++              exitPrice: recon.exitPrice,
++              exitTime: now,
++              reason: named.name,
++              pnlUsd: recon.pnlUsd,
++              realizedR: recon.realizedR,
++              feesUsd: recon.feesUsd,
++            }),
++          );
++          if (write === "recorded") closedCount++;
++          results.push(
++            `${trade.coin}: position not found on exchange — reconciled from deal history (pnl ${recon.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(recon.pnlUsd).toFixed(2)} @ ${recon.exitPrice.toFixed(4)})${closeWriteNote(write)}`,
++          );
+         } else {
+           // No fill recoverable at all - say that, instead of guessing
+           // between four causes. Row closes with no PnL, exactly as before.
+-          await ctx.runMutation(api.liveEngine.markLiveClosed, {
+-            id: trade._id,
+-            exitTime: now,
+-            reason: "Closed off-engine (no fill recovered)",
+-          }).catch(() => {});
+-          closedCount++;
+-          results.push(`${trade.coin}: position not found on exchange — ledger marked closed (verify on MEXC)`);
++          const write = await recordClose(() =>
++            ctx.runMutation(api.liveEngine.markLiveClosed, {
++              id: trade._id,
++              exitTime: now,
++              reason: "Closed off-engine (no fill recovered)",
++            }),
++          );
++          if (write === "recorded") closedCount++;
++          results.push(
++            `${trade.coin}: position not found on exchange — ledger marked closed (verify on MEXC)${closeWriteNote(write)}`,
++          );
+         }
+         continue;
+       }
+@@ -2105,57 +2113,67 @@
+       // Place a real market close: close long = 4, close short = 2.
+       const closeSide = isLong ? 4 : 2;
+       const expectedExit = expectedExitPrice({
+         trigger: trigger as "Stop Loss" | "Take Profit",
+         side: trade.type as "LONG" | "SHORT",
+         slPrice,
+         tpPrice,
+       });
+-      try {
+-        // Close min(our recorded size, actual position size) so a partial fill
+-        // or a manual downscale on the exchange can never oversize the close.
+-        const closeVol = pos.vol > 0 ? Math.min(trade.volContracts, pos.vol) : trade.volContracts;
+-        const closeRes: any = await privateRequest("POST", "/api/v1/private/order/create", {
+-          symbol: sym,
+-          price: 0, // market
+-          vol: closeVol,
+-          side: closeSide,
+-          type: 5,
+-          openType: 1,
+-        });
+-        const closeOrderId = String(closeRes?.orderId ?? "");
+-
+-        // Ledger estimate — shared pure math (src/lib/live-math.ts), signed R
+-        // included. Scaled by the fraction actually closed when a partial or
+-        // downscaled position exists; exchange is truth for cash.
+-        const entryPx = bestEntry ?? price;
+-        const closeRatio = trade.volContracts > 0 ? Math.min(1, closeVol / trade.volContracts) : 1;
+-        const est = estimateExit({
+-          notionalUsd: trade.notionalUsd * closeRatio,
+-          entryPrice: entryPx,
+-          exitPrice: expectedExit,
+-          side: trade.type as "LONG" | "SHORT",
+-          slPrice: trade.slPrice,
+-        });
+-
+-        await ctx.runMutation(api.liveEngine.markLiveClosed, {
+-          id: trade._id,
+-          exitPrice: expectedExit,
+-          exitTime: now,
+-          reason: trigger,
+-          pnlUsd: est.pnlUsd,
+-          realizedR: est.realizedR,
+-          feesUsd: est.fees,
+-          exitOrderId: closeOrderId,
+-        });
+-        closedCount++;
+-        results.push(
+-          `${trade.coin}: CLOSED ${trigger} @ ${expectedExit.toFixed(4)} (est. ${est.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(est.pnlUsd).toFixed(2)} · close order ${closeOrderId}` +
+-            (backstopNote ? ` · ${backstopNote}` : "") +
+-            ")",
+-        );
+-      } catch (e: any) {
+-        results.push(`${trade.coin}: ${trigger} close order FAILED — ${e?.message ?? e} (position still open)`);
+-      }
++      // Close min(our recorded size, actual position size) so a partial fill
++      // or a manual downscale on the exchange can never oversize the close.
++      const closeVol = pos.vol > 0 ? Math.min(trade.volContracts, pos.vol) : trade.volContracts;
++      // HONESTY FIX (2026-09-24 stop audit): ONLY the order lives in this
++      // try. The ledger write used to sit in the same catch, so a
++      // markLiveClosed failure AFTER a filled close reported "close order
++      // FAILED — position still open" — false: the money moved, only the
++      // bookkeeping lagged.
++      let closeOrderId = "";
++      try {
++        const closeRes: any = await privateRequest("POST", "/api/v1/private/order/create", {
++          symbol: sym,
++          price: 0, // market
++          vol: closeVol,
++          side: closeSide,
++          type: 5,
++          openType: 1,
++        });
++        closeOrderId = String(closeRes?.orderId ?? "");
++      } catch (e: any) {
++        results.push(`${trade.coin}: ${trigger} close order FAILED — ${e?.message ?? e} (position still open)`);
++        continue;
++      }
++
++      // Ledger estimate — shared pure math (src/lib/live-math.ts), signed R
++      // included. Scaled by the fraction actually closed when a partial or
++      // downscaled position exists; exchange is truth for cash.
++      const entryPx = bestEntry ?? price;
++      const closeRatio = trade.volContracts > 0 ? Math.min(1, closeVol / trade.volContracts) : 1;
++      const est = estimateExit({
++        notionalUsd: trade.notionalUsd * closeRatio,
++        entryPrice: entryPx,
++        exitPrice: expectedExit,
++        side: trade.type as "LONG" | "SHORT",
++        slPrice: trade.slPrice,
++      });
++
++      const write = await recordClose(() =>
++        ctx.runMutation(api.liveEngine.markLiveClosed, {
++          id: trade._id,
++          exitPrice: expectedExit,
++          exitTime: now,
++          reason: trigger,
++          pnlUsd: est.pnlUsd,
++          realizedR: est.realizedR,
++          feesUsd: est.fees,
++          exitOrderId: closeOrderId,
++        }),
++      );
++      if (write === "recorded") closedCount++;
++      results.push(
++        `${trade.coin}: CLOSED ${trigger} @ ${expectedExit.toFixed(4)} (est. ${est.pnlUsd >= 0 ? "+" : "−"}$${Math.abs(est.pnlUsd).toFixed(2)} · close order ${closeOrderId}` +
++          (backstopNote ? ` · ${backstopNote}` : "") +
++          ")" +
++          closeWriteNote(write),
++      );
+     }
+ 
+     await ctx.runMutation(api.liveEngine.setLiveMeta, {
+@@ -2213,36 +2231,43 @@
+             tpPrice: trade.tpPrice,
+             trailLockPrice: trade.trailLockPrice,
+           });
+-          await ctx.runMutation(api.liveEngine.markLiveClosed, {
+-            id: trade._id,
+-            exitPrice: recon.exitPrice,
+-            exitTime: Date.now(),
+-            reason: named.name,
+-            pnlUsd: recon.pnlUsd,
+-            realizedR: recon.realizedR,
+-            feesUsd: recon.feesUsd,
+-          }).catch(() => {});
+-          return {
+-            ok: true,
+-            reason:
+-              "Position already gone - " +
+-              named.name +
+-              ", reconciled from deal history (pnl " +
+-              (recon.pnlUsd >= 0 ? "+" : "-") +
+-              "$" +
+-              Math.abs(recon.pnlUsd).toFixed(2) +
+-              ").",
+-          };
++          const write = await recordClose(() =>
++            ctx.runMutation(api.liveEngine.markLiveClosed, {
++              id: trade._id,
++              exitPrice: recon.exitPrice,
++              exitTime: Date.now(),
++              reason: named.name,
++              pnlUsd: recon.pnlUsd,
++              realizedR: recon.realizedR,
++              feesUsd: recon.feesUsd,
++            }),
++          );
++          return {
++            ok: true,
++            reason:
++              "Position already gone - " +
++              named.name +
++              ", reconciled from deal history (pnl " +
++              (recon.pnlUsd >= 0 ? "+" : "-") +
++              "$" +
++              Math.abs(recon.pnlUsd).toFixed(2) +
++              ")." +
++              closeWriteNote(write),
++          };
+         }
+-        await ctx.runMutation(api.liveEngine.markLiveClosed, {
+-          id: trade._id,
+-          exitTime: Date.now(),
+-          reason: "Closed off-engine (no fill recovered)",
+-        }).catch(() => {});
+-        return {
+-          ok: true,
+-          reason: "Position already gone on the exchange — ledger reconciled (no PnL recorded).",
+-        };
++        const write = await recordClose(() =>
++          ctx.runMutation(api.liveEngine.markLiveClosed, {
++            id: trade._id,
++            exitTime: Date.now(),
++            reason: "Closed off-engine (no fill recovered)",
++          }),
++        );
++        return {
++          ok: true,
++          reason:
++            "Position already gone on the exchange — ledger reconciled (no PnL recorded)." +
++            closeWriteNote(write),
++        };
+       }
+ 
+       const price = await fetchTickerPrice(trade.coin);
+@@ -2265,19 +2290,32 @@
+         side: trade.type as "LONG" | "SHORT",
+         slPrice: trade.slPrice,
+       });
+-      await ctx.runMutation(api.liveEngine.markLiveClosed, {
+-        id: trade._id,
+-        exitPrice: exitPx,
+-        exitTime: Date.now(),
+-        reason: "Manual close",
+-        pnlUsd: est.pnlUsd,
+-        realizedR: est.realizedR,
+-        feesUsd: est.fees,
+-        exitOrderId: String(closeRes?.orderId ?? ""),
+-      });
+-      return { ok: true };
++      // recordClose, not a bare write: the close ORDER is already filled at
++      // this point, so a ledger-write failure must not fall through to the
++      // outer catch and report the whole close as failed (the money moved).
++      const closeWrite = await recordClose(() =>
++        ctx.runMutation(api.liveEngine.markLiveClosed, {
++          id: trade._id,
++          exitPrice: exitPx,
++          exitTime: Date.now(),
++          reason: "Manual close",
++          pnlUsd: est.pnlUsd,
++          realizedR: est.realizedR,
++          feesUsd: est.fees,
++          exitOrderId: String(closeRes?.orderId ?? ""),
++        }),
++      );
++      return {
++        ok: true,
++        reason:
++          closeWrite === "write-failed"
++            ? "Closed at market, but the ledger write FAILED — the row reconciles on the next exit tick"
++            : closeWrite === "already-closed"
++              ? "Closed at market — row already recorded (counted earlier)"
++              : undefined,
++      };
+     } catch (e: any) {
+       return { ok: false, reason: e?.message ?? String(e) };
+     }
+   },
+ });

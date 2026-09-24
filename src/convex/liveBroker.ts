@@ -158,7 +158,7 @@ export async function privateRequest(
   body?: Record<string, unknown>,
 ): Promise<any> {
   const c = creds();
-  if (!c) throw new Error("MEXC credentials missing (set MEXC_API_KEY + MEXC_API_SECRET)");
+  if (!c) throw new Error("MEXC credentials missing (set MEXC_API_KEY + MEXC_API_SECRET)"); // probeA
   const reqTime = String(Date.now());
   let paramString = "";
   let url = `${MEXC_HOST}${path}`;
