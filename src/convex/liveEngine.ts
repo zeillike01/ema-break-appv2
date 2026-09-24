@@ -718,13 +718,35 @@ export const refineLiveEntry = mutation({
   },
 });
 
+/** Persist a bracket that was attached on a later retry, using the exact
+ * tick-rounded levels accepted by MEXC. */
+export const setLiveExchangeStop = mutation({
+  args: {
+    id: v.id("liveTrades"),
+    slPrice: v.number(),
+    tpPrice: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const trade = await ctx.db.get(args.id);
+    if (!trade || trade.status !== "open") return { ok: false, reason: "not-open" };
+    if (!(args.slPrice > 0) || !(args.tpPrice > 0)) {
+      return { ok: false, reason: "invalid-bracket" };
+    }
+    await ctx.db.patch(args.id, {
+      exchangeStop: true,
+      slPrice: args.slPrice,
+      tpPrice: args.tpPrice,
+    });
+    return { ok: true };
+  },
+});
+
 /**
  * Record / clear the first-observed breach time on an exchange-bracketed
  * trade (dead-bracket backstop — see liveBroker.liveExitTick). Call with a
  * `since` timestamp when a bracketed row's SL/TP level is first seen breached
  * and the position is still open; call with no `since` to clear it when price
- * recovers between the levels. The exit tick market-closes the position once
- * the breach outlives BRACKET_BACKSTOP_MS.
+ * recovers between the levels.
  */
 export const setLiveBracketBreach = mutation({
   args: { id: v.id("liveTrades"), since: v.optional(v.number()) },

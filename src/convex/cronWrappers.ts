@@ -24,8 +24,10 @@
  */
 "use node";
 
+import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
+import { manualCloseAck } from "../lib/live-math";
 
 /** live-exit: stamp liveness, then run the tick exactly as before. */
 export const liveExitCron = action({
@@ -33,6 +35,38 @@ export const liveExitCron = action({
   handler: async (ctx): Promise<{ status: string; checked: number; closed: number; results: string[] }> => {
     // Never allowed to break the tick: a heartbeat is observability.
     await ctx.runMutation(internal.heartbeat.record, { job: "live-exit" }).catch(() => {});
-    return await ctx.runAction(api.liveBroker.liveExitTick, {});
+    const before: Array<{ _id: string }> = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
+    const result = await ctx.runAction(api.liveBroker.liveExitTick, {});
+    const after: Array<{ _id: string }> = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
+    const afterIds = new Set(after.map((t) => t._id));
+    const landed = before.filter((t) => !afterIds.has(t._id)).length;
+    const results = [...result.results];
+    if (landed !== result.closed) {
+      results.push(
+        `close count reconciled from ledger rows: action=${result.closed}, landed=${landed}`,
+      );
+    }
+    return { ...result, closed: landed, results };
+  },
+});
+
+/**
+ * Manual-close UI adapter. The underlying action performs the exchange call;
+ * this final ledger read prevents a response/write race from telling the trader
+ * the opposite of the row's actual state.
+ */
+export const manualCloseLiveTradeSafe = action({
+  args: { id: v.id("liveTrades") },
+  handler: async (ctx, args): Promise<{ ok: boolean; reason?: string }> => {
+    const result: { ok: boolean; reason?: string } = await ctx.runAction(
+      api.liveBroker.manualCloseLiveTrade,
+      { id: args.id },
+    );
+    const open: Array<{ _id: string }> = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
+    return manualCloseAck({
+      reportedOk: result.ok,
+      stillOpen: open.some((t) => t._id === args.id),
+      reason: result.reason,
+    });
   },
 });

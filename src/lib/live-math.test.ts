@@ -15,12 +15,16 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { rLockReplayBars, rLockStep } from "./r-lock";
 import {
   computeOrderSize,
   expectedExitPrice,
   LIVE_EXIT_SLIP_BPS,
+  matchLiveDealVolume,
+  manualCloseAck,
   matchPositionEntry,
   maxSafeLeverage,
+  recordLiveCloseWrite,
   roundVol,
 } from "./live-math";
 
@@ -181,6 +185,125 @@ describe("expectedExitPrice — stop-fill pricing (2026-09-24)", () => {
     expect(
       expectedExitPrice({ trigger: "Take Profit", side: "SHORT", slPrice: 101.5, tpPrice: 97 }),
     ).toBe(97);
+  });
+});
+
+describe("stop fidelity with the trailing lock disabled", () => {
+  it("still reports a spot sample through the original stop", () => {
+    const out = rLockStep({
+      side: "LONG",
+      entryPrice: 100,
+      slPrice: 98.5,
+      price: 98.4,
+      params: { startR: 0, stepR: 0.25, maxR: 6 },
+    });
+    expect(out.exit).toBeNull();
+    expect(out.stopBreached).toBe(true);
+  });
+
+  it("still surfaces the first adverse bar breach while lock exits are disabled", () => {
+    const out = rLockReplayBars({
+      side: "LONG",
+      entryPrice: 100,
+      slPrice: 98.5,
+      params: { startR: 0, stepR: 0.25, maxR: 6 },
+      sinceOpenTime: 1_000,
+      bars: [
+        { openTime: 1_000, closeTime: 1_299_999, high: 100.2, low: 99.4 },
+        { openTime: 1_300_000, closeTime: 1_599_999, high: 99.1, low: 98.2 },
+        { openTime: 1_600_000, closeTime: 1_899_999, high: 103, low: 99 },
+      ],
+    });
+    expect(out.exit).toBeNull();
+    expect(out.stopBreach).toEqual({ atTime: 1_599_999, price: 98.2 });
+  });
+});
+
+describe("matchLiveDealVolume — one trade's exchange fills only", () => {
+  const deal = (side: number, vol: number, ts: number) => ({ side, vol, ts });
+
+  it("ignores the prior same-pair trade's close before this entry", () => {
+    const matched = matchLiveDealVolume(
+      [
+        deal(4, 10, 999), // previous trade closed just before the new entry
+        deal(4, 3, 1_100),
+        deal(4, 2, 1_200),
+      ],
+      { side: 4, entryTime: 1_000, volContracts: 5 },
+    );
+    expect(matched.map((m) => m.vol)).toEqual([3, 2]);
+    expect(matched.every((m) => m.deal.ts >= 1_000)).toBe(true);
+  });
+
+  it("takes partial fills oldest-first and never exceeds recorded volume", () => {
+    const matched = matchLiveDealVolume(
+      [deal(4, 8, 1_200), deal(4, 3, 1_100), deal(4, 9, 1_300)],
+      { side: 4, entryTime: 1_000, volContracts: 5 },
+    );
+    expect(matched.map((m) => m.deal.ts)).toEqual([1_100, 1_200]);
+    expect(matched.map((m) => m.vol)).toEqual([3, 2]);
+    expect(matched.reduce((n, m) => n + m.vol, 0)).toBe(5);
+  });
+
+  it("rejects malformed time/volume instead of guessing a trade", () => {
+    expect(
+      matchLiveDealVolume([deal(4, 5, 0)], { side: 4, entryTime: 1_000, volContracts: 5 }),
+    ).toEqual([]);
+    expect(
+      matchLiveDealVolume([deal(4, Number.NaN, 1_100)], {
+        side: 4,
+        entryTime: 1_000,
+        volContracts: 5,
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("recordLiveCloseWrite — only an explicit ok:true counts", () => {
+  it("records an acknowledged close", async () => {
+    await expect(recordLiveCloseWrite(async () => ({ ok: true }))).resolves.toBe("recorded");
+  });
+
+  it("does not double-count a row another pass already closed", async () => {
+    await expect(recordLiveCloseWrite(async () => ({ ok: false, reason: "not-open" }))).resolves.toBe(
+      "already-closed",
+    );
+  });
+
+  it("never counts a failed or unrecognised ledger write", async () => {
+    await expect(
+      recordLiveCloseWrite(async () => {
+        throw new Error("write conflict");
+      }),
+    ).resolves.toBe("write-failed");
+    await expect(recordLiveCloseWrite(async () => undefined)).resolves.toBe("write-failed");
+    await expect(recordLiveCloseWrite(async () => ({ ok: false, reason: "invalid-bracket" }))).resolves.toBe(
+      "write-failed",
+    );
+  });
+});
+
+describe("manualCloseAck — trust the final ledger state over a stale action reply", () => {
+  it("reports success when the order action errored but the row is already closed", () => {
+    expect(manualCloseAck({ reportedOk: false, stillOpen: false, reason: "write failed" })).toEqual({
+      ok: true,
+      reason: "Close completed; the ledger row is already closed.",
+    });
+  });
+
+  it("does not claim success while the ledger row remains open", () => {
+    expect(manualCloseAck({ reportedOk: true, stillOpen: true })).toEqual({
+      ok: false,
+      reason:
+        "The exchange close completed, but the ledger row is still open; the next exit pass will reconcile it.",
+    });
+  });
+
+  it("preserves a genuine order failure", () => {
+    expect(manualCloseAck({ reportedOk: false, stillOpen: true, reason: "MEXC rejected order" })).toEqual({
+      ok: false,
+      reason: "MEXC rejected order",
+    });
   });
 });
 

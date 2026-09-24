@@ -95,6 +95,7 @@ import {
   estimateExit,
   maxSafeLeverage,
   dealSidesFor,
+  matchLiveDealVolume,
   matchPositionEntry,
   nameExitFromFill,
   LIVE_TAKER_FEE,
@@ -120,7 +121,7 @@ const ADVISOR_MAX_AGE_MS = 5 * 60 * 60 * 1000;
 // still open this long after the level was first crossed, the exchange stop
 // is presumed dead (canceled on the exchange) and the exit tick closes the
 // position at market instead of letting it ride past its SL indefinitely.
-const BRACKET_BACKSTOP_MS = 10 * 60_000;
+export const BRACKET_BACKSTOP_MS = 10 * 60_000;
 // Sizing + exit-estimate arithmetic (incl. the taker-fee / exit-slip
 // constants) lives in src/lib/live-math.ts — pure and unit-tested.
 
@@ -158,7 +159,7 @@ export async function privateRequest(
   body?: Record<string, unknown>,
 ): Promise<any> {
   const c = creds();
-  if (!c) throw new Error("MEXC credentials missing (set MEXC_API_KEY + MEXC_API_SECRET)"); // probeA
+  if (!c) throw new Error("MEXC credentials missing (set MEXC_API_KEY + MEXC_API_SECRET)");
   const reqTime = String(Date.now());
   let paramString = "";
   let url = `${MEXC_HOST}${path}`;
@@ -270,30 +271,26 @@ async function reconstructClosedPnl(
 } | null> {
   try {
     const sides = dealSidesFor(trade.type === "LONG" ? "LONG" : "SHORT");
-    const sinceMs = Math.max(0, trade.entryTime - 60_000);
-    // Fetch BOTH legs once. The old version filtered to the close side before
-    // touching fees, so every reconciled row carried the exit fee only.
-    const all = await fetchRecentDeals(trade.coin, sinceMs);
-    const closeDeals = all.filter((d) => d.side === sides.close);
-    if (!closeDeals.length) return null;
-    // Oldest-first walk; accumulate fills until the trade's contract volume
-    // is covered (partials included). MEXC vols are in contracts — the same
-    // unit stored on the row.
-    const chrono = [...closeDeals].sort((a, b) => a.ts - b.ts);
-    let need = trade.volContracts;
+    // Fetch BOTH legs once, but bind them to THIS trade. The old -60s window
+    // could include the previous same-pair trade's stop when a pair re-entered
+    // immediately; its close-side fills then looked like this row's exit.
+    const all = await fetchRecentDeals(trade.coin, Math.max(0, trade.entryTime));
+    const closeMatches = matchLiveDealVolume(all, {
+      side: sides.close,
+      entryTime: trade.entryTime,
+      volContracts: trade.volContracts,
+    });
+    if (!closeMatches.length) return null;
     let pnl = 0;
     let closeFeesUsd = 0;
     let volPxVw = 0;
     let volSum = 0;
-    for (const d of chrono) {
-      if (need <= 0) break;
-      const take = Math.min(need, d.vol);
-      const frac = d.vol > 0 ? take / d.vol : 1;
-      pnl += d.profit * frac;
-      closeFeesUsd += d.fee * frac;
-      volPxVw += d.price * take;
+    for (const { deal, vol: take } of closeMatches) {
+      const frac = deal.vol > 0 ? take / deal.vol : 1;
+      pnl += deal.profit * frac;
+      closeFeesUsd += deal.fee * frac;
+      volPxVw += deal.price * take;
       volSum += take;
-      need -= take;
     }
     if (volSum <= 0) return null;
     const exitPrice = volPxVw / volSum;
@@ -303,18 +300,16 @@ async function reconstructClosedPnl(
     // be close-leg-only (measured ratio 0.433 vs the exact 1.000 on rows closed
     // by the engine, i.e. a ~26% under-count of the true bill), which made the
     // live book look cheaper than it is.
-    const openDeals = all
-      .filter((d) => d.side === sides.open)
-      .sort((a, b) => a.ts - b.ts);
-    let openNeed = trade.volContracts;
+    const openMatches = matchLiveDealVolume(all, {
+      side: sides.open,
+      entryTime: trade.entryTime,
+      volContracts: trade.volContracts,
+    });
     let openVol = 0;
     let openFeesUsd = 0;
-    for (const d of openDeals) {
-      if (openNeed <= 0) break;
-      const take = Math.min(openNeed, d.vol);
-      const frac = d.vol > 0 ? take / d.vol : 1;
-      openFeesUsd += d.fee * frac;
-      openNeed -= take;
+    for (const { deal, vol: take } of openMatches) {
+      const frac = deal.vol > 0 ? take / deal.vol : 1;
+      openFeesUsd += deal.fee * frac;
       openVol += take;
     }
     // The entry fills can fall outside the fetched page (200-deal cap, window
@@ -369,7 +364,7 @@ export const backfillLivePnlFromDeals = action({
       const closeSide = t.type === "LONG" ? 4 : 2;
       let rawDeals: Awaited<ReturnType<typeof fetchRecentDeals>> = [];
       try {
-        rawDeals = await fetchRecentDeals(t.coin, Math.max(0, t.entryTime - 60_000));
+        rawDeals = await fetchRecentDeals(t.coin, Math.max(0, t.entryTime));
       } catch (e: any) {
         lines.push(`${t.coin}: deal fetch failed (${e?.message ?? "?"})`);
         skipped++;
@@ -382,46 +377,49 @@ export const backfillLivePnlFromDeals = action({
         skipped++;
         continue;
       }
-      const deals = rawDeals.filter((d) => d.side === closeSide);
-      if (!deals.length) {
+      const closeMatches = matchLiveDealVolume(rawDeals, {
+        side: closeSide,
+        entryTime: t.entryTime,
+        volContracts: t.volContracts ?? 0,
+      });
+      if (!closeMatches.length) {
         const sides = [...new Set(rawDeals.map((d) => d.side))].sort().join(",");
         lines.push(
-          `${t.coin}: ${rawDeals.length} fills but sides=[${sides}] (wanted ${closeSide}) — side-code mismatch`
+          `${t.coin}: ${rawDeals.length} fills but none belonged to this entry on side ${closeSide} (sides=[${sides}])`
         );
         skipped++;
         continue;
       }
-      const chrono = [...deals].sort((a, b) => a.ts - b.ts);
-      let need = t.volContracts ?? 0;
       let pnl = 0;
       let fees = 0;
       let volPxVw = 0;
       let volSum = 0;
-      for (const d of chrono) {
-        if (need <= 0) break;
-        const take = Math.min(need, d.vol);
-        const frac = d.vol > 0 ? take / d.vol : 1;
-        pnl += d.profit * frac;
-        fees += d.fee * frac;
-        volPxVw += d.price * take;
+      for (const { deal, vol: take } of closeMatches) {
+        const frac = deal.vol > 0 ? take / deal.vol : 1;
+        pnl += deal.profit * frac;
+        fees += deal.fee * frac;
+        volPxVw += deal.price * take;
         volSum += take;
-        need -= take;
       }
-      // ENTRY-leg fee (2026-09-22). The walk above is fed `deals`, which is
-      // already filtered to the close side, so the entry commission was never
-      // counted anywhere in this action. Same defect and same fix as
-      // reconstructClosedPnl — the exchange charges the taker fee on both
-      // fills, and dropping one leg under-reported the bill by ~26%.
+      // ENTRY-leg fee (2026-09-22). The close walk is deliberately filtered to
+      // the close side, so the entry commission has to be matched separately.
+      // Missing entry fills are estimated rather than silently omitted.
       const openSide = dealSidesFor(t.type === "LONG" ? "LONG" : "SHORT").open;
-      let openNeed = t.volContracts ?? 0;
-      for (const d of rawDeals
-        .filter((x) => x.side === openSide)
-        .sort((a, b) => a.ts - b.ts)) {
-        if (openNeed <= 0) break;
-        const take = Math.min(openNeed, d.vol);
-        const frac = d.vol > 0 ? take / d.vol : 1;
-        fees += d.fee * frac;
-        openNeed -= take;
+      const openMatches = matchLiveDealVolume(rawDeals, {
+        side: openSide,
+        entryTime: t.entryTime,
+        volContracts: t.volContracts ?? 0,
+      });
+      let openVol = 0;
+      for (const { deal, vol: take } of openMatches) {
+        const frac = deal.vol > 0 ? take / deal.vol : 1;
+        fees += deal.fee * frac;
+        openVol += take;
+      }
+      const missingOpenVol = Math.max(0, (t.volContracts ?? 0) - openVol);
+      if (missingOpenVol > 0) {
+        const px = t.entryPrice > 0 ? t.entryPrice : volPxVw / Math.max(volSum, Number.EPSILON);
+        fees += missingOpenVol * px * LIVE_TAKER_FEE;
       }
       if (volSum <= 0) {
         lines.push(`${t.coin}: fill volume mismatch (${volSum} vs ${t.volContracts}) — skipped`);
@@ -451,7 +449,7 @@ export const backfillLivePnlFromDeals = action({
 
 // ── Public helpers ──
 
-async function contractMeta(coin: string): Promise<ContractMeta> {
+export async function contractMeta(coin: string): Promise<ContractMeta> {
   const cached = metaCache.get(coin);
   if (cached && Date.now() - cached.at < META_TTL_MS) return cached.meta;
   const res = await fetch(`${MEXC_HOST}/api/v1/contract/detail?symbol=${toMexcSymbol(coin)}`);
@@ -564,15 +562,17 @@ function roundPrice(px: number, unit: number): number {
  * latest-price triggers. Failure is non-fatal: the caller falls back to a
  * monitor-managed entry.
  */
-async function attachBracket(args: {
+export async function attachBracket(args: {
   pair: string;
   positionId: string | number | null;
   vol: number;
   slPrice: number;
   tpPrice: number;
   priceUnit: number;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; error?: string; slPrice?: number; tpPrice?: number }> {
   if (args.positionId == null) return { ok: false, error: "no positionId on position row" };
+  const slPrice = roundPrice(args.slPrice, args.priceUnit);
+  const tpPrice = roundPrice(args.tpPrice, args.priceUnit);
   try {
     await privateRequest("POST", "/api/v1/private/stoporder/place", {
       positionId: args.positionId,
@@ -580,10 +580,10 @@ async function attachBracket(args: {
       lossTrend: 1,
       profitTrend: 1,
       priceProtect: 0,
-      stopLossPrice: roundPrice(args.slPrice, args.priceUnit),
-      takeProfitPrice: roundPrice(args.tpPrice, args.priceUnit),
+      stopLossPrice: slPrice,
+      takeProfitPrice: tpPrice,
     });
-    return { ok: true };
+    return { ok: true, slPrice, tpPrice };
   } catch (e: any) {
     return { ok: false, error: e?.message ?? String(e) };
   }
@@ -626,42 +626,6 @@ function sessionOf(ms: number): string {
 
 function fmtUsd(n: number): string {
   return `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
-}
-
-// ── LEDGER-CLOSE WRITE ACCOUNTING (2026-09-24 live stop audit) ──────────────
-// The `markLiveClosed(...).catch(() => {})` call sites in liveExitTick /
-// manualCloseLiveTrade used to count and log a close even when the ledger
-// write FAILED (the paper pass fixed this on 2026-09-20; this is the live
-// twin). Every close write now goes through recordClose, which reports
-// whether the write LANDED: a failed write is not counted and says "close NOT
-// recorded — reconciles next tick" (the "position gone" reconciliation branch
-// self-heals the row on a later tick). rLockExit.liveRLockTick already counts
-// its closes only on a landed write.
-//
-// recordClose NEVER throws, on purpose: a ledger-write failure AFTER a filled
-// close order must not fall through to the order's catch and claim "close
-// order FAILED (position still open)" — the money moved; only the
-// bookkeeping lagged.
-type CloseWriteResult = "recorded" | "already-closed" | "write-failed";
-
-async function recordClose(write: () => Promise<unknown>): Promise<CloseWriteResult> {
-  try {
-    const res = (await write()) as { ok?: boolean } | null | undefined;
-    // markLiveClosed answers { ok: false } when the row is not open — the
-    // close was already recorded (e.g. the r-lock tick got there first), so
-    // this run must NOT count it a second time.
-    return res?.ok ? "recorded" : "already-closed";
-  } catch {
-    return "write-failed";
-  }
-}
-
-/** Honesty suffix for a close message whose ledger write may not have landed. */
-function closeWriteNote(r: CloseWriteResult): string {
-  if (r === "write-failed")
-    return " · ⚠ close NOT recorded (ledger write failed) — reconciles next tick";
-  if (r === "already-closed") return " · row already closed (counted earlier)";
-  return "";
 }
 
 // ── Probe (Test connection) ──
@@ -1102,7 +1066,7 @@ async function processPairLive(
         entered: false,
       };
     }
-    const { slPrice, tpPrice, vol, notionalUsd, marginUsd } = size;
+    let { slPrice, tpPrice, vol, notionalUsd, marginUsd } = size;
 
     // Place the real market order (open long = 1 / open short = 3).
     // Position-cap claim: the check + increment are two synchronous
@@ -1264,6 +1228,22 @@ async function processPairLive(
               ? entryPx * (1 + tpPct)
               : entryPx * (1 - tpPct);
         }
+        // Store the SAME tick-rounded levels that MEXC accepts. Previously the
+        // exchange rounded inside attachBracket while the row kept the raw
+        // value, so a bracket row's ledger stop could differ from the actual
+        // resting stop by up to half a price unit.
+        bracketSl = roundPrice(bracketSl, meta.priceUnit);
+        bracketTp = roundPrice(bracketTp, meta.priceUnit);
+        if (pos.vol > 0) {
+          // Persist the ACTUAL filled exposure and the exact levels MEXC will
+          // use, even when bracket attachment subsequently fails. The monitor
+          // fallback must never revert to the pre-order ticker geometry.
+          vol = pos.vol;
+          notionalUsd = vol * meta.contractSize * entryPx;
+          marginUsd = notionalUsd / leverage;
+        }
+        slPrice = bracketSl;
+        tpPrice = bracketTp;
         const attach = await attachBracket({
           pair,
           positionId: pos.positionId,

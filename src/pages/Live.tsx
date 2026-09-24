@@ -102,7 +102,7 @@ export default function Live() {
   const saveDefaults = useMutation(api.liveEngine.setLiveDefaults as any);
   const defaultsQuery = useQuery(api.liveEngine.getLiveDefaults as any);
   const probe = useAction(api.liveBroker.probeLiveConnection as any);
-  const closeManual = useAction(api.liveBroker.manualCloseLiveTrade as any);
+  const closeManual = useAction(api.cronWrappers.manualCloseLiveTradeSafe as any);
   const defaults = defaultsQuery ?? null;
 
   const [probing, setProbing] = useState(false);

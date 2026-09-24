@@ -330,9 +330,10 @@ if (CRONS_ENABLED) {
   // close order for the same vol (which on a flat MEXC account would open an
   // opposite position). Zero overlap = no double-close window.
   //
-  // Cheap when idle: a run with no armed trades returns before any price or
-  // private-API call, and "armed" means the trade was stamped with
-  // trailStartR > 0 at entry (see liveBroker.processPairLive).
+  // Cheap when idle: a run with neither a lock-armed row nor an un-bracketed
+  // monitor-managed row returns before any price/private-API call. The latter
+  // is included so a failed bracket attach still receives bar-accurate SL
+  // detection even when trailing-lock config is off.
   crons.cron(
     "live-rlock-tick",
     "2,7,12,17,22,27,32,37,42,47,52,57 * * * *",

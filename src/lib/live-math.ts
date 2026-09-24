@@ -270,6 +270,97 @@ export function dealSidesFor(side: "LONG" | "SHORT"): { open: number; close: num
     : { open: LIVE_DEAL_SIDE.openShort, close: LIVE_DEAL_SIDE.closeShort };
 }
 
+/**
+ * Select the exchange fills that belong to ONE ledger trade, oldest first.
+ *
+ * The private deal endpoint is scoped by symbol + time, not by order id. A
+ * same-pair trade that closed moments before this one can therefore appear in
+ * the response. The reconciler used to accept every close-side fill in the
+ * window and stop after the requested volume, so a quick re-entry could book
+ * the PREVIOUS trade's stop as this trade's exit. `entryTime` is the boundary;
+ * the order is submitted after that timestamp, while the earlier trade's fill
+ * is before it. Volume is capped so a partial fill is represented honestly and
+ * unrelated later volume can never leak in.
+ */
+export function matchLiveDealVolume<T extends { side: number; vol: number; ts: number }>(
+  deals: readonly T[],
+  opts: { side: number; entryTime: number; volContracts: number },
+): Array<{ deal: T; vol: number }> {
+  let need = Number.isFinite(opts.volContracts) ? Math.max(0, opts.volContracts) : 0;
+  if (!(need > 0) || !Number.isFinite(opts.entryTime)) return [];
+  const eligible = deals
+    .filter(
+      (deal) =>
+        deal.side === opts.side &&
+        Number.isFinite(deal.ts) &&
+        deal.ts >= opts.entryTime &&
+        Number.isFinite(deal.vol) &&
+        deal.vol > 0,
+    )
+    .sort((a, b) => a.ts - b.ts);
+
+  const matched: Array<{ deal: T; vol: number }> = [];
+  for (const deal of eligible) {
+    if (need <= 0) break;
+    const vol = Math.min(need, deal.vol);
+    if (!(vol > 0)) continue;
+    matched.push({ deal, vol });
+    need -= vol;
+  }
+  return matched;
+}
+
+// ── LEDGER CLOSE ACK (2026-09-24 live stop audit) ──────────────────────────
+export type LiveCloseWriteResult = "recorded" | "already-closed" | "write-failed";
+
+/**
+ * Run a close-ledger write without allowing bookkeeping failure to fall into
+ * an order-error catch. `{ ok: true }` is the only acknowledgement that counts
+ * as a newly recorded close; `{ ok: false }` means a concurrent pass already
+ * closed the row. A thrown error or unrecognised return is unconfirmed, never
+ * counted, and is left for the next reconciliation pass.
+ */
+export async function recordLiveCloseWrite(
+  write: () => Promise<unknown>,
+): Promise<LiveCloseWriteResult> {
+  try {
+    const result = await write();
+    if (result != null && typeof result === "object" && "ok" in result) {
+      const ok = (result as { ok?: unknown }).ok;
+      if (ok === true) return "recorded";
+      if (ok === false) {
+        const reason = (result as { reason?: unknown }).reason;
+        return reason === "not-open" ? "already-closed" : "write-failed";
+      }
+    }
+    return "write-failed";
+  } catch {
+    return "write-failed";
+  }
+}
+
+/** Reconcile a UI/manual action's answer with the ledger's final row state. */
+export function manualCloseAck(args: {
+  reportedOk: boolean;
+  stillOpen: boolean;
+  reason?: string;
+}): { ok: boolean; reason?: string } {
+  if (!args.stillOpen) {
+    return args.reportedOk
+      ? { ok: true }
+      : { ok: true, reason: "Close completed; the ledger row is already closed." };
+  }
+  if (args.reportedOk) {
+    return {
+      ok: false,
+      reason:
+        args.reason ??
+        "The exchange close completed, but the ledger row is still open; the next exit pass will reconcile it.",
+    };
+  }
+  return { ok: false, reason: args.reason };
+}
+
 // ── EXIT ATTRIBUTION (2026-09-22) ───────────────────────────────────────────
 // When a position vanished and the engine had NOT placed the close, the row
 // was labelled with a shrug — "Closed on exchange (manual / TP-SL / liquidation)"
