@@ -454,6 +454,8 @@ const schema = defineSchema(
       pairs: v.optional(v.number()),        // pairs contributing to UBI
       lockstep: v.optional(v.number()),     // LSI in [-1, +1] (src/lib/lockstep.ts)
       lockstepPairs: v.optional(v.number()),// pairs contributing to LSI
+      lockstep3h: v.optional(v.number()),   // candidate 3h LSI in [-1, +1]
+      lockstep3hPairs: v.optional(v.number()), // pairs contributing to 3h LSI
       computedAt: v.number(),
     }).index("by_computedAt", ["computedAt"]),
 

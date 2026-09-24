@@ -1337,6 +1337,7 @@ async function processPairLive(
         atrPct: metrics.atrPct,
         entered: true,
         timestamp: now,
+        ...shadowFields,
       }).catch(() => {});
     } catch { /* signal log is best-effort */ }
 

@@ -1478,6 +1478,7 @@ async function processPair(
       atrPct: metrics.atrPct,
       entered: inserted,
       timestamp: now,
+      ...shadowFields,
     });
 
     if (inserted) {
@@ -1835,6 +1836,15 @@ export const strategyTick = action({
 
 export const logSignal = mutation({
   args: {
+    // Optional audit metadata; legacy/manual signal logs remain valid.
+    shadowTags: v.optional(v.array(v.string())),
+    shadowH4RangePct: v.optional(v.number()),
+    shadowH4VolLog2: v.optional(v.number()),
+    shadowRsi7: v.optional(v.number()),
+    ubiAtDecision: v.optional(v.number()),
+    lockstepAtDecision: v.optional(v.number()),
+    lockstep3hAtDecision: v.optional(v.number()),
+    lockstep3hComputedAt: v.optional(v.number()),
     pair: v.string(),
     side: v.string(),
     entryPrice: v.number(),
