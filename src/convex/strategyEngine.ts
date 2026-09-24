@@ -42,6 +42,7 @@ import {
   resolveConfig,
   resolvePaperConfig,
   resolveFundingRate,
+  rLockConfigError,
   blocklistUnion,
 } from "../lib/layer2-signal";
 // R-lock trailing exit (2026-09-20) — see src/lib/r-lock.ts.
@@ -568,6 +569,14 @@ export const updateConfig = mutation({
         updates[key] = val;
       }
     }
+
+    const candidate = { ...(existing ?? {}), ...updates };
+    const lockError = rLockConfigError(
+      candidate.trailLockStartR,
+      candidate.trailLockMaxR,
+      candidate.trailLockStepR,
+    );
+    if (lockError) return { ok: false, error: lockError };
 
     if (existing) {
       await ctx.db.patch(existing._id, updates);

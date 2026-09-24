@@ -288,6 +288,16 @@ if (CRONS_ENABLED) {
   // cadence. Both early-return cheaply when the live bot is stopped or creds
   // are absent — the tick body gates itself on liveAccount.enabled before
   // any private API call.
+  // Durable MEXC intent recovery is independent of market cadence. It runs
+  // every five minutes so a lost entry/close response is reconciled promptly;
+  // the sensitive entry/exit/r-lock schedules below are unchanged.
+  crons.cron(
+    "live-intent-reconcile",
+    "*/5 * * * *",
+    api.liveReconcile.reconcileLiveIntents,
+    {},
+  );
+
   crons.cron(
     "live-entry",
     "3,18,33,48 * * * *",

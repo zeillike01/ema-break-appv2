@@ -20,7 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { GlassCard } from "@/components/GlassPanel";
 import { cn } from "@/lib/utils";
 import { Chip } from "@/components/ui-kit";
-import { gateReachabilityWarnings, resolveConfig } from "@/lib/layer2-signal";
+import { gateReachabilityWarnings, resolveConfig, rLockConfigError } from "@/lib/layer2-signal";
 import {
   RotateCcw,
   Save,
@@ -720,6 +720,15 @@ export function StrategyConfigPanel() {
     });
     if (invalid) {
       setSaveError(`${invalid.label} needs a valid number before saving.`);
+      return;
+    }
+    const lockError = rLockConfigError(
+      local.trailLockStartR,
+      local.trailLockMaxR,
+      local.trailLockStepR,
+    );
+    if (lockError) {
+      setSaveError(lockError);
       return;
     }
     if (!(await askLiveConfirm("Saving shared strategy changes — they can affect the next real entry."))) return;

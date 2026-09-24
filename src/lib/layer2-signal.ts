@@ -515,6 +515,18 @@ export const DEFAULT_CONFIG: StrategyConfig = {
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
+export function rLockConfigError(startR: unknown, maxR: unknown, stepR: unknown = 0.25): string | undefined {
+  const start = Number(startR);
+  const max = Number(maxR);
+  const step = Number(stepR);
+  if (!Number.isFinite(start) || start <= 0) return undefined;
+  if (!Number.isFinite(max) || max <= start) {
+    return `R-lock max target (${maxR}) must be greater than start (${startR}) when the lock is enabled.`;
+  }
+  if (!Number.isFinite(step) || step <= 0) return "R-lock ratchet step must be a positive number.";
+  return undefined;
+}
+
 export function resolveConfig(record: Record<string, any> | null | undefined): StrategyConfig {
   const c = record ?? {};
   return {
@@ -646,6 +658,12 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       typeof c.trailLockMaxR === "number" && c.trailLockMaxR > 0
         ? c.trailLockMaxR
         : DEFAULT_CONFIG.trailLockMaxR,
+    // A malformed stored row must never arm a lock whose max target is at or
+    // below its start. Keep the lock off until the operator supplies a valid
+    // ordered pair; the panel/backend reject the save with a precise reason.
+    ...(rLockConfigError(c.trailLockStartR ?? DEFAULT_CONFIG.trailLockStartR, c.trailLockMaxR ?? DEFAULT_CONFIG.trailLockMaxR, c.trailLockStepR ?? DEFAULT_CONFIG.trailLockStepR)
+      ? { trailLockStartR: 0 }
+      : {}),
     riskPct: c.riskPct ?? DEFAULT_CONFIG.riskPct,
     // Factor-exposure cap (2026-09-23): 0-preservation matters — `??` alone
     // would resurrect a non-zero default and the panel switch could never turn

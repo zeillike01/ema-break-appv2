@@ -278,6 +278,11 @@ export const setLiveMeta = mutation({
     lastScanResult: v.optional(v.string()),
     lastExitAt: v.optional(v.number()),
     lastExitResult: v.optional(v.string()),
+    lastRLockAt: v.optional(v.number()),
+    lastRLockResult: v.optional(v.string()),
+    lastRLockPending: v.optional(v.number()),
+    lastRLockUnmanaged: v.optional(v.number()),
+    lastRLockError: v.optional(v.string()),
     // LIVE circuit breaker persisted state (2026-09-10) — written by the
     // entry tick when the loss-streak breaker trips. Nulls clear a pause.
     liveBreakerPausedUntil: v.optional(v.union(v.null(), v.number())),
@@ -500,7 +505,7 @@ export const getLiveClosedStats = query({
  */
 export const recordLiveEntry = mutation({
   args: {
-    intentId: v.id("liveTrades"),
+    intentId: v.optional(v.id("liveTrades")),
     coin: v.string(),
     type: v.string(),
     entryTime: v.number(),
@@ -570,10 +575,25 @@ export const recordLiveEntry = mutation({
     lockstep3hComputedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const intent: any = await ctx.db.get(args.intentId);
+    let intent: any = args.intentId ? await ctx.db.get(args.intentId) : null;
+    // Older callers predate the explicit intent id. Resolve their durable row
+    // by the stable exchange id before inserting anything; never fall back to
+    // a fresh row here.
+    if (!intent) {
+      const candidates = await ctx.db
+        .query("liveTrades")
+        .withIndex("by_status", (q) => q.eq("status", "pending"))
+        .collect();
+      intent = candidates.find((row: any) =>
+        (args.externalOid != null && row.externalOid === args.externalOid) ||
+        (args.orderId != null && row.orderId === args.orderId) ||
+        (row.coin === args.coin && row.type === args.type && row.entryTime === args.entryTime),
+      );
+    }
     if (!intent) return { inserted: false, reason: "intent-not-found" };
+    const intentId = intent._id;
     if (intent.status === "open") {
-      return { inserted: false, reason: "already-open", id: args.intentId };
+      return { inserted: false, reason: "already-open", id: intentId };
     }
     if (
       intent.status !== "pending" ||
@@ -585,7 +605,7 @@ export const recordLiveEntry = mutation({
       return { inserted: false, reason: "intent-mismatch" };
     }
 
-    await ctx.db.patch(args.intentId, {
+    await ctx.db.patch(intentId, {
       status: "open",
       entryIntentStatus: "filled",
       entryLastError: undefined,
@@ -660,7 +680,7 @@ export const recordLiveEntry = mutation({
     if (acc) {
       await ctx.db.patch(acc._id, { totalEntries: (acc.totalEntries ?? 0) + 1 });
     }
-    return { inserted: true, id: args.intentId };
+    return { inserted: true, id: intentId };
   },
 });
 

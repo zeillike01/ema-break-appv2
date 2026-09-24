@@ -64,7 +64,7 @@ import { advisorVetoForMode } from "../lib/htf-advisor";
 import { computeLiveBreakerState } from "../lib/live-breaker";
 import { toMexcSymbol, fromMexcSymbol } from "../lib/tracked-pairs";
 
-const MEXC_HOST = "https://contract.mexc.com";
+const MEXC_HOST = "https://contract.mexc.com"; // durable lifecycle
 const COOLDOWN_MS = 60 * 60_000; // 1h cooldown between entries per pair (same as paper)
 const STALE_METRICS_MAX_AGE_MS = 8 * 60_000; // same freshness gate as strategyEngine
 const PARALLEL_BATCH_SIZE = 6;
@@ -142,6 +142,16 @@ export async function privateRequest(
 ): Promise<any> {
   const c = creds();
   if (!c) throw new Error("MEXC credentials missing (set MEXC_API_KEY + MEXC_API_SECRET)");
+  // Legacy/manual close callers did not send an external id. Give every market
+  // close a short-window idempotency key so an overlapping retry is collapsed
+  // by MEXC instead of becoming a second opposite-side order. Durable callers
+  // already provide their close-intent id and are left untouched.
+  if (method === "POST" && path.endsWith("/order/create") && body && (body.side === 2 || body.side === 4) && !body.externalOid) {
+    body = {
+      ...body,
+      externalOid: `legacy-close-${body.symbol}-${body.side}-${body.vol}-${Math.floor(Date.now() / 30_000)}`,
+    };
+  }
   const reqTime = String(Date.now());
   let paramString = "";
   let url = `${MEXC_HOST}${path}`;
@@ -700,11 +710,174 @@ export type LiveCloseSubmitResult = {
   sent: boolean;
   intentId?: string;
   orderId?: string;
-  writeState: "recorded" | "already-closed" | "write-failed" | "not-claimed";
+  writeState: "recorded" | "already-closed" | "write-failed" | "not-claimed" | "submitted" | "pending";
   error?: string;
   ambiguous?: boolean;
   ledgerSubmitted: boolean;
 };
+
+async function settleCloseIntent(args: {
+  ctx: any;
+  trade: any;
+  intentId: string;
+  orderId?: string;
+  reason: string;
+  expectedExit: number;
+  exitTime: number;
+  fallbackPnl: number;
+  fallbackR: number;
+  fallbackFees: number;
+}): Promise<LiveCloseSubmitResult> {
+  const inspected = await inspectOrder(
+    args.orderId,
+    args.trade.coin,
+    args.intentId,
+    Number(args.trade.entryTime ?? Date.now()) - 60_000,
+  );
+  const order = inspected.order;
+  const state = orderStateOf(order);
+  if (state === 4 || state === 5) {
+    await args.ctx.runMutation(api.liveEngine.markLiveCloseFailed, {
+      id: args.trade._id,
+      intentId: args.intentId,
+      error: `MEXC close order ${state === 4 ? "cancelled" : "invalid"}`,
+      definitive: true,
+    }).catch(() => {});
+    return {
+      sent: true,
+      intentId: args.intentId,
+      orderId: args.orderId,
+      writeState: "pending",
+      error: "close order definitively rejected",
+      ledgerSubmitted: true,
+    };
+  }
+
+  let positions: Awaited<ReturnType<typeof fetchOpenPositions>> | null = null;
+  let positionsOk = true;
+  try {
+    positions = await fetchOpenPositions();
+  } catch {
+    positionsOk = false;
+  }
+  const side: "LONG" | "SHORT" = args.trade.type === "LONG" ? "LONG" : "SHORT";
+  const sym = toMexcSymbol(args.trade.coin);
+  const position = positions ? matchPositionEntry(positions, sym, side === "LONG" ? 1 : 2) : null;
+  const fill = orderFill(order);
+  const requested = Number(args.trade.closeRequestedVol ?? args.trade.volContracts);
+  const fullFill = !!fill && fill.vol + 1e-8 >= requested;
+  const absentAfterSuccessfulFetch = positionsOk && !position;
+
+  if (state === 3 && fill && (fullFill || absentAfterSuccessfulFetch)) {
+    const recon = await reconstructClosedPnl({
+      coin: args.trade.coin,
+      type: args.trade.type,
+      entryTime: args.trade.entryTime,
+      entryPrice: args.trade.entryPrice,
+      volContracts: requested,
+      notionalUsd: args.trade.notionalUsd,
+      slPrice: args.trade.slPrice,
+    });
+    const exitPrice = recon?.exitPrice ?? fill.price;
+    const closeRatio = args.trade.volContracts > 0 ? Math.min(1, requested / args.trade.volContracts) : 1;
+    const estimate = estimateExit({
+      notionalUsd: (args.trade.notionalUsd ?? 0) * closeRatio,
+      entryPrice: position?.avgPrice ?? args.trade.entryPrice,
+      exitPrice,
+      side,
+      slPrice: args.trade.slPrice,
+    });
+    const writeState = await recordLiveCloseWrite(() =>
+      args.ctx.runMutation(api.liveEngine.markLiveClosed, {
+        id: args.trade._id,
+        exitPrice,
+        exitTime: args.exitTime,
+        reason: args.reason,
+        pnlUsd: recon?.pnlUsd ?? estimate.pnlUsd ?? args.fallbackPnl,
+        realizedR: recon?.realizedR ?? estimate.realizedR ?? args.fallbackR,
+        feesUsd: recon?.feesUsd ?? estimate.fees ?? args.fallbackFees,
+        exitOrderId: args.orderId,
+        closeIntentId: args.intentId,
+      }),
+    );
+    return { sent: true, intentId: args.intentId, orderId: args.orderId, writeState, ledgerSubmitted: true };
+  }
+
+  // A lost order response can still be recoverable from deal history after the
+  // position disappeared. Never mark the row closed without a fill/position
+  // observation.
+  if (absentAfterSuccessfulFetch && state !== 1 && state !== 2) {
+    const recon = await reconstructClosedPnl({
+      coin: args.trade.coin,
+      type: args.trade.type,
+      entryTime: args.trade.entryTime,
+      entryPrice: args.trade.entryPrice,
+      volContracts: requested,
+      notionalUsd: args.trade.notionalUsd,
+      slPrice: args.trade.slPrice,
+    });
+    if (recon) {
+      const writeState = await recordLiveCloseWrite(() =>
+        args.ctx.runMutation(api.liveEngine.markLiveClosed, {
+          id: args.trade._id,
+          exitPrice: recon.exitPrice,
+          exitTime: args.exitTime,
+          reason: args.reason,
+          pnlUsd: recon.pnlUsd,
+          realizedR: recon.realizedR,
+          feesUsd: recon.feesUsd,
+          exitOrderId: args.orderId,
+          closeIntentId: args.intentId,
+        }),
+      );
+      return { sent: true, intentId: args.intentId, orderId: args.orderId, writeState, ledgerSubmitted: true };
+    }
+  }
+
+  return {
+    sent: true,
+    intentId: args.intentId,
+    orderId: args.orderId,
+    writeState: "submitted",
+    error: inspected.ambiguous ? inspected.error : "close accepted; fill not confirmed yet",
+    ambiguous: inspected.ambiguous,
+    ledgerSubmitted: true,
+  };
+}
+
+/** Reconcile all active close intents before a new close may be considered. */
+export async function reconcileLiveCloseIntents(ctx: any): Promise<{
+  checked: number;
+  settled: number;
+  pending: number;
+  failed: number;
+  results: string[];
+}> {
+  const trades: any[] = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
+  const active = trades.filter((t: any) =>
+    ["pending", "submitted", "unknown", "settling"].includes(String(t.closeIntentStatus)),
+  );
+  const summary = { checked: active.length, settled: 0, pending: 0, failed: 0, results: [] as string[] };
+  for (const trade of active) {
+    const result = await settleCloseIntent({
+      ctx,
+      trade,
+      intentId: trade.closeIntentId,
+      orderId: trade.exitOrderId,
+      reason: trade.closeReason ?? "Close reconciliation",
+      expectedExit: trade.closeExpectedPrice ?? trade.entryPrice,
+      exitTime: trade.closeExpectedExitTime ?? Date.now(),
+      fallbackPnl: trade.closePnlUsd ?? 0,
+      fallbackR: trade.closeRealizedR ?? 0,
+      fallbackFees: trade.closeFeesUsd ?? 0,
+    });
+    if (result.writeState === "recorded") summary.settled++;
+    else if (result.writeState === "pending" && result.error?.includes("rejected")) summary.failed++;
+    else summary.pending++;
+    if (result.error) summary.results.push(`${trade.coin}: close intent ${result.writeState}${result.error ? ` — ${result.error}` : ""}`);
+  }
+  return summary;
+}
 
 /**
  * The only live market-close path. Claiming the intent is a database fence:
@@ -792,26 +965,34 @@ export async function submitLiveMarketClose(args: {
     ledgerSubmitted = false;
   }
 
-  const writeState = await recordLiveCloseWrite(() =>
-    args.ctx.runMutation(api.liveEngine.markLiveClosed, {
-      id: args.trade._id,
-      exitPrice: args.expectedExit,
-      exitTime: args.exitTime,
-      reason: args.reason,
-      pnlUsd: args.pnlUsd,
-      realizedR: args.realizedR,
-      feesUsd: args.feesUsd,
-      exitOrderId: orderId,
-      closeIntentId: claim.intentId,
-    }),
-  );
-  return {
-    sent: true,
+  if (!ledgerSubmitted) {
+    return {
+      sent: true,
+      intentId: claim.intentId,
+      orderId,
+      writeState: "pending",
+      error: "close order accepted but ledger acknowledgement is pending",
+      ambiguous: true,
+      ledgerSubmitted: false,
+    };
+  }
+
+  // A market response is not a fill. Settle only from an acknowledged filled
+  // order or a successful exchange-side absence/reconstruction; otherwise the
+  // submitted intent remains fenced for the next reconciliation pass.
+  const settled = await settleCloseIntent({
+    ctx: args.ctx,
+    trade: { ...args.trade, closeRequestedVol: args.closeVol },
     intentId: claim.intentId,
     orderId,
-    writeState,
-    ledgerSubmitted,
-  };
+    reason: args.reason,
+    expectedExit: args.expectedExit,
+    exitTime: args.exitTime,
+    fallbackPnl: args.pnlUsd,
+    fallbackR: args.realizedR,
+    fallbackFees: args.feesUsd,
+  });
+  return settled;
 }
 
 // ── Protective-bracket helpers (post-fill TP/SL by position) ──
@@ -846,6 +1027,23 @@ export async function attachBracket(args: {
   }
   const slPrice = roundPrice(args.slPrice, args.priceUnit);
   const tpPrice = roundPrice(args.tpPrice, args.priceUnit);
+  // Adopt an already-resting bracket before POSTing a second one. The ledger
+  // claim is still authoritative, but this exchange-side preflight closes the
+  // duplicate-attachment window for legacy callers that predate the claim.
+  const existing = await inspectOpenStopOrders(args.pair, args.positionId);
+  if (existing.ambiguous) {
+    return { ok: false, error: existing.error ?? "stop-order query unresolved", ambiguous: true };
+  }
+  if (existing.rows.length > 0) {
+    const row = existing.rows[0];
+    const existingSl = Number(row?.stopLossPrice ?? row?.stopLoss ?? row?.slPrice);
+    const existingTp = Number(row?.takeProfitPrice ?? row?.takeProfit ?? row?.tpPrice);
+    return {
+      ok: true,
+      slPrice: existingSl > 0 ? existingSl : slPrice,
+      tpPrice: existingTp > 0 ? existingTp : tpPrice,
+    };
+  }
   try {
     await privateRequest("POST", "/api/v1/private/stoporder/place", {
       positionId: args.positionId,
@@ -1284,7 +1482,7 @@ async function processPairLive(
   lsiState?: LockstepState | null,
   // Shared per-tick 3h LSI candidate reading (shadow-only).
   lsi3hState?: LockstepState | null,
-): Promise<{ pair: string; result: string; entered: boolean }> {
+): Promise<{ pair: string; result: string; entered: boolean; pending?: boolean }> {
   try {
     // Cooldown (1h per pair since last live entry on this coin).
     const lastTime = recentTimes.get(pair);
@@ -1339,18 +1537,14 @@ async function processPairLive(
       };
     }
 
-    // ── H4 SHADOW CONTEXT (2026-09-23, record-only — src/lib/h4-shadow.ts) ──
-    // Paper-parity of the forward-test tags: one bar-guarded 4h cache read
-    // (shared with the paper book, ≤1 fetch per pair per 4h bar) + RSI(7) of
-    // the closes already in memory. Nothing here blocks or scores; the tags
-    // ride on the entry row so live's forward record accumulates when armed.
+    // H4/UBI/LSI shadow context is recorded on entries and never gates them.
     const h4Shadow = await getH4ShadowCached(ctx, pair);
     const shadowRsi7 = rsi7FromCloses(closes);
     const shadowPullback =
       extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct) <
       PULLBACK_EXT_ATR;
     const shadow = evalShadowTags({ h4: h4Shadow, rsi7: shadowRsi7, pullback: shadowPullback });
-    // UBI side-alignment tag (2026-09-23, SHADOW-ONLY — blocks nothing).
+    // Optional UBI shadow tag.
     const ubiTags = ubiShadowTags(
       ubiState?.value != null
         ? { value: ubiState.value, pairs: ubiState.pairs ?? 0, computedAt: ubiState.computedAt }

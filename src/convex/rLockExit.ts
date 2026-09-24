@@ -91,10 +91,12 @@ import {
   attachBracket,
   contractMeta,
   BRACKET_BACKSTOP_MS,
+  submitLiveMarketClose,
 } from "./liveBroker";
 import {
   estimateExit,
   expectedExitPrice,
+  expectedMarketExitPrice,
   matchPositionEntry,
   recordLiveCloseWrite,
 } from "../lib/live-math";
@@ -629,8 +631,13 @@ export const liveRLockTick = action({
         riskPx: trade.riskPx,
         params,
         entryTime: trade.entryTime ?? now,
+        replayCursor: trade.trailReplayCursor ?? null,
         sampleTime: now,
-        getBars: () => barsFor(trade.coin, trade.entryTime ?? now, now),
+        getBars: () => barsFor(
+          trade.coin,
+          trade.trailReplayCursor ?? trade.entryTime ?? now,
+          now,
+        ),
         prev: { peakR: trade.trailPeakR ?? 0, lockPrice: trade.trailLockPrice ?? 0 },
       });
       if (step.changed || step.replayCursor !== (trade.trailReplayCursor ?? 0)) {
@@ -706,30 +713,10 @@ export const liveRLockTick = action({
             slPrice: trade.slPrice,
             tpPrice: trade.tpPrice,
           })
-        : expectedExitPrice({
-            // A rung/max exit is a market fill at the sampled price. Reuse the
-            // TP branch as the exact-price helper; the stop branch is the only
-            // one that applies adverse level slippage.
-            trigger: "Take Profit",
+        : expectedMarketExitPrice({
             side: isLong ? "LONG" : "SHORT",
-            slPrice: price,
-            tpPrice: price,
+            price,
           });
-      let exitOrderId: string | undefined;
-      try {
-        const res: any = await privateRequest("POST", "/api/v1/private/order/create", {
-          symbol: sym,
-          price: 0, // market
-          vol: closeVol,
-          side: isLong ? 4 : 2,
-          type: 5,
-          openType: 1,
-        });
-        exitOrderId = String(res?.orderId ?? "") || undefined;
-      } catch (e: any) {
-        results.push(`${trade.coin}: r-lock ${trigger} FAILED to close — ${e?.message ?? e}`);
-        continue;
-      }
       const closeRatio =
         trade.volContracts > 0 ? Math.min(1, closeVol / trade.volContracts) : 1;
       const est = estimateExit({
@@ -739,26 +726,32 @@ export const liveRLockTick = action({
         side: isLong ? "LONG" : "SHORT",
         slPrice: trade.slPrice,
       });
-      closedViaLock++;
-      const writeState = await recordLiveCloseWrite(() =>
-        ctx.runMutation(api.liveEngine.markLiveClosed, {
-          id: trade._id,
-          exitPrice: expectedExit,
-          exitTime: now,
-          reason: trigger,
-          pnlUsd: est.pnlUsd,
-          realizedR: est.realizedR,
-          feesUsd: est.fees,
-          exitOrderId,
-        }),
-      );
+      const submitted = await submitLiveMarketClose({
+        ctx,
+        trade,
+        symbol: sym,
+        side: isLong ? "LONG" : "SHORT",
+        closeVol,
+        reason: trigger,
+        expectedExit,
+        exitTime: now,
+        pnlUsd: est.pnlUsd,
+        realizedR: est.realizedR,
+        feesUsd: est.fees,
+      });
+      if (submitted.sent) closedViaLock++;
+      if (submitted.writeState === "recorded") closed++;
       if (writeState === "recorded") closed++;
       const writeNote =
-        writeState === "write-failed"
-          ? " · ⚠ FILLED but ledger write failed (reconciles next exit tick)"
-          : writeState === "already-closed"
+        submitted.writeState === "write-failed"
+          ? " · ⚠ close sent but ledger acknowledgement failed (reconciles next pass)"
+          : submitted.writeState === "already-closed"
             ? " · row already closed by another pass"
-            : "";
+            : submitted.writeState === "submitted" || submitted.writeState === "pending"
+              ? " · close intent submitted; awaiting exchange fill/reconciliation"
+              : submitted.error
+                ? ` · ${submitted.error}`
+                : "";
       results.push(
         stopOut
           ? `${trade.coin}: STOP — bar ${new Date(step.stopBreach!.atTime).toISOString().slice(11, 16)}Z ` +

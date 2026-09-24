@@ -503,7 +503,7 @@ export default function Live() {
         <GlassCard
           icon={<ShieldCheck className="size-4" />}
           title={`Open positions (${openTrades.length})`}
-          subtitle="Exit cron runs every 5 min — even while the bot is stopped — and reconciles against the exchange"
+          subtitle="Exit reconciliation runs on the 15-minute exchange/settlement cadence; the 5-minute R-lock pass handles trailing exits"
           className="mb-4"
         >
           {openTradesLoading ? (
@@ -586,7 +586,7 @@ export default function Live() {
                       <Td right className="font-mono font-semibold text-emerald-600">{usd(t.tpPrice, 4)}</Td>
                       <Td>
                         {t.exchangeStop === false || t.exchangeStop == null ? (
-                          <Chip tone="amber" title="No exchange-side bracket — the 5-min monitor closes this position">
+                          <Chip tone="amber" title="No exchange-side bracket — the 5-minute R-lock/monitor pass closes this position">
                             monitor-managed
                           </Chip>
                         ) : (
@@ -786,7 +786,7 @@ export default function Live() {
             <div className="rounded-2xl border border-white/60 bg-white/45 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-md">
               <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Last exit check</p>
               <p className="mt-1 break-words font-mono text-xs font-medium text-slate-700 leading-relaxed">
-                {account?.lastExitResult ?? "No exit check yet — runs every 5 min."}
+                {account?.lastExitResult ?? "No exit check yet — settlement runs on the 15-minute cadence; R-lock runs every 5 minutes."}
               </p>
             </div>
           </div>
@@ -811,7 +811,7 @@ export default function Live() {
               <span className="font-medium text-slate-600">Protective stops live on the exchange:</span> after each market
               entry fills, the bot attaches the SL/TP bracket to the position on the exchange (TP/SL by position), so MEXC
               closes it the instant a level trades — no waiting for the next poll. Positions whose bracket could not be
-              attached are monitor-managed by the 5-min exit check.
+              attached are monitor-managed by the 5-minute R-lock/exit safety pass and the 15-minute settlement check.
             </li>
             <li>
               <span className="font-medium text-slate-600">Fresh book:</span> no paper history is copied here. The live
@@ -822,7 +822,7 @@ export default function Live() {
               on the Paper workspace while this one trades.
             </li>
             <li>
-              <span className="font-medium text-slate-600">Exits:</span> the 5-min check reconciles the ledger with the
+              <span className="font-medium text-slate-600">Exits:</span> the 5-minute R-lock pass and 15-minute settlement check reconcile the ledger with the
               exchange. If a position closes on the exchange (TP/SL/manual/liquidation), the ledger is marked closed without
               inventing a PnL.
             </li>
