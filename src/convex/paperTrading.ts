@@ -1144,6 +1144,7 @@ export const setTrailState = mutation({
     tradeId: v.id("paperTrades"),
     peakR: v.number(),
     lockPrice: v.number(),
+    replayCursor: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const trade: any = await ctx.db.get(args.tradeId);
@@ -1159,7 +1160,15 @@ export const setTrailState = mutation({
           ? args.lockPrice
           : curLock;
     const nextPeak = Math.max(trade.trailPeakR ?? 0, args.peakR);
-    await ctx.db.patch(args.tradeId, { trailPeakR: nextPeak, trailLockPrice: nextLock });
+    const nextCursor =
+      args.replayCursor != null
+        ? Math.max(trade.trailReplayCursor ?? 0, args.replayCursor)
+        : trade.trailReplayCursor;
+    await ctx.db.patch(args.tradeId, {
+      trailPeakR: nextPeak,
+      trailLockPrice: nextLock,
+      ...(nextCursor != null ? { trailReplayCursor: nextCursor } : {}),
+    });
     return true;
   },
 });

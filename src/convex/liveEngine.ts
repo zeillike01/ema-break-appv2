@@ -500,6 +500,7 @@ export const getLiveClosedStats = query({
  */
 export const recordLiveEntry = mutation({
   args: {
+    intentId: v.id("liveTrades"),
     coin: v.string(),
     type: v.string(),
     entryTime: v.number(),
@@ -521,6 +522,8 @@ export const recordLiveEntry = mutation({
     leverage: v.number(),
     orderId: v.optional(v.string()),
     externalOid: v.optional(v.string()),
+    positionId: v.optional(v.union(v.string(), v.number())),
+    rLockAnchorPrice: v.optional(v.number()),
     session: v.optional(v.string()),
     exchangeStop: v.optional(v.boolean()),
     // Entry enrichment (paper parity, see schema) — best-effort context
@@ -567,29 +570,25 @@ export const recordLiveEntry = mutation({
     lockstep3hComputedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    // Duplicate signal (same closed-bar key, any status) — identical to the
-    // paper rule that killed duplicate entries.
-    if (args.signalTime != null) {
-      const dup = await ctx.db
-        .query("liveTrades")
-        .withIndex("by_coin_signalTime", (q) =>
-          q.eq("coin", args.coin).eq("signalTime", args.signalTime as any),
-        )
-        .first();
-      if (dup) return { inserted: false, reason: "duplicate-signal" };
+    const intent: any = await ctx.db.get(args.intentId);
+    if (!intent) return { inserted: false, reason: "intent-not-found" };
+    if (intent.status === "open") {
+      return { inserted: false, reason: "already-open", id: args.intentId };
     }
-    // One open live position per coin.
-    const open = await ctx.db
-      .query("liveTrades")
-      .withIndex("by_status", (q) => q.eq("status", "open"))
-      .filter((q) => q.eq(q.field("coin"), args.coin))
-      .first();
-    if (open) return { inserted: false, reason: "open-position" };
+    if (
+      intent.status !== "pending" ||
+      !ACTIVE_ENTRY_INTENTS.has(String(intent.entryIntentStatus ?? "pending"))
+    ) {
+      return { inserted: false, reason: "intent-not-active" };
+    }
+    if (intent.coin !== args.coin || intent.type !== args.type) {
+      return { inserted: false, reason: "intent-mismatch" };
+    }
 
-    const id = await ctx.db.insert("liveTrades", {
-      coin: args.coin,
-      type: args.type,
+    await ctx.db.patch(args.intentId, {
       status: "open",
+      entryIntentStatus: "filled",
+      entryLastError: undefined,
       entryTime: args.entryTime,
       signalTime: args.signalTime,
       signalPrice: args.signalPrice,
@@ -599,17 +598,28 @@ export const recordLiveEntry = mutation({
       trailStartR: args.trailStartR,
       trailStepR: args.trailStepR,
       trailMaxR: args.trailMaxR,
-      riskPx: args.riskPx,
+      // The first open transition is the only point at which the actual fill
+      // may stamp the ruler. Once this row is open, bracket retries and
+      // entry-price refinement must never replace these values.
+      ...(typeof args.riskPx === "number" && args.riskPx > 0 ? { riskPx: args.riskPx } : {}),
+      ...(typeof args.rLockAnchorPrice === "number" && args.rLockAnchorPrice > 0
+        ? { rLockAnchorPrice: args.rLockAnchorPrice }
+        : {}),
       trailPeakR: 0,
       trailLockPrice: 0,
+      trailReplayCursor: undefined,
       volContracts: args.volContracts,
       notionalUsd: args.notionalUsd,
       marginUsd: args.marginUsd,
       leverage: args.leverage,
-      orderId: args.orderId,
-      externalOid: args.externalOid,
+      orderId: args.orderId ?? intent.orderId,
+      externalOid: args.externalOid ?? intent.externalOid,
+      positionId: args.positionId ?? intent.positionId,
       session: args.session,
-      exchangeStop: args.exchangeStop,
+      exchangeStop: args.exchangeStop ?? intent.exchangeStop,
+      ...(args.exchangeStop === true || intent.exchangeStop === true
+        ? { bracketIntentStatus: "attached" }
+        : {}),
       regime: args.regime,
       volPct: args.volPct,
       spreadPct: args.spreadPct,
@@ -633,7 +643,6 @@ export const recordLiveEntry = mutation({
       churnTradedUsdAtEntry: args.churnTradedUsdAtEntry,
       btcBetaAtEntry: args.btcBetaAtEntry,
       netBtcBetaAtEntry: args.netBtcBetaAtEntry,
-      // H4 shadow tags (2026-09-23): record-only forward test, paper parity.
       shadowTags: args.shadowTags,
       shadowH4RangePct: args.shadowH4RangePct,
       shadowH4VolLog2: args.shadowH4VolLog2,
@@ -644,7 +653,6 @@ export const recordLiveEntry = mutation({
       ...(args.lockstep3hComputedAt != null ? { lockstep3hComputedAt: args.lockstep3hComputedAt } : {}),
     });
 
-    // Bump entry counter on the account.
     const acc = await ctx.db
       .query("liveAccount")
       .withIndex("by_name", (q) => q.eq("name", "live"))
@@ -652,7 +660,297 @@ export const recordLiveEntry = mutation({
     if (acc) {
       await ctx.db.patch(acc._id, { totalEntries: (acc.totalEntries ?? 0) + 1 });
     }
+    return { inserted: true, id: args.intentId };
+  },
+});
+
+/** Pending entry rows are durable exchange intents, not managed positions yet. */
+export const getLivePendingEntries = query({
+  args: {},
+  handler: async (ctx) =>
+    (await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status", (q) => q.eq("status", "pending"))
+      .order("desc")
+      .take(50))
+      .filter((t: any) => !["failed", "cancelled"].includes(String(t.entryIntentStatus ?? "pending"))),
+});
+
+const ACTIVE_ENTRY_INTENTS = new Set(["pending", "submitting", "submitted", "unknown"]);
+const ACTIVE_CLOSE_INTENTS = new Set(["pending", "submitted", "unknown", "settling"]);
+const ACTIVE_BRACKET_INTENTS = new Set(["pending", "submitted", "unknown"]);
+
+/**
+ * Create the ledger intent BEFORE submitting a real entry. The old path placed
+ * the exchange order first and inserted the row afterwards, so a successful
+ * fill plus a failed insert became an unmanaged real position.
+ */
+export const beginLiveEntry = mutation({
+  args: {
+    coin: v.string(),
+    type: v.string(),
+    entryTime: v.number(),
+    signalTime: v.optional(v.number()),
+    signalPrice: v.optional(v.number()),
+    entryPrice: v.optional(v.number()),
+    slPrice: v.number(),
+    tpPrice: v.number(),
+    trailStartR: v.optional(v.number()),
+    trailStepR: v.optional(v.number()),
+    trailMaxR: v.optional(v.number()),
+    riskPx: v.optional(v.number()),
+    rLockAnchorPrice: v.optional(v.number()),
+    volContracts: v.number(),
+    notionalUsd: v.number(),
+    marginUsd: v.number(),
+    leverage: v.number(),
+    externalOid: v.string(),
+    session: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    if (args.signalTime != null) {
+      const dup = await ctx.db
+        .query("liveTrades")
+        .withIndex("by_coin_signalTime", (q) =>
+          q.eq("coin", args.coin).eq("signalTime", args.signalTime as any),
+        )
+        .first();
+      if (dup) return { inserted: false, reason: "duplicate-signal" };
+    }
+    const open = await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status", (q) => q.eq("status", "open"))
+      .filter((q) => q.eq(q.field("coin"), args.coin))
+      .first();
+    if (open) return { inserted: false, reason: "open-position" };
+    const pending = await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status", (q) => q.eq("status", "pending"))
+      .filter((q) => q.eq(q.field("coin"), args.coin))
+      .first();
+    if (pending && ACTIVE_ENTRY_INTENTS.has(String(pending.entryIntentStatus ?? "pending"))) {
+      return { inserted: false, reason: "entry-intent-pending", id: pending._id };
+    }
+
+    const id = await ctx.db.insert("liveTrades", {
+      coin: args.coin,
+      type: args.type,
+      status: "pending",
+      entryTime: args.entryTime,
+      signalTime: args.signalTime,
+      signalPrice: args.signalPrice,
+      entryPrice: args.entryPrice,
+      slPrice: args.slPrice,
+      tpPrice: args.tpPrice,
+      trailStartR: args.trailStartR,
+      trailStepR: args.trailStepR,
+      trailMaxR: args.trailMaxR,
+      riskPx: args.riskPx,
+      rLockAnchorPrice: args.rLockAnchorPrice,
+      volContracts: args.volContracts,
+      notionalUsd: args.notionalUsd,
+      marginUsd: args.marginUsd,
+      leverage: args.leverage,
+      externalOid: args.externalOid,
+      entryIntentId: args.externalOid,
+      entryIntentStatus: "pending",
+      session: args.session,
+    });
     return { inserted: true, id };
+  },
+});
+
+export const markLiveEntrySubmitting = mutation({
+  args: { id: v.id("liveTrades") },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade) return { ok: false, reason: "not-found" };
+    if (trade.status === "open") return { ok: true, alreadyOpen: true };
+    if (trade.status !== "pending" || !ACTIVE_ENTRY_INTENTS.has(String(trade.entryIntentStatus))) {
+      return { ok: false, reason: "intent-not-active" };
+    }
+    await ctx.db.patch(args.id, { entryIntentStatus: "submitting" });
+    return { ok: true };
+  },
+});
+
+export const markLiveEntrySubmitted = mutation({
+  args: { id: v.id("liveTrades"), orderId: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade) return { ok: false, reason: "not-found" };
+    if (trade.status === "open") return { ok: true, alreadyOpen: true };
+    if (trade.status !== "pending" || !ACTIVE_ENTRY_INTENTS.has(String(trade.entryIntentStatus))) {
+      return { ok: false, reason: "intent-not-active" };
+    }
+    await ctx.db.patch(args.id, {
+      entryIntentStatus: "submitted",
+      entrySubmittedAt: Date.now(),
+      ...(args.orderId ? { orderId: args.orderId } : {}),
+    });
+    return { ok: true };
+  },
+});
+
+export const markLiveEntryIntentError = mutation({
+  args: {
+    id: v.id("liveTrades"),
+    error: v.string(),
+    definitive: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade || trade.status !== "pending") return { ok: false, reason: "not-pending" };
+    await ctx.db.patch(args.id, {
+      entryIntentStatus: args.definitive ? "failed" : "unknown",
+      entryLastError: args.error,
+      ...(args.definitive ? { status: "cancelled" } : {}),
+    });
+    return { ok: true };
+  },
+});
+
+/** Claim one bracket attachment attempt. A pending/unknown claim fences retries. */
+export const claimLiveBracket = mutation({
+  args: { id: v.id("liveTrades") },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade || !["pending", "open"].includes(trade.status)) {
+      return { claimed: false, reason: "not-manageable" };
+    }
+    if (trade.exchangeStop === true || trade.bracketIntentStatus === "attached") {
+      return { claimed: false, reason: "already-attached" };
+    }
+    if (ACTIVE_BRACKET_INTENTS.has(String(trade.bracketIntentStatus))) {
+      return { claimed: false, reason: "intent-pending", intentId: trade.bracketIntentId };
+    }
+    const intentId = `br-${trade._id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    await ctx.db.patch(args.id, { bracketIntentStatus: "pending", bracketIntentId: intentId });
+    return { claimed: true, intentId };
+  },
+});
+
+export const markLiveBracketAttached = mutation({
+  args: {
+    id: v.id("liveTrades"),
+    intentId: v.string(),
+    slPrice: v.number(),
+    tpPrice: v.number(),
+    positionId: v.optional(v.union(v.string(), v.number())),
+    riskPx: v.optional(v.number()),
+    rLockAnchorPrice: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade || !["pending", "open"].includes(trade.status)) {
+      return { ok: false, reason: "not-manageable" };
+    }
+    if (trade.exchangeStop === true) return { ok: true, alreadyAttached: true };
+    if (trade.bracketIntentId !== args.intentId) return { ok: false, reason: "intent-mismatch" };
+    const sideSign = trade.type === "LONG" ? 1 : -1;
+    const anchor =
+      args.rLockAnchorPrice ??
+      trade.rLockAnchorPrice ??
+      (typeof trade.riskPx === "number" && trade.riskPx > 0
+        ? args.slPrice + sideSign * trade.riskPx
+        : trade.entryPrice);
+    await ctx.db.patch(args.id, {
+      exchangeStop: true,
+      slPrice: args.slPrice,
+      tpPrice: args.tpPrice,
+      ...(trade.positionId == null && args.positionId != null ? { positionId: args.positionId } : {}),
+      bracketIntentStatus: "attached",
+      bracketAttachedAt: Date.now(),
+      // Never re-stamp a frozen ruler during a bracket retry.
+      ...(typeof trade.riskPx !== "number" && args.riskPx != null ? { riskPx: args.riskPx } : {}),
+      ...(trade.rLockAnchorPrice == null && anchor != null ? { rLockAnchorPrice: anchor } : {}),
+    });
+    return { ok: true };
+  },
+});
+
+export const markLiveBracketFailed = mutation({
+  args: { id: v.id("liveTrades"), intentId: v.string(), error: v.string(), definitive: v.boolean() },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade || trade.bracketIntentId !== args.intentId) return { ok: false, reason: "intent-mismatch" };
+    await ctx.db.patch(args.id, {
+      bracketIntentStatus: args.definitive ? "failed" : "unknown",
+      bracketLastError: args.error,
+      // An ambiguous attachment remains fenced until the next reconciliation
+      // observes the exchange order. A definitive rejection is retryable.
+    });
+    return { ok: true };
+  },
+});
+
+/** Atomically claim the one close intent allowed to reach the exchange. */
+export const claimLiveClose = mutation({
+  args: {
+    id: v.id("liveTrades"),
+    reason: v.string(),
+    requestedVol: v.number(),
+    expectedPrice: v.optional(v.number()),
+    exitTime: v.number(),
+    pnlUsd: v.optional(v.number()),
+    realizedR: v.optional(v.number()),
+    feesUsd: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade || trade.status !== "open") return { claimed: false, reason: "not-open" };
+    if (ACTIVE_CLOSE_INTENTS.has(String(trade.closeIntentStatus))) {
+      return {
+        claimed: false,
+        reason: "intent-pending",
+        intentId: trade.closeIntentId,
+        status: trade.closeIntentStatus,
+      };
+    }
+    const intentId = `close-${trade._id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    await ctx.db.patch(args.id, {
+      closeIntentStatus: "pending",
+      closeIntentId: intentId,
+      closeRequestedAt: Date.now(),
+      closeRequestedVol: args.requestedVol,
+      closeReason: args.reason,
+      closeExpectedPrice: args.expectedPrice,
+      closeExpectedExitTime: args.exitTime,
+      closePnlUsd: args.pnlUsd,
+      closeRealizedR: args.realizedR,
+      closeFeesUsd: args.feesUsd,
+      closeAttempts: (trade.closeAttempts ?? 0) + 1,
+      closeLastError: undefined,
+    });
+    return { claimed: true, intentId };
+  },
+});
+
+export const markLiveCloseSubmitted = mutation({
+  args: { id: v.id("liveTrades"), intentId: v.string(), orderId: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade) return { ok: false, reason: "not-found" };
+    if (trade.status === "closed") return { ok: true, alreadyClosed: true };
+    if (trade.closeIntentId !== args.intentId) return { ok: false, reason: "intent-mismatch" };
+    await ctx.db.patch(args.id, {
+      closeIntentStatus: "submitted",
+      ...(args.orderId ? { exitOrderId: args.orderId } : {}),
+    });
+    return { ok: true };
+  },
+});
+
+export const markLiveCloseFailed = mutation({
+  args: { id: v.id("liveTrades"), intentId: v.string(), error: v.string(), definitive: v.boolean() },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade || trade.closeIntentId !== args.intentId) return { ok: false, reason: "intent-mismatch" };
+    await ctx.db.patch(args.id, {
+      closeIntentStatus: args.definitive ? "failed" : "unknown",
+      closeLastError: args.error,
+    });
+    return { ok: true };
   },
 });
 
@@ -725,6 +1023,8 @@ export const setLiveExchangeStop = mutation({
     id: v.id("liveTrades"),
     slPrice: v.number(),
     tpPrice: v.number(),
+    riskPx: v.optional(v.number()),
+    rLockAnchorPrice: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
@@ -732,10 +1032,21 @@ export const setLiveExchangeStop = mutation({
     if (!(args.slPrice > 0) || !(args.tpPrice > 0)) {
       return { ok: false, reason: "invalid-bracket" };
     }
+    const anchor =
+      args.rLockAnchorPrice ??
+      (trade.rLockAnchorPrice != null
+        ? trade.rLockAnchorPrice
+        : typeof trade.riskPx === "number" && trade.riskPx > 0
+          ? args.slPrice + (trade.type === "LONG" ? 1 : -1) * trade.riskPx
+          : trade.entryPrice);
     await ctx.db.patch(args.id, {
       exchangeStop: true,
       slPrice: args.slPrice,
       tpPrice: args.tpPrice,
+      bracketIntentStatus: "attached",
+      bracketAttachedAt: Date.now(),
+      ...(typeof trade.riskPx !== "number" && args.riskPx != null ? { riskPx: args.riskPx } : {}),
+      ...(trade.rLockAnchorPrice == null && anchor != null ? { rLockAnchorPrice: anchor } : {}),
     });
     return { ok: true };
   },
@@ -813,6 +1124,7 @@ export const setLiveTrailState = mutation({
     id: v.id("liveTrades"),
     peakR: v.number(),
     lockPrice: v.number(),
+    replayCursor: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const trade: any = await ctx.db.get(args.id);
@@ -828,7 +1140,15 @@ export const setLiveTrailState = mutation({
           ? args.lockPrice
           : curLock;
     const nextPeak = Math.max(trade.trailPeakR ?? 0, args.peakR);
-    await ctx.db.patch(args.id, { trailPeakR: nextPeak, trailLockPrice: nextLock });
+    const nextCursor =
+      args.replayCursor != null
+        ? Math.max(trade.trailReplayCursor ?? 0, args.replayCursor)
+        : trade.trailReplayCursor;
+    await ctx.db.patch(args.id, {
+      trailPeakR: nextPeak,
+      trailLockPrice: nextLock,
+      ...(nextCursor != null ? { trailReplayCursor: nextCursor } : {}),
+    });
     return true;
   },
 });
@@ -843,10 +1163,20 @@ export const markLiveClosed = mutation({
     realizedR: v.optional(v.number()),
     feesUsd: v.optional(v.number()),
     exitOrderId: v.optional(v.string()),
+    closeIntentId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const trade = await ctx.db.get(args.id);
-    if (!trade || trade.status !== "open") return { ok: false, reason: "not-open" };
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade) return { ok: false, reason: "not-found" };
+    if (trade.status === "closed") return { ok: true, alreadyClosed: true };
+    if (trade.status !== "open") return { ok: false, reason: "not-open" };
+    if (
+      args.closeIntentId != null &&
+      ACTIVE_CLOSE_INTENTS.has(String(trade.closeIntentStatus)) &&
+      trade.closeIntentId !== args.closeIntentId
+    ) {
+      return { ok: false, reason: "close-intent-mismatch" };
+    }
     // ATTRIBUTION INVARIANT (2026-09-22). realizedR can never exceed the peak
     // the position actually reached: trailPeakR/trailLockPrice are written in
     // one atomic running-max patch, so a fill ABOVE the recorded peak means the
@@ -867,6 +1197,7 @@ export const markLiveClosed = mutation({
     }
     await ctx.db.patch(args.id, {
       status: "closed",
+      closeIntentStatus: "settled",
       exitPrice: args.exitPrice,
       exitTime: args.exitTime,
       reason: args.reason,

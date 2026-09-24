@@ -1,48 +1,6 @@
 "use node";
 
-/**
- * LIVE TRADING — liveBroker (use node). The ONLY module that talks to the
- * trader's MEXC futures account with real credentials.
- *
- *   host     : https://contract.mexc.com (same v1 API family the public
- *              fetchers in src/lib/mexc already use)
- *   auth     : header signing — ApiKey / Request-Time / Signature headers,
- *              Signature = hex(HMAC-SHA256(secret, accessKey + reqTime +
- *              requestParamString)). For POST the param string is the exact
- *              JSON body; for GET/DELETE it is the sorted, URL-encoded query
- *              string ("" when no params). Content-Type must be
- *              application/json. (Source: official contract_v1 docs.)
- *   orders   : POST /api/v1/private/order/create — type 5 = market, side
- *              1 = open long / 3 = open short / 2 = close short /
- *              4 = close long, openType 1 = isolated, leverage required when
- *              opening.
- *
- * Engine parity: this is the SAME Layer 2 auto-bot as the paper book
- * (strategyEngine.ts). It consumes the identical strategyConfig doc
- * ("ema-momentum"), the identical shared scoring module
- * (src/lib/layer2-signal.ts), the identical Layer 1 metrics (layer1Ticks),
- * the identical run-guard lease + 1h cooldown rules, and the same 15m-bar
- * signal-time key for idempotency. The only difference: entries place real
- * orders and exits are real market closes.
- *
- * Safety gates (hard-coded on purpose):
- *   - liveAccount.enabled must be true before ANY entry order fires.
- *   - MEXC_API_KEY / MEXC_API_SECRET must exist on the deployment env.
- *   - Exits ALWAYS run (even when the bot is stopped) so open positions stay
- *     managed to their SL/TP. Stopping only pauses NEW entries.
- *   - A per-pair open-position check runs BEFORE the order is submitted, on
- *     top of the mutation-level dedupe.
- *   - Entries attach an EXCHANGE-SIDE TP/SL bracket so stops are enforced by
- *     MEXC the instant price trades through them — protective even when the
- *     5-min exit monitor hasn't fired (black-swan gaps). MEXC rejects
- *     stopLossPrice/takeProfitPrice on a MARKET open (5003 "The price of
- *     stop-limit order error"), so the bracket is attached AFTER the fill via
- *     the dedicated TP/SL-by-position endpoint (/private/stoporder/place),
- *     anchored to the exchange's actual average fill and rounded to the
- *     contract's price unit. If the bracket can't be attached the trade is
- *     recorded monitor-managed — the 5-min exit tick is its closer (previous
- *     fallback behavior, still safe, just gap-exposed until then).
- */
+
 import { createHmac } from "node:crypto";
 import { v } from "convex/values";
 import { action } from "./_generated/server";
@@ -93,6 +51,8 @@ import {
   computeOrderSize,
   expectedExitPrice,
   estimateExit,
+  expectedMarketExitPrice,
+  recordLiveCloseWrite,
   maxSafeLeverage,
   dealSidesFor,
   matchLiveDealVolume,
@@ -153,6 +113,28 @@ function creds(): { key: string; secret: string } | null {
 // Exported (2026-09-20) so the R-lock exit pass (convex/rLockExit.ts) can
 // market-close a live position on the same signed v1 path without carrying a
 // second copy of the header-signing code.
+class MexcRequestError extends Error {
+  readonly ambiguous: boolean;
+  readonly httpStatus?: number;
+  readonly code?: string | number;
+
+  constructor(
+    message: string,
+    opts: { ambiguous?: boolean; httpStatus?: number; code?: string | number } = {},
+  ) {
+    super(message);
+    this.name = "MexcRequestError";
+    this.ambiguous = opts.ambiguous === true;
+    this.httpStatus = opts.httpStatus;
+    this.code = opts.code;
+  }
+}
+
+/** True only when MEXC explicitly rejected the request; network/5xx failures stay unknown. */
+export function isDefinitiveMexcError(error: unknown): boolean {
+  return error instanceof MexcRequestError && !error.ambiguous;
+}
+
 export async function privateRequest(
   method: "GET" | "POST",
   path: string,
@@ -181,33 +163,172 @@ export async function privateRequest(
   headers["Signature"] = signature;
   headers["Recv-Window"] = "30";
 
-  const res = await fetch(url, {
-    method,
-    headers,
-    body: method === "POST" ? (body ? JSON.stringify(body) : undefined) : undefined,
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method,
+      headers,
+      body: method === "POST" ? (body ? JSON.stringify(body) : undefined) : undefined,
+    });
+  } catch (e: any) {
+    throw new MexcRequestError(`MEXC ${method} ${path} network failure: ${e?.message ?? e}`, {
+      ambiguous: true,
+    });
+  }
   const text = await res.text();
   let json: any;
   try {
     json = JSON.parse(text);
   } catch {
-    throw new Error(`MEXC ${method} ${path} → HTTP ${res.status}: ${text.slice(0, 300)}`);
+    throw new MexcRequestError(
+      `MEXC ${method} ${path} → HTTP ${res.status}: ${text.slice(0, 300)}`,
+      { ambiguous: res.status >= 500, httpStatus: res.status },
+    );
+  }
+  if (!res.ok) {
+    throw new MexcRequestError(
+      `MEXC ${method} ${path} → HTTP ${res.status}: ${json?.message ?? text.slice(0, 300)}`,
+      { ambiguous: res.status >= 500, httpStatus: res.status, code: json?.code },
+    );
   }
   if (json?.success === false) {
-    throw new Error(`MEXC ${path} error ${json.code ?? "?"}: ${json.message ?? JSON.stringify(json).slice(0, 200)}`);
+    throw new MexcRequestError(
+      `MEXC ${path} error ${json.code ?? "?"}: ${json.message ?? JSON.stringify(json).slice(0, 200)}`,
+      { ambiguous: false, httpStatus: res.status, code: json.code },
+    );
   }
   return json?.data;
 }
 
+export async function fetchOrderStatus(orderId: string | number): Promise<any | null> {
+  if (orderId == null || String(orderId).length === 0) return null;
+  try {
+    return await privateRequest(
+      "GET",
+      `/api/v1/private/order/get/${encodeURIComponent(String(orderId))}`,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** MEXC order states: 1 pending, 2 unfilled, 3 filled, 4 cancelled, 5 invalid. */
+export type MexcOrderState = 1 | 2 | 3 | 4 | 5;
+export function orderStateOf(order: any): MexcOrderState | null {
+  const n = Number(order?.state ?? order?.status);
+  return n === 1 || n === 2 || n === 3 || n === 4 || n === 5 ? n : null;
+}
+
 /**
- * Fetch recent FILLS for a contract from the exchange (2026-09-09).
- * GET /api/v1/private/order/list/order_deals/v3 — every executed deal with
- * side (1 open long / 2 close short / 3 open short / 4 close long), price,
- * vol, fee and the exchange's realized profit. Used to reconstruct REAL pnl
- * for ledger rows closed outside the engine (manual closes on MEXC, TP-SL
- * brackets placed there, liquidations) instead of reconciling at $0.
- * Returns deals newest-first within the window; empty when none.
- */export async function fetchRecentDeals(
+ * Fetch an order without collapsing an exchange ambiguity into "not found".
+ * The old helper returned null for every failure, which made a lost response
+ * indistinguishable from a definitively cancelled order and allowed an unsafe
+ * retry. Reconciliation uses this shape to keep the intent fenced.
+ */
+export async function inspectOrder(
+  orderId: string | number | null | undefined,
+  coin: string,
+  externalOid: string,
+  sinceMs: number,
+): Promise<{ order: any | null; source: "id" | "externalOid" | "none"; error?: string; ambiguous: boolean }> {
+  try {
+    if (orderId != null && String(orderId).length > 0) {
+      const data: any = await privateRequest(
+        "GET",
+        `/api/v1/private/order/get/${encodeURIComponent(String(orderId))}`,
+      );
+      if (data != null) return { order: data, source: "id", ambiguous: false };
+    }
+    const data: any = await privateRequest("GET", "/api/v1/private/order/list/history_orders", {
+      symbol: toMexcSymbol(coin),
+      states: "1,2,3,4,5",
+      start_time: Math.max(0, sinceMs - 60_000),
+      end_time: Date.now(),
+      page_num: 1,
+      page_size: 100,
+    });
+    const rows: any[] = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.resultList)
+        ? data.resultList
+        : [];
+    const order = rows.find((row) => {
+      const value = String(row?.externalOid ?? "");
+      return value === externalOid || value.endsWith(externalOid);
+    });
+    return { order: order ?? null, source: order ? "externalOid" : "none", ambiguous: false };
+  } catch (e: any) {
+    return {
+      order: null,
+      source: "none",
+      error: e?.message ?? String(e),
+      ambiguous: !isDefinitiveMexcError(e),
+    };
+  }
+}
+
+/** Find a recent order by its stable external id when the orderId write was lost. */
+export async function findOrderByExternalOid(
+  coin: string,
+  externalOid: string,
+  sinceMs: number,
+): Promise<any | null> {
+  try {
+    const data: any = await privateRequest("GET", "/api/v1/private/order/list/history_orders", {
+      symbol: toMexcSymbol(coin),
+      states: "1,2,3,4,5",
+      start_time: Math.max(0, sinceMs - 60_000),
+      end_time: Date.now(),
+      page_num: 1,
+      page_size: 100,
+    });
+    const rows: any[] = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.resultList)
+        ? data.resultList
+        : [];
+    // MEXC deployments have been observed returning a short platform prefix
+    // in front of the client id. Match the stable suffix as well as equality;
+    // the timestamp+coin id remains long enough that this cannot collide with a
+    // different signal in the bounded history window.
+    return rows.find((row) => {
+      const value = String(row?.externalOid ?? "");
+      return value === externalOid || value.endsWith(externalOid);
+    }) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Untriggered TP/SL rows are the source of truth for bracket reconciliation. */
+export async function fetchOpenStopOrders(
+  coin: string,
+  positionId?: string | number | null,
+): Promise<any[]> {
+  try {
+    const data: any = await privateRequest("GET", "/api/v1/private/stoporder/list/orders", {
+      symbol: toMexcSymbol(coin),
+      is_finished: 0,
+      page_num: 1,
+      page_size: 100,
+    });
+    const rows: any[] = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.resultList)
+        ? data.resultList
+        : [];
+    return rows.filter(
+      (row) =>
+        Number(row?.state) === 1 &&
+        (positionId == null || String(row?.positionId ?? "") === String(positionId)),
+    );
+  } catch {
+    return [];
+  }
+}
+
+// Recent fills are used to reconstruct off-engine exits.
+export async function fetchRecentDeals(
   coin: string,
   sinceMs: number,
 ): Promise<Array<{ side: number; vol: number; price: number; profit: number; fee: number; ts: number }>> {
@@ -225,8 +346,7 @@ export async function privateRequest(
       page_size: 200,
     },
   );
-  // NOTE: this endpoint returns a BARE ARRAY of deals (verified 2026-09-09),
-  // not the {resultList} envelope the docs page shows. Accept both.
+  // Accept both the documented envelope and the live bare-array response.
   const list: any[] = Array.isArray(rows)
     ? rows
     : Array.isArray(rows?.resultList)
@@ -242,15 +362,7 @@ export async function privateRequest(
   }));
 }
 
-/**
- * Reconstruct PnL for a ledger row whose position vanished on the exchange
- * without engine evidence (manual close / exchange-side TP-SL / liquidation).
- * Sums the exchange's realized profit over the trade's CLOSE fills — the
- * deals with side 4 (close long) or 2 (close short) between entry and now,
- * matched by volume so unrelated round-trips on the same contract don't leak
- * in. Falls back to null when the fills can't be matched (caller then
- * reconciles at $0 exactly as before).
- */
+// Reconstruct exchange PnL from close-side fills.
 async function reconstructClosedPnl(
   trade: {
     coin: string;
@@ -543,6 +655,165 @@ export async function fetchOpenPositions(): Promise<
   return map;
 }
 
+export function stopOrderMatchesPosition(row: any, positionId: string | number | null | undefined): boolean {
+  if (positionId == null) return true;
+  return String(row?.positionId ?? "") === String(positionId);
+}
+
+export async function inspectOpenStopOrders(
+  coin: string,
+  positionId?: string | number | null,
+): Promise<{ rows: any[]; ambiguous: boolean; error?: string }> {
+  try {
+    const data: any = await privateRequest("GET", "/api/v1/private/stoporder/list/orders", {
+      symbol: toMexcSymbol(coin),
+      is_finished: 0,
+      page_num: 1,
+      page_size: 100,
+    });
+    const all: any[] = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.resultList)
+        ? data.resultList
+        : [];
+    return {
+      rows: all.filter(
+        (row) => Number(row?.state) === 1 && stopOrderMatchesPosition(row, positionId),
+      ),
+      ambiguous: false,
+    };
+  } catch (e: any) {
+    return { rows: [], ambiguous: !isDefinitiveMexcError(e), error: e?.message ?? String(e) };
+  }
+}
+
+/** Return the first untriggered stop order for one exact position. */
+export async function findOpenStopOrder(
+  coin: string,
+  positionId: string | number | null | undefined,
+): Promise<any | null> {
+  const inspected = await inspectOpenStopOrders(coin, positionId);
+  return inspected.rows[0] ?? null;
+}
+
+export type LiveCloseSubmitResult = {
+  sent: boolean;
+  intentId?: string;
+  orderId?: string;
+  writeState: "recorded" | "already-closed" | "write-failed" | "not-claimed";
+  error?: string;
+  ambiguous?: boolean;
+  ledgerSubmitted: boolean;
+};
+
+/**
+ * The only live market-close path. Claiming the intent is a database fence:
+ * overlapping R-lock, settlement, and manual-close workers cannot both submit
+ * an order for the same ledger row. The order is then acknowledged separately
+ * from settlement, so a lost response or failed ledger write remains
+ * reconciliable instead of becoming a retry that can open the opposite side.
+ */
+export async function submitLiveMarketClose(args: {
+  ctx: any;
+  trade: any;
+  symbol: string;
+  side: "LONG" | "SHORT";
+  closeVol: number;
+  reason: string;
+  expectedExit: number;
+  exitTime: number;
+  pnlUsd: number;
+  realizedR: number;
+  feesUsd: number;
+}): Promise<LiveCloseSubmitResult> {
+  const claim: any = await args.ctx.runMutation(api.liveEngine.claimLiveClose, {
+    id: args.trade._id,
+    reason: args.reason,
+    requestedVol: args.closeVol,
+    expectedPrice: args.expectedExit,
+    exitTime: args.exitTime,
+    pnlUsd: args.pnlUsd,
+    realizedR: args.realizedR,
+    feesUsd: args.feesUsd,
+  });
+  if (!claim?.claimed) {
+    return {
+      sent: false,
+      intentId: claim?.intentId,
+      writeState: "not-claimed",
+      error: claim?.reason ?? "close-not-claimed",
+      ledgerSubmitted: false,
+    };
+  }
+
+  let closeRes: any;
+  try {
+    closeRes = await privateRequest("POST", "/api/v1/private/order/create", {
+      symbol: args.symbol,
+      price: 0,
+      vol: args.closeVol,
+      side: args.side === "LONG" ? 4 : 2,
+      type: 5,
+      openType: 1,
+      // Stable across retries and recovery; MEXC can use it to collapse a
+      // duplicate request even when our first HTTP response was lost.
+      externalOid: claim.intentId,
+    });
+  } catch (e: any) {
+    const definitive = isDefinitiveMexcError(e);
+    await args.ctx
+      .runMutation(api.liveEngine.markLiveCloseFailed, {
+        id: args.trade._id,
+        intentId: claim.intentId,
+        error: e?.message ?? String(e),
+        definitive,
+      })
+      .catch(() => {});
+    return {
+      sent: false,
+      intentId: claim.intentId,
+      writeState: "not-claimed",
+      error: e?.message ?? String(e),
+      ambiguous: !definitive,
+      ledgerSubmitted: false,
+    };
+  }
+
+  const orderId = String(closeRes?.orderId ?? "") || undefined;
+  let ledgerSubmitted = true;
+  try {
+    const ack: any = await args.ctx.runMutation(api.liveEngine.markLiveCloseSubmitted, {
+      id: args.trade._id,
+      intentId: claim.intentId,
+      orderId,
+    });
+    ledgerSubmitted = ack?.ok === true;
+  } catch {
+    ledgerSubmitted = false;
+  }
+
+  const writeState = await recordLiveCloseWrite(() =>
+    args.ctx.runMutation(api.liveEngine.markLiveClosed, {
+      id: args.trade._id,
+      exitPrice: args.expectedExit,
+      exitTime: args.exitTime,
+      reason: args.reason,
+      pnlUsd: args.pnlUsd,
+      realizedR: args.realizedR,
+      feesUsd: args.feesUsd,
+      exitOrderId: orderId,
+      closeIntentId: claim.intentId,
+    }),
+  );
+  return {
+    sent: true,
+    intentId: claim.intentId,
+    orderId,
+    writeState,
+    ledgerSubmitted,
+  };
+}
+
 // ── Protective-bracket helpers (post-fill TP/SL by position) ──
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -569,8 +840,10 @@ export async function attachBracket(args: {
   slPrice: number;
   tpPrice: number;
   priceUnit: number;
-}): Promise<{ ok: boolean; error?: string; slPrice?: number; tpPrice?: number }> {
-  if (args.positionId == null) return { ok: false, error: "no positionId on position row" };
+}): Promise<{ ok: boolean; error?: string; ambiguous?: boolean; slPrice?: number; tpPrice?: number }> {
+  if (args.positionId == null) {
+    return { ok: false, error: "no positionId on position row", ambiguous: false };
+  }
   const slPrice = roundPrice(args.slPrice, args.priceUnit);
   const tpPrice = roundPrice(args.tpPrice, args.priceUnit);
   try {
@@ -585,7 +858,11 @@ export async function attachBracket(args: {
     });
     return { ok: true, slPrice, tpPrice };
   } catch (e: any) {
-    return { ok: false, error: e?.message ?? String(e) };
+    return {
+      ok: false,
+      error: e?.message ?? String(e),
+      ambiguous: !isDefinitiveMexcError(e),
+    };
   }
 }
 
@@ -613,6 +890,291 @@ async function findNewPosition(
     if (i < 7) await sleep(300);
   }
   return null;
+}
+
+function entryGeometry(
+  side: "LONG" | "SHORT",
+  fillPrice: number,
+  intent: any,
+): { slPrice: number; tpPrice: number; riskPx: number } {
+  const sideSign = side === "LONG" ? 1 : -1;
+  const provisionalEntry = Number(intent?.entryPrice) || fillPrice;
+  const provisionalSl = Number(intent?.slPrice);
+  const provisionalTp = Number(intent?.tpPrice);
+  const slDistance =
+    Number.isFinite(provisionalSl) && provisionalSl > 0
+      ? Math.abs(provisionalSl - provisionalEntry)
+      : 0;
+  const tpDistance =
+    Number.isFinite(provisionalTp) && provisionalTp > 0
+      ? Math.abs(provisionalTp - provisionalEntry)
+      : slDistance;
+  const maxR = Number(intent?.trailMaxR);
+  const targetDistance =
+    Number(intent?.trailStartR) > 0 && Number.isFinite(maxR) && maxR > 0
+      ? slDistance * maxR
+      : tpDistance;
+  return {
+    slPrice: fillPrice - sideSign * slDistance,
+    tpPrice: fillPrice + sideSign * targetDistance,
+    riskPx: slDistance,
+  };
+}
+
+function orderFill(order: any): { price: number; vol: number; positionId?: string | number } | null {
+  const price = Number(order?.dealAvgPrice ?? order?.avgPrice ?? order?.price);
+  const vol = Number(order?.dealVol ?? order?.filledVol ?? order?.vol);
+  if (!(price > 0) || !(vol > 0)) return null;
+  const positionId = order?.positionId ?? undefined;
+  return { price, vol, ...(positionId != null ? { positionId } : {}) };
+}
+
+/**
+ * Fence every bracket attachment through one claim and one acknowledged ledger
+ * write. An existing MEXC stop is adopted before POSTing anything; an ambiguous
+ * stop query or ambiguous placement remains `unknown` and therefore blocks a
+ * duplicate placement on the next pass.
+ */
+async function ensureLiveBracket(args: {
+  ctx: any;
+  trade: any;
+  position: { vol: number; positionId: string | number | null; avgPrice: number };
+}): Promise<{ state: "attached" | "pending" | "failed" | "unmanaged"; detail?: string }> {
+  const { ctx, trade, position } = args;
+  if (trade.exchangeStop === true || trade.bracketIntentStatus === "attached") {
+    return { state: "attached" };
+  }
+  if (position.positionId == null) {
+    return { state: "unmanaged", detail: "positionId unavailable" };
+  }
+
+  const stops = await inspectOpenStopOrders(trade.coin, position.positionId);
+  if (stops.ambiguous) {
+    return { state: "pending", detail: `stop-order query unresolved: ${stops.error ?? "exchange error"}` };
+  }
+  const existing = stops.rows[0];
+  let intentId = String(trade.bracketIntentId ?? "");
+  if (existing) {
+    if (!intentId) {
+      const claim: any = await ctx.runMutation(api.liveEngine.claimLiveBracket, { id: trade._id });
+      if (!claim?.claimed) return { state: "pending", detail: claim?.reason ?? "bracket claim pending" };
+      intentId = claim.intentId;
+    }
+    const slPrice = Number(existing.stopLossPrice ?? existing.stopLoss ?? existing.slPrice);
+    const tpPrice = Number(existing.takeProfitPrice ?? existing.takeProfit ?? existing.tpPrice);
+    if (!(slPrice > 0) || !(tpPrice > 0)) {
+      return { state: "pending", detail: "open stop order found without readable levels" };
+    }
+    const ack: any = await ctx.runMutation(api.liveEngine.markLiveBracketAttached, {
+      id: trade._id,
+      intentId,
+      slPrice,
+      tpPrice,
+      positionId: position.positionId,
+    });
+    return ack?.ok
+      ? { state: "attached", detail: "adopted existing exchange bracket" }
+      : { state: "pending", detail: ack?.reason ?? "existing bracket ledger write pending" };
+  }
+
+  if (["pending", "submitted", "unknown"].includes(String(trade.bracketIntentStatus))) {
+    return { state: "pending", detail: "earlier bracket request not resolved" };
+  }
+
+  const claim: any = await ctx.runMutation(api.liveEngine.claimLiveBracket, { id: trade._id });
+  if (!claim?.claimed) return { state: "pending", detail: claim?.reason ?? "bracket claim pending" };
+  intentId = claim.intentId;
+  try {
+    const meta = await contractMeta(trade.coin);
+    const closeVol = position.vol > 0 ? Math.min(trade.volContracts, position.vol) : trade.volContracts;
+    const attach = await attachBracket({
+      pair: trade.coin,
+      positionId: position.positionId,
+      vol: closeVol,
+      slPrice: trade.slPrice,
+      tpPrice: trade.tpPrice,
+      priceUnit: meta.priceUnit,
+    });
+    if (!attach.ok || attach.slPrice == null || attach.tpPrice == null) {
+      await ctx.runMutation(api.liveEngine.markLiveBracketFailed, {
+        id: trade._id,
+        intentId,
+        error: attach.error ?? "bracket placement failed",
+        definitive: attach.ambiguous !== true,
+      });
+      return { state: attach.ambiguous ? "pending" : "failed", detail: attach.error };
+    }
+    const ack: any = await ctx.runMutation(api.liveEngine.markLiveBracketAttached, {
+      id: trade._id,
+      intentId,
+      slPrice: attach.slPrice,
+      tpPrice: attach.tpPrice,
+      positionId: position.positionId,
+    });
+    return ack?.ok
+      ? { state: "attached" }
+      : { state: "pending", detail: ack?.reason ?? "accepted bracket not acknowledged in ledger" };
+  } catch (e: any) {
+    const definitive = isDefinitiveMexcError(e);
+    await ctx.runMutation(api.liveEngine.markLiveBracketFailed, {
+      id: trade._id,
+      intentId,
+      error: e?.message ?? String(e),
+      definitive,
+    });
+    return { state: definitive ? "failed" : "pending", detail: e?.message ?? String(e) };
+  }
+}
+
+/**
+ * Resolve durable entry intents against MEXC before any new entry is allowed to
+ * use the pair. This is deliberately a separate pass: an exchange order can be
+ * filled even when its HTTP response or the following ledger write was lost.
+ */
+export async function reconcilePendingLiveEntries(ctx: any): Promise<{
+  checked: number;
+  opened: number;
+  pending: number;
+  failed: number;
+  unmanaged: number;
+  results: string[];
+}> {
+  const pending: any[] = await ctx.runQuery(api.liveEngine.getLivePendingEntries);
+  const summary = { checked: pending.length, opened: 0, pending: 0, failed: 0, unmanaged: 0, results: [] as string[] };
+  if (pending.length === 0) return summary;
+
+  let positions: Awaited<ReturnType<typeof fetchOpenPositions>> | null = null;
+  try {
+    positions = await fetchOpenPositions();
+  } catch (e: any) {
+    summary.results.push(`entry reconciliation: open positions unavailable — ${e?.message ?? e}`);
+  }
+
+  for (const intent of pending) {
+    const side: "LONG" | "SHORT" = intent.type === "LONG" ? "LONG" : "SHORT";
+    const sideNum = side === "LONG" ? 1 : 2;
+    const sym = toMexcSymbol(intent.coin);
+    const pos = positions ? matchPositionEntry(positions, sym, sideNum) : null;
+    const inspected = await inspectOrder(
+      intent.orderId,
+      intent.coin,
+      String(intent.externalOid ?? intent.entryIntentId ?? ""),
+      Number(intent.entryTime ?? Date.now()) - 60_000,
+    );
+    const order = inspected.order;
+    const state = orderStateOf(order);
+    const fill = orderFill(order);
+
+    if (state === 4 || state === 5) {
+      await ctx.runMutation(api.liveEngine.markLiveEntryIntentError, {
+        id: intent._id,
+        error: `MEXC order ${state === 4 ? "cancelled" : "invalid"}`,
+        definitive: true,
+      }).catch(() => {});
+      summary.failed++;
+      summary.results.push(`${intent.coin}: entry intent definitively ${state === 4 ? "cancelled" : "invalid"}`);
+      continue;
+    }
+
+    if (state === 1 || state === 2) {
+      if (intent.entryIntentStatus !== "submitted" || intent.orderId !== (order?.orderId ?? intent.orderId)) {
+        await ctx.runMutation(api.liveEngine.markLiveEntrySubmitted, {
+          id: intent._id,
+          orderId: order?.orderId != null ? String(order.orderId) : undefined,
+        }).catch(() => {});
+      }
+      summary.pending++;
+      summary.results.push(`${intent.coin}: entry order still ${state === 1 ? "pending" : "unfilled"} — retry fenced`);
+      continue;
+    }
+
+    // A filled order is authoritative even if the position has already been
+    // closed between polls. Recording the open transition first preserves the
+    // intent identity; the normal exit reconciler will settle it if absent.
+    if (state === 3 || pos || fill) {
+      const fillPrice = pos?.avgPrice && pos.avgPrice > 0 ? pos.avgPrice : fill?.price;
+      if (!(fillPrice > 0)) {
+        summary.pending++;
+        summary.results.push(`${intent.coin}: filled entry has no readable average price yet`);
+        continue;
+      }
+      const geometry = entryGeometry(side, fillPrice, intent);
+      const meta = await contractMeta(intent.coin).catch(() => null);
+      const vol = pos?.vol && pos.vol > 0 ? pos.vol : fill?.vol ?? intent.volContracts;
+      const notionalUsd = meta
+        ? vol * meta.contractSize * fillPrice
+        : intent.notionalUsd;
+      const marginUsd = notionalUsd / Math.max(1, intent.leverage);
+      const positionId = pos?.positionId ?? fill?.positionId;
+      const rec: any = await ctx.runMutation(api.liveEngine.recordLiveEntry, {
+        intentId: intent._id,
+        coin: intent.coin,
+        type: side,
+        entryTime: intent.entryTime,
+        signalTime: intent.signalTime,
+        signalPrice: intent.signalPrice,
+        entryPrice: fillPrice,
+        slPrice: roundPrice(geometry.slPrice, meta?.priceUnit ?? 0),
+        tpPrice: roundPrice(geometry.tpPrice, meta?.priceUnit ?? 0),
+        trailStartR: intent.trailStartR,
+        trailStepR: intent.trailStepR,
+        trailMaxR: intent.trailMaxR,
+        riskPx: geometry.riskPx,
+        rLockAnchorPrice: fillPrice,
+        volContracts: vol,
+        notionalUsd,
+        marginUsd,
+        leverage: intent.leverage,
+        orderId: order?.orderId != null ? String(order.orderId) : intent.orderId,
+        externalOid: intent.externalOid,
+        positionId,
+        exchangeStop: false,
+      });
+      if (!rec?.inserted && rec?.reason !== "already-open") {
+        summary.pending++;
+        summary.results.push(`${intent.coin}: filled entry could not be recorded (${rec?.reason ?? "unknown"})`);
+        continue;
+      }
+      summary.opened++;
+      if (pos && pos.positionId != null) {
+        const bracket = await ensureLiveBracket({
+          ctx,
+          trade: {
+            ...intent,
+            ...rec,
+            _id: intent._id,
+            status: "open",
+            slPrice: roundPrice(geometry.slPrice, meta?.priceUnit ?? 0),
+            tpPrice: roundPrice(geometry.tpPrice, meta?.priceUnit ?? 0),
+            volContracts: vol,
+            bracketIntentStatus: intent.bracketIntentStatus,
+            bracketIntentId: intent.bracketIntentId,
+          },
+          position: pos,
+        });
+        if (bracket.state === "unmanaged") summary.unmanaged++;
+        if (bracket.state === "pending") summary.pending++;
+        if (bracket.detail) summary.results.push(`${intent.coin}: bracket ${bracket.state}${bracket.detail ? ` — ${bracket.detail}` : ""}`);
+      } else {
+        summary.unmanaged++;
+        summary.results.push(`${intent.coin}: filled but position is not visible; awaiting position/brackets`);
+      }
+      continue;
+    }
+
+    // No order and no position is not proof of rejection. Keep the intent
+    // fenced and let the next pass repeat the history/position lookup.
+    if (inspected.ambiguous || state == null) {
+      await ctx.runMutation(api.liveEngine.markLiveEntryIntentError, {
+        id: intent._id,
+        error: inspected.error ?? "entry order not found; exchange result unresolved",
+        definitive: false,
+      }).catch(() => {});
+      summary.pending++;
+      summary.results.push(`${intent.coin}: entry intent unresolved — retry fenced pending exchange evidence`);
+    }
+  }
+  return summary;
 }
 
 function sessionOf(ms: number): string {
@@ -1108,13 +1670,7 @@ async function processPairLive(
         entered: false,
       };
     }
-    // FACTOR-EXPOSURE CAP (2026-09-23). Runs BEFORE the order and before the
-    // chase guard so a blocked candidate costs nothing downstream. The beta is
-    // estimated from the SAME closed 15m bars the signal came from, regressed
-    // on BTC's over the same timestamps; an unfittable window charges the
-    // conservative fallback (1.0) rather than zero. Only evaluated when a cap
-    // is configured — with the cap off this is a no-op and no BTC bars are
-    // fetched at all.
+    // Factor-exposure cap is evaluated before any order I/O.
     const netBeta = cap.netBeta ?? 0;
     const betaCap = cap.betaCap ?? 0;
     let entryBeta: number | undefined;
@@ -1138,11 +1694,7 @@ async function processPairLive(
         };
       }
     }
-    // CHASE GUARD verdict — only reached when a slot is actually free, so a
-    // blocked tick never churns the anchor. Skips entries whose price has run
-    // more than maxSignalDriftPct from the pair's FIRST signal, or whose
-    // first signal is older than signalMaxAgeMin (live-only; paper has no
-    // pending anchors).
+    // Chase guard verdict; it is evaluated only after a slot is available.
     if (cfg.chaseGuardEnabled) {
       const anchor = pendingSignals.get(pair);
       const guard = evaluateChaseGuard(anchor, signal.side, entryPrice, now, cfg);
@@ -1161,8 +1713,49 @@ async function processPairLive(
         return { pair, result: `${pair}: ${signal.side} skipped — chase guard: ${why}`, entered: false };
       }
     }
+    const intentLockOn = rLockEnabled({ startR: cfg.trailLockStartR });
+    const intentLockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 6;
     cap.used++;
     if (entryBeta != null) cap.netBeta = (cap.netBeta ?? 0) + signedBeta(signal.side, entryBeta);
+
+    // Durable intent FIRST. The exchange call below is now recoverable: a
+    // successful fill can always be matched back to this row, even if the
+    // process dies before the final ledger patch.
+    const intent: any = await ctx.runMutation(api.liveEngine.beginLiveEntry, {
+      coin: pair,
+      type: signal.side,
+      entryTime: now,
+      signalTime: signalBarTime,
+      signalPrice: entryPrice,
+      entryPrice,
+      slPrice,
+      tpPrice,
+      trailStartR: intentLockOn ? cfg.trailLockStartR : undefined,
+      trailStepR: intentLockOn ? cfg.trailLockStepR : undefined,
+      trailMaxR: intentLockOn ? intentLockMaxR : undefined,
+      riskPx: Math.abs(entryPrice - slPrice) || undefined,
+      rLockAnchorPrice: entryPrice,
+      volContracts: vol,
+      notionalUsd,
+      marginUsd,
+      leverage,
+      externalOid,
+      session: entrySession,
+    });
+    if (!intent?.inserted) {
+      cap.used--;
+      if (entryBeta != null) cap.netBeta = (cap.netBeta ?? 0) - signedBeta(signal.side, entryBeta);
+      return {
+        pair,
+        result: `${pair}: entry intent not created (${intent?.reason ?? "duplicate/unknown"})`,
+        entered: false,
+      };
+    }
+    const intentId = intent.id as any;
+    await ctx
+      .runMutation(api.liveEngine.markLiveEntrySubmitting, { id: intentId })
+      .catch(() => {});
+
     let order: any;
     try {
       // PLAIN market open — MEXC rejects stopLossPrice / takeProfitPrice on
@@ -1181,11 +1774,30 @@ async function processPairLive(
         externalOid,
       });
     } catch (e: any) {
-      cap.used--; // release the claimed slot — the order never filled
-      if (entryBeta != null) cap.netBeta = (cap.netBeta ?? 0) - signedBeta(signal.side, entryBeta);
-      throw e;
+      const definitive = isDefinitiveMexcError(e);
+      await ctx
+        .runMutation(api.liveEngine.markLiveEntryIntentError, {
+          id: intentId,
+          error: e?.message ?? String(e),
+          definitive,
+        })
+        .catch(() => {});
+      if (definitive) {
+        cap.used--;
+        if (entryBeta != null) cap.netBeta = (cap.netBeta ?? 0) - signedBeta(signal.side, entryBeta);
+      }
+      return {
+        pair,
+        result: definitive
+          ? `${pair}: entry order rejected — ${e?.message ?? e}`
+          : `${pair}: entry intent unresolved (${e?.message ?? e}); reconciliation will inspect MEXC before any retry`,
+        entered: !definitive,
+      };
     }
     const orderId = String(order?.orderId ?? "");
+    await ctx
+      .runMutation(api.liveEngine.markLiveEntrySubmitted, { id: intentId, orderId: orderId || undefined })
+      .catch(() => {});
 
     // Protective bracket (post-fill, 2026-09-07): anchor SL/TP to the
     // exchange's ACTUAL average fill (not the signal ticker) so the stop

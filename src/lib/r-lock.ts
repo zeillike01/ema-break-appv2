@@ -367,6 +367,53 @@ export interface RLockBar {
   low: number;
 }
 
+export const RLOCK_REPLAY_BAR_MS = 5 * 60_000;
+
+/**
+ * Prove that a fetched window is safe to use as the next replay segment.
+ * A partial/gapped window must not replace a previously accumulated peak with
+ * a lower one. `cursor` is the close time of the last bar already incorporated;
+ * when present, the first returned bar must be the next 5m bar. When absent,
+ * the window must start at or before entry and reach the newest closed bar.
+ */
+export function validateReplayCoverage(args: {
+  bars: readonly RLockBar[];
+  entryTime: number;
+  now: number;
+  cursor?: number | null;
+}): { ok: boolean; reason?: string; lastBarTime: number; barsRead: number } {
+  const closed = args.bars
+    .filter((b) => b.closeTime <= args.now && b.openTime > 0 && b.closeTime > b.openTime)
+    .slice()
+    .sort((a, b) => a.openTime - b.openTime);
+  if (closed.length === 0) return { ok: false, reason: "no closed bars", lastBarTime: 0, barsRead: 0 };
+
+  const latestExpected = Math.floor((args.now - 1) / RLOCK_REPLAY_BAR_MS) * RLOCK_REPLAY_BAR_MS;
+  const newest = closed[closed.length - 1]!;
+  if (newest.openTime !== latestExpected) {
+    return { ok: false, reason: "window does not reach newest closed bar", lastBarTime: 0, barsRead: 0 };
+  }
+
+  const start = args.cursor == null ? args.entryTime : args.cursor;
+  const first = args.cursor == null ? closed[0]! : closed.find((b) => b.openTime >= start);
+  if (!first) return { ok: false, reason: "window does not reach replay cursor", lastBarTime: 0, barsRead: 0 };
+  if (args.cursor == null && first.openTime > args.entryTime) {
+    return { ok: false, reason: "window starts after entry", lastBarTime: 0, barsRead: 0 };
+  }
+  if (args.cursor != null && first.openTime !== start) {
+    return { ok: false, reason: "window has a gap at replay cursor", lastBarTime: 0, barsRead: 0 };
+  }
+
+  const segment = closed.filter((b) => b.openTime >= start);
+  if (segment.length === 0) return { ok: false, reason: "no bars after replay start", lastBarTime: 0, barsRead: 0 };
+  for (let i = 1; i < segment.length; i++) {
+    if (segment[i]!.openTime - segment[i - 1]!.openTime !== RLOCK_REPLAY_BAR_MS) {
+      return { ok: false, reason: "window contains a 5m gap", lastBarTime: 0, barsRead: 0 };
+    }
+  }
+  return { ok: true, lastBarTime: newest.closeTime, barsRead: segment.length };
+}
+
 export interface RLockReplayResult {
   /** Peak R after the last bar (0 when nothing was read). */
   peakR: number;
@@ -417,12 +464,17 @@ export function rLockReplayBars(args: {
   bars: RLockBar[];
   /** Only bars OPENING at/after this are replayed (pass the trade's entryTime). */
   sinceOpenTime: number;
+  /** Previously persisted state for an incremental, cursor-validated replay. */
+  state?: Partial<RLockState> | null;
 }): RLockReplayResult {
   const ordered = [...args.bars]
     .filter((b) => b.openTime >= args.sinceOpenTime)
     .sort((a, b) => a.openTime - b.openTime);
 
-  let state: RLockState = { peakR: 0, lockPrice: 0 };
+  let state: RLockState = {
+    peakR: Number(args.state?.peakR) || 0,
+    lockPrice: Number(args.state?.lockPrice) || 0,
+  };
   let lastBarTime = 0;
   let barsRead = 0;
 

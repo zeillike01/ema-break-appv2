@@ -212,6 +212,21 @@ export function expectedExitPrice(opts: {
   return opts.side === "LONG" ? opts.slPrice * (1 - slip) : opts.slPrice * (1 + slip);
 }
 
+/**
+ * Conservative estimate for a market close at a sampled ticker price. R-lock
+ * and manual closes are market orders, so booking the raw sample overstates
+ * realized PnL. The exchange fill remains authoritative; this only prevents the
+ * live ledger from claiming an impossible zero-slippage fill.
+ */
+export function expectedMarketExitPrice(opts: {
+  side: "LONG" | "SHORT";
+  price: number;
+  slipBps?: number;
+}): number {
+  const slip = (opts.slipBps ?? LIVE_EXIT_SLIP_BPS) / 10_000;
+  return opts.side === "LONG" ? opts.price * (1 - slip) : opts.price * (1 + slip);
+}
+
 export interface ExitEstimateInput {
   notionalUsd: number; // effective notional actually closed (scaled for partial closes)
   entryPrice: number;

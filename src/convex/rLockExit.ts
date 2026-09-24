@@ -78,7 +78,13 @@ import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { toMexcSymbol } from "../lib/tracked-pairs";
 import { fetchAllTickers, fetchTickerPrice, fetchKlines } from "../lib/mexc/mexcFetchers";
-import { rLockEnabled, rLockStep, rLockReplayBars, type RLockBar } from "../lib/r-lock";
+import {
+  rLockEnabled,
+  rLockStep,
+  rLockReplayBars,
+  validateReplayCoverage,
+  type RLockBar,
+} from "../lib/r-lock";
 import {
   privateRequest,
   fetchOpenPositions,
@@ -105,15 +111,15 @@ const MAX_REPLAY_BARS = 1000; // MEXC's per-request cap; older trades fall back
  * fabricating a state.
  */
 const barsCache = new Map<string, Promise<RLockBar[]>>();
-function barsFor(coin: string, entryTime: number, now: number): Promise<RLockBar[]> {
-  const key = `${coin}|${entryTime}`;
+function barsFor(coin: string, startTime: number, now: number): Promise<RLockBar[]> {
+  const key = `${coin}|${startTime}`;
   const hit = barsCache.get(key);
   if (hit) return hit;
   const need = Math.min(
     MAX_REPLAY_BARS,
-    Math.max(12, Math.ceil((now - entryTime) / BAR_MS_5M) + 4),
+    Math.max(12, Math.ceil((now - startTime) / BAR_MS_5M) + 4),
   );
-  const p = fetchKlines(coin, "5m", need)
+  const p = fetchKlines(coin, "5m", need, now)
     .then((ks) =>
       ks.map((k) => ({
         openTime: k.openTime,
@@ -141,6 +147,8 @@ type LockResolution = {
    * this flag. Mutually exclusive with `exit`.
    */
   stopBreach: { atTime: number; price: number } | null;
+  /** Newest closed bar incorporated by a validated replay, if any. */
+  replayCursor: number;
   /** True when the fetched bars spanned the trade and the replay was used. */
   replayed: boolean;
   barsRead: number;
@@ -160,6 +168,7 @@ async function resolveLock(args: {
   riskPx?: number | null;
   params: { startR: number; stepR: number; maxR: number };
   entryTime: number;
+  replayCursor?: number | null;
   price: number;
   /** Timestamp attached if the fresh spot sample crosses the original stop. */
   sampleTime: number;
@@ -176,12 +185,19 @@ async function resolveLock(args: {
   let stopBreach: LockResolution["stopBreach"] = null;
   let replayed = false;
   let barsRead = 0;
+  let replayCursor = Number(args.replayCursor) || 0;
 
   const bars = await args.getBars();
-  // Coverage test: the earliest bar must start at or before the entry, i.e. the
-  // window genuinely spans the trade. Otherwise the replay would start MID-trade
-  // from a zero state and silently throw away the peak already recorded.
-  if (bars.length > 0 && bars[0].openTime <= args.entryTime) {
+  // A short/gapped window must not replace a previously accumulated peak with
+  // a lower one. Only a contiguous, closed-bar window is authoritative; when
+  // it is not, the persisted state + fresh spot sample remains the fallback.
+  const coverage = validateReplayCoverage({
+    bars,
+    entryTime: args.entryTime,
+    now: args.sampleTime,
+    cursor: args.replayCursor,
+  });
+  if (coverage.ok) {
     const r = rLockReplayBars({
       side: args.side,
       entryPrice: args.entryPrice,
@@ -189,10 +205,12 @@ async function resolveLock(args: {
       riskPx: args.riskPx,
       params: args.params,
       bars,
-      sinceOpenTime: args.entryTime,
+      sinceOpenTime: args.replayCursor ?? args.entryTime,
+      state: args.replayCursor != null ? prev : undefined,
     });
     peakR = r.peakR;
     lockPrice = r.lockPrice;
+    replayCursor = r.lastBarTime || coverage.lastBarTime;
     replayed = true;
     barsRead = r.barsRead;
     if (r.exit) {
@@ -231,6 +249,7 @@ async function resolveLock(args: {
     changed: peakR !== prev.peakR || lockPrice !== prev.lockPrice,
     exit,
     stopBreach,
+    replayCursor,
     replayed,
     barsRead,
   };
@@ -336,20 +355,31 @@ export const layer2ExitTick = action({
         slPrice: trade.slPrice,
         params,
         entryTime: trade.entryTime ?? now,
+        replayCursor: trade.trailReplayCursor ?? null,
         price,
         sampleTime: now,
-        getBars: () => barsFor(trade.coin, trade.entryTime ?? now, now),
+        getBars: () => barsFor(
+          trade.coin,
+          trade.trailReplayCursor ?? trade.entryTime ?? now,
+          now,
+        ),
         prev: { peakR: trade.trailPeakR ?? 0, lockPrice: trade.trailLockPrice ?? 0 },
       });
-      if (step.changed) {
+      if (step.changed || step.replayCursor !== (trade.trailReplayCursor ?? 0)) {
         await ctx
           .runMutation(api.paperTrading.setTrailState, {
             tradeId: trade._id,
             peakR: step.peakR,
             lockPrice: step.lockPrice,
+            replayCursor: step.replayCursor || undefined,
           })
-          .catch(() => {});
-        peakAdvanced++;
+          .then((ok: boolean) => {
+            if (ok) peakAdvanced++;
+            else results.push(`${trade.coin}: trail state write was not acknowledged`);
+          })
+          .catch((e: any) => {
+            results.push(`${trade.coin}: trail state write FAILED — ${e?.message ?? e}`);
+          });
       }
       if (!step.exit && !step.stopBreach) continue;
 
@@ -603,15 +633,21 @@ export const liveRLockTick = action({
         getBars: () => barsFor(trade.coin, trade.entryTime ?? now, now),
         prev: { peakR: trade.trailPeakR ?? 0, lockPrice: trade.trailLockPrice ?? 0 },
       });
-      if (step.changed) {
+      if (step.changed || step.replayCursor !== (trade.trailReplayCursor ?? 0)) {
         await ctx
           .runMutation(api.liveEngine.setLiveTrailState, {
             id: trade._id,
             peakR: step.peakR,
             lockPrice: step.lockPrice,
+            replayCursor: step.replayCursor || undefined,
           })
-          .catch(() => {});
-        peakAdvanced++;
+          .then((ok: boolean) => {
+            if (ok) peakAdvanced++;
+            else results.push(`${trade.coin}: trail state write was not acknowledged`);
+          })
+          .catch((e: any) => {
+            results.push(`${trade.coin}: trail state write FAILED — ${e?.message ?? e}`);
+          });
       }
       if (!step.exit && !step.stopBreach) continue;
       // ── STOP-BREACH CLOSE (2026-09-24 live stop audit) ─────────────────

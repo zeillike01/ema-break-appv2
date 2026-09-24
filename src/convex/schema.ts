@@ -85,6 +85,8 @@ const schema = defineSchema(
       trailMaxR: v.optional(v.number()),      // full-exit level in R
       trailPeakR: v.optional(v.number()),     // best R multiple reached since entry
       trailLockPrice: v.optional(v.number()), // current locked exit price (0 = not locked yet)
+      // Newest closed 5m bar incorporated by the paper R-lock replay.
+      trailReplayCursor: v.optional(v.number()),
       // ATTRIBUTION INVARIANT (2026-09-22): set at close when realizedR exceeds
       // trailPeakR, which is arithmetically impossible for any legitimate exit
       // path (peak+lock are written in one atomic running-max patch). Six live
@@ -749,6 +751,14 @@ const schema = defineSchema(
       lastScanResult: v.optional(v.string()),
       lastExitAt: v.optional(v.number()),
       lastExitResult: v.optional(v.string()),
+      // R-lock is a separate safety pass. Keep its outcome separate from the
+      // 15m settlement pass so a green live-exit heartbeat cannot hide an
+      // unmanaged position or a failed trail-state write.
+      lastRLockAt: v.optional(v.number()),
+      lastRLockResult: v.optional(v.string()),
+      lastRLockPending: v.optional(v.number()),
+      lastRLockUnmanaged: v.optional(v.number()),
+      lastRLockError: v.optional(v.string()),
       totalEntries: v.optional(v.number()),
       totalCloses: v.optional(v.number()),
       totalEntryErrors: v.optional(v.number()),
@@ -803,8 +813,8 @@ const schema = defineSchema(
     liveTrades: defineTable({
       coin: v.string(),
       type: v.string(),             // "LONG" | "SHORT"
-      status: v.string(),           // "open" | "closed"
-      entryTime: v.number(),        // wall-clock ms when the order was submitted
+      status: v.string(),           // "pending" | "open" | "closed" | "cancelled"
+      entryTime: v.number(),        // wall-clock ms when the entry intent was created
       signalTime: v.optional(v.number()),   // deterministic idempotency key: closed 15m bar the signal fired on
       signalPrice: v.optional(v.number()),
       entryPrice: v.optional(v.number()),   // price the order was sized against (ticker at signal)
@@ -816,6 +826,14 @@ const schema = defineSchema(
       leverage: v.number(),
       orderId: v.optional(v.string()),      // exchange order id on success
       externalOid: v.optional(v.string()),  // idempotency external id sent with the order
+      positionId: v.optional(v.union(v.string(), v.number())),
+      // Entry lifecycle: a row is inserted BEFORE the exchange order. A
+      // pending/unknown intent is never safe to retry blindly; reconciliation
+      // resolves it from the order, position, or deal history first.
+      entryIntentStatus: v.optional(v.string()), // pending | submitting | submitted | unknown | filled | failed
+      entryIntentId: v.optional(v.string()),
+      entrySubmittedAt: v.optional(v.number()),
+      entryLastError: v.optional(v.string()),
       // R-lock trailing exit (2026-09-20) — same semantics as paperTrades.
       // The exchange SL stays attached as the crash floor; the lock is
       // enforced bot-side on its own 5-min tick (see r-lock.ts).
@@ -838,11 +856,40 @@ const schema = defineSchema(
       // the refinement only affects reported entry price. Absent on rows opened
       // before this field — those fall back to the live calculation.
       riskPx: v.optional(v.number()),
+      // Immutable R-lock origin. Unlike entryPrice (which may be refined to the
+      // exchange average fill), this anchor and riskPx are never changed by a
+      // later bracket retry.
+      rLockAnchorPrice: v.optional(v.number()),
+      // Newest closed 5m bar incorporated into the incremental replay. Missing
+      // means the next pass must prove full entry-to-now coverage before using
+      // replay state.
+      trailReplayCursor: v.optional(v.number()),
+      // Bracket lifecycle. A pending/unknown attachment is reconciled from the
+      // exchange's open stop orders rather than submitted a second time.
+      bracketIntentStatus: v.optional(v.string()), // pending | submitted | attached | unknown | failed
+      bracketIntentId: v.optional(v.string()),
+      bracketLastError: v.optional(v.string()),
+      bracketAttachedAt: v.optional(v.number()),
       // Close side (filled server-side by liveExitTick / manual close)
       exitPrice: v.optional(v.number()),
       exitTime: v.optional(v.number()),
       exitOrderId: v.optional(v.string()),
       reason: v.optional(v.string()),       // "Stop Loss" | "Take Profit" | "Exchange TP/SL" | "Manual close"
+      // Durable close intent. The exchange call is made only after claimClose
+      // wins an atomic mutation; accepted-but-unsettled orders remain here and
+      // are reconciled by orderId/externalOid before any retry.
+      closeIntentStatus: v.optional(v.string()), // pending | submitted | unknown | settled | failed
+      closeIntentId: v.optional(v.string()),
+      closeRequestedAt: v.optional(v.number()),
+      closeRequestedVol: v.optional(v.number()),
+      closeReason: v.optional(v.string()),
+      closeExpectedPrice: v.optional(v.number()),
+      closeExpectedExitTime: v.optional(v.number()),
+      closePnlUsd: v.optional(v.number()),
+      closeRealizedR: v.optional(v.number()),
+      closeFeesUsd: v.optional(v.number()),
+      closeAttempts: v.optional(v.number()),
+      closeLastError: v.optional(v.string()),
       pnlUsd: v.optional(v.number()),
       realizedR: v.optional(v.number()),
       feesUsd: v.optional(v.number()),
