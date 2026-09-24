@@ -11,7 +11,7 @@
  *
  * WHAT EACH PASS DOES
  *   1. advance the R-lock on every ARMED open trade (trailStartR > 0, stamped
- *      at entry — see strategyEngine / liveBroker.processPairLive) from one
+ *      at entry — see strategyEngine / liveBrokerRuntime.processPairLive) from one
  *      fresh price;
  *   2. persist the peak/lock: a poll sees ONE price per run, so the running
  *      peak has to live on the row or the lock could never ratchet;

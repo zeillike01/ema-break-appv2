@@ -19,6 +19,7 @@ import { rLockReplayBars, rLockStep } from "./r-lock";
 import {
   computeOrderSize,
   expectedExitPrice,
+  expectedMarketExitPrice,
   LIVE_EXIT_SLIP_BPS,
   matchLiveDealVolume,
   manualCloseAck,
@@ -185,6 +186,32 @@ describe("expectedExitPrice — stop-fill pricing (2026-09-24)", () => {
     expect(
       expectedExitPrice({ trigger: "Take Profit", side: "SHORT", slPrice: 101.5, tpPrice: 97 }),
     ).toBe(97);
+  });
+});
+
+describe("expectedMarketExitPrice — market closes are never booked favourably", () => {
+  const slip = LIVE_EXIT_SLIP_BPS / 10_000;
+
+  it("books a LONG market close BELOW the sampled price", () => {
+    expect(expectedMarketExitPrice({ side: "LONG", price: 100 })).toBeCloseTo(100 * (1 - slip), 10);
+  });
+
+  it("books a SHORT market close ABOVE the sampled price", () => {
+    expect(expectedMarketExitPrice({ side: "SHORT", price: 100 })).toBeCloseTo(100 * (1 + slip), 10);
+  });
+
+  it("never returns the raw sample, on either side", () => {
+    // The r-lock / manual closes are MARKET orders: booking the sampled ticker
+    // would claim a zero-slippage fill that the exchange cannot guarantee.
+    for (const side of ["LONG", "SHORT"] as const) {
+      expect(expectedMarketExitPrice({ side, price: 42 })).not.toBe(42);
+    }
+  });
+
+  it("honours an explicit slippage assumption and defaults to LIVE_EXIT_SLIP_BPS", () => {
+    expect(expectedMarketExitPrice({ side: "LONG", price: 100, slipBps: 10 })).toBeCloseTo(99.9, 10);
+    expect(expectedMarketExitPrice({ side: "SHORT", price: 100, slipBps: 10 })).toBeCloseTo(100.1, 10);
+    expect(expectedMarketExitPrice({ side: "LONG", price: 100, slipBps: 0 })).toBe(100);
   });
 });
 

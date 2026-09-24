@@ -11,7 +11,8 @@
  * skipped, at which point the panel would report a healthy clock for a cron
  * that is no longer doing its work. Wrapping keeps the stamp honest no matter
  * what the tick decides, and leaves the trading code untouched: the delegate is
- * the same `liveBroker.liveExitTick` the cron used to call.
+ * the delegate is `liveReconcile.liveExitTickSafe`, the intent-fenced exit
+ * worker (the legacy raw-close tick is internal and unreachable from here).
  *
  * WHY A SEPARATE MODULE: heartbeat.ts must not import `api` (it would close a
  * type cycle through liveBroker → internal → heartbeat that degrades inference
@@ -45,6 +46,8 @@ export const liveEntryCron = internalAction({
       };
     }
     const result = await ctx.runAction(internal.liveBrokerRuntime.liveEntryTick, {});
+    // The tick only opens the ledger row; every exchange bracket is attached by
+    // the fenced reconciler below (and retried by the 5-minute recovery pass).
     // Normal fills are durably open before this runs. Reconcile their exchange
     // brackets immediately rather than waiting for the next five-minute safety
     // pass; an absent position or ambiguous request remains fenced and retried.

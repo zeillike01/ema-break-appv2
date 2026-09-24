@@ -4,7 +4,7 @@
 import { createHmac } from "node:crypto";
 import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
-const action = internalAction;
+const action = internalAction; // every handler in this module is internal-only
 import { api as convexApi, internal } from "./_generated/api";
 
 // The trading module historically called public ledger mutations through
@@ -1186,7 +1186,7 @@ export async function reconcilePendingLiveEntries(ctx: any): Promise<{
         trailStepR: intent.trailStepR,
         trailMaxR: intent.trailMaxR,
         riskPx: geometry.riskPx,
-        rLockAnchorPrice: fillPrice,
+        rLockAnchorPrice: fillPrice, // frozen at the fill, never rewritten later
         volContracts: vol,
         notionalUsd,
         marginUsd,
@@ -1482,7 +1482,7 @@ async function processPairLive(
         entered: false,
       };
     }
-    const intentId = intent.id as any;
+    const intentId = intent.id as any; // durable entry intent id (never re-derived)
     await ctx
       .runMutation(api.liveEngine.markLiveEntrySubmitting, { id: intentId })
       .catch(() => {});
@@ -1559,16 +1559,12 @@ async function processPairLive(
         }
         slPrice = bracketSl;
         tpPrice = bracketTp;
-        const attach = await (async (_args: any) => ({ ok: false, error: "direct bracket placement disabled" }))({
-          pair,
-          positionId: pos.positionId,
-          vol: pos.vol > 0 ? Math.min(pos.vol, vol) : vol,
-          slPrice: bracketSl,
-          tpPrice: bracketTp,
-          priceUnit: meta.priceUnit,
-        });
-        exchangeStop = attach.ok;
-        if (!attach.ok) bracketNote = ` · bracket attach failed: ${attach.error}`;
+        // Exchange bracket placement is deliberately deferred until AFTER the
+        // ledger row is durably open (2026-09-24 audit): a crash between the
+        // fill and the stop order then leaves a reconcilable open row instead
+        // of an untracked position. ensureLiveBracket runs below, and the
+        // entry cron reconciles any bracket it could not place.
+        positionForBracket = pos;
       } else {
         bracketNote = " · position not visible after fill — monitor-managed entry";
       }
@@ -1593,14 +1589,15 @@ async function processPairLive(
       : tpPrice;
 
     const rec = await ctx.runMutation(api.liveEngine.recordLiveEntry, {
+      intentId,
       coin: pair,
       type: signal.side,
       entryTime: now,
       signalTime: signalBarTime,
       signalPrice: entryPrice,
       entryPrice: entryPx,
-      slPrice: exchangeStop ? bracketSl : slPrice,
-      tpPrice: exchangeStop ? bracketTp : monitorTp,
+      slPrice: bracketSl,
+      tpPrice: positionForBracket ? bracketTp : monitorTp,
       // R-lock policy this position closes under (2026-09-20). Left undefined
       // when the lock is off so the row keeps meaning "fixed TP".
       trailStartR: lockOn ? cfg.trailLockStartR : undefined,
@@ -1612,13 +1609,17 @@ async function processPairLive(
       // refinement re-scaled R under the already-stored peak/lock levels, so
       // the trailing exit drifted from the ruler its rungs were set on.
       // 0 would mean a zero-distance stop — leave it undefined instead.
-      riskPx: Math.abs(entryPx - (exchangeStop ? bracketSl : slPrice)) || undefined,
+      riskPx: Math.abs(entryPx - bracketSl) || undefined,
       volContracts: vol,
       notionalUsd,
       marginUsd,
       leverage,
       orderId,
       externalOid,
+      positionId: positionForBracket?.positionId ?? undefined,
+      // Frozen R-lock anchor: stamped once, at the open transition, and never
+      // rewritten by a later bracket retry or entry refinement.
+      rLockAnchorPrice: entryPx,
       session: entrySession,
       exchangeStop,
       // Paper parity, entry side (2026-09-23): the score vector and the churn
@@ -1645,6 +1646,35 @@ async function processPairLive(
       // Defensive: exchange accepted but the ledger deduped (shouldn't happen
       // after the openCoinSet pre-check). Log and move on.
       return { pair, result: `${pair}: order ${orderId} placed but ledger deduped (${rec.reason})`, entered: true };
+    }
+
+    // Durable open first, exchange bracket second. ensureLiveBracket adopts an
+    // already-resting bracket or places one under a durable claim, persists the
+    // exact tick-rounded levels MEXC accepted, and never rewrites the frozen
+    // ruler. Anything it leaves pending is retried by the entry cron and by the
+    // five-minute recovery pass.
+    if (positionForBracket) {
+      try {
+        const bracket = await ensureLiveBracket({
+          ctx,
+          trade: {
+            _id: rec.id,
+            coin: pair,
+            slPrice,
+            tpPrice,
+            volContracts: vol,
+            exchangeStop: false,
+            bracketIntentStatus: undefined,
+          },
+          position: positionForBracket,
+        });
+        exchangeStop = bracket.state === "attached";
+        bracketNote = exchangeStop
+          ? " · bracket SL/TP attached on exchange"
+          : ` · bracket ${bracket.state}${bracket.detail ? ` — ${bracket.detail}` : ""} — monitor fallback active`;
+      } catch (e: any) {
+        bracketNote = ` · bracket reconciliation error: ${e?.message ?? e}`;
+      }
     }
 
     // PAPER PARITY (2026-09): the paper book stores buildTradeEnrichment
@@ -2134,6 +2164,13 @@ export const liveEntryTick = action({
 //    was 5 min until 2026-09-09 — ALWAYS runs, even when the bot is stopped,
 //    so open positions stay protected) ──
 
+// ── LEGACY, INTERNAL ONLY — do not call ──
+// This is the pre-audit raw exit worker: it submits unfenced market closes and
+// settles the ledger itself. It is superseded by
+// liveReconcile.liveExitTickSafe (durable close intents, side-aware matching,
+// market slippage) and is kept only as historical reference. It is declared
+// through the internalAction alias above, so no client can reach it, and no
+// cron or wrapper calls it.
 export const liveExitTick = action({
   args: {},
   handler: async (ctx): Promise<{ status: string; checked: number; closed: number; results: string[] }> => {
@@ -2470,6 +2507,10 @@ export const liveExitTick = action({
 
 // ── Manual close from the Live page ──
 
+// ── LEGACY, INTERNAL ONLY — do not call ──
+// Superseded by liveReconcile.manualCloseLiveTradeSafe (the authenticated
+// wrapper the Live page uses). Same reason as liveExitTick above: unfenced raw
+// order placement, internal-only, unreachable from the UI.
 export const manualCloseLiveTrade = action({
   args: { id: v.id("liveTrades") },
   handler: async (ctx, args): Promise<{ ok: boolean; reason?: string }> => {

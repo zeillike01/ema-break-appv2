@@ -316,7 +316,7 @@ if (CRONS_ENABLED) {
   // — that is live-rlock-tick below, on a 5-minute cadence. This one keeps its
   // job unchanged: brackets, settlement, "position vanished" reconciliation.
   // Heartbeat (2026-09-21): registered through the wrapper rather than
-  // liveBroker.liveExitTick directly, so the liveness stamp is a property of
+  // the exit worker directly, so the liveness stamp is a property of
   // the CRON instead of a line inside a long handler with several early
   // returns. The wrapper calls the tick unchanged. See convex/heartbeat.ts.
   crons.cron(

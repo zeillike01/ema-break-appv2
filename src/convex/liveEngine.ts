@@ -1156,7 +1156,8 @@ export const setLiveExchangeStop = internalMutation({
 
 /**
  * Record / clear the first-observed breach time on an exchange-bracketed
- * trade (dead-bracket backstop — see liveBroker.liveExitTick). Call with a
+ * trade (dead-bracket backstop — see liveReconcile.liveExitTickSafe and the
+ * R-lock pass in rLockExit). Call with a
  * `since` timestamp when a bracketed row's SL/TP level is first seen breached
  * and the position is still open; call with no `since` to clear it when price
  * recovers between the levels.

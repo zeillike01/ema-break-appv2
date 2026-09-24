@@ -828,7 +828,7 @@ async function processPair(
   now: number,
   recentTrades: Map<string, number>,
   advisor: Record<string, any> | null,
-  openCoinSet: Set<unknown>,
+  openCoinSet: Set<string>,
   ctx: any,
   advisor1h?: Record<string, any> | null, // 1H advisor verdicts (2026-09-12, optional layer)
   btcRegime?: BtcRegime, // BTC 4h regime verdict (layer2-v3, computed once per tick; undefined = fail-open)
