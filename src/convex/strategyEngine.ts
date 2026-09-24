@@ -56,8 +56,9 @@ import {
 } from "../lib/btc-beta";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiShadowTags } from "../lib/h4-shadow";
+import { lockstepShadowTags, type LockstepState } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
-import { getUbiCached } from "./ubiCache";
+import { getUniverseShadowCached } from "./ubiCache";
 
 // ── Constants ──
 
@@ -698,6 +699,8 @@ export const logRejections = mutation({
         // UBI at decision time (2026-09-23, audit fix): was silently dropped
         // before this field was declared — decisions stored no UBI reading.
         ubiAtDecision: v.optional(v.number()),
+        // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts).
+        lockstepAtDecision: v.optional(v.number()),
       }),
     ),
     timestamp: v.number(),
@@ -781,6 +784,9 @@ export interface RejectionRow {
   // the logRejections validator (undclared arg) — same bug class as the
   // paper insertTrade gap. Recorded on rows only when a reading existed.
   ubiAtDecision?: number;
+  // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
+  // same contract, recorded only when the shared bucket carried a reading.
+  lockstepAtDecision?: number;
 }
 
 /**
@@ -823,6 +829,8 @@ async function processPair(
   sink: { rejection?: RejectionRow } = {},
   /** Shared per-tick UBI reading (2026-09-23, shadow-only — ubiCache.ts). */
   ubiState?: { value: number; pairs: number; computedAt: number } | null,
+  /** Shared per-tick LSI reading (2026-09-24, shadow-only — src/lib/lockstep.ts). */
+  lsiState?: LockstepState | null,
 ): Promise<{ pair: string; result: string }> {
   try {
     // Check cooldown — was there a recent trade on this pair?
@@ -922,13 +930,21 @@ async function processPair(
       signal.side ?? (signal.longScore >= signal.shortScore ? "LONG" : "SHORT");
     const ubiTags =
       shadowSideForUbi != null ? ubiShadowTags(ubiState ?? null, shadowSideForUbi) : [];
+    // LSI lockstep tag (2026-09-24, SHADOW-ONLY — src/lib/lockstep.ts):
+    // LONG/SHORT taken while the universe's 15m returns moved as one block.
+    // The drawdown-structure axis UBI cannot see. Never blocks.
+    const shadowSideForLsi: "LONG" | "SHORT" | null =
+      signal.side ?? (signal.longScore >= signal.shortScore ? "LONG" : "SHORT");
+    const lsiTags =
+      shadowSideForLsi != null ? lockstepShadowTags(lsiState ?? null, shadowSideForLsi) : [];
     const shadowFields = {
-      shadowTags: [...shadow.tags, ...ubiTags],
+      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags],
       // null readings stay null — a missing reading is never rendered as zero.
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
       ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
       ...(ubiState ? { ubiAtDecision: ubiState.value } : {}),
+      ...(lsiState ? { lockstepAtDecision: lsiState.value } : {}),
     };
 
     // ── DECISION RECORD (2026-09-23) ──────────────────────────────────────

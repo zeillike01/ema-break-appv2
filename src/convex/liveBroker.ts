@@ -63,8 +63,9 @@ import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiShadowTags } from "../lib/h4-shadow";
+import { lockstepShadowTags, type LockstepState } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
-import { getUbiCached } from "./ubiCache";
+import { getUniverseShadowCached } from "./ubiCache";
 import { buildTradeEnrichment } from "./paperTrading";
 // Factor-exposure cap (2026-09-23) — pure beta estimator + signed net exposure.
 import {
@@ -698,6 +699,8 @@ async function processPairLive(
   btcCloses?: readonly { openTime: number; close: number }[],
   // Shared per-tick UBI reading (2026-09-23, shadow-only — ubiCache.ts).
   ubiState?: { value: number; pairs: number; computedAt: number } | null,
+  // Shared per-tick LSI reading (2026-09-24, shadow-only — src/lib/lockstep.ts).
+  lsiState?: LockstepState | null,
 ): Promise<{ pair: string; result: string; entered: boolean }> {
   try {
     // Cooldown (1h per pair since last live entry on this coin).
@@ -766,13 +769,17 @@ async function processPairLive(
     const shadow = evalShadowTags({ h4: h4Shadow, rsi7: shadowRsi7, pullback: shadowPullback });
     // UBI side-alignment tag (2026-09-23, SHADOW-ONLY — blocks nothing).
     const ubiTags = ubiShadowTags(ubiState ?? null, signal.side);
+    // LSI lockstep tag (2026-09-24, SHADOW-ONLY — src/lib/lockstep.ts):
+    // taken while the universe's 15m returns moved as one block. Never blocks.
+    const lsiTags = lockstepShadowTags(lsiState ?? null, signal.side);
     const shadowFields = {
-      shadowTags: [...shadow.tags, ...ubiTags],
+      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags],
       // null readings stay absent — a missing reading is never rendered as zero.
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
       ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
       ...(ubiState ? { ubiAtDecision: ubiState.value } : {}),
+      ...(lsiState ? { lockstepAtDecision: lsiState.value } : {}),
     };
     // ── H4 QUALITY GATES (2026-09-23, PAPER + LIVE — user decision: "keep
     // all the gates run for now, wire it in the live also; monitor at every

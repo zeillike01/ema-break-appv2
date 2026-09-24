@@ -1,17 +1,23 @@
 /**
- * UBI CACHE (2026-09-23) — shared Universe Breadth Index for the shadow tag.
+ * UBI + LOCKSTEP CACHE (2026-09-23/24) — shared universe shadow readings.
  *
- * UBI needs the 15m EMA50 slope of EVERY tracked pair — a cross-section no
- * single pair's scan should pay for. Pattern: one `ubiCache` doc per 30-min
- * bucket (the metric moves slowly — it is a 4h slope share), computed once
- * per bucket and read by both books for free until it expires. Cost ceiling:
- * ~48 recomputes/day × ~32 pairs = ~1,536 15m fetches/day worst case, but
- * the recompute rides the SAME fetchKlines disk cache the labs use where
- * possible, and 48 writes/day vs the h4ShadowCache's 192 — the doc shape is
- * one row, not per-pair rows.
+ * Two record-only drawdown indicators, ONE cache pass:
+ *   - UBI  (src/lib/h4-shadow.ts): the universe's DIRECTION — share of
+ *     tracked pairs whose 15m EMA50 rose over the last 4h minus the falling
+ *     share.
+ *   - LSI  (src/lib/lockstep.ts, 2026-09-24): the universe's STRUCTURE —
+ *     mean pairwise 15m-return correlation over the last 4h. The drawdown
+ *     axis UBI cannot see: lockstep markets turn the book's concurrent
+ *     positions into one clustered bet.
  *
- * Shadow-only: nothing gates on this number (DD_REDUCTION_JOURNAL — the
- * veto arms failed their bar; only the side-split is being accumulated).
+ * Both need EVERY tracked pair's 15m closes — a cross-section no single
+ * pair's scan should pay for. Pattern: one `ubiCache` doc per 30-min bucket
+ * (both metrics move slowly on a 4h scale), computed once per bucket from a
+ * single 15m fetch per pair and read by both books for free until it
+ * expires. Cost ceiling: ~48 recomputes/day × ~32 pairs = ~1,536 15m
+ * fetches/day worst case (UNCHANGED by LSI — the same bars feed both).
+ * Both fail open (null) — a missing reading just means the shadow tag
+ * doesn't fire; nothing gates on either number (DD_REDUCTION_JOURNAL).
  */
 
 import { v } from "convex/values";
@@ -20,11 +26,13 @@ import { api } from "./_generated/api";
 import { fetchKlines } from "../lib/mexc/mexcFetchers";
 import { ema } from "../lib/layer2-signal";
 import { computeUbi, type UbiState } from "../lib/h4-shadow";
+import { computeLockstep, type LockstepState } from "../lib/lockstep";
 
 const BUCKET_MS = 30 * 60_000; // recompute at most every 30 min
 const RETAIN_MS = 8 * 24 * 3_600_000; // 8 days of docs (48/day × 8 = ~384 rows max)
 const EMA_BARS = 160; // 60 for stability + 16 lookback + margin
 const LOOKBACK = 16; // 4h of 15m bars
+const LSI_WIN_BARS = 16; // same 4h window — one causal horizon for both readings
 
 export const getUbi = query({
   args: {},
@@ -34,7 +42,16 @@ export const getUbi = query({
 });
 
 export const putUbi = mutation({
-  args: { value: v.number(), pairs: v.number(), computedAt: v.number() },
+  // Both readings optional (2026-09-24): a bucket can carry either alone —
+  // e.g. UBI needs ≥1 pair with 60 bars of EMA history, LSI needs ≥2 pairs
+  // with a 16-bar window; a fresh universe can satisfy neither or just one.
+  args: {
+    value: v.optional(v.number()), // UBI in [-1, +1]
+    pairs: v.optional(v.number()),
+    lockstep: v.optional(v.number()), // LSI in [-1, +1]
+    lockstepPairs: v.optional(v.number()),
+    computedAt: v.number(),
+  },
   handler: async (ctx, args) => {
     await ctx.db.insert("ubiCache", args);
     // best-effort prune of the oldest rows beyond retention
@@ -54,32 +71,68 @@ export function ubiCacheValid(computedAt: number, now: number): boolean {
   return now - computedAt < BUCKET_MS;
 }
 
+/** Both shared readings from one cache doc. Either side may be null (fail-open). */
+export type UniverseShadow = { ubi: UbiState | null; lsi: LockstepState | null };
+
 /**
- * One call per engine tick: a cached UBI younger than 30 min is a hit;
- * otherwise recompute from the tracked universe's 15m closes and store.
- * Fails open (null) — the shadow tag simply doesn't fire without a reading.
+ * Compatibility alias (2026-09-24): call sites that have not yet switched to
+ * getUniverseShadowCached keep working and see only the UBI half. Temporary
+ * until both engines pass `lsiState` through.
  */
 export async function getUbiCached(ctx: any, pairs: readonly string[]): Promise<UbiState | null> {
+  return (await getUniverseShadowCached(ctx, pairs)).ubi;
+}
+
+/**
+ * One call per engine tick: a cached bucket younger than 30 min is a hit;
+ * otherwise recompute BOTH indicators from the tracked universe's 15m
+ * closes — one fetch per pair, shared — and store. Renamed from
+ * getUbiCached (2026-09-24) because it now returns the LSI reading too;
+ * call sites and retention are otherwise unchanged.
+ */
+export async function getUniverseShadowCached(ctx: any, pairs: readonly string[]): Promise<UniverseShadow> {
   const now = Date.now();
   const cached: any = await ctx.runQuery(api.ubiCache.getUbi, {}).catch(() => null);
   if (cached && ubiCacheValid(cached.computedAt, now)) {
-    return { value: cached.value, pairs: cached.pairs, computedAt: cached.computedAt };
+    return {
+      ubi:
+        cached.value != null
+          ? { value: cached.value, pairs: cached.pairs, computedAt: cached.computedAt }
+          : null,
+      // Pre-2026-09-24 docs carry UBI only — LSI reads null until the next
+      // recompute, which is exactly the fail-open contract.
+      lsi:
+        cached.lockstep != null
+          ? { value: cached.lockstep, pairs: cached.lockstepPairs ?? 0, computedAt: cached.computedAt }
+          : null,
+    };
   }
-  const series: { closeTimes: number[]; ema50: number[] }[] = [];
+  // ONE 15m fetch per pair feeds BOTH indicators (the marginal cost of LSI
+  // is the two derived series below, not a second pass over the universe).
+  const ubiSeries: { closeTimes: number[]; ema50: number[] }[] = [];
+  const lsiSeries: { closeTimes: number[]; closes: number[] }[] = [];
   await Promise.all(
     pairs.map(async (pair) => {
       try {
         const bars = await fetchKlines(pair, "15m", EMA_BARS);
         if (bars.length < 80) return;
-        series.push({ closeTimes: bars.map((b: any) => b.closeTime), ema50: ema(bars.map((b: any) => b.close), 50) });
-      } catch { /* pair excluded from this bucket's breadth */ }
+        const closeTimes = bars.map((b: any) => b.closeTime);
+        const closes = bars.map((b: any) => b.close);
+        ubiSeries.push({ closeTimes, ema50: ema(closes, 50) });
+        lsiSeries.push({ closeTimes, closes });
+      } catch { /* pair excluded from this bucket's readings */ }
     }),
   );
-  const state = computeUbi(series, now, LOOKBACK);
-  if (state) {
+  const ubi = computeUbi(ubiSeries, now, LOOKBACK);
+  const lsi = computeLockstep(lsiSeries, now, LSI_WIN_BARS);
+  if (ubi || lsi) {
     void ctx
-      .runMutation(api.ubiCache.putUbi, { value: state.value, pairs: state.pairs, computedAt: state.computedAt })
+      .runMutation(api.ubiCache.putUbi, {
+        ...(ubi ? { value: ubi.value, pairs: ubi.pairs } : {}),
+        ...(lsi ? { lockstep: lsi.value, lockstepPairs: lsi.pairs } : {}),
+        computedAt: now,
+      })
       .catch(() => {});
   }
-  return state;
+  return { ubi, lsi };
 }

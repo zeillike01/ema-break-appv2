@@ -217,6 +217,11 @@ const schema = defineSchema(
       // Index in [-1, +1] — share of tracked pairs with a rising 15m EMA50
       // (4h slope) minus the falling share. Missing = no reading that bucket.
       ubiAtDecision: v.optional(v.number()),
+      // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
+      // Lockstep Index in [-1, +1] — mean pairwise 15m-return correlation
+      // over the last 4h across the universe. The drawdown axis UBI cannot
+      // see: structure, not direction. Same contract: missing = no reading.
+      lockstepAtDecision: v.optional(v.number()),
       shadowH4RangePct: v.optional(v.number()), // null = no 4h reading (fail-open)
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
@@ -440,8 +445,13 @@ const schema = defineSchema(
     // over the last 4h minus the share that fell. SHADOW-ONLY — recorded on
     // decision/entry rows, no gate reads it. Pruned at 8 days.
     ubiCache: defineTable({
-      value: v.number(),   // UBI in [-1, +1]
-      pairs: v.number(),   // pairs contributing to this reading
+      // Optional as of 2026-09-24: one bucket can carry either reading alone
+      // (UBI needs a 60-bar EMA history, LSI a 16-bar window — a fresh
+      // universe can satisfy either, both, or neither; fail-open either way).
+      value: v.optional(v.number()),        // UBI in [-1, +1]
+      pairs: v.optional(v.number()),        // pairs contributing to UBI
+      lockstep: v.optional(v.number()),     // LSI in [-1, +1] (src/lib/lockstep.ts)
+      lockstepPairs: v.optional(v.number()),// pairs contributing to LSI
       computedAt: v.number(),
     }).index("by_computedAt", ["computedAt"]),
 
@@ -923,6 +933,9 @@ const schema = defineSchema(
       // Index in [-1, +1] — share of tracked pairs with a rising 15m EMA50
       // (4h slope) minus the falling share. Missing = no reading that bucket.
       ubiAtDecision: v.optional(v.number()),
+      // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
+      // mean pairwise 15m-return correlation (4h window) — see paperTrades.
+      lockstepAtDecision: v.optional(v.number()),
       shadowH4RangePct: v.optional(v.number()),
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
