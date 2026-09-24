@@ -56,9 +56,14 @@ import {
 } from "../lib/btc-beta";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiShadowTags } from "../lib/h4-shadow";
-import { lockstep3hShadowTags, lockstepShadowTags, type LockstepState } from "../lib/lockstep";
+import {
+  lockstep3hShadowTags,
+  lockstepShadowTags,
+  universeLsi3h,
+  type LockstepState,
+} from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
-import { getUbiCached } from "./ubiCache";
+import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 
 // ── Constants ──
 
@@ -702,6 +707,7 @@ export const logRejections = mutation({
         // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts).
         lockstepAtDecision: v.optional(v.number()),
         lockstep3hAtDecision: v.optional(v.number()),
+        lockstep3hComputedAt: v.optional(v.number()),
       }),
     ),
     timestamp: v.number(),
@@ -789,6 +795,7 @@ export interface RejectionRow {
   // same contract, recorded only when the shared bucket carried a reading.
   lockstepAtDecision?: number;
   lockstep3hAtDecision?: number;
+  lockstep3hComputedAt?: number;
 }
 
 /**
@@ -830,9 +837,11 @@ async function processPair(
   /** Out-param: filled with the candidate's numbers when the scan did not enter it. */
   sink: { rejection?: RejectionRow } = {},
   /** Shared per-tick UBI reading (2026-09-23, shadow-only — ubiCache.ts). */
-  ubiState?: { value: number; pairs: number; computedAt: number } | null,
-  /** Shared per-tick LSI reading (2026-09-24, shadow-only — src/lib/lockstep.ts). */
+  ubiState?: UniverseShadowTick | null,
+  /** Shared per-tick 4h LSI reading (2026-09-24, shadow-only — src/lib/lockstep.ts). */
   lsiState?: LockstepState | null,
+  /** Shared per-tick 3h LSI candidate reading (shadow-only). */
+  lsi3hState?: LockstepState | null,
 ): Promise<{ pair: string; result: string }> {
   try {
     // Check cooldown — was there a recent trade on this pair?
@@ -931,7 +940,14 @@ async function processPair(
     const shadowSideForUbi: "LONG" | "SHORT" | null =
       signal.side ?? (signal.longScore >= signal.shortScore ? "LONG" : "SHORT");
     const ubiTags =
-      shadowSideForUbi != null ? ubiShadowTags(ubiState ?? null, shadowSideForUbi) : [];
+      shadowSideForUbi != null
+        ? ubiShadowTags(
+            ubiState?.value != null
+              ? { value: ubiState.value, pairs: ubiState.pairs ?? 0, computedAt: ubiState.computedAt }
+              : null,
+            shadowSideForUbi,
+          )
+        : [];
     // LSI lockstep tag (2026-09-24, SHADOW-ONLY — src/lib/lockstep.ts):
     // LONG/SHORT taken while the universe's 15m returns moved as one block.
     // The drawdown-structure axis UBI cannot see. Never blocks.
@@ -942,8 +958,7 @@ async function processPair(
     // call per tick serves both indicators). Take whichever is present.
     const lsi: LockstepState | null =
       lsiState ?? (ubiState as { lsi?: LockstepState | null } | null | undefined)?.lsi ?? null;
-    const lsi3h: LockstepState | null =
-      (ubiState as { lsi3h?: LockstepState | null } | null | undefined)?.lsi3h ?? null;
+    const lsi3h: LockstepState | null = universeLsi3h(lsi3hState, ubiState);
     const lsiTags = shadowSideForLsi != null ? lockstepShadowTags(lsi, shadowSideForLsi) : [];
     const lsi3hTags = shadowSideForLsi != null ? lockstep3hShadowTags(lsi3h, shadowSideForLsi) : [];
     const shadowFields = {
@@ -952,9 +967,9 @@ async function processPair(
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
       ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
-      ...(ubiState ? { ubiAtDecision: ubiState.value } : {}),
+      ...(ubiState?.value != null ? { ubiAtDecision: ubiState.value } : {}),
       ...(lsi ? { lockstepAtDecision: lsi.value } : {}),
-      ...(lsi3h ? { lockstep3hAtDecision: lsi3h.value } : {}),
+      ...(lsi3h ? { lockstep3hAtDecision: lsi3h.value, lockstep3hComputedAt: lsi3h.computedAt } : {}),
     };
 
     // ── DECISION RECORD (2026-09-23) ──────────────────────────────────────

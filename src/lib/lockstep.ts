@@ -67,6 +67,30 @@ export const LSI_3H_LOCKSTEP_MIN = 0.65;
 
 export type LockstepState = { value: number; pairs: number; computedAt: number };
 
+/** Tick carrier shared by the engines. UBI is optional; LSI readings are independent. */
+export type LockstepCarrier = {
+  value?: number;
+  pairs?: number;
+  computedAt: number;
+  lsi: LockstepState | null;
+  lsi3h: LockstepState | null;
+};
+
+/** Build a carrier without coupling LSI availability to UBI availability. */
+export function buildLockstepCarrier(
+  ubi: { value: number; pairs: number; computedAt: number } | null,
+  lsi: LockstepState | null,
+  lsi3h: LockstepState | null,
+): LockstepCarrier | null {
+  if (!ubi && !lsi && !lsi3h) return null;
+  return {
+    ...(ubi ? { value: ubi.value, pairs: ubi.pairs } : {}),
+    computedAt: ubi?.computedAt ?? lsi?.computedAt ?? lsi3h!.computedAt,
+    lsi,
+    lsi3h,
+  };
+}
+
 /** Pearson correlation of two equal-length return vectors. 0 variance ⇒ 0 (never fatal). */
 function pearson(a: readonly number[], b: readonly number[]): number {
   const n = Math.min(a.length, b.length);
@@ -141,6 +165,14 @@ export function universeLsi(
   carrier: { lsi?: LockstepState | null } | null | undefined,
 ): LockstepState | null {
   return explicit ?? carrier?.lsi ?? null;
+}
+
+/** Resolve the explicit 3H reading before the shared cache-carrier fallback. */
+export function universeLsi3h(
+  explicit: LockstepState | null | undefined,
+  carrier: { lsi3h?: LockstepState | null } | null | undefined,
+): LockstepState | null {
+  return explicit ?? carrier?.lsi3h ?? null;
 }
 
 /**

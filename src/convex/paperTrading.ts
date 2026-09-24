@@ -1072,6 +1072,7 @@ export const insertTrade = mutation({
     // mean pairwise 15m-return correlation (4h window). Inserted via ...args.
     lockstepAtDecision: v.optional(v.number()),
     lockstep3hAtDecision: v.optional(v.number()),
+    lockstep3hComputedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";

@@ -564,6 +564,7 @@ export const recordLiveEntry = mutation({
     // mean pairwise 15m-return correlation (4h window) — see paperTrades.
     lockstepAtDecision: v.optional(v.number()),
     lockstep3hAtDecision: v.optional(v.number()),
+    lockstep3hComputedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     // Duplicate signal (same closed-bar key, any status) — identical to the
@@ -640,6 +641,7 @@ export const recordLiveEntry = mutation({
       ...(args.ubiAtDecision != null ? { ubiAtDecision: args.ubiAtDecision } : {}),
       ...(args.lockstepAtDecision != null ? { lockstepAtDecision: args.lockstepAtDecision } : {}),
       ...(args.lockstep3hAtDecision != null ? { lockstep3hAtDecision: args.lockstep3hAtDecision } : {}),
+      ...(args.lockstep3hComputedAt != null ? { lockstep3hComputedAt: args.lockstep3hComputedAt } : {}),
     });
 
     // Bump entry counter on the account.

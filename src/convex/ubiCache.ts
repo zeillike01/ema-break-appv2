@@ -26,7 +26,7 @@ import { api } from "./_generated/api";
 import { fetchKlines } from "../lib/mexc/mexcFetchers";
 import { ema } from "../lib/layer2-signal";
 import { computeUbi, type UbiState } from "../lib/h4-shadow";
-import { computeLockstep, type LockstepState, LSI_3H_WIN_BARS } from "../lib/lockstep";
+import { buildLockstepCarrier, computeLockstep, type LockstepCarrier, type LockstepState, LSI_3H_WIN_BARS } from "../lib/lockstep";
 
 const BUCKET_MS = 30 * 60_000; // recompute at most every 30 min
 const RETAIN_MS = 8 * 24 * 3_600_000; // 8 days of docs (48/day × 8 = ~384 rows max)
@@ -85,20 +85,18 @@ export type UniverseShadow = { ubi: UbiState | null; lsi: LockstepState | null; 
  * back at the decision site. Both halves stay record-only shadow data —
  * nothing gates on either.
  *
- * Fail-open edge, stated plainly: with no UBI reading for the bucket there is
- * nothing to attach LSI to, so this returns null and that bucket's LSI tags are
- * skipped. That needs ≥2 pairs with a 16-bar window and NO pair with 60 bars of
- * EMA history — a universe-thin bucket, not a normal one (a mature universe
- * yields both readings or neither).
+ * The tick carrier is intentionally LSI-capable even when UBI is missing: the
+ * two readings fail open independently, so a universe with valid correlation
+ * but insufficient EMA history must not lose its 3H/4H shadow labels.
  */
-export type UniverseShadowTick = UbiState & { lsi: LockstepState | null; lsi3h: LockstepState | null };
+export type UniverseShadowTick = LockstepCarrier;
 
 export async function getUbiCached(
   ctx: any,
   pairs: readonly string[],
 ): Promise<UniverseShadowTick | null> {
   const { ubi, lsi, lsi3h } = await getUniverseShadowCached(ctx, pairs);
-  return ubi ? { ...ubi, lsi, lsi3h } : null;
+  return buildLockstepCarrier(ubi, lsi, lsi3h);
 }
 
 /**

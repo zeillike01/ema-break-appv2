@@ -63,9 +63,14 @@ import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiShadowTags } from "../lib/h4-shadow";
-import { lockstep3hShadowTags, lockstepShadowTags, type LockstepState } from "../lib/lockstep";
+import {
+  lockstep3hShadowTags,
+  lockstepShadowTags,
+  universeLsi3h,
+  type LockstepState,
+} from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
-import { getUbiCached } from "./ubiCache";
+import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 import { buildTradeEnrichment } from "./paperTrading";
 // Factor-exposure cap (2026-09-23) — pure beta estimator + signed net exposure.
 import {
@@ -698,9 +703,11 @@ async function processPairLive(
   // case no beta is measured and the gate is a no-op.
   btcCloses?: readonly { openTime: number; close: number }[],
   // Shared per-tick UBI reading (2026-09-23, shadow-only — ubiCache.ts).
-  ubiState?: { value: number; pairs: number; computedAt: number } | null,
-  // Shared per-tick LSI reading (2026-09-24, shadow-only — src/lib/lockstep.ts).
+  ubiState?: UniverseShadowTick | null,
+  // Shared per-tick 4h LSI reading (2026-09-24, shadow-only — src/lib/lockstep.ts).
   lsiState?: LockstepState | null,
+  // Shared per-tick 3h LSI candidate reading (shadow-only).
+  lsi3hState?: LockstepState | null,
 ): Promise<{ pair: string; result: string; entered: boolean }> {
   try {
     // Cooldown (1h per pair since last live entry on this coin).
@@ -768,7 +775,12 @@ async function processPairLive(
       PULLBACK_EXT_ATR;
     const shadow = evalShadowTags({ h4: h4Shadow, rsi7: shadowRsi7, pullback: shadowPullback });
     // UBI side-alignment tag (2026-09-23, SHADOW-ONLY — blocks nothing).
-    const ubiTags = ubiShadowTags(ubiState ?? null, signal.side);
+    const ubiTags = ubiShadowTags(
+      ubiState?.value != null
+        ? { value: ubiState.value, pairs: ubiState.pairs ?? 0, computedAt: ubiState.computedAt }
+        : null,
+      signal.side,
+    );
     // LSI lockstep tag (2026-09-24, SHADOW-ONLY — src/lib/lockstep.ts):
     // taken while the universe's 15m returns moved as one block. Never blocks.
     // The reading arrives either as its own argument (lsiState) or attached to
@@ -776,8 +788,7 @@ async function processPairLive(
     // call per tick serves both indicators). Take whichever is present.
     const lsi: LockstepState | null =
       lsiState ?? (ubiState as { lsi?: LockstepState | null } | null | undefined)?.lsi ?? null;
-    const lsi3h: LockstepState | null =
-      (ubiState as { lsi3h?: LockstepState | null } | null | undefined)?.lsi3h ?? null;
+    const lsi3h: LockstepState | null = universeLsi3h(lsi3hState, ubiState);
     const lsiTags = lockstepShadowTags(lsi, signal.side);
     const lsi3hTags = lockstep3hShadowTags(lsi3h, signal.side);
     const shadowFields = {
@@ -786,9 +797,9 @@ async function processPairLive(
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
       ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
-      ...(ubiState ? { ubiAtDecision: ubiState.value } : {}),
+      ...(ubiState?.value != null ? { ubiAtDecision: ubiState.value } : {}),
       ...(lsi ? { lockstepAtDecision: lsi.value } : {}),
-      ...(lsi3h ? { lockstep3hAtDecision: lsi3h.value } : {}),
+      ...(lsi3h ? { lockstep3hAtDecision: lsi3h.value, lockstep3hComputedAt: lsi3h.computedAt } : {}),
     };
     // ── H4 QUALITY GATES (2026-09-23, PAPER + LIVE — user decision: "keep
     // all the gates run for now, wire it in the live also; monitor at every

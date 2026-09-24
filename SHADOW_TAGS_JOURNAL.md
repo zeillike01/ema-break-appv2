@@ -180,28 +180,29 @@ The new `lab:lsi3m` replay covers 2026-06-19 → 2026-09-19 (92 days) on 25
 pairs. It uses the audited EMA50 break + HL/LH engine, 4H EMA75 filter, and
 shipped R-lock exit. Only the LSI window changes; the LSI threshold remains 0.65.
 
-Base book: 1,454 entries, +43.69R, R/t 0.03, PF 1.05, maxDD 78.9R.
+Base book after correcting 4H warmup: 1,618 entries, +49.10R, R/t 0.03, PF 1.05, maxDD 94.4R.
 
 | Lookback | LSI n | LONG lockstep R/t | Same-day L−calm | LONG-delete kept maxDD |
 |---:|---:|---:|---:|---:|
-| 2h / 8 bars | 269 | -0.32 | t -1.18 | 52.6R |
-| **3h / 12 bars** | **257** | **-0.20** | **t -2.45** | **69.3R** |
-| 4h / 16 bars | 222 | -0.40 | t -1.41 | 69.6R |
-| 6h / 24 bars | 238 | -0.33 | t +0.56 | 70.8R |
-| 8h / 32 bars | 235 | -0.23 | t +0.34 | 69.9R |
-| 12h / 48 bars | 198 | -0.17 | t +0.25 | 71.1R |
+| 2h / 8 bars | 357 | -0.34 | t -1.09 | **65.9R** |
+| **3h / 12 bars** | **347** | **-0.24** | **t -1.88** | 77.2R |
+| 4h / 16 bars | 312 | -0.43 | t -1.37 | 78.2R |
+| 6h / 24 bars | 337 | -0.37 | t +0.39 | 80.1R |
+| 8h / 32 bars | 333 | -0.23 | t +0.46 | 74.5R |
+| 12h / 48 bars | 292 | -0.13 | t +0.48 | 75.8R |
 
-The **3-hour window is the strongest statistical candidate**: it has the
-strongest same-day evidence and 119 long lockstep entries. The 2-hour window
-gives the best drawdown cut, while 4 hours has the worst lockstep long result
-but weaker day-level evidence. Six hours and longer lose the signal.
+The first run used only about 19 warmup 4H candles, so the 4H EMA75 was not
+fully seeded at the start of the window. After fixing that to 300 warmup 4H
+candles, the 3-hour result is weaker: same-day t is **-1.88**, not -2.45.
+The 3-hour window remains the best day-level candidate among the short
+windows, but **no lookback clears the standing promotion bar**. The 2-hour
+window gives the best drawdown cut, while 4 hours has the worst lockstep long
+result but still weaker day-level evidence.
 
-**Decision:** keep all lookbacks lab-only for now. The 3-hour window is the
-research candidate, not a live setting. It does not yet clear the standing
-promotion bar: same-day t is -2.45 (just below 2.5 in absolute value), and the
-result is an in-sample sweep over six windows. The correct next step is a
-forward shadow comparison of 3h versus 4h, long side only. No gate or live
-configuration changed.
+**Decision:** keep all lookbacks lab-only for now. No lookback is a live
+setting. The correct next step is a forward shadow comparison of 3h versus 4h,
+long side only, with the cache timestamp recorded for staleness auditing. No
+gate or live configuration changed.
 
 ## §0f. 3h LSI candidate added as a second shadow reading (2026-09-24)
 
@@ -215,9 +216,11 @@ New tags:
 - `lsi-3h-lockstep-long`
 - `lsi-3h-lockstep-short`
 
-New raw field: `lockstep3hAtDecision`. The 4-hour field remains unchanged.
-Both readings are fail-open when unavailable. The 3-hour reading is a research
-comparison only; it is not a veto and not a scoring weight.
+New raw fields: `lockstep3hAtDecision` and `lockstep3hComputedAt`. The 4-hour
+field remains unchanged. Both readings are fail-open when unavailable. The
+3-hour reading is a research comparison only; it is not a veto and not a
+scoring weight. The carrier no longer drops LSI when UBI is missing, and the
+cache timestamp is stored so a later review can audit 30-minute bucket staleness.
 
 While auditing the added path, the existing 1H failed-breakout helper had an
 off-by-one range slice that included the breakout candle in its prior range.

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildLockstepCarrier,
   computeLockstep,
   lockstep3hShadowTags,
   lockstepShadowTags,
@@ -9,6 +10,7 @@ import {
   SHADOW_TAG_LSI_LOCKSTEP_LONG,
   SHADOW_TAG_LSI_LOCKSTEP_SHORT,
   universeLsi,
+  universeLsi3h,
   type LockstepState,
 } from "../lockstep";
 
@@ -124,6 +126,23 @@ describe("lockstepShadowTags", () => {
     expect(lockstep3hShadowTags(state3h, "SHORT")).toEqual(["lsi-3h-lockstep-short"]);
     expect(lockstep3hShadowTags(null, "LONG")).toEqual([]);
   });
+
+  it("keeps LSI available when UBI is missing", () => {
+    const lsi3h = { value: 0.7, pairs: 12, computedAt: START + 1 };
+    const carrier = buildLockstepCarrier(null, null, lsi3h)!;
+    expect(carrier.value).toBeUndefined();
+    expect(carrier.lsi3h).toEqual(lsi3h);
+    expect(carrier.computedAt).toBe(START + 1);
+  });
+
+  it("round-trips a 3H-only carrier through the cached JSON payload", () => {
+    const lsi3h = { value: 0.7, pairs: 12, computedAt: START + 1 };
+    const carrier = buildLockstepCarrier(null, null, lsi3h)!;
+    const restored = JSON.parse(JSON.stringify(carrier));
+    expect(restored.value).toBeUndefined();
+    expect(restored.lsi3h).toEqual(lsi3h);
+    expect(universeLsi3h(null, restored)).toEqual(lsi3h);
+  });
 });
 
 describe("universeLsi", () => {
@@ -146,5 +165,12 @@ describe("universeLsi", () => {
 
   it("treats an explicit null carrier as no reading", () => {
     expect(universeLsi(null, { lsi: null })).toBeNull();
+  });
+
+  it("prefers an explicit 3H reading over the cache carrier", () => {
+    const explicit = { value: 0.8, pairs: 12, computedAt: START + 2 };
+    expect(universeLsi3h(explicit, { lsi3h: { value: 0.2, pairs: 12, computedAt: START + 1 } })).toBe(explicit);
+    expect(universeLsi3h(null, { lsi3h: explicit })).toBe(explicit);
+    expect(universeLsi3h(null, null)).toBeNull();
   });
 });

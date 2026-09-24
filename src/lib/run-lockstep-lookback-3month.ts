@@ -21,7 +21,8 @@ const WINDOW_START = Date.parse("2026-06-19T00:00:00Z");
 const WINDOW_END = Date.parse("2026-09-19T00:00:00Z");
 const BAR_MS = 15 * 60_000;
 const BUCKET_MS = 30 * 60_000;
-const WARMUP_BARS = 300;
+const WARMUP_15M_BARS = 300;
+const WARMUP_4H_BARS = 300;
 const LEVERAGE = 50;
 const SL_PCT = 1.5;
 const R_POINTS = SL_PCT * LEVERAGE;
@@ -118,8 +119,8 @@ async function main(): Promise<void> {
 
   const data = new Map<string, { k15: Kline[]; k4h: Kline[]; series: Series }>();
   let skipped = 0;
-  const since15 = WINDOW_START - WARMUP_BARS * BAR_MS;
-  const since4h = WINDOW_START - WARMUP_BARS * 4 * 3_600_000 / 16;
+  const since15 = WINDOW_START - WARMUP_15M_BARS * BAR_MS;
+  const since4h = WINDOW_START - WARMUP_4H_BARS * 4 * 3_600_000;
   for (const pair of SEP11_25_SNAPSHOT) {
     try {
       const [b15, b4h] = await Promise.all([

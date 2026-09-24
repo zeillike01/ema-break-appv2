@@ -223,6 +223,7 @@ const schema = defineSchema(
       // see: structure, not direction. Same contract: missing = no reading.
       lockstepAtDecision: v.optional(v.number()),
       lockstep3hAtDecision: v.optional(v.number()),
+      lockstep3hComputedAt: v.optional(v.number()),
       shadowH4RangePct: v.optional(v.number()), // null = no 4h reading (fail-open)
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
@@ -938,6 +939,7 @@ const schema = defineSchema(
       // mean pairwise 15m-return correlation (4h window) — see paperTrades.
       lockstepAtDecision: v.optional(v.number()),
       lockstep3hAtDecision: v.optional(v.number()),
+      lockstep3hComputedAt: v.optional(v.number()),
       shadowH4RangePct: v.optional(v.number()),
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
@@ -991,6 +993,11 @@ const schema = defineSchema(
       // the tracked universe. Rides decision rows so the forward test can cut
       // the record by the universe's STRUCTURE, not only its direction.
       lockstepAtDecision: v.optional(v.number()),
+
+      // 3H LSI uses the same shadow-only universe-structure reading, with its
+      // own lookback and cache-computed timestamp for forward-test auditing.
+      lockstep3hAtDecision: v.optional(v.number()),
+      lockstep3hComputedAt: v.optional(v.number()),
     }).index("by_timestamp", ["timestamp"]),
 
     // ── PROXY SIGNAL MONITOR (2026-09-14) ──

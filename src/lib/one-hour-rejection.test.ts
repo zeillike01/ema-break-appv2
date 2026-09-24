@@ -47,4 +47,29 @@ describe("oneHourRejectionAt", () => {
     expect(oneHourRejectionAt(unconfirmed, 4, 3, 2, "LONG")).toBeNull();
     expect(oneHourRejectionAt([bar(1, 101, 99, 100)], 1, 3, 2, "LONG")).toBeNull();
   });
+
+  it("does not treat a close exactly on the range boundary as a breakout", () => {
+    const bars = [
+      bar(1, 101, 99, 100),
+      bar(2, 102, 98, 100),
+      bar(3, 103, 99, 100),
+      bar(4, 103, 100, 103),
+      bar(5, 104, 99, 101),
+    ];
+    expect(oneHourRejectionAt(bars, 5, 3, 2, "LONG")).toBeNull();
+  });
+
+  it("honors the maximum confirmation age boundary", () => {
+    const bars = [
+      bar(1, 101, 99, 100),
+      bar(2, 102, 98, 100),
+      bar(3, 103, 99, 100),
+      bar(4, 106, 100, 106),
+      bar(5, 105, 99, 101),
+      bar(6, 105, 99, 100),
+      bar(7, 105, 99, 100),
+    ];
+    expect(oneHourRejectionAt(bars, 7, 3, 2, "LONG")).not.toBeNull();
+    expect(oneHourRejectionAt(bars, 7, 3, 1, "LONG")).toBeNull();
+  });
 });
