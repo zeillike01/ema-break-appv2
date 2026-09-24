@@ -315,9 +315,9 @@ sample sizes that cannot carry them — `obv-div`'s 77.8% is 7 events.
 1. **The 4H advisor's veto is not a stop filter.** It fires on 20 of 111 entries and the stopped
    share of those (60%) matches the book (62%). If the intent was "block the losers", it is not
    doing that on this window.
-2. **Its trigger sources are not uniform**, but the sub-samples are too small to act on. The one
-   consistent read across both books (this one and the paper stop-out journal) is that divergence
-   sources behave very differently from each other.
+2. **Its trigger sources are not uniform**, but the sub-samples are too small to act on. The only
+   read available on this book is that the divergence sources behave very differently from each
+   other — and 9 and 11 entries cannot carry even that.
 3. **A veto that blocks winners and losers at the base rate is a coin-flip with an opinion.** The
    decision that would actually have changed this book is on the **exit** side (§2 mistake 5), where
    the effect is +21 to +31R — an order of magnitude larger than anything the advisor moved.

@@ -4,6 +4,12 @@
  *
  *   bun run lab:ubilsi
  *
+ * LIVE BOOK ONLY (user scope, 2026-09-24): the paper book is deliberately NOT
+ * read here. Both indicators are wired to both books, but the live book is the
+ * one being armed and audited, so a paper aggregate sitting next to a live one
+ * only invites the two to be read as one sample. If a paper cut is ever wanted,
+ * it belongs in its own report.
+ *
  * WHY IT EXISTS. The two invented drawdown indicators — UBI (the universe's
  * DIRECTION, src/lib/h4-shadow.ts) and LSI (its STRUCTURE, src/lib/lockstep.ts)
  * — are record-only. `lab:shadowcheck` prices the TAGS they emit, which is the
@@ -117,10 +123,9 @@ function band(label: string, rows: Row[], key: keyof Row, fireLine: number, dire
 }
 
 const LIVE = load("liveTrades");
-const PAPER = load("paperTrades");
 let anyShortfall = false;
 
-for (const [name, all] of [["live", LIVE], ["paper", PAPER]] as const) {
+for (const [name, all] of [["live", LIVE]] as const) {
   const closed = all.filter((t) => t.status === "closed" && t.realizedR != null);
   console.log(`\n════ ${name.toUpperCase()} — ${all.length} rows · ${closed.length} closed & scored ════`);
 
