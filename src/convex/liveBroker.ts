@@ -1093,7 +1093,7 @@ export async function reconcilePendingLiveEntries(ctx: any): Promise<{
     // intent identity; the normal exit reconciler will settle it if absent.
     if (state === 3 || pos || fill) {
       const fillPrice = pos?.avgPrice && pos.avgPrice > 0 ? pos.avgPrice : fill?.price;
-      if (!(fillPrice > 0)) {
+      if (typeof fillPrice !== "number" || !Number.isFinite(fillPrice) || fillPrice <= 0) {
         summary.pending++;
         summary.results.push(`${intent.coin}: filled entry has no readable average price yet`);
         continue;
