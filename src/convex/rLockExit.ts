@@ -741,7 +741,6 @@ export const liveRLockTick = action({
       });
       if (submitted.sent) closedViaLock++;
       if (submitted.writeState === "recorded") closed++;
-      if (writeState === "recorded") closed++;
       const writeNote =
         submitted.writeState === "write-failed"
           ? " · ⚠ close sent but ledger acknowledgement failed (reconciles next pass)"

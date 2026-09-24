@@ -29,6 +29,25 @@ import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { manualCloseAck } from "../lib/live-math";
 
+export const liveEntryCron = action({
+  args: {},
+  handler: async (ctx): Promise<{ status: string; scanned: number; entries: number; results: string[] }> => {
+    const recovery: { pending: number } = await ctx.runAction(
+      api.liveReconcile.reconcileLiveIntents as any,
+      {},
+    ) as { pending: number };
+    if ((recovery?.pending ?? 0) > 0) {
+      return {
+        status: "reconciliation-pending",
+        scanned: 0,
+        entries: 0,
+        results: [`entry scan deferred: ${recovery.pending} durable intent(s) unresolved`],
+      };
+    }
+    return await ctx.runAction(api.liveBroker.liveEntryTick, {});
+  },
+});
+
 /** live-exit: stamp liveness, then run the tick exactly as before. */
 export const liveExitCron = action({
   args: {},
@@ -41,7 +60,7 @@ export const liveExitCron = action({
       console.warn(`[live-exit] intent reconciliation failed: ${e?.message ?? e}`);
     });
     const before: Array<{ _id: string }> = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
-    const result = await ctx.runAction(api.liveBroker.liveExitTick, {});
+    const result = await ctx.runAction(api.liveReconcile.liveExitTickSafe, {});
     const after: Array<{ _id: string }> = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
     const afterIds = new Set(after.map((t) => t._id));
     const landed = before.filter((t) => !afterIds.has(t._id)).length;
@@ -64,7 +83,7 @@ export const manualCloseLiveTradeSafe = action({
   args: { id: v.id("liveTrades") },
   handler: async (ctx, args): Promise<{ ok: boolean; reason?: string }> => {
     const result: { ok: boolean; reason?: string } = await ctx.runAction(
-      api.liveBroker.manualCloseLiveTrade,
+      api.liveReconcile.manualCloseLiveTradeSafe,
       { id: args.id },
     );
     const open: Array<{ _id: string }> = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);

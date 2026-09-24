@@ -301,7 +301,7 @@ if (CRONS_ENABLED) {
   crons.cron(
     "live-entry",
     "3,18,33,48 * * * *",
-    api.liveBroker.liveEntryTick,
+    api.cronWrappers.liveEntryCron,
     {},
   );
   // live-exit (2026-09-09): 5 min → 15m BAR-ALIGNED (same slot as entries,

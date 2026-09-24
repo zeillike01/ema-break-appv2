@@ -6,86 +6,33 @@ import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEngine";
-import {
-  fetchKlines,
-  fetchHtfTrend1hRaw,
-  fetchHtfTrend4hRaw,
-  htfVerdictOf,
-  fetchTickerPrice,
-  fetchAllTickers,
-} from "../lib/mexc/mexcFetchers";
+import { fetchKlines, fetchHtfTrend1hRaw, fetchHtfTrend4hRaw, htfVerdictOf, fetchTickerPrice, fetchAllTickers } from "../lib/mexc/mexcFetchers";
 import { newestClosedBarOpen } from "./htfCache";
 import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
-// R-lock trailing exit (2026-09-20) — see src/lib/r-lock.ts.
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { getBtcRegimeCached } from "./btcRegimeCache";
-// H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiShadowTags } from "../lib/h4-shadow";
-import {
-  lockstep3hShadowTags,
-  lockstepShadowTags,
-  universeLsi3h,
-  type LockstepState,
-} from "../lib/lockstep";
+import { lockstep3hShadowTags, lockstepShadowTags, universeLsi3h, type LockstepState } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
 import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 import { buildTradeEnrichment } from "./paperTrading";
-// Factor-exposure cap (2026-09-23) — pure beta estimator + signed net exposure.
-import {
-  estimateBtcBeta,
-  netBtcBeta,
-  signedBeta,
-  betaCapBlocks,
-  BTC_BETA_FALLBACK,
-} from "../lib/btc-beta";
+import { estimateBtcBeta, netBtcBeta, signedBeta, betaCapBlocks, BTC_BETA_FALLBACK } from "../lib/btc-beta";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
-import {
-  resolveConfig,
-  computeLayer2Signal,
-  resolveFundingRate,
-  evaluateChaseGuard,
-  mergePendingSignal,
-  type PendingSignal,
-} from "../lib/layer2-signal";
-import {
-  computeOrderSize,
-  expectedExitPrice,
-  estimateExit,
-  expectedMarketExitPrice,
-  recordLiveCloseWrite,
-  maxSafeLeverage,
-  dealSidesFor,
-  matchLiveDealVolume,
-  matchPositionEntry,
-  nameExitFromFill,
-  LIVE_TAKER_FEE,
-} from "../lib/live-math";
+import { resolveConfig, computeLayer2Signal, resolveFundingRate, evaluateChaseGuard, mergePendingSignal, type PendingSignal } from "../lib/layer2-signal";
+import { computeOrderSize, expectedExitPrice, estimateExit, expectedMarketExitPrice, recordLiveCloseWrite, maxSafeLeverage, dealSidesFor, matchLiveDealVolume, matchPositionEntry, nameExitFromFill, LIVE_TAKER_FEE } from "../lib/live-math";
 import { advisorVetoForMode } from "../lib/htf-advisor";
 import { computeLiveBreakerState } from "../lib/live-breaker";
 import { toMexcSymbol, fromMexcSymbol } from "../lib/tracked-pairs";
 
-const MEXC_HOST = "https://contract.mexc.com"; // durable lifecycle
+const MEXC_HOST = "https://contract.mexc.com";
 const COOLDOWN_MS = 60 * 60_000; // 1h cooldown between entries per pair (same as paper)
 const STALE_METRICS_MAX_AGE_MS = 8 * 60_000; // same freshness gate as strategyEngine
 const PARALLEL_BATCH_SIZE = 6;
 const EMA_KLINE_BARS = 400;
 const EMA_MIN_BARS = 60;
-const TICK_LEASE_MS = 25 * 60_000;
-// HTF advisor freshness gate (2026-09-08, mirrors strategyEngine): the
-// advisor cron runs 1 min after each 4H close (6 runs/day). A doc older than
-// ~5h means the cron missed or the deployment is stalled — the gate FAILS
-// OPEN (no vetoes) rather than enforcing divergence flags computed against
-// 3-day-old bars.
+const TICK_LEASE_MS = 25 * 60_000; // run guard
 const ADVISOR_MAX_AGE_MS = 5 * 60 * 60 * 1000;
-// Dead-bracket backstop (2026-09): if a breached exchange-bracket row is
-// still open this long after the level was first crossed, the exchange stop
-// is presumed dead (canceled on the exchange) and the exit tick closes the
-// position at market instead of letting it ride past its SL indefinitely.
 export const BRACKET_BACKSTOP_MS = 10 * 60_000;
-// Sizing + exit-estimate arithmetic (incl. the taker-fee / exit-slip
-// constants) lives in src/lib/live-math.ts — pure and unit-tested.
-
-// Module-level contract-detail cache (contract sizes change rarely).
 const metaCache = new Map<string, { meta: ContractMeta; at: number }>();
 const META_TTL_MS = 6 * 60 * 60 * 1000;
 
@@ -96,9 +43,6 @@ interface ContractMeta {
   maxVol: number;
   volUnit: number;
   priceUnit: number; // price tick (e.g. 0.01) — stop prices must land on it
-  /** Contract's max leverage — MEXC rejects the order outright when the
-   *  payload exceeds it (error 2006: WIF caps at 50x while the account
-   *  defaults to 60x). Clamped before sizing + order submission. */
   maxLeverage: number;
 }
 
@@ -108,11 +52,7 @@ function creds(): { key: string; secret: string } | null {
   return key && secret ? { key, secret } : null;
 }
 
-// ── Signed private request (contract.mexc.com v1 header signing) ──
 
-// Exported (2026-09-20) so the R-lock exit pass (convex/rLockExit.ts) can
-// market-close a live position on the same signed v1 path without carrying a
-// second copy of the header-signing code.
 class MexcRequestError extends Error {
   readonly ambiguous: boolean;
   readonly httpStatus?: number;
@@ -130,7 +70,6 @@ class MexcRequestError extends Error {
   }
 }
 
-/** True only when MEXC explicitly rejected the request; network/5xx failures stay unknown. */
 export function isDefinitiveMexcError(error: unknown): boolean {
   return error instanceof MexcRequestError && !error.ambiguous;
 }
@@ -142,15 +81,10 @@ export async function privateRequest(
 ): Promise<any> {
   const c = creds();
   if (!c) throw new Error("MEXC credentials missing (set MEXC_API_KEY + MEXC_API_SECRET)");
-  // Legacy/manual close callers did not send an external id. Give every market
-  // close a short-window idempotency key so an overlapping retry is collapsed
-  // by MEXC instead of becoming a second opposite-side order. Durable callers
-  // already provide their close-intent id and are left untouched.
   if (method === "POST" && path.endsWith("/order/create") && body && (body.side === 2 || body.side === 4) && !body.externalOid) {
-    body = {
-      ...body,
-      externalOid: `legacy-close-${body.symbol}-${body.side}-${body.vol}-${Math.floor(Date.now() / 30_000)}`,
-    };
+    throw new MexcRequestError("unfenced live close rejected: durable close intent required", {
+      ambiguous: false,
+    });
   }
   const reqTime = String(Date.now());
   let paramString = "";
@@ -222,19 +156,12 @@ export async function fetchOrderStatus(orderId: string | number): Promise<any | 
   }
 }
 
-/** MEXC order states: 1 pending, 2 unfilled, 3 filled, 4 cancelled, 5 invalid. */
 export type MexcOrderState = 1 | 2 | 3 | 4 | 5;
 export function orderStateOf(order: any): MexcOrderState | null {
   const n = Number(order?.state ?? order?.status);
   return n === 1 || n === 2 || n === 3 || n === 4 || n === 5 ? n : null;
 }
 
-/**
- * Fetch an order without collapsing an exchange ambiguity into "not found".
- * The old helper returned null for every failure, which made a lost response
- * indistinguishable from a definitively cancelled order and allowed an unsafe
- * retry. Reconciliation uses this shape to keep the intent fenced.
- */
 export async function inspectOrder(
   orderId: string | number | null | undefined,
   coin: string,
@@ -277,7 +204,6 @@ export async function inspectOrder(
   }
 }
 
-/** Find a recent order by its stable external id when the orderId write was lost. */
 export async function findOrderByExternalOid(
   coin: string,
   externalOid: string,
@@ -297,10 +223,6 @@ export async function findOrderByExternalOid(
       : Array.isArray(data?.resultList)
         ? data.resultList
         : [];
-    // MEXC deployments have been observed returning a short platform prefix
-    // in front of the client id. Match the stable suffix as well as equality;
-    // the timestamp+coin id remains long enough that this cannot collide with a
-    // different signal in the bounded history window.
     return rows.find((row) => {
       const value = String(row?.externalOid ?? "");
       return value === externalOid || value.endsWith(externalOid);
@@ -310,7 +232,6 @@ export async function findOrderByExternalOid(
   }
 }
 
-/** Untriggered TP/SL rows are the source of truth for bracket reconciliation. */
 export async function fetchOpenStopOrders(
   coin: string,
   positionId?: string | number | null,
@@ -337,7 +258,6 @@ export async function fetchOpenStopOrders(
   }
 }
 
-// Recent fills are used to reconstruct off-engine exits.
 export async function fetchRecentDeals(
   coin: string,
   sinceMs: number,
@@ -345,9 +265,6 @@ export async function fetchRecentDeals(
   const rows: any = await privateRequest(
     "GET",
     "/api/v1/private/order/list/order_deals/v3",
-    // Params MUST go through privateRequest's body→sorted-query-string path:
-    // the signature covers the request param string, so embedding them in the
-    // path fails with 602 Confirming-signature-failed.
     {
       symbol: toMexcSymbol(coin),
       start_time: sinceMs,
@@ -356,7 +273,6 @@ export async function fetchRecentDeals(
       page_size: 200,
     },
   );
-  // Accept both the documented envelope and the live bare-array response.
   const list: any[] = Array.isArray(rows)
     ? rows
     : Array.isArray(rows?.resultList)
@@ -372,8 +288,7 @@ export async function fetchRecentDeals(
   }));
 }
 
-// Reconstruct exchange PnL from close-side fills.
-async function reconstructClosedPnl(
+export async function reconstructClosedPnl(
   trade: {
     coin: string;
     type: string;
@@ -393,9 +308,6 @@ async function reconstructClosedPnl(
 } | null> {
   try {
     const sides = dealSidesFor(trade.type === "LONG" ? "LONG" : "SHORT");
-    // Fetch BOTH legs once, but bind them to THIS trade. The old -60s window
-    // could include the previous same-pair trade's stop when a pair re-entered
-    // immediately; its close-side fills then looked like this row's exit.
     const all = await fetchRecentDeals(trade.coin, Math.max(0, trade.entryTime));
     const closeMatches = matchLiveDealVolume(all, {
       side: sides.close,
@@ -417,11 +329,6 @@ async function reconstructClosedPnl(
     if (volSum <= 0) return null;
     const exitPrice = volPxVw / volSum;
 
-    // ── Entry leg (2026-09-22 fee fix)─────────────────────────────
-    // The exchange charges the taker fee on BOTH fills. Recorded fees used to
-    // be close-leg-only (measured ratio 0.433 vs the exact 1.000 on rows closed
-    // by the engine, i.e. a ~26% under-count of the true bill), which made the
-    // live book look cheaper than it is.
     const openMatches = matchLiveDealVolume(all, {
       side: sides.open,
       entryTime: trade.entryTime,
@@ -434,19 +341,12 @@ async function reconstructClosedPnl(
       openFeesUsd += deal.fee * frac;
       openVol += take;
     }
-    // The entry fills can fall outside the fetched page (200-deal cap, window
-    // anchored on entryTime). Charge the estimate's per-side fee on whatever
-    // volume was NOT recovered rather than silently under-counting again — this
-    // is exactly the failure the fix is about.
     const missingOpenVol = Math.max(0, trade.volContracts - openVol);
     if (missingOpenVol > 0) {
       const px = trade.entryPrice > 0 ? trade.entryPrice : exitPrice;
       openFeesUsd += missingOpenVol * px * LIVE_TAKER_FEE;
     }
     const feesUsd = openFeesUsd + closeFeesUsd;
-    // R denominator = the risk the row committed: |entry − SL| × position
-    // size (vol × contractSize). Falls back to 2% of notional when SL or
-    // contract meta is unavailable — same convention as the exit estimates.
     const slDist = Math.abs(trade.entryPrice - trade.slPrice);
     let riskUsd = 0;
     if (slDist > 0) {
@@ -465,13 +365,6 @@ async function reconstructClosedPnl(
   }
 }
 
-/**
- * One-shot backfill (2026-09-09): reconstruct REAL pnl for live ledger rows
- * that were closed outside the engine (manual closes on MEXC / exchange-side
- * TP-SL) and currently read $0.00. Runs inside Convex so the deployment's
- * MEXC credentials are available; patches rows via patchLiveTradePnl.
- * Idempotent — rows already carrying pnlUsd are skipped.
- */
 export const backfillLivePnlFromDeals = action({
   args: {},
   handler: async (ctx): Promise<{ scanned: number; patched: number; skipped: number; lines: string[] }> => {
@@ -523,9 +416,6 @@ export const backfillLivePnlFromDeals = action({
         volPxVw += deal.price * take;
         volSum += take;
       }
-      // ENTRY-leg fee (2026-09-22). The close walk is deliberately filtered to
-      // the close side, so the entry commission has to be matched separately.
-      // Missing entry fills are estimated rather than silently omitted.
       const openSide = dealSidesFor(t.type === "LONG" ? "LONG" : "SHORT").open;
       const openMatches = matchLiveDealVolume(rawDeals, {
         side: openSide,
@@ -569,7 +459,6 @@ export const backfillLivePnlFromDeals = action({
   },
 });
 
-// ── Public helpers ──
 
 export async function contractMeta(coin: string): Promise<ContractMeta> {
   const cached = metaCache.get(coin);
@@ -586,7 +475,6 @@ export async function contractMeta(coin: string): Promise<ContractMeta> {
     minVol: Number(row?.minVol ?? 1) || 1,
     maxVol: Number(row?.maxVol ?? 10_000_000) || 10_000_000,
     volUnit: Number(row?.volUnit ?? 1) || 1,
-    // Missing/zero maxLeverage → MEXC's global per-order cap (125).
     maxLeverage: Number(row?.maxLeverage) > 0 ? Number(row.maxLeverage) : 125,
     priceUnit:
       rawUnit > 0
@@ -599,7 +487,6 @@ export async function contractMeta(coin: string): Promise<ContractMeta> {
   return meta;
 }
 
-/** USDT futures account assets — tolerant of field-name drift. */
 async function fetchAssets(): Promise<{
   balanceUsd: number;
   walletBalanceUsd: number;
@@ -611,10 +498,6 @@ async function fetchAssets(): Promise<{
     (r: any) => String(r?.currency ?? r?.coin ?? "").toUpperCase() === "USDT",
   );
   const num = (x: any) => (x == null || isNaN(Number(x)) ? 0 : Number(x));
-  // Docs (get-all-account-assets): equity / cashBalance / availableBalance /
-  // positionMargin — there is NO walletBalance field. Equity is the true
-  // account value (available + margin + unrealized), the correct basis for
-  // risk sizing; fall back to available + margin only if it's absent.
   const equity = usdt ? num(usdt.equity) : 0;
   const avail = usdt ? num(usdt.availableBalance) : 0;
   const margin = usdt ? num(usdt.positionMargin) : 0;
@@ -627,9 +510,6 @@ async function fetchAssets(): Promise<{
   return { balanceUsd: balance, walletBalanceUsd: wallet, currencies };
 }
 
-/** Current open positions, mapped to a presence key: "SYMBOL_sideNum". */
-// Exported (2026-09-20) for the R-lock exit pass (convex/rLockExit.ts), which
-// needs the same exchange-truth position sizes before market-closing a rung.
 export async function fetchOpenPositions(): Promise<
   Map<string, { vol: number; avgPrice: number; positionId: string | number | null }>
 > {
@@ -642,24 +522,11 @@ export async function fetchOpenPositions(): Promise<
     const vol = Number(r?.holdVol ?? r?.vol ?? r?.volume ?? r?.positionVol ?? 0);
     if (!(vol > 0)) continue;
     const sideNum = Number(r?.side ?? r?.positionType ?? 0);
-    // Docs (get-open-positions): the average-fill fields are holdAvgPrice /
-    // openAvgPrice (plus holdAvgPriceFullyScale). Keep the generic keys as a
-    // tolerant fallback but read the real ones first — the entry-refinement
-    // and PnL estimates depend on this being the exchange's actual fill.
     const avgPrice = Number(
       r?.holdAvgPrice ?? r?.openAvgPrice ?? r?.holdAvgPriceFullyScale ?? r?.avgPrice ?? r?.averagePrice ?? 0,
     );
     const positionId = r?.positionId ?? r?.id ?? null;
     map.set(`${symbol}_${sideNum}`, { vol, avgPrice, positionId });
-    // Fallback key without side ONLY when the side field is ambiguous
-    // (2026-09-24 live stop audit). The `_0` shadow used to be written for
-    // EVERY row, so in a hedge-mode account it held whichever row was
-    // processed last — and any consumer falling back to `${sym}_0` after
-    // missing its own side's key could match the OPPOSITE side's position:
-    // sizing a close from it, refining its entry from the wrong fill, or
-    // anchoring this trade's TP/SL bracket to it. A known side now lands ONLY
-    // under its exact key, so `${sym}_0` can never mean "the other side"; the
-    // fallback keeps its original meaning (side field genuinely ambiguous).
     if (sideNum !== 1 && sideNum !== 2) map.set(`${symbol}_0`, { vol, avgPrice, positionId });
   }
   return map;
@@ -697,7 +564,6 @@ export async function inspectOpenStopOrders(
   }
 }
 
-/** Return the first untriggered stop order for one exact position. */
 export async function findOpenStopOrder(
   coin: string,
   positionId: string | number | null | undefined,
@@ -803,9 +669,6 @@ async function settleCloseIntent(args: {
     return { sent: true, intentId: args.intentId, orderId: args.orderId, writeState, ledgerSubmitted: true };
   }
 
-  // A lost order response can still be recoverable from deal history after the
-  // position disappeared. Never mark the row closed without a fill/position
-  // observation.
   if (absentAfterSuccessfulFetch && state !== 1 && state !== 2) {
     const recon = await reconstructClosedPnl({
       coin: args.trade.coin,
@@ -845,7 +708,6 @@ async function settleCloseIntent(args: {
   };
 }
 
-/** Reconcile all active close intents before a new close may be considered. */
 export async function reconcileLiveCloseIntents(ctx: any): Promise<{
   checked: number;
   settled: number;
@@ -879,13 +741,6 @@ export async function reconcileLiveCloseIntents(ctx: any): Promise<{
   return summary;
 }
 
-/**
- * The only live market-close path. Claiming the intent is a database fence:
- * overlapping R-lock, settlement, and manual-close workers cannot both submit
- * an order for the same ledger row. The order is then acknowledged separately
- * from settlement, so a lost response or failed ledger write remains
- * reconciliable instead of becoming a retry that can open the opposite side.
- */
 export async function submitLiveMarketClose(args: {
   ctx: any;
   trade: any;
@@ -928,8 +783,6 @@ export async function submitLiveMarketClose(args: {
       side: args.side === "LONG" ? 4 : 2,
       type: 5,
       openType: 1,
-      // Stable across retries and recovery; MEXC can use it to collapse a
-      // duplicate request even when our first HTTP response was lost.
       externalOid: claim.intentId,
     });
   } catch (e: any) {
@@ -977,9 +830,6 @@ export async function submitLiveMarketClose(args: {
     };
   }
 
-  // A market response is not a fill. Settle only from an acknowledged filled
-  // order or a successful exchange-side absence/reconstruction; otherwise the
-  // submitted intent remains fenced for the next reconciliation pass.
   const settled = await settleCloseIntent({
     ctx: args.ctx,
     trade: { ...args.trade, closeRequestedVol: args.closeVol },
@@ -995,25 +845,15 @@ export async function submitLiveMarketClose(args: {
   return settled;
 }
 
-// ── Protective-bracket helpers (post-fill TP/SL by position) ──
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Round a stop/TP price onto the contract's tick (MEXC rejects off-tick
- *  stop prices with 5003 "The price of stop-limit order error"). */
 function roundPrice(px: number, unit: number): number {
   if (!(unit > 0)) return px;
   const f = Math.round(1 / unit);
   return Math.round(px * f) / f;
 }
 
-/**
- * Attach the exchange-side TP/SL bracket to an OPEN position via the
- * dedicated by-position endpoint (/api/v1/private/stoporder/place). Market
- * TP/SL types (0) — no limit order prices needed; lossTrend/profitTrend 1 =
- * latest-price triggers. Failure is non-fatal: the caller falls back to a
- * monitor-managed entry.
- */
 export async function attachBracket(args: {
   pair: string;
   positionId: string | number | null;
@@ -1021,15 +861,16 @@ export async function attachBracket(args: {
   slPrice: number;
   tpPrice: number;
   priceUnit: number;
+  intentId?: string;
 }): Promise<{ ok: boolean; error?: string; ambiguous?: boolean; slPrice?: number; tpPrice?: number }> {
+  if (!args.intentId) {
+    return { ok: false, error: "bracket placement requires a durable intent claim", ambiguous: false };
+  }
   if (args.positionId == null) {
     return { ok: false, error: "no positionId on position row", ambiguous: false };
   }
   const slPrice = roundPrice(args.slPrice, args.priceUnit);
   const tpPrice = roundPrice(args.tpPrice, args.priceUnit);
-  // Adopt an already-resting bracket before POSTing a second one. The ledger
-  // claim is still authoritative, but this exchange-side preflight closes the
-  // duplicate-attachment window for legacy callers that predate the claim.
   const existing = await inspectOpenStopOrders(args.pair, args.positionId);
   if (existing.ambiguous) {
     return { ok: false, error: existing.error ?? "stop-order query unresolved", ambiguous: true };
@@ -1064,18 +905,6 @@ export async function attachBracket(args: {
   }
 }
 
-/**
- * Poll open positions for OUR just-filled entry — matched SIDE-AWARE on exact
- * map keys (2026-09-24 stop audit, matchPositionEntry). The old match was
- * "first key whose string starts with the symbol", which could hand the
- * bracket attach the OPPOSITE side's row (or its `${sym}_0` shadow) in a
- * hedge-mode account — i.e. anchor another trade's TP/SL to the wrong
- * position. The caller verified no open position existed on the coin before
- * ordering, so the side-matched row is this fill. Gives the bracket the
- * exchange's actual average fill + positionId. Returns null if the row hasn't
- * appeared within the poll window (~2.4s) — the caller then records a
- * monitor-managed entry.
- */
 async function findNewPosition(
   pair: string,
   sideNum: 1 | 2,
@@ -1127,17 +956,16 @@ function orderFill(order: any): { price: number; vol: number; positionId?: strin
   return { price, vol, ...(positionId != null ? { positionId } : {}) };
 }
 
-/**
- * Fence every bracket attachment through one claim and one acknowledged ledger
- * write. An existing MEXC stop is adopted before POSTing anything; an ambiguous
- * stop query or ambiguous placement remains `unknown` and therefore blocks a
- * duplicate placement on the next pass.
- */
-async function ensureLiveBracket(args: {
+export async function ensureLiveBracket(args: {
   ctx: any;
   trade: any;
   position: { vol: number; positionId: string | number | null; avgPrice: number };
-}): Promise<{ state: "attached" | "pending" | "failed" | "unmanaged"; detail?: string }> {
+}): Promise<{
+  state: "attached" | "pending" | "failed" | "unmanaged";
+  detail?: string;
+  slPrice?: number;
+  tpPrice?: number;
+}> {
   const { ctx, trade, position } = args;
   if (trade.exchangeStop === true || trade.bracketIntentStatus === "attached") {
     return { state: "attached" };
@@ -1171,7 +999,7 @@ async function ensureLiveBracket(args: {
       positionId: position.positionId,
     });
     return ack?.ok
-      ? { state: "attached", detail: "adopted existing exchange bracket" }
+      ? { state: "attached", detail: "adopted existing exchange bracket", slPrice, tpPrice }
       : { state: "pending", detail: ack?.reason ?? "existing bracket ledger write pending" };
   }
 
@@ -1192,6 +1020,7 @@ async function ensureLiveBracket(args: {
       slPrice: trade.slPrice,
       tpPrice: trade.tpPrice,
       priceUnit: meta.priceUnit,
+      intentId,
     });
     if (!attach.ok || attach.slPrice == null || attach.tpPrice == null) {
       await ctx.runMutation(api.liveEngine.markLiveBracketFailed, {
@@ -1210,7 +1039,7 @@ async function ensureLiveBracket(args: {
       positionId: position.positionId,
     });
     return ack?.ok
-      ? { state: "attached" }
+      ? { state: "attached", slPrice: attach.slPrice, tpPrice: attach.tpPrice }
       : { state: "pending", detail: ack?.reason ?? "accepted bracket not acknowledged in ledger" };
   } catch (e: any) {
     const definitive = isDefinitiveMexcError(e);
@@ -1224,11 +1053,6 @@ async function ensureLiveBracket(args: {
   }
 }
 
-/**
- * Resolve durable entry intents against MEXC before any new entry is allowed to
- * use the pair. This is deliberately a separate pass: an exchange order can be
- * filled even when its HTTP response or the following ledger write was lost.
- */
 export async function reconcilePendingLiveEntries(ctx: any): Promise<{
   checked: number;
   opened: number;
@@ -1286,9 +1110,6 @@ export async function reconcilePendingLiveEntries(ctx: any): Promise<{
       continue;
     }
 
-    // A filled order is authoritative even if the position has already been
-    // closed between polls. Recording the open transition first preserves the
-    // intent identity; the normal exit reconciler will settle it if absent.
     if (state === 3 || pos || fill) {
       const fillPrice = pos?.avgPrice && pos.avgPrice > 0 ? pos.avgPrice : fill?.price;
       if (typeof fillPrice !== "number" || !Number.isFinite(fillPrice) || fillPrice <= 0) {
@@ -1304,8 +1125,8 @@ export async function reconcilePendingLiveEntries(ctx: any): Promise<{
         : intent.notionalUsd;
       const marginUsd = notionalUsd / Math.max(1, intent.leverage);
       const positionId = pos?.positionId ?? fill?.positionId;
-      const rec: any = await ctx.runMutation(api.liveEngine.recordLiveEntry, {
-        intentId: intent._id,
+      const rec: any = await ctx      .runMutation(api.liveEngine.recordLiveEntry, {
+      intentId: intent._id,
         coin: intent.coin,
         type: side,
         entryTime: intent.entryTime,
@@ -1360,8 +1181,6 @@ export async function reconcilePendingLiveEntries(ctx: any): Promise<{
       continue;
     }
 
-    // No order and no position is not proof of rejection. Keep the intent
-    // fenced and let the next pass repeat the history/position lookup.
     if (inspected.ambiguous || state == null) {
       await ctx.runMutation(api.liveEngine.markLiveEntryIntentError, {
         id: intent._id,
@@ -1388,7 +1207,6 @@ function fmtUsd(n: number): string {
   return `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
-// ── Probe (Test connection) ──
 
 export const probeLiveConnection = action({
   args: {},
@@ -1408,9 +1226,7 @@ export const probeLiveConnection = action({
         };
       }
       const [assets, positions] = await Promise.all([fetchAssets(), fetchOpenPositions()]);
-      // Count unique symbols (each row is stored under two keys: `SYM_side`
-      // plus the `SYM_0` fallback — a raw .size would double-count).
-      const openCount = new Set([...positions.keys()].map((k) => k.replace(/_\d+$/, ""))).size;
+        const openCount = new Set([...positions.keys()].map((k) => k.replace(/_\d+$/, ""))).size;
       const detail =
         `USDT balance ${fmtUsd(assets.balanceUsd)} · wallet ${fmtUsd(assets.walletBalanceUsd)} · ` +
         `${openCount} open position row(s) · assets: ${assets.currencies.slice(0, 8).join(", ") || "none"}`;
@@ -1445,7 +1261,6 @@ export const probeLiveConnection = action({
   },
 });
 
-// ── Per-pair scan (parity with strategyEngine.processPair) ──
 
 async function processPairLive(
   ctx: any,
@@ -1458,349 +1273,82 @@ async function processPairLive(
   openCoinSet: Set<string>,
   recentTimes: Map<string, number>,
   pendingSignals: Map<string, PendingSignal>, // chase-guard anchors (shared per tick)
-  // Shared per-tick exposure state. `used/max` is the position-count cap;
-  // `netBeta/betaCap` is the factor-exposure cap (2026-09-23) — the SIGNED sum
-  // of admitted positions' BTC beta, so a hedged book may hold more positions
-  // than a one-sided one at the same correlated exposure. `betaCap <= 0`
-  // disables it and no beta is even measured (zero extra I/O).
   cap: { max: number; used: number; betaCap?: number; netBeta?: number },
   errors: {
     count: number;
     messages: string[];
     log: { time: number; pair: string; message: string }[];
   },
-  advisorMap: Record<string, any> | null, // HTF advisor verdicts (shared per tick, fails open)
-  advisor1hMap?: Record<string, any> | null, // 1H advisor verdicts (2026-09-12, optional layer)
-  btcRegime?: BtcRegime, // BTC 4h regime verdict (layer2-v3, computed once per tick; undefined = fail-open)
-  // BTC's own closed 15m closes for the beta regression — fetched ONCE per
-  // tick and shared by every pair. Empty/omitted when the cap is off, in which
-  // case no beta is measured and the gate is a no-op.
+  advisorMap: Record<string, any> | null,
+  advisor1hMap?: Record<string, any> | null,
+  btcRegime?: BtcRegime,
   btcCloses?: readonly { openTime: number; close: number }[],
-  // Shared per-tick UBI reading (2026-09-23, shadow-only — ubiCache.ts).
   ubiState?: UniverseShadowTick | null,
-  // Shared per-tick 4h LSI reading (2026-09-24, shadow-only — src/lib/lockstep.ts).
   lsiState?: LockstepState | null,
-  // Shared per-tick 3h LSI candidate reading (shadow-only).
   lsi3hState?: LockstepState | null,
 ): Promise<{ pair: string; result: string; entered: boolean; pending?: boolean }> {
   try {
-    // Cooldown (1h per pair since last live entry on this coin).
     const lastTime = recentTimes.get(pair);
     if (lastTime && now - lastTime < COOLDOWN_MS) {
       const left = Math.round((COOLDOWN_MS - (now - lastTime)) / 60_000);
       return { pair, result: `${pair}: cooldown (${left}m left)`, entered: false };
     }
 
-    // Blocklist BEFORE the kline fetch (parity with paper's free pre-check):
-    // a live-only restriction list must not pay for its blocked pairs' 15m
-    // candles (~2,000 MEXC calls/day saved at a 21-coin list).
     if ((cfg.blocklist ?? []).includes(pair)) {
       return { pair, result: `${pair}: blocked — on config blocklist`, entered: false };
     }
 
-    // Fetch 15m candles for EMA scoring (identical to paper Layer 2).
     const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
     if (!klines || klines.length < EMA_MIN_BARS) {
-      return { pair, result: `${pair}: skip (only ${klines?.length ?? 0}/${EMA_MIN_BARS} candles)`, entered: false };
+      return { pair, result: `${pair}: skip (candles ${klines?.length ?? 0}/${EMA_MIN_BARS})`, entered: false };
     }
-    // CANDLE INTEGRITY (audit fix 2026-09-11): fail CLOSED on partial/gappy
-    // or impossible candle data before any signal math or a real order.
     const integrity = validateKlines(klines, { intervalMs: 15 * 60_000, minBars: EMA_MIN_BARS, now });
     if (!integrity.ok) {
       return { pair, result: `${pair}: skip — bad candle data (${integrity.reason})`, entered: false };
     }
     const closes = klines.map((k: any) => k.close);
 
-    // Deterministic signal key = newest CLOSED 15m bar (same rule as paper).
     const signalBarTime = resolveSignalBarTime(klines);
     if (signalBarTime == null) {
-      return { pair, result: `${pair}: skip (no valid closed signal bar)`, entered: false };
+      return { pair, result: `${pair}: skip (no closed bar)`, entered: false };
     }
     const entrySession = sessionOf(signalBarTime);
-
-    const signal = computeLayer2Signal(
-      closes,
-      metrics.imbalance,
-      metrics.flowBias,
-      resolveFundingRate(metrics.fundingRate, metrics.fundingValid),
-      metrics.atrPct,
-      metrics.candleRangePct,
-      metrics.spreadPct,
-      metrics.vol24h,
-      cfg,
-    );
+    const signal = computeLayer2Signal(closes, metrics.imbalance, metrics.flowBias, resolveFundingRate(metrics.fundingRate, metrics.fundingValid), metrics.atrPct, metrics.candleRangePct, metrics.spreadPct, metrics.vol24h, cfg);
     if (!signal.side) {
       return {
         pair,
-        result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}${signal.trendBlocked ? " · trend-gate veto" : ""}`,
+        result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})`,
         entered: false,
       };
     }
 
-    // H4/UBI/LSI shadow context is recorded on entries and never gates them.
-    const h4Shadow = await getH4ShadowCached(ctx, pair);
-    const shadowRsi7 = rsi7FromCloses(closes);
-    const shadowPullback =
-      extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct) <
-      PULLBACK_EXT_ATR;
-    const shadow = evalShadowTags({ h4: h4Shadow, rsi7: shadowRsi7, pullback: shadowPullback });
-    // Optional UBI shadow tag.
-    const ubiTags = ubiShadowTags(
-      ubiState?.value != null
-        ? { value: ubiState.value, pairs: ubiState.pairs ?? 0, computedAt: ubiState.computedAt }
-        : null,
-      signal.side,
-    );
-    // LSI lockstep tag (2026-09-24, SHADOW-ONLY — src/lib/lockstep.ts):
-    // taken while the universe's 15m returns moved as one block. Never blocks.
-    // The reading arrives either as its own argument (lsiState) or attached to
-    // the tick's UBI object (ubiCache.getUbiCached carries the LSI half so one
-    // call per tick serves both indicators). Take whichever is present.
-    const lsi: LockstepState | null =
-      lsiState ?? (ubiState as { lsi?: LockstepState | null } | null | undefined)?.lsi ?? null;
-    const lsi3h: LockstepState | null = universeLsi3h(lsi3hState, ubiState);
-    const lsiTags = lockstepShadowTags(lsi, signal.side);
-    const lsi3hTags = lockstep3hShadowTags(lsi3h, signal.side);
-    const shadowFields = {
-      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags],
-      // null readings stay absent — a missing reading is never rendered as zero.
-      ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
-      ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
-      ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
-      ...(ubiState?.value != null ? { ubiAtDecision: ubiState.value } : {}),
-      ...(lsi ? { lockstepAtDecision: lsi.value } : {}),
-      ...(lsi3h ? { lockstep3hAtDecision: lsi3h.value, lockstep3hComputedAt: lsi3h.computedAt } : {}),
-    };
-    // ── H4 QUALITY GATES (2026-09-23, PAPER + LIVE — user decision: "keep
-    // all the gates run for now, wire it in the live also; monitor at every
-    // journaling") ─────────────────────────────────────────────────────────
-    // Same four gates as the paper book, same code path (h4GateBlocks), same
-    // lab-measured defaults via resolveConfig. Placed AFTER the shadow
-    // context is computed (reuses h4Shadow/shadowRsi7 — no extra reads) and
-    // BEFORE the ticker fetch, so a blocked candidate skips that MEXC call
-    // exactly like every other veto here. Missing readings fail open.
-    {
-      const h4GateBlock = h4GateBlocks({
-        h4: h4Shadow,
-        extAtr: extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct),
-        rsi7: shadowRsi7,
-        side: signal.side,
-        cfg: {
-          h4VolClimaxBlock: cfg.h4VolClimaxBlock,
-          h4PullbackBigBlock: cfg.h4PullbackBigBlock,
-          h4PullbackDeadBlock: cfg.h4PullbackDeadBlock,
-          rsiHeatMax: cfg.rsiHeatMax,
-        },
-      });
-      if (h4GateBlock) {
-        return {
-          pair,
-          result: `${pair}: ${signal.side} blocked — ${h4GateBlock}`,
-          entered: false,
-        };
-      }
-    }
-    if (signal.side === "LONG" && !cfg.allowLong) {
-      return { pair, result: `${pair}: no LONG entry — long side disabled (manual switch)`, entered: false };
-    }
-    if (signal.side === "SHORT" && !cfg.allowShort) {
-      return { pair, result: `${pair}: no SHORT entry — short side disabled (manual switch)`, entered: false };
-    }
+    const h4Shadow=await getH4ShadowCached(ctx,pair), shadowRsi7=rsi7FromCloses(closes), shadowPullback=extAtrApprox(signal.side,closes[closes.length-1]??0,signal.emaSlow,metrics.atrPct)<PULLBACK_EXT_ATR, shadow=evalShadowTags({h4:h4Shadow,rsi7:shadowRsi7,pullback:shadowPullback}), ubiTags=ubiShadowTags(ubiState?.value!=null?{value:ubiState.value,pairs:ubiState.pairs??0,computedAt:ubiState.computedAt}:null,signal.side), lsi=(lsiState??(ubiState as {lsi?:LockstepState|null}|null|undefined)?.lsi??null) as LockstepState|null, lsi3h=universeLsi3h(lsi3hState,ubiState), lsiTags=lockstepShadowTags(lsi,signal.side), shadowFields:any={shadowTags:[...shadow.tags,...ubiTags,...lsiTags,...lockstep3hShadowTags(lsi3h,signal.side)]}; if(shadow.h4RangePct!=null)shadowFields.shadowH4RangePct=shadow.h4RangePct; if(shadow.h4VolLog2!=null)shadowFields.shadowH4VolLog2=shadow.h4VolLog2; if(shadow.rsi7!=null)shadowFields.shadowRsi7=shadow.rsi7; if(ubiState?.value!=null)shadowFields.ubiAtDecision=ubiState.value; if(lsi)shadowFields.lockstepAtDecision=lsi.value; if(lsi3h)Object.assign(shadowFields,{lockstep3hAtDecision:lsi3h.value,lockstep3hComputedAt:lsi3h.computedAt});
+
+    const h4GateBlock = h4GateBlocks({ h4: h4Shadow, extAtr: extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct), rsi7: shadowRsi7, side: signal.side, cfg: { h4VolClimaxBlock: cfg.h4VolClimaxBlock, h4PullbackBigBlock: cfg.h4PullbackBigBlock, h4PullbackDeadBlock: cfg.h4PullbackDeadBlock, rsiHeatMax: cfg.rsiHeatMax } });
+    if (h4GateBlock) return { pair, result: `${pair}: ${signal.side} blocked — ${h4GateBlock}`, entered: false };
+    if (signal.side === "LONG" && !cfg.allowLong) return { pair, result: `${pair}: LONG disabled`, entered: false };
+    if (signal.side === "SHORT" && !cfg.allowShort) return { pair, result: `${pair}: SHORT disabled`, entered: false };
     const allowedSessions = signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
-    if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) {
-      return { pair, result: `${pair}: no ${signal.side} entry — ${entrySession} session blocked (manual session filter)`, entered: false };
-    }
-    // HTF ADVISOR (2026-09-08, live): the same 4H divergence / volume-
-    // exhaustion veto layer as paper, enforced from the SHARED advisorTicks
-    // doc (the advisor cron computes votes once per 4H bar for all books).
-    // Per-side thresholds come from the LIVE config row — SHORT blocks on
-    // any single flag (replay: every flagged short lost), LONG needs the
-    // exhaustion confluence. advisorVetoFor fails open on missing/stale
-    // rows. Runs BEFORE the ticker fetch so a vetoed candidate skips that
-    // MEXC call.
-    if (cfg.advisorEnabled) {
-      const sideThreshold =
-        signal.side === "LONG" ? cfg.advisorLongThreshold : cfg.advisorShortThreshold;
-      // Advisor mode (2026-09-09): "pair" = the pair's own 4H verdict,
-      // "btc" = BTC's verdict alone, "both" = either blocks — the combo
-      // mode shipped on both books after the Sep 2-8 replay (804t · WR
-      // 58.5% · +579.7R vs 484.1R at the same 36.3R drawdown). BTC's row
-      // is keyed "BTC" in the shared advisorTicks doc.
-      const sideState = advisorVetoForMode(
-        advisorMap?.[pair],
-        advisorMap?.BTC,
-        signal.side,
-        sideThreshold,
-        (cfg as any).advisorMode ?? "both",
-      );
-      if (sideState.status === "veto") {
-        return {
-          pair,
-          result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.source === "btc" ? "BTC " : sideState.source === "pair+btc" ? "pair+BTC " : ""}${sideState.votes}/${sideThreshold} signals: ${sideState.reasons.join("; ")})`,
-          entered: false,
-        };
-      }
-    }
-    // 1H ADVISOR (2026-09-12): mirror of paper — same detector on 1H bars,
-    // own per-side thresholds (advisor1hLongThreshold / advisor1hShort-
-    // Threshold, falling back to the shared advisor thresholds), own INPUT
-    // MODE override (advisor1hMode, unset = the shared advisorMode), fails
-    // open on a stale/missing doc. Sits right after the 4H veto so a
-    // 1H-vetoed candidate also skips the ticker fetch.
-    if ((cfg as any).advisor1hEnabled) {
-      const sideThreshold1h =
-        signal.side === "LONG"
-          ? ((cfg as any).advisor1hLongThreshold ?? cfg.advisorLongThreshold)
-          : ((cfg as any).advisor1hShortThreshold ?? cfg.advisorShortThreshold);
-      const sideState1h = advisorVetoForMode(
-        advisor1hMap?.[pair],
-        advisor1hMap?.BTC,
-        signal.side,
-        sideThreshold1h,
-        (cfg as any).advisor1hMode ?? (cfg as any).advisorMode ?? "both",
-      );
-      if (sideState1h.status === "veto") {
-        return {
-          pair,
-          result: `${pair}: ${signal.side} blocked — 1H advisor veto (${sideState1h.source === "btc" ? "BTC " : sideState1h.source === "pair+btc" ? "pair+BTC " : ""}${sideState1h.votes}/${sideThreshold1h} signals: ${sideState1h.reasons.join("; ")})`,
-          entered: false,
-        };
-      }
-    }
-    // SHORT FLOW GATE (2026-09-09) — identical to paper, from the shared
-    // config: SHORT requires aggressive-seller confirmation on the L1 flow
-    // snapshot (flowBias < 0). Backtested on real Sep 2-8 signals with the
-    // combo advisor: flow-confirmed shorts 45-46% WR (+6.1R) vs 23% WR for
-    // the no-flow bucket; total +588.8R at the lowest drawdown measured
-    // (31.1R). flowBias exactly 0 (silent 5s snapshot) blocks. Runs before
-    // the ticker fetch so a blocked candidate skips that MEXC call.
-    if (signal.side === "SHORT" && cfg.shortFlowGate && (metrics.flowBias ?? 0) >= 0) {
-      const f = typeof metrics.flowBias === "number" ? metrics.flowBias.toFixed(2) : String(metrics.flowBias ?? "?");
-      // SILENT vs BALANCED (2026-09-22). flowBias is exactly 0 both when
-      // aggressive selling genuinely offsets buying and when the 5s window
-      // caught no trades at all — and the second case dominates, because the
-      // window is 5s while this tick is 5 minutes (68.5% of archived readings).
-      // The gate's measured behaviour is UNCHANGED (a silent reading still
-      // blocks, which is what the Sep 2-8 test chose); the reason now names the
-      // real cause, so a shortage of shorts is diagnosable instead of looking
-      // like absent sellers. This is very likely why the live book has ZERO
-      // shorts in 75 entries despite all short gates being enabled.
-      const flowSilent = metrics.flowValid === false;
-      return {
-        pair,
-        result: flowSilent
-          ? `${pair}: SHORT blocked — NO FLOW READING (empty 5s window; the flow gate needs visible aggressive sellers)`
-          : `${pair}: SHORT blocked — no sell-flow confirmation (flowBias ${f} ≥ 0; flow gate requires aggressive sellers)`,
-        entered: false,
-      };
-    }
-    // HTF trend gates (2026-09-06) — identical to paper, from the shared
-    // config. PRICE-VS-EMA semantics (2026-09-11, user spec): SHORT vetoed
-    // when the last CLOSED HTF close is ABOVE the HTF EMA; LONG vetoed when
-    // it is BELOW. TIMEFRAME SWAP (2026-09-13, both books): default "4h"
-    // (fetchHtfTrend4h — deep 240-bar SMA-seeded EMA, bit-identical to the
-    // swap analyzer); cfg.htfTf === "1h" restores the original ≤60-bar 1h
-    // read. Fail-open on missing/flat data, same as paper. Runs before the
-    // ticker/contract-meta calls so a blocked candidate skips that I/O.
-    const htfGateOn = signal.side === "SHORT" ? cfg.htfGateShort : cfg.htfGateLong;
-    const htfEma = signal.side === "SHORT" ? cfg.htfShortEma : cfg.htfLongEma;
-    const htfTf = cfg.htfTf === "1h" ? "1h" : "4h";
-    if (htfGateOn) {
-      // Bar-guarded cache (2026-09-16, cron I/O opt) — the same wiring the
-      // paper/proxy engines already use: the verdict depends ONLY on the
-      // newest CLOSED bar of the gate's timeframe, so re-fetching the series
-      // per pair on every 15m tick was pure waste. Hit = deterministic value
-      // from that bar (same htfVerdictOf); miss/stale/read error = the exact
-      // pre-cache fetch. Worst case therefore equals the old behavior, never
-      // a changed verdict.
-      const htfTfMs = htfTf === "1h" ? 60 * 60_000 : 4 * 60 * 60_000;
-      const htfExpectedBar = newestClosedBarOpen(htfTfMs, Date.now());
-      const htfCached: any = await ctx
-        .runQuery(api.htfCache.getHtf, { coin: pair, tf: htfTf, period: htfEma })
-        .catch(() => null);
-      let htf: "up" | "down" | "flat" | undefined;
-      if (htfCached && htfCached.barOpenTime >= htfExpectedBar) {
-        htf = htfVerdictOf({
-          ema: htfCached.ema,
-          close: htfCached.close,
-          barOpenTime: htfCached.barOpenTime,
-        });
-      } else {
-        const htfRaw =
-          htfTf === "1h"
-            ? await fetchHtfTrend1hRaw(pair, htfEma)
-            : await fetchHtfTrend4hRaw(pair, htfEma);
-        htf = htfRaw ? htfVerdictOf(htfRaw) : undefined;
-        if (htfRaw) {
-          await ctx
-            .runMutation(api.htfCache.putHtf, {
-              coin: pair,
-              tf: htfTf,
-              period: htfEma,
-              barOpenTime: htfRaw.barOpenTime,
-              ema: htfRaw.ema,
-              close: htfRaw.close,
-            })
-            .catch(() => {});
-        }
-      }
-      const tfLabel = htfTf === "1h" ? "1H" : "4H";
-      if (signal.side === "SHORT" && htf === "up") {
-        return { pair, result: `${pair}: SHORT blocked — last ${tfLabel} close ABOVE ${tfLabel} EMA ${htfEma} (HTF gate, price-vs-EMA)`, entered: false };
-      }
-      if (signal.side === "LONG" && htf === "down") {
-        return { pair, result: `${pair}: LONG blocked — last ${tfLabel} close BELOW ${tfLabel} EMA ${htfEma} (HTF gate, price-vs-EMA)`, entered: false };
-      }
-    }
-    if (openCoinSet.has(pair)) {
-      return { pair, result: `${pair}: skip — open live position already exists`, entered: false };
-    }
-    if (!(balanceUsd > 0)) {
-      return { pair, result: `${pair}: skip — no USDT balance on exchange`, entered: false };
-    }
-    // BTC regime side gate (2026-09-13, layer2-v3): identical to paper —
-    // block LONG while BTC's 4h EMA75 slope is chop, SHORT while it is up.
-    // Verdict computed once per tick, causal (closed bars), fail-open.
-    if (btcRegime && btcRegimeBlocks(btcRegime.regime, signal.side)) {
-      return {
-        pair,
-        result: `${pair}: ${signal.side} blocked — BTC 4h regime ${btcRegime.regime} (slope ${btcRegime.slopePct.toFixed(2)}%)`,
-        entered: false,
-      };
-    }
-    // DOWN-BLOCK (2026-09-14, layer2-v4): identical to paper — block BOTH
-    // sides in regime "down" (layer2-only; the proxy never reads this).
-    if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
-      return {
-        pair,
-        result: `${pair}: ${signal.side} blocked — BTC 4h regime DOWN-BLOCK (slope ${btcRegime.slopePct.toFixed(2)}%)`,
-        entered: false,
-      };
-    }
+    if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) return { pair, result: `${pair}: ${entrySession} session blocked`, entered: false };
+    if(cfg.advisorEnabled){const threshold=signal.side==="LONG"?cfg.advisorLongThreshold:cfg.advisorShortThreshold,veto=advisorVetoForMode(advisorMap?.[pair],advisorMap?.BTC,signal.side,threshold,(cfg as any).advisorMode??"both");if(veto.status==="veto")return{pair,result:`${pair}: ${signal.side} blocked — HTF advisor veto (${veto.votes}/${threshold})`,entered:false};}
+    if((cfg as any).advisor1hEnabled){const threshold=signal.side==="LONG"?((cfg as any).advisor1hLongThreshold??cfg.advisorLongThreshold):((cfg as any).advisor1hShortThreshold??cfg.advisorShortThreshold),veto=advisorVetoForMode(advisor1hMap?.[pair],advisor1hMap?.BTC,signal.side,threshold,(cfg as any).advisor1hMode??(cfg as any).advisorMode??"both");if(veto.status==="veto")return{pair,result:`${pair}: ${signal.side} blocked — 1H advisor veto (${veto.votes}/${threshold})`,entered:false};}
+    if(signal.side==="SHORT"&&cfg.shortFlowGate&&(metrics.flowBias??0)>=0){const f=typeof metrics.flowBias==="number"?metrics.flowBias.toFixed(2):String(metrics.flowBias??"?"),flowSilent=metrics.flowValid===false;return{pair,result:flowSilent?`${pair}: SHORT blocked — no flow reading`:`${pair}: SHORT blocked — no sell flow (${f})`,entered:false};}
+    const htfGateOn=signal.side==="SHORT"?cfg.htfGateShort:cfg.htfGateLong, htfEma=signal.side==="SHORT"?cfg.htfShortEma:cfg.htfLongEma, htfTf=cfg.htfTf==="1h"?"1h":"4h";
+    if(htfGateOn){const tfMs=htfTf==="1h"?60*60_000:4*60*60_000,expected=newestClosedBarOpen(tfMs,Date.now()),cached:any=await ctx.runQuery(api.htfCache.getHtf,{coin:pair,tf:htfTf,period:htfEma}).catch(()=>null);let htf:"up"|"down"|"flat"|undefined;if(cached&&cached.barOpenTime>=expected)htf=htfVerdictOf(cached);else{const raw=htfTf==="1h"?await fetchHtfTrend1hRaw(pair,htfEma):await fetchHtfTrend4hRaw(pair,htfEma);htf=raw?htfVerdictOf(raw):undefined;if(raw)await ctx.runMutation(api.htfCache.putHtf,{coin:pair,tf:htfTf,period:htfEma,barOpenTime:raw.barOpenTime,ema:raw.ema,close:raw.close}).catch(()=>{});}const label=htfTf==="1h"?"1H":"4H";if(signal.side==="SHORT"&&htf==="up")return{pair,result:`${pair}: SHORT blocked — last ${label} close ABOVE ${label} EMA ${htfEma} (HTF gate, price-vs-EMA)`,entered:false};if(signal.side==="LONG"&&htf==="down")return{pair,result:`${pair}: LONG blocked — last ${label} close BELOW ${label} EMA ${htfEma} (HTF gate, price-vs-EMA)`,entered:false};}
+    if (openCoinSet.has(pair)) return { pair, result: `${pair}: skip — open live position`, entered: false };
+    if (!(balanceUsd > 0)) return { pair, result: `${pair}: skip — no USDT balance`, entered: false };
+    if (btcRegime && btcRegimeBlocks(btcRegime.regime, signal.side)) return { pair, result: `${pair}: ${signal.side} blocked — BTC regime ${btcRegime.regime}`, entered: false };
+    if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) return { pair, result: `${pair}: ${signal.side} blocked — BTC DOWN-BLOCK`, entered: false };
 
     const entryPrice = await fetchTickerPrice(pair);
     if (!entryPrice || entryPrice <= 0) {
-      return { pair, result: `${pair}: skip (no price)`, entered: false };
+      return { pair, result: `${pair}: no price`, entered: false };
     }
     const meta = await contractMeta(pair);
 
-    // Sizing identical to paper: risk RISK_PCT of live equity at the SL
-    // distance, in MEXC contracts. Pure math lives in src/lib/live-math.ts
-    // (unit-tested — this is real-money arithmetic).
-    // Clamp to the contract's own leverage cap — MEXC rejects the whole
-    // order with error 2006 otherwise (WIF maxes at 50x vs the 60x account
-    // default; see entryErrors on the liveAccount doc).
-    // LIQUIDATION-DISTANCE CAP (audit fix 2026-09-11): the default 60x put
-    // liquidation ~17bps past a 1.5% stop — fees/slippage could liquidate the
-    // position before the stop ever filled, losing the WHOLE margin instead of
-    // 1R. Cap the effective leverage so liquidation always clears the stop.
     const requestedLev = account.leverage ?? 50;
-    const safeLev = maxSafeLeverage(cfg.stopLossPct);
-    const leverage = Math.min(requestedLev, meta.maxLeverage, safeLev);
-    const leverageNote =
-      leverage < requestedLev
-        ? ` · leverage capped ${requestedLev}x→${leverage}x (liquidation would precede the ${cfg.stopLossPct}% stop)`
-        : "";
+    const leverage = Math.min(requestedLev, meta.maxLeverage, maxSafeLeverage(cfg.stopLossPct));
+    const leverageNote = leverage < requestedLev ? ` · leverage capped ${requestedLev}x→${leverage}x` : "";
     const size = computeOrderSize({
       side: signal.side as "LONG" | "SHORT",
       entryPrice,
@@ -1824,26 +1372,9 @@ async function processPairLive(
     }
     let { slPrice, tpPrice, vol, notionalUsd, marginUsd } = size;
 
-    // Place the real market order (open long = 1 / open short = 3).
-    // Position-cap claim: the check + increment are two synchronous
-    // statements (no await between them), so sibling pairs in the same
-    // parallel batch cannot both pass the cap. A failed order releases the
-    // claimed slot so a rejection can't leak capacity for the rest of the
-    // tick.
     const externalOid = `lv${signalBarTime}-${pair.toLowerCase()}`;
     const sideNum = signal.side === "LONG" ? 1 : 3;
-    // CHASE GUARD (2026-09-07) — DISABLED by default (2026-09-20). The guard
-    // is now behind `cfg.chaseGuardEnabled` (default false). It was observed
-    // making live fills worse: a cap-blocked pair was skipped, then let in
-    // later — at a worse price — once the anchor aged out, so the guard added
-    // delay without improving the fill. Parked until re-measured; flip the
-    // panel switch to re-enable. While OFF, nothing is recorded and nothing is
-    // blocked — cap-blocked candidates simply wait for a free slot.
     if (cfg.chaseGuardEnabled && cap.used >= cap.max) {
-      // A cap-blocked candidate records its FIRST signal anchor here (ticker
-      // price at this scan — the same price the guard compares against when a
-      // slot frees). mergePendingSignal keeps the earliest anchor of the
-      // current side.
       mergePendingSignal(
         pendingSignals,
         pair,
@@ -1864,57 +1395,16 @@ async function processPairLive(
         entered: false,
       };
     }
-    // Factor-exposure cap is evaluated before any order I/O.
     const netBeta = cap.netBeta ?? 0;
     const betaCap = cap.betaCap ?? 0;
     let entryBeta: number | undefined;
-    if (betaCap > 0) {
-      entryBeta = estimateBtcBeta(klines, btcCloses ?? []);
-      if (
-        betaCapBlocks({
-          net: netBeta,
-          side: signal.side,
-          beta: entryBeta,
-          cap: betaCap,
-        })
-      ) {
-        const next = netBeta + signedBeta(signal.side, entryBeta);
-        return {
-          pair,
-          result:
-            `${pair}: ${signal.side} skipped — factor-exposure cap (net BTC-beta ` +
-            `${netBeta.toFixed(2)} → ${next.toFixed(2)} > ${betaCap} · this pair β ${entryBeta.toFixed(2)})`,
-          entered: false,
-        };
-      }
-    }
-    // Chase guard verdict; it is evaluated only after a slot is available.
-    if (cfg.chaseGuardEnabled) {
-      const anchor = pendingSignals.get(pair);
-      const guard = evaluateChaseGuard(anchor, signal.side, entryPrice, now, cfg);
-      if (!guard.allow) {
-        // DRIFT blocks KEEP the anchor: they must keep blocking every tick
-        // until price comes back inside tolerance or the anchor ages out.
-        // Deleting it here would let the pair re-enter UNGUARDED on the very
-        // next scan at an equally bad price — the exact chase the guard exists
-        // to stop. STALE blocks DELETE it: the setup is dead, so a genuinely
-        // fresh signal (new anchor, new price) may enter normally.
-        if (guard.reason === "stale") pendingSignals.delete(pair);
-        const why =
-          guard.reason === "stale"
-            ? `first ${signal.side} signal stale (${guard.ageMin?.toFixed(0)}m > ${cfg.signalMaxAgeMin}m)`
-            : `price ${guard.driftPct?.toFixed(2)}% away from first ${signal.side} signal @ ${anchor?.price} (max ${cfg.maxSignalDriftPct}%)`;
-        return { pair, result: `${pair}: ${signal.side} skipped — chase guard: ${why}`, entered: false };
-      }
-    }
+    if(betaCap>0){entryBeta=estimateBtcBeta(klines,btcCloses??[]);if(betaCapBlocks({net:netBeta,side:signal.side,beta:entryBeta,cap:betaCap})){const next=netBeta+signedBeta(signal.side,entryBeta);return{pair,result:`${pair}: ${signal.side} skipped — beta cap ${netBeta.toFixed(2)}→${next.toFixed(2)} > ${betaCap}`,entered:false};}}
+    if(cfg.chaseGuardEnabled){const anchor=pendingSignals.get(pair),guard=evaluateChaseGuard(anchor,signal.side,entryPrice,now,cfg);if(!guard.allow){if(guard.reason==="stale")pendingSignals.delete(pair);const why=guard.reason==="stale"?`first ${signal.side} signal stale`:`price ${guard.driftPct?.toFixed(2)}% away (max ${cfg.maxSignalDriftPct}%)`;return{pair,result:`${pair}: ${signal.side} skipped — chase guard: ${why}`,entered:false};}}
     const intentLockOn = rLockEnabled({ startR: cfg.trailLockStartR });
     const intentLockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 6;
     cap.used++;
     if (entryBeta != null) cap.netBeta = (cap.netBeta ?? 0) + signedBeta(signal.side, entryBeta);
 
-    // Durable intent FIRST. The exchange call below is now recoverable: a
-    // successful fill can always be matched back to this row, even if the
-    // process dies before the final ledger patch.
     const intent: any = await ctx.runMutation(api.liveEngine.beginLiveEntry, {
       coin: pair,
       type: signal.side,
@@ -1993,29 +1483,14 @@ async function processPairLive(
       .runMutation(api.liveEngine.markLiveEntrySubmitted, { id: intentId, orderId: orderId || undefined })
       .catch(() => {});
 
-    // Protective bracket (post-fill, 2026-09-07): anchor SL/TP to the
-    // exchange's ACTUAL average fill (not the signal ticker) so the stop
-    // distance is correct even with slippage, rounded to the contract's
-    // price unit. exchangeStop = true only when MEXC accepted the bracket;
-    // otherwise the trade is monitor-managed and the 5-min exit tick is its
-    // closer (previous behavior — safe, just gap-exposed until the check).
     let entryPx = entryPrice;
     let bracketSl = slPrice;
     let bracketTp = tpPrice;
     let exchangeStop = false;
     let bracketNote = "";
+    let positionForBracket: { vol: number; avgPrice: number; positionId: string | number | null } | null = null;
 
-    // ── R-LOCK TRAILING EXIT (2026-09-20) ──
-    // When the lock is armed the exchange bracket's TP becomes the lock's
-    // MAX-TARGET price instead of the fixed takeProfitPct. A fixed 2R bracket
-    // would close every winner before the ratchet could ever matter, and the
-    // whole measured edge is the right tail a 2R cap structurally cannot
-    // reach (see src/lib/r-lock.ts for the numbers). The SL stays exactly
-    // where it was: it is the crash floor the bot-side ratchet sits above, so
-    // a dead bot still gets the original protection. The bot closes early
-    // when a locked rung is breached (rLockExit.liveRLockTick, its own 5-min
-    // cron); the exchange order remains the backstop. Params are stamped on
-    // the row so a config change never re-prices an open position.
+
     const lockOn = rLockEnabled({ startR: cfg.trailLockStartR });
     const lockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 6;
     try {
@@ -2023,27 +1498,14 @@ async function processPairLive(
       if (pos) {
         if (pos.avgPrice > 0) {
           entryPx = pos.avgPrice;
-          const slPct = cfg.stopLossPct / 100;
-          const tpPct = cfg.takeProfitPct / 100;
-          bracketSl = signal.side === "LONG" ? entryPx * (1 - slPct) : entryPx * (1 + slPct);
-          bracketTp = lockOn
-            ? signal.side === "LONG"
-              ? entryPx * (1 + slPct * lockMaxR)
-              : entryPx * (1 - slPct * lockMaxR)
-            : signal.side === "LONG"
-              ? entryPx * (1 + tpPct)
-              : entryPx * (1 - tpPct);
+          const slPct=cfg.stopLossPct/100,tpPct=cfg.takeProfitPct/100; bracketSl=signal.side==="LONG"?entryPx*(1-slPct):entryPx*(1+slPct); bracketTp=lockOn?(signal.side==="LONG"?entryPx*(1+slPct*lockMaxR):entryPx*(1-slPct*lockMaxR)):(signal.side==="LONG"?entryPx*(1+tpPct):entryPx*(1-tpPct));
         }
-        // Store the SAME tick-rounded levels that MEXC accepts. Previously the
-        // exchange rounded inside attachBracket while the row kept the raw
-        // value, so a bracket row's ledger stop could differ from the actual
-        // resting stop by up to half a price unit.
         bracketSl = roundPrice(bracketSl, meta.priceUnit);
         bracketTp = roundPrice(bracketTp, meta.priceUnit);
         if (pos.vol > 0) {
-          // Persist the ACTUAL filled exposure and the exact levels MEXC will
-          // use, even when bracket attachment subsequently fails. The monitor
-          // fallback must never revert to the pre-order ticker geometry.
+          
+          
+          
           vol = pos.vol;
           notionalUsd = vol * meta.contractSize * entryPx;
           marginUsd = notionalUsd / leverage;
