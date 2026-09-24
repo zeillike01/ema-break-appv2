@@ -261,11 +261,148 @@ the trade count comes down — the arithmetic does not care which.
 
 - **111 LONG, 0 SHORT.** The short half of the strategy has **zero live evidence**. Everything this
   journal says about stops is a statement about longs in a mostly-up window.
-- **TIA is −8.61R over 16 trades (18.8% WR)**, the worst pair by a wide margin; the `ldn-ny` session
-  is **0 of 10, −10.25R**. Both are single-cohort in-sample cuts — hypotheses, not verdicts.
+- **TIA is −8.61R over 16 trades (18.8% WR)**,  the worst pair by a wide margin; the `ldn-ny` session is **0 of 10, −10.25R** — and §2b confirms
+  from the per-trade pass that **all ten of those entries stopped out** (100% against a 62.2% book
+  rate). Both are single-cohort in-sample cuts — hypotheses, not verdicts.
 - **72 of 111 rows are same-pair re-entries within 6h** of the prior exit (+7.16R) while first
   entries are **−4.26R**. The book is effectively trading a handful of names on repeat.
 - **Loss streaks:** longest is 7. Max drawdown 20.58R — set on a book whose average win is 1.84R.
+
+---
+
+## 2b. Every stop, forensically
+
+The §1 table says who stopped out. This section checks **each of the 69 stops against its own
+bracket**, because "lost about 1R" hides three different events: a stop that filled where it was
+placed, a stop that filled *worse* than it was placed, and a trade that was never given a chance.
+
+Columns — **thru** = realized R beyond −1R (negative = filled better than the stop); **slip** = the
+fill vs the stop level in bps, signed so **positive is worse**; **peak** = stored `trailPeakR`
+(`—` = never tracked, pre-ruler; `0.00` = tracked and genuinely flat); **gap** = minutes to the next
+entry on the same coin.
+
+| # | Entry (UTC) | Coin | R | thru | slip | peak | hold | sess | gap | flags |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 09-19 17:03 | TAO | -1.00 | -0.00 | +1 | — | 0.5h | ny | 1425m | pre-ruler · peak untracked |
+| 2 | 09-19 17:03 | TIA | -1.02 | -0.02 | +3 | — | 2.0h | ny | 105m | pre-ruler · peak untracked |
+| 3 | 09-19 17:03 | AVAX | **-1.11** | -0.11 | **+17** | — | 1.5h | ny | 75m | pre-ruler · **filled 17bps past stop** · **lost more than 1R** · peak untracked |
+| 4 | 09-19 18:03 | DOGE | -1.02 | -0.02 | +3 | — | 2.3h | ny | 1665m | pre-ruler · peak untracked |
+| 5 | 09-19 19:48 | AVAX | -1.02 | -0.02 | +3 | — | 0.3h | ny | 90m | pre-ruler · peak untracked |
+| 6 | 09-19 20:48 | TIA | -1.02 | -0.02 | +4 | — | 0.8h | ny | 75m | pre-ruler · peak untracked |
+| 7 | 09-19 22:48 | TIA | **-1.22** | -0.22 | **+34** | — | 4.3h | late | 75m | pre-ruler · **filled 34bps past stop** · **lost more than 1R** · peak untracked |
+| 8 | 09-20 01:03 | PUMP | -1.02 | -0.02 | +3 | — | 0.5h | asia | 585m | pre-ruler · peak untracked |
+| 9 | 09-20 01:33 | AVAX | -1.02 | -0.02 | +3 | — | 0.8h | asia | 480m | pre-ruler · peak untracked |
+| 10 | 09-20 04:18 | TIA | -1.00 | -0.00 | +1 | — | 2.5h | asia | 1080m | pre-ruler · peak untracked |
+| 11 | 09-20 12:03 | APT | -1.02 | -0.02 | +3 | — | 1.5h | london | 225m | pre-ruler · peak untracked |
+| 12 | 09-20 17:18 | TAO | -0.99 | +0.01 | -1 | 0.90 | 3.8h | ny | 75m | pre-ruler |
+| 13 | 09-20 17:18 | APT | -0.98 | +0.02 | -3 | **1.49** | 4.0h | ny | 75m | pre-ruler · **gave back 1.49R** |
+| 14 | 09-20 18:03 | SUI | -1.03 | -0.03 | +5 | 0.00 | 0.3h | ny | 90m | pre-ruler · filled 5bps past stop · dead on arrival |
+| 15 | 09-20 21:18 | PUMP | -1.06 | -0.06 | +10 | 0.17 | 2.3h | ny | 120m | pre-ruler · filled 10bps past stop · lost more than 1R |
+| 16 | 09-20 22:33 | APT | -1.02 | -0.02 | +3 | 0.95 | 3.5h | late | 360m | pre-ruler |
+| 17 | 09-21 00:33 | HYPE | -0.89 | +0.11 | -16 | 0.30 | 1.5h | asia | 120m | pre-ruler |
+| 18 | 09-21 00:48 | TIA | -1.02 | -0.02 | +3 | 0.05 | 1.3h | asia | 75m | pre-ruler · dead on arrival |
+| 19 | 09-21 03:18 | TIA | -1.01 | -0.01 | +1 | 0.31 | 2.0h | asia | 90m | |
+| 20 | 09-21 04:03 | TAO | -1.00 | -0.00 | +1 | 0.00 | 0.5h | asia | 75m | dead on arrival |
+| 21 | 09-21 05:18 | PUMP | -1.02 | -0.02 | +3 | 0.25 | 0.8h | asia | 75m | |
+| 22 | 09-21 06:48 | TIA | -1.04 | -0.04 | +6 | 0.00 | 0.8h | asia | 75m | filled 6bps past stop · dead on arrival |
+| 23 | 09-21 07:18 | PUMP | -1.00 | +0.00 | -0 | 0.92 | 7.0h | london | 510m | |
+| 24 | 09-21 10:18 | AVAX | **-1.13** | -0.13 | **+20** | 1.19 | 3.3h | london | 1230m | **filled 20bps past stop** · **lost more than 1R** · **gave back 1.19R** |
+| 25 | 09-21 13:03 | SUI | **-1.11** | -0.11 | **+17** | 0.36 | 0.5h | ldn-ny | 90m | **filled 17bps past stop** · **lost more than 1R** |
+| 26 | 09-21 15:03 | TIA | -1.02 | -0.02 | +3 | 0.18 | 2.8h | ldn-ny | 315m | |
+| 27 | 09-21 15:03 | SUI | -1.02 | -0.02 | +3 | 0.17 | 0.3h | ldn-ny | 90m | |
+| 28 | 09-21 15:03 | INJ | -1.02 | -0.02 | +3 | 0.18 | 0.3h | ldn-ny | 105m | |
+| 29 | 09-21 16:03 | TAO | -1.00 | -0.00 | +0 | 0.23 | 1.0h | ldn-ny | 75m | |
+| 30 | 09-21 16:03 | APT | -1.02 | -0.02 | +3 | 0.55 | 1.3h | ldn-ny | 195m | |
+| 31 | 09-21 16:18 | DOGE | -1.01 | -0.01 | +1 | 0.00 | 0.5h | ldn-ny | 75m | dead on arrival |
+| 32 | 09-21 16:48 | SUI | -1.02 | -0.02 | +3 | 0.10 | 1.0h | ldn-ny | 150m | dead on arrival |
+| 33 | 09-21 17:03 | INJ | -1.06 | -0.06 | +10 | 1.39 | 3.8h | ny | 150m | filled 10bps past stop · lost more than 1R · **gave back 1.39R** |
+| 34 | 09-21 20:18 | SUI | -1.02 | -0.02 | +3 | 0.03 | 1.0h | ny | 75m | dead on arrival |
+| 35 | 09-21 23:03 | TIA | -1.02 | -0.02 | +3 | 1.08 | 6.5h | late | 1440m | **gave back 1.08R** |
+| 36 | 09-21 23:18 | INJ | -1.02 | -0.02 | +3 | 0.00 | 1.8h | late | 420m | dead on arrival |
+| 37 | 09-21 23:33 | DOGE | -1.02 | -0.02 | +3 | 1.01 | 2.0h | late | 75m | **gave back 1.01R** |
+| 38 | 09-22 00:48 | TAO | -1.02 | -0.02 | +3 | 0.32 | 0.3h | asia | 75m | |
+| 39 | 09-22 02:03 | PUMP | -1.02 | -0.02 | +3 | 0.34 | 1.0h | asia | 75m | |
+| 40 | 09-22 02:18 | TAO | -0.94 | +0.06 | -9 | 1.22 | 0.8h | asia | 75m | **gave back 1.22R** |
+| 41 | 09-22 04:03 | SUI | -1.02 | -0.02 | +3 | 0.14 | 1.0h | asia | 1470m | dead on arrival |
+| 42 | 09-22 06:48 | TAO | -1.02 | -0.02 | +3 | 0.11 | 1.8h | asia | 75m | dead on arrival |
+| 43 | 09-22 08:03 | INJ | -1.02 | -0.02 | +3 | 0.62 | 2.5h | london | 75m | |
+| 44 | 09-22 09:48 | TAO | -1.01 | -0.01 | +2 | 0.20 | 1.5h | london | 75m | |
+| 45 | 09-22 11:48 | INJ | -1.02 | -0.02 | +3 | 1.27 | 2.8h | london | 900m | **gave back 1.27R** |
+| 46 | 09-22 12:33 | TAO | -1.02 | -0.02 | +3 | 0.00 | 0.3h | london | 75m | dead on arrival |
+| 47 | 09-22 12:48 | PUMP | -1.01 | -0.01 | +1 | 0.63 | 1.0h | london | — | |
+| 48 | 09-22 13:48 | DOGE | -1.01 | -0.01 | +2 | 0.43 | 1.0h | ldn-ny | 915m | |
+| 49 | 09-22 14:03 | TAO | -1.02 | -0.02 | +3 | 0.32 | 0.5h | ldn-ny | 2325m | |
+| 50 | 09-23 05:33 | SUI | -1.00 | +0.00 | -0 | 0.51 | 3.5h | asia | 1095m | |
+| 51 | 09-23 05:48 | AVAX | -0.97 | +0.03 | -4 | 0.08 | 2.0h | asia | 195m | dead on arrival |
+| 52 | 09-23 06:03 | DOGE | -1.02 | -0.02 | +3 | 0.92 | 3.0h | asia | 1200m | |
+| 53 | 09-23 06:18 | APT | **-1.17** | -0.17 | **+25** | 0.56 | 0.8h | asia | 75m | **filled 25bps past stop** · **lost more than 1R** |
+| 54 | 09-23 08:18 | APT | -1.02 | -0.02 | +3 | 0.25 | 0.8h | london | 210m | |
+| 55 | 09-23 08:48 | TIA | -1.05 | -0.05 | +8 | 0.00 | 0.3h | london | 75m | filled 8bps past stop · lost more than 1R · dead on arrival |
+| 56 | 09-23 10:18 | TIA | -1.02 | -0.02 | +3 | 0.98 | 1.3h | london | 990m | |
+| 57 | 09-23 10:33 | INJ | -0.94 | +0.06 | -9 | 0.85 | 1.0h | london | 1425m | |
+| 58 | 09-23 11:03 | AVAX | -1.04 | -0.04 | +6 | 0.23 | 0.5h | london | 1065m | filled 6bps past stop |
+| 59 | 09-23 12:33 | APT | -1.06 | -0.06 | +9 | 0.10 | 0.8h | london | 900m | filled 9bps past stop · lost more than 1R · dead on arrival |
+| 60 | 09-24 03:18 | SUI | -1.02 | -0.02 | +3 | 0.63 | 5.5h | asia | 495m | |
+| 61 | 09-24 04:18 | APT | -1.02 | -0.02 | +3 | 1.10 | 4.5h | asia | 240m | **gave back 1.10R** |
+| 62 | 09-24 05:03 | DOGE | -1.02 | -0.02 | +3 | 0.29 | 3.8h | asia | — | |
+| 63 | 09-24 05:18 | TAO | -0.96 | +0.04 | -6 | 0.63 | 3.3h | asia | 510m | |
+| 64 | 09-24 05:18 | AVAX | -1.02 | -0.02 | +3 | 0.00 | 2.0h | asia | 585m | dead on arrival |
+| 65 | 09-24 06:18 | TIA | -1.02 | -0.02 | +3 | 1.08 | 2.3h | asia | 510m | **gave back 1.08R** |
+| 66 | 09-24 11:18 | INJ | -1.02 | -0.02 | +3 | 0.08 | 0.8h | london | — | dead on arrival |
+| 67 | 09-24 17:03 | SUI | -1.00 | -0.00 | +0 | 0.57 | 5.5h | ny | — | |
+| 68 | 09-24 17:03 | AVAX | -1.05 | -0.05 | +8 | **1.29** | 5.5h | ny | — | filled 8bps past stop · lost more than 1R · **gave back 1.29R** |
+| 69 | 09-24 17:03 | APT | -1.04 | -0.04 | +6 | 0.60 | 5.0h | ny | — | filled 6bps past stop |
+
+### The anomaly classes
+
+| class | n | net R | members |
+|---|---|---|---|
+| filled >5bps **through** the stop | 14 / 69 | −15.18R | AVAX 09-19, TIA 09-19, SUI 09-20, PUMP 09-20, TIA 09-21, AVAX 09-21, SUI 09-21, INJ 09-21, APT 09-23×2, TIA 09-23, AVAX 09-23×2, APT 09-24 |
+| **lost more than the stop allowed** (>1.05R) | 10 / 69 | −11.03R | AVAX 09-19, TIA 09-19, PUMP 09-20, AVAX 09-21, SUI 09-21, INJ 09-21, APT 09-23, TIA 09-23, APT 09-23, AVAX 09-24 |
+| **peak never tracked** (pre-ruler, unknown) | 11 / 69 | −11.48R | all 09-19/09-20 rows |
+| **dead on arrival** (tracked peak < 0.15R) | 16 / 69 | −16.34R | 8 of them exactly **0.00** |
+| never reached +1R | 59 / 69 | −60.36R | — |
+| gave back a +1R peak | 10 / 69 | −10.27R | see §2 mistake 5 |
+| **no exchange bracket** | **0 / 69** | — | — |
+| **re-entered the same coin within 60m** | **0 / 69** | — | — |
+
+### What this changes, and what it settles
+
+**1. The stop is being honored.** The slippage class looks alarming — 14 stops filled through the
+level, 10 lost more than 1R — but the population tells the honest story: **69 stops average −1.024R
+against a planned −1.02R**, i.e. within 0.4% of plan. The median fill is **+3bps** past the level, and
+seven rows filled *better* than the stop (HYPE −0.89, INJ −0.94, TAO −0.94, TAO −0.96, AVAX −0.97,
+APT −0.98, TAO −0.99). The excess is a **tail, not a leak**: three rows (TIA +34bps, APT +25bps,
+AVAX +20bps) account for most of it, all in wide-spread names. **Stop execution is not the problem** —
+how often the stop is *reached* is.
+
+**2. My own flagging was wrong, and is fixed.** A first pass reported **27** stops as "dead on
+arrival". That number conflated two different claims: 11 stops have a **peak that was never tracked**
+(pre-ruler rows, where `trailPeakR` simply does not exist) and 16 have a **tracked** peak below
+0.15R — 8 of those exactly `0.00`, meaning the sampler recorded no favourable excursion at all. The
+script now separates `trailPeakR == null` from a tracked zero, in both the flags and the class table.
+The real dead-on-arrival population is **16, not 27**.
+
+**3. `ldn-ny` is 10-for-10.** Every entry taken in the London–New York overlap stopped out — 100%
+against a 62.2% book-wide stop rate. The other sessions sit at or below base:
+
+| session | entries | stops | stop rate |
+|---|---|---|---|
+| asia | 38 | 24 | 63.2% |
+| london | 26 | 15 | 57.7% |
+| **ldn-ny** | **10** | **10** | **100%** |
+| ny | 28 | 15 | 53.6% |
+| late | 9 | 5 | 55.6% |
+
+**4. The churn-after-stop hypothesis is dead.** **Zero** of the 69 stops was followed by a re-entry on
+the same coin within 60 minutes, and the shortest gap anywhere in the table is **75m** — the 1h
+cooldown plus 15m bar alignment. The book does re-enter the same names (72 of 111 rows are same-pair
+re-entries within 6h), but never immediately after a stop. Whatever is wrong, it is not revenge
+trading.
+
+**5. Protection held on every reconciled stop.** **0 of 69** stops lacked an exchange bracket. The
+book's single unprotected row (TIA 09-24 17:03, −2.06R) closed off-bracket and therefore reconciles as
+`Other`, not as a stop — it is the §2 mistake-1 row, and it remains the only one.
 
 ---
 

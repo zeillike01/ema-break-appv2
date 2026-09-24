@@ -211,3 +211,93 @@ if (gaveBack.length) {
     );
   }
 }
+
+// ── PER-STOP FORENSICS ──────────────────────────────────────────────────────
+//
+// A stop is not one event. Every row below was checked against its OWN bracket,
+// because "lost about 1R" hides three very different things: a stop that filled
+// where it was placed, a stop that filled WORSE than it was placed (slippage, or
+// no bracket at all), and a trade that was never given a chance to work. The
+// columns separate them:
+//
+//   thru  = realizedR beyond −1R (negative = filled better than the stop)
+//   slip  = the fill vs the stop level in bps, signed so POSITIVE IS WORSE
+//   peak  = stored trailPeakR (MFE proxy; — = pre-r-lock, never tracked)
+//   gap   = minutes until the next entry on the SAME coin (churn, not analysis)
+const slipBps = (t: LiveRow): number => {
+  const sl = t.slPrice ?? 0;
+  const px = t.exitPrice ?? 0;
+  if (!(sl > 0) || !(px > 0)) return NaN;
+  const sign = t.type === "LONG" ? -1 : 1; // long filling below SL = worse
+  return (sign * (px - sl)) / sl * 10_000;
+};
+const byEntryTime = [...all].sort((a, b) => a.entryTime - b.entryTime);
+const nextSameCoinGapMin = (t: LiveRow): number | null => {
+  const nxt = byEntryTime.find(
+    (o) => o._id !== t._id && o.coin === t.coin && o.entryTime > t.entryTime,
+  );
+  return nxt ? Math.round((nxt.entryTime - (t.exitTime ?? t.entryTime)) / 60_000) : null;
+};
+
+console.log("\n## Every stop, forensically (all " + stops.length + ")");
+console.log(
+  `  ${"#".padStart(3)}  ${"entry(UTC)".padEnd(12)} ${"coin".padEnd(5)} ${"R".padStart(6)} ${"thru".padStart(6)} ` +
+    `${"slip".padStart(7)} ${"peak".padStart(6)} ${"hold".padStart(6)} ${"sess".padEnd(7)} ${"gap".padStart(6)}  flags`,
+);
+stops.forEach((t, i) => {
+  const r = t.realizedR ?? 0;
+  const thru = r + 1;
+  const peak = t.trailPeakR ?? 0;
+  const gap = nextSameCoinGapMin(t);
+  const slip = slipBps(t);
+  const flags: string[] = [];
+  if (t.exchangeStop !== true) flags.push("NO-BRACKET");
+  if (t.riskPx == null) flags.push("pre-ruler");
+  if (Number.isFinite(slip) && slip > 5) flags.push(`filled ${Math.round(slip)}bps past stop`);
+  if (r < -1.05) flags.push("lost more than 1R");
+  // `trailPeakR == null` means the peak was NEVER TRACKED (pre-ruler), which is
+  // not the same claim as "this trade never moved". Conflating the two inflated
+  // the dead-on-arrival class from 8 rows to 27 — the exact kind of reading a
+  // per-trade pass exists to catch.
+  if (t.trailPeakR == null) flags.push("peak untracked");
+  else if (t.trailPeakR < 0.15) flags.push("dead on arrival");
+  if (peak >= 1) flags.push(`gave back ${r2(peak)}R`);
+  console.log(
+    `  ${String(i + 1).padStart(3)}  ${utc(t.entryTime).padEnd(12)} ${t.coin.padEnd(5)} ${r2(r).padStart(6)} ` +
+      `${(thru >= 0 ? "+" : "") + thru.toFixed(2)}`.padStart(6) +
+      ` ${(Number.isFinite(slip) ? (slip >= 0 ? "+" : "") + slip.toFixed(0) : "—").padStart(7)} ` +
+      // A TRACKED peak of exactly 0 (the sampler recorded no favourable
+      // excursion) is a real reading and must not print the same "—" as a peak
+      // that was never tracked at all. Those are different claims.
+      `${(t.trailPeakR == null ? "—" : r2(t.trailPeakR)).padStart(6)} ${hrs((t.exitTime ?? 0) - t.entryTime).padStart(5)}h ` +
+      `${(t.session ?? "—").padEnd(7)} ${(gap == null ? "—" : `${gap}m`).padStart(6)}  ${flags.join(" · ")}`,
+  );
+});
+
+// ── Stop anomaly classes, each named with its members ──────────────────────
+console.log("\n## Stop anomaly classes");
+const classes: Array<[string, (t: LiveRow) => boolean]> = [
+  ["filled >5bps through the stop", (t) => { const s = slipBps(t); return Number.isFinite(s) && s > 5; }],
+  ["lost more than the stop allowed (>1.05R)", (t) => (t.realizedR ?? 0) < -1.05],
+  ["peak NEVER TRACKED (pre-ruler, unknown)", (t) => t.trailPeakR == null],
+  ["dead on arrival (tracked peak < 0.15R)", (t) => t.trailPeakR != null && t.trailPeakR < 0.15],
+  ["never reached +1R", (t) => (t.trailPeakR ?? 0) < 1],
+  ["gave back a +1R peak", (t) => (t.trailPeakR ?? 0) >= 1],
+  ["no exchange bracket", (t) => t.exchangeStop !== true],
+  ["re-entered the same coin within 60m of the stop", (t) => { const g = nextSameCoinGapMin(t); return g != null && g <= 60; }],
+];
+for (const [name, test] of classes) {
+  const hit = stops.filter(test);
+  console.log(
+    `  ${name.padEnd(44)} n=${String(hit.length).padStart(3)}/${stops.length}  net ${hit.reduce((s, t) => s + (t.realizedR ?? 0), 0).toFixed(2).padStart(7)}R`,
+  );
+  if (hit.length && hit.length <= 14) {
+    console.log(`      ${hit.map((t) => `${t.coin} ${utc(t.entryTime)}`).join(" | ")}`);
+  }
+}
+console.log("\n  session spread of the stops:");
+const sess = new Map<string, number>();
+for (const t of stops) sess.set(t.session ?? "—", (sess.get(t.session ?? "—") ?? 0) + 1);
+for (const [k, v] of [...sess.entries()].sort((a, b) => b[1] - a[1])) {
+  console.log(`      ${k.padEnd(8)} ${String(v).padStart(3)}`);
+}
