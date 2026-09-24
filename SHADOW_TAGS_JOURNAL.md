@@ -143,6 +143,37 @@ deletion beats 95% of matched random deletions. Expected accumulation at paper's
 ~68 entries/day: first readable review in ~1 week, clean 2.5-t review in ~3–4
 weeks. Live accumulates only while armed.
 
+## §0d. LSI / lockstep — side-split result (2026-09-24)
+
+The second drawdown indicator remains record-only. Re-run after the lab was
+extended to print a side-split same-day contrast:
+
+- **Base replay:** 20,124 entries, +4,787.85R, R/t 0.24, PF 1.44, maxDD
+  1,284.02R.
+- **Lockstep entries:** 372 entries, all on 2026-09-11, net **-124.50R**,
+  R/t **-0.33**, WR 22.85%, PF 0.57.
+- **LONG split:** 309 lockstep entries, R/t **-0.47**, WR 17.48%. Calm LONGs
+  were +0.31 R/t overall.
+- **SHORT split:** 63 lockstep entries, R/t **+0.33**, WR 49.21%. Calm SHORTs
+  were +0.19 R/t overall.
+- **Same-day LONG check:** on 2026-09-11, lockstep LONGs were -0.47 R/t, but
+  calm LONGs on that same day were also negative at -0.72 R/t. The day effect
+  is therefore still material and the fair contrast is not clean enough to
+  promote a LONG-only veto.
+- **Short side:** lockstep shorts were profitable, so deleting all lockstep
+  SHORTs would remove positive expectancy.
+- **Block thesis:** 53 qualifying 6h blocks; LSI/block-net correlation was
+  -0.17. The worst blocks had mean LSI 0.48 versus 0.36 for the best blocks,
+  which is directionally consistent with clustering but weak.
+
+**Decision:** no gate, no live change, and no shadow-tag threshold change.
+Continue recording `lsi-lockstep-long` and `lsi-lockstep-short` and review the
+same side-split at each journal. The current 372-row population is not enough
+for promotion because it is concentrated in one day, despite beating 0/500
+matched random deletions; that control is not a substitute for independent
+forward days. The safe read is: LSI is promising for LONG drawdown tagging,
+but not yet proven as a production veto.
+
 ## Verification
 
 - 15 new unit tests (thresholds, closed-bar filtering, fail-open, tag matrix).
