@@ -203,11 +203,31 @@ result is an in-sample sweep over six windows. The correct next step is a
 forward shadow comparison of 3h versus 4h, long side only. No gate or live
 configuration changed.
 
+## §0f. 3h LSI candidate added as a second shadow reading (2026-09-24)
+
+The 3-hour LSI is now recorded alongside the existing 4-hour reading on paper
+and live decision/entry rows. It uses the same shared 30-minute universe cache
+and the same 15m fetch pass; it adds no new market-data request and changes no
+entry, score, or exit behavior.
+
+New tags:
+
+- `lsi-3h-lockstep-long`
+- `lsi-3h-lockstep-short`
+
+New raw field: `lockstep3hAtDecision`. The 4-hour field remains unchanged.
+Both readings are fail-open when unavailable. The 3-hour reading is a research
+comparison only; it is not a veto and not a scoring weight.
+
+While auditing the added path, the existing 1H failed-breakout helper had an
+off-by-one range slice that included the breakout candle in its prior range.
+The fix keeps the detector's intended contract and restores its two existing
+failure tests.
+
 ## Verification
 
-- 15 new unit tests (thresholds, closed-bar filtering, fail-open, tag matrix).
-- Convex ready · `tsc -b --noEmit` clean · full suite 634 tests / 42 files.
-- End-to-end: a manual `strategyEngine:strategyTick` invocation correctly
-  returned `stale-metrics` (the market-data cron's own freshness guard, pre-
-  existing) — the tags ride the first real tick after metrics resume.
-- Nothing armed; live `enabled: false` untouched; no config row written.
+- Convex codegen completed with the new optional fields.
+- `bun tsc -b --noEmit` passed.
+- Full suite passed: **45 test files, 677 tests**.
+- The 3h candidate remains shadow-only; no config row changed and no book was
+  armed or disarmed by this work.

@@ -1071,6 +1071,7 @@ export const insertTrade = mutation({
     // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
     // mean pairwise 15m-return correlation (4h window). Inserted via ...args.
     lockstepAtDecision: v.optional(v.number()),
+    lockstep3hAtDecision: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";

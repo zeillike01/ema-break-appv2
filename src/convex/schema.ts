@@ -222,6 +222,7 @@ const schema = defineSchema(
       // over the last 4h across the universe. The drawdown axis UBI cannot
       // see: structure, not direction. Same contract: missing = no reading.
       lockstepAtDecision: v.optional(v.number()),
+      lockstep3hAtDecision: v.optional(v.number()),
       shadowH4RangePct: v.optional(v.number()), // null = no 4h reading (fail-open)
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
@@ -936,6 +937,7 @@ const schema = defineSchema(
       // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
       // mean pairwise 15m-return correlation (4h window) — see paperTrades.
       lockstepAtDecision: v.optional(v.number()),
+      lockstep3hAtDecision: v.optional(v.number()),
       shadowH4RangePct: v.optional(v.number()),
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),

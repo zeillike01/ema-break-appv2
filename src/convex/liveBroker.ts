@@ -63,7 +63,7 @@ import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiShadowTags } from "../lib/h4-shadow";
-import { lockstepShadowTags, type LockstepState } from "../lib/lockstep";
+import { lockstep3hShadowTags, lockstepShadowTags, type LockstepState } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
 import { getUbiCached } from "./ubiCache";
 import { buildTradeEnrichment } from "./paperTrading";
@@ -776,15 +776,19 @@ async function processPairLive(
     // call per tick serves both indicators). Take whichever is present.
     const lsi: LockstepState | null =
       lsiState ?? (ubiState as { lsi?: LockstepState | null } | null | undefined)?.lsi ?? null;
+    const lsi3h: LockstepState | null =
+      (ubiState as { lsi3h?: LockstepState | null } | null | undefined)?.lsi3h ?? null;
     const lsiTags = lockstepShadowTags(lsi, signal.side);
+    const lsi3hTags = lockstep3hShadowTags(lsi3h, signal.side);
     const shadowFields = {
-      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags],
+      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags],
       // null readings stay absent — a missing reading is never rendered as zero.
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
       ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
       ...(ubiState ? { ubiAtDecision: ubiState.value } : {}),
       ...(lsi ? { lockstepAtDecision: lsi.value } : {}),
+      ...(lsi3h ? { lockstep3hAtDecision: lsi3h.value } : {}),
     };
     // ── H4 QUALITY GATES (2026-09-23, PAPER + LIVE — user decision: "keep
     // all the gates run for now, wire it in the live also; monitor at every

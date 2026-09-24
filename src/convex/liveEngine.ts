@@ -563,6 +563,7 @@ export const recordLiveEntry = mutation({
     // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
     // mean pairwise 15m-return correlation (4h window) — see paperTrades.
     lockstepAtDecision: v.optional(v.number()),
+    lockstep3hAtDecision: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     // Duplicate signal (same closed-bar key, any status) — identical to the
@@ -638,6 +639,7 @@ export const recordLiveEntry = mutation({
       shadowRsi7: args.shadowRsi7,
       ...(args.ubiAtDecision != null ? { ubiAtDecision: args.ubiAtDecision } : {}),
       ...(args.lockstepAtDecision != null ? { lockstepAtDecision: args.lockstepAtDecision } : {}),
+      ...(args.lockstep3hAtDecision != null ? { lockstep3hAtDecision: args.lockstep3hAtDecision } : {}),
     });
 
     // Bump entry counter on the account.

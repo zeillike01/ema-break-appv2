@@ -26,13 +26,14 @@ import { api } from "./_generated/api";
 import { fetchKlines } from "../lib/mexc/mexcFetchers";
 import { ema } from "../lib/layer2-signal";
 import { computeUbi, type UbiState } from "../lib/h4-shadow";
-import { computeLockstep, type LockstepState } from "../lib/lockstep";
+import { computeLockstep, type LockstepState, LSI_3H_WIN_BARS } from "../lib/lockstep";
 
 const BUCKET_MS = 30 * 60_000; // recompute at most every 30 min
 const RETAIN_MS = 8 * 24 * 3_600_000; // 8 days of docs (48/day × 8 = ~384 rows max)
 const EMA_BARS = 160; // 60 for stability + 16 lookback + margin
 const LOOKBACK = 16; // 4h of 15m bars
 const LSI_WIN_BARS = 16; // same 4h window — one causal horizon for both readings
+const LSI_3H_CACHE_BARS = LSI_3H_WIN_BARS; // candidate 3h lookback, same cache pass
 
 export const getUbi = query({
   args: {},
@@ -48,8 +49,10 @@ export const putUbi = mutation({
   args: {
     value: v.optional(v.number()), // UBI in [-1, +1]
     pairs: v.optional(v.number()),
-    lockstep: v.optional(v.number()), // LSI in [-1, +1]
+    lockstep: v.optional(v.number()), // 4h LSI in [-1, +1]
     lockstepPairs: v.optional(v.number()),
+    lockstep3h: v.optional(v.number()), // candidate 3h LSI in [-1, +1]
+    lockstep3hPairs: v.optional(v.number()),
     computedAt: v.number(),
   },
   handler: async (ctx, args) => {
@@ -72,7 +75,7 @@ export function ubiCacheValid(computedAt: number, now: number): boolean {
 }
 
 /** Both shared readings from one cache doc. Either side may be null (fail-open). */
-export type UniverseShadow = { ubi: UbiState | null; lsi: LockstepState | null };
+export type UniverseShadow = { ubi: UbiState | null; lsi: LockstepState | null; lsi3h: LockstepState | null };
 
 /**
  * The TICK'S ONE CALL (2026-09-24): `getUniverseShadowCached` returns the two
@@ -88,14 +91,14 @@ export type UniverseShadow = { ubi: UbiState | null; lsi: LockstepState | null }
  * EMA history — a universe-thin bucket, not a normal one (a mature universe
  * yields both readings or neither).
  */
-export type UniverseShadowTick = UbiState & { lsi: LockstepState | null };
+export type UniverseShadowTick = UbiState & { lsi: LockstepState | null; lsi3h: LockstepState | null };
 
 export async function getUbiCached(
   ctx: any,
   pairs: readonly string[],
 ): Promise<UniverseShadowTick | null> {
-  const { ubi, lsi } = await getUniverseShadowCached(ctx, pairs);
-  return ubi ? { ...ubi, lsi } : null;
+  const { ubi, lsi, lsi3h } = await getUniverseShadowCached(ctx, pairs);
+  return ubi ? { ...ubi, lsi, lsi3h } : null;
 }
 
 /**
@@ -120,6 +123,10 @@ export async function getUniverseShadowCached(ctx: any, pairs: readonly string[]
         cached.lockstep != null
           ? { value: cached.lockstep, pairs: cached.lockstepPairs ?? 0, computedAt: cached.computedAt }
           : null,
+      lsi3h:
+        cached.lockstep3h != null
+          ? { value: cached.lockstep3h, pairs: cached.lockstep3hPairs ?? 0, computedAt: cached.computedAt }
+          : null,
     };
   }
   // ONE 15m fetch per pair feeds BOTH indicators (the marginal cost of LSI
@@ -140,14 +147,16 @@ export async function getUniverseShadowCached(ctx: any, pairs: readonly string[]
   );
   const ubi = computeUbi(ubiSeries, now, LOOKBACK);
   const lsi = computeLockstep(lsiSeries, now, LSI_WIN_BARS);
-  if (ubi || lsi) {
+  const lsi3h = computeLockstep(lsiSeries, now, LSI_3H_CACHE_BARS);
+  if (ubi || lsi || lsi3h) {
     void ctx
       .runMutation(api.ubiCache.putUbi, {
         ...(ubi ? { value: ubi.value, pairs: ubi.pairs } : {}),
         ...(lsi ? { lockstep: lsi.value, lockstepPairs: lsi.pairs } : {}),
+        ...(lsi3h ? { lockstep3h: lsi3h.value, lockstep3hPairs: lsi3h.pairs } : {}),
         computedAt: now,
       })
       .catch(() => {});
   }
-  return { ubi, lsi };
+  return { ubi, lsi, lsi3h };
 }

@@ -49,6 +49,9 @@
 export const SHADOW_TAG_LSI_LOCKSTEP_LONG = "lsi-lockstep-long";
 /** SHORT recorded under the same condition. */
 export const SHADOW_TAG_LSI_LOCKSTEP_SHORT = "lsi-lockstep-short";
+/** 3-hour candidate from the 3-month lookback sweep; still shadow-only. */
+export const SHADOW_TAG_LSI_3H_LOCKSTEP_LONG = "lsi-3h-lockstep-long";
+export const SHADOW_TAG_LSI_3H_LOCKSTEP_SHORT = "lsi-3h-lockstep-short";
 
 /**
  * Fire line. Chosen to mean "moving as one block", not "mildly linked":
@@ -58,6 +61,9 @@ export const SHADOW_TAG_LSI_LOCKSTEP_SHORT = "lsi-lockstep-short";
  * Tuning is a lab question AFTER rows accumulate; it is NOT a gate knob.
  */
 export const LSI_LOCKSTEP_MIN = 0.65;
+/** The 3h candidate uses the same fire line; only its lookback differs. */
+export const LSI_3H_WIN_BARS = 12;
+export const LSI_3H_LOCKSTEP_MIN = 0.65;
 
 export type LockstepState = { value: number; pairs: number; computedAt: number };
 
@@ -144,4 +150,10 @@ export function universeLsi(
 export function lockstepShadowTags(lsi: LockstepState | null, side: "LONG" | "SHORT"): string[] {
   if (!lsi || lsi.value < LSI_LOCKSTEP_MIN) return [];
   return [side === "LONG" ? SHADOW_TAG_LSI_LOCKSTEP_LONG : SHADOW_TAG_LSI_LOCKSTEP_SHORT];
+}
+
+/** 3-hour LSI candidate tag. Record-only; never a gate. */
+export function lockstep3hShadowTags(lsi: LockstepState | null, side: "LONG" | "SHORT"): string[] {
+  if (!lsi || lsi.value < LSI_3H_LOCKSTEP_MIN) return [];
+  return [side === "LONG" ? SHADOW_TAG_LSI_3H_LOCKSTEP_LONG : SHADOW_TAG_LSI_3H_LOCKSTEP_SHORT];
 }

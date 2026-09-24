@@ -50,7 +50,10 @@ export function oneHourRejectionAt(
     const age = end - confirmation;
     if (age > maxAgeBars) break;
     const breakout = bars[confirmation - 1]!;
-    const prior = bars.slice(confirmation - rangeBars, confirmation);
+    // The range must end immediately BEFORE the breakout candle. The old
+    // slice included the breakout itself, so a close above its own high could
+    // never be recognized as a breakout.
+    const prior = bars.slice(confirmation - rangeBars - 1, confirmation - 1);
     if (prior.length !== rangeBars) continue;
     const priorHigh = Math.max(...prior.map((b) => b.high));
     const priorLow = Math.min(...prior.map((b) => b.low));

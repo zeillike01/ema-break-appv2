@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   computeLockstep,
+  lockstep3hShadowTags,
   lockstepShadowTags,
+  LSI_3H_LOCKSTEP_MIN,
   LSI_LOCKSTEP_MIN,
   SHADOW_TAG_LSI_LOCKSTEP_LONG,
   SHADOW_TAG_LSI_LOCKSTEP_SHORT,
@@ -114,6 +116,13 @@ describe("lockstepShadowTags", () => {
   it("is fail-open with no reading", () => {
     expect(lockstepShadowTags(null, "LONG")).toEqual([]);
     expect(lockstepShadowTags(null, "SHORT")).toEqual([]);
+  });
+
+  it("prices the 3h candidate separately without becoming a gate", () => {
+    const state3h = { value: LSI_3H_LOCKSTEP_MIN, pairs: 20, computedAt: START };
+    expect(lockstep3hShadowTags(state3h, "LONG")).toEqual(["lsi-3h-lockstep-long"]);
+    expect(lockstep3hShadowTags(state3h, "SHORT")).toEqual(["lsi-3h-lockstep-short"]);
+    expect(lockstep3hShadowTags(null, "LONG")).toEqual([]);
   });
 });
 
