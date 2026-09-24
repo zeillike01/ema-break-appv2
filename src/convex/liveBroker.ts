@@ -628,16 +628,41 @@ function fmtUsd(n: number): string {
   return `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
-// Ledger-close write accounting note (2026-09-24 live stop audit): the
-// `markLiveClosed(...).catch(() => {})` call sites in liveExitTick /
-// manualCloseLiveTrade count and log a close even when the ledger write
-// FAILED (the paper pass fixed this on 2026-09-20; the same fix belongs here:
-// wrap the write, and on failure say "close NOT recorded — reconciles next
-// tick" instead of counting it). The rows self-heal via the "position gone"
-// reconciliation branch, so this is accounting honesty, not a money defect —
-// deferred because those call sites sit beyond the file-edit tool's window on
-// this 2.2k-line module; rLockExit.liveRLockTick (own module) already counts
+// ── LEDGER-CLOSE WRITE ACCOUNTING (2026-09-24 live stop audit) ──────────────
+// The `markLiveClosed(...).catch(() => {})` call sites in liveExitTick /
+// manualCloseLiveTrade used to count and log a close even when the ledger
+// write FAILED (the paper pass fixed this on 2026-09-20; this is the live
+// twin). Every close write now goes through recordClose, which reports
+// whether the write LANDED: a failed write is not counted and says "close NOT
+// recorded — reconciles next tick" (the "position gone" reconciliation branch
+// self-heals the row on a later tick). rLockExit.liveRLockTick already counts
 // its closes only on a landed write.
+//
+// recordClose NEVER throws, on purpose: a ledger-write failure AFTER a filled
+// close order must not fall through to the order's catch and claim "close
+// order FAILED (position still open)" — the money moved; only the
+// bookkeeping lagged.
+type CloseWriteResult = "recorded" | "already-closed" | "write-failed";
+
+async function recordClose(write: () => Promise<unknown>): Promise<CloseWriteResult> {
+  try {
+    const res = (await write()) as { ok?: boolean } | null | undefined;
+    // markLiveClosed answers { ok: false } when the row is not open — the
+    // close was already recorded (e.g. the r-lock tick got there first), so
+    // this run must NOT count it a second time.
+    return res?.ok ? "recorded" : "already-closed";
+  } catch {
+    return "write-failed";
+  }
+}
+
+/** Honesty suffix for a close message whose ledger write may not have landed. */
+function closeWriteNote(r: CloseWriteResult): string {
+  if (r === "write-failed")
+    return " · ⚠ close NOT recorded (ledger write failed) — reconciles next tick";
+  if (r === "already-closed") return " · row already closed (counted earlier)";
+  return "";
+}
 
 // ── Probe (Test connection) ──
 

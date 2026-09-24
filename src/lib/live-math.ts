@@ -170,17 +170,29 @@ export function computeOrderSize(input: OrderSizeInput): OrderSizeResult {
 // match and receive another trade's TP/SL bracket, and (b) any symbol sharing
 // a string prefix matched too. Exact keys, own side first, ambiguous-side
 // fallback only — pure so the rule is unit-testable without an exchange.
+/**
+ * Resolve the exchange position row for ONE trade's side. Exact `${sym}_${side}`
+ * key first; the `${sym}_0` ambiguous-side fallback is taken only when the
+ * symbol has no side-keyed row at all, so a hedge-mode opposite side can never
+ * be mistaken for the wanted one.
+ */
 export function matchPositionEntry<T>(
   entries: Iterable<readonly [string, T]>,
   sym: string,
   sideNum: 1 | 2,
 ): T | null {
   let ambiguous: T | null = null;
+  let sideKeyedSeen = false;
   for (const [key, val] of entries) {
     if (key === `${sym}_${sideNum}`) return val;
+    if (key === `${sym}_1` || key === `${sym}_2`) sideKeyedSeen = true;
     if (key === `${sym}_0` && ambiguous == null) ambiguous = val;
   }
-  return ambiguous;
+  // The `_0` fallback is trusted ONLY when the symbol has no side-keyed row at
+  // all — i.e. the exchange genuinely reported an ambiguous side. When a
+  // side-keyed row exists (hedge mode), a leftover `_0` shadow belongs to
+  // whichever row wrote it last and must never stand in for the wanted side.
+  return sideKeyedSeen ? null : ambiguous;
 }
 
 export type ExitTrigger = "Stop Loss" | "Take Profit";
