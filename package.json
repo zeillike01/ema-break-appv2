@@ -44,7 +44,8 @@
     "lab:gate3m": "bun run src/lib/run-h4gate-3month-lab.ts",
     "lab:funding": "bun run src/lib/run-funding-extreme-lab.ts",
     "lab:dd": "bun run src/lib/run-dd-reduction-lab.ts",
-    "lab:lsi": "bun run src/lib/run-lockstep-lab.ts"
+    "lab:lsi": "bun run src/lib/run-lockstep-lab.ts",
+    "lab:lsi3m": "bun run src/lib/run-lockstep-lookback-3month.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",
