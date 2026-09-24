@@ -226,6 +226,66 @@ export type BuildReport = {
 };
 
 /**
+ * The SAME shipped exit, but reporting the PEAK it reached and how long it
+ * lived. The ARM-score lab needs the peak because arming the lock
+ * (peak ≥ lockStartR) is the event that decides these trades, and `simulateExit`
+ * reports only the realized R.
+ *
+ * This is a DELIBERATE COPY of the loop above, not a refactor of it: `simulateExit`
+ * is load-bearing for every existing lab, and the two disagreeing silently would
+ * poison both. `run-score.test.ts` pins the equivalence — for a set of synthetic
+ * forward series, `simulateExitDetailed(...).r/reason` must equal
+ * `simulateExit(...).r/reason` exactly. Change one, the test fails.
+ */
+export function simulateExitDetailed(args: {
+  side: "LONG" | "SHORT";
+  entry: number;
+  sl: number;
+  riskDist: number;
+  fwd: CachedKline[];
+  lockStartR: number;
+  lockStepR: number;
+  lockMaxR: number;
+}): Exit & { peakR: number; barsHeld: number } {
+  const { side, entry, sl, riskDist, fwd, lockStartR, lockStepR, lockMaxR } = args;
+  const long = side === "LONG";
+  const sign = long ? 1 : -1;
+  const maxPrice = entry + sign * riskDist * lockMaxR;
+  const done = (price: number, reason: string, peakR: number, barsHeld: number) => ({
+    r: ((price - entry) * sign) / riskDist,
+    reason,
+    peakR,
+    barsHeld,
+  });
+
+  let peakR = 0;
+  let lockPrice = 0;
+  const n = Math.min(fwd.length, FWD_BARS);
+  for (let k = 0; k < n; k++) {
+    const bar = fwd[k]!;
+    // Adverse-first, then the lock, then the max target — the peak is only
+    // advanced on bars the trade SURVIVED, so it is a realised excursion, not a
+    // hypothetical one.
+    if (long ? bar.low <= sl : bar.high >= sl) return done(sl, "Stop Loss", peakR, k + 1);
+    if (lockPrice !== 0 && (long ? bar.low <= lockPrice : bar.high >= lockPrice)) {
+      return done(lockPrice, "Trail Lock", peakR, k + 1);
+    }
+    if (long ? bar.high >= maxPrice : bar.low <= maxPrice) {
+      return done(maxPrice, "Max Target", peakR, k + 1);
+    }
+    const barPeakR = long ? (bar.high - entry) / riskDist : (entry - bar.low) / riskDist;
+    if (barPeakR > peakR) peakR = barPeakR;
+    if (peakR >= lockStartR) {
+      const lockR = lockStartR + Math.floor((peakR - lockStartR) / lockStepR) * lockStepR;
+      const newLock = entry + sign * riskDist * lockR;
+      if (lockPrice === 0 || (long ? newLock > lockPrice : newLock < lockPrice)) lockPrice = newLock;
+    }
+  }
+  const last = n > 0 ? fwd[n - 1]! : null;
+  return done(last ? last.close : entry, "End of data", peakR, n);
+}
+
+/**
  * Build the base bar set: L1 ticks × 15m klines over the archive window,
  * one guards-off signal pass per bar, candidate features, both-side exits.
  */
