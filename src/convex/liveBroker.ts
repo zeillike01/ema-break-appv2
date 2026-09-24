@@ -65,7 +65,7 @@ import { getBtcRegimeCached } from "./btcRegimeCache";
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiShadowTags } from "../lib/h4-shadow";
 import { lockstepShadowTags, type LockstepState } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
-import { getUniverseShadowCached } from "./ubiCache";
+import { getUbiCached } from "./ubiCache";
 import { buildTradeEnrichment } from "./paperTrading";
 // Factor-exposure cap (2026-09-23) — pure beta estimator + signed net exposure.
 import {
@@ -771,7 +771,12 @@ async function processPairLive(
     const ubiTags = ubiShadowTags(ubiState ?? null, signal.side);
     // LSI lockstep tag (2026-09-24, SHADOW-ONLY — src/lib/lockstep.ts):
     // taken while the universe's 15m returns moved as one block. Never blocks.
-    const lsiTags = lockstepShadowTags(lsiState ?? null, signal.side);
+    // The reading arrives either as its own argument (lsiState) or attached to
+    // the tick's UBI object (ubiCache.getUbiCached carries the LSI half so one
+    // call per tick serves both indicators). Take whichever is present.
+    const lsi: LockstepState | null =
+      lsiState ?? (ubiState as { lsi?: LockstepState | null } | null | undefined)?.lsi ?? null;
+    const lsiTags = lockstepShadowTags(lsi, signal.side);
     const shadowFields = {
       shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags],
       // null readings stay absent — a missing reading is never rendered as zero.
@@ -779,7 +784,7 @@ async function processPairLive(
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
       ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
       ...(ubiState ? { ubiAtDecision: ubiState.value } : {}),
-      ...(lsiState ? { lockstepAtDecision: lsiState.value } : {}),
+      ...(lsi ? { lockstepAtDecision: lsi.value } : {}),
     };
     // ── H4 QUALITY GATES (2026-09-23, PAPER + LIVE — user decision: "keep
     // all the gates run for now, wire it in the live also; monitor at every

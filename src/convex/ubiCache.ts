@@ -75,20 +75,35 @@ export function ubiCacheValid(computedAt: number, now: number): boolean {
 export type UniverseShadow = { ubi: UbiState | null; lsi: LockstepState | null };
 
 /**
- * Compatibility alias (2026-09-24): call sites that have not yet switched to
- * getUniverseShadowCached keep working and see only the UBI half. Temporary
- * until both engines pass `lsiState` through.
+ * The TICK'S ONE CALL (2026-09-24): `getUniverseShadowCached` returns the two
+ * readings side by side, but the engines' tick loops thread ONE value through
+ * their per-pair scan, so this wrapper hands back the UBI reading with the LSI
+ * half ATTACHED to it. `universeLsi()` (src/lib/lockstep.ts) reads that half
+ * back at the decision site. Both halves stay record-only shadow data —
+ * nothing gates on either.
+ *
+ * Fail-open edge, stated plainly: with no UBI reading for the bucket there is
+ * nothing to attach LSI to, so this returns null and that bucket's LSI tags are
+ * skipped. That needs ≥2 pairs with a 16-bar window and NO pair with 60 bars of
+ * EMA history — a universe-thin bucket, not a normal one (a mature universe
+ * yields both readings or neither).
  */
-export async function getUbiCached(ctx: any, pairs: readonly string[]): Promise<UbiState | null> {
-  return (await getUniverseShadowCached(ctx, pairs)).ubi;
+export type UniverseShadowTick = UbiState & { lsi: LockstepState | null };
+
+export async function getUbiCached(
+  ctx: any,
+  pairs: readonly string[],
+): Promise<UniverseShadowTick | null> {
+  const { ubi, lsi } = await getUniverseShadowCached(ctx, pairs);
+  return ubi ? { ...ubi, lsi } : null;
 }
 
 /**
  * One call per engine tick: a cached bucket younger than 30 min is a hit;
  * otherwise recompute BOTH indicators from the tracked universe's 15m
- * closes — one fetch per pair, shared — and store. Renamed from
- * getUbiCached (2026-09-24) because it now returns the LSI reading too;
- * call sites and retention are otherwise unchanged.
+ * closes — one fetch per pair, shared — and store. This is the full return
+ * (both readings); the tick's single-argument shape lives in `getUbiCached`
+ * above, which attaches LSI to the UBI object. Retention is unchanged.
  */
 export async function getUniverseShadowCached(ctx: any, pairs: readonly string[]): Promise<UniverseShadow> {
   const now = Date.now();

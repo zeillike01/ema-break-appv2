@@ -984,6 +984,11 @@ const schema = defineSchema(
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
       ubiAtDecision: v.optional(v.number()),
+      // LSI at decision time (2026-09-24, shadow-only - src/lib/lockstep.ts):
+      // Lockstep Index in [-1, +1], the mean pairwise 15m-return correlation of
+      // the tracked universe. Rides decision rows so the forward test can cut
+      // the record by the universe's STRUCTURE, not only its direction.
+      lockstepAtDecision: v.optional(v.number()),
     }).index("by_timestamp", ["timestamp"]),
 
     // ── PROXY SIGNAL MONITOR (2026-09-14) ──

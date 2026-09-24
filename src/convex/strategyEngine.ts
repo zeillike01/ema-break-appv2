@@ -58,7 +58,7 @@ import {
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiShadowTags } from "../lib/h4-shadow";
 import { lockstepShadowTags, type LockstepState } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
-import { getUniverseShadowCached } from "./ubiCache";
+import { getUbiCached } from "./ubiCache";
 
 // ── Constants ──
 
@@ -935,8 +935,12 @@ async function processPair(
     // The drawdown-structure axis UBI cannot see. Never blocks.
     const shadowSideForLsi: "LONG" | "SHORT" | null =
       signal.side ?? (signal.longScore >= signal.shortScore ? "LONG" : "SHORT");
-    const lsiTags =
-      shadowSideForLsi != null ? lockstepShadowTags(lsiState ?? null, shadowSideForLsi) : [];
+    // The reading arrives either as its own argument (lsiState) or attached to
+    // the tick's UBI object (ubiCache.getUbiCached carries the LSI half so one
+    // call per tick serves both indicators). Take whichever is present.
+    const lsi: LockstepState | null =
+      lsiState ?? (ubiState as { lsi?: LockstepState | null } | null | undefined)?.lsi ?? null;
+    const lsiTags = shadowSideForLsi != null ? lockstepShadowTags(lsi, shadowSideForLsi) : [];
     const shadowFields = {
       shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags],
       // null readings stay null — a missing reading is never rendered as zero.
@@ -944,7 +948,7 @@ async function processPair(
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
       ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
       ...(ubiState ? { ubiAtDecision: ubiState.value } : {}),
-      ...(lsiState ? { lockstepAtDecision: lsiState.value } : {}),
+      ...(lsi ? { lockstepAtDecision: lsi.value } : {}),
     };
 
     // ── DECISION RECORD (2026-09-23) ──────────────────────────────────────

@@ -123,6 +123,21 @@ export function computeLockstep(
 }
 
 /**
+ * Pick the LSI reading a decision should use (2026-09-24). Two channels exist
+ * because the engines thread it differently: an explicitly-passed `lsiState`
+ * argument, or the LSI half ATTACHED to the tick's UBI reading — the tick's
+ * single call (ubiCache.getUbiCached) returns `UbiState & { lsi }` so one cache
+ * pass serves both indicators. An explicit argument wins; the carrier is the
+ * fallback; neither present = null (fail-open: no reading, no tag). Pure.
+ */
+export function universeLsi(
+  explicit: LockstepState | null | undefined,
+  carrier: { lsi?: LockstepState | null } | null | undefined,
+): LockstepState | null {
+  return explicit ?? carrier?.lsi ?? null;
+}
+
+/**
  * The lockstep tags. Pure: given LSI and the candidate's side, returns the
  * tag — recorded only, never read by a gate (see the header charter).
  */
