@@ -910,8 +910,56 @@ export const claimLiveBracket = internalMutation({
       return { claimed: false, reason: "intent-pending", intentId: trade.bracketIntentId };
     }
     const intentId = `br-${trade._id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    await ctx.db.patch(args.id, { bracketIntentStatus: "pending", bracketIntentId: intentId });
+    await ctx.db.patch(args.id, {
+      bracketIntentStatus: "pending",
+      bracketIntentId: intentId,
+      // The fence is TIME-BOUNDED (2026-09-24 mock-exchange audit): this stamp
+      // is what expireLiveBracketIntent measures, so a cut reply or a process
+      // death after this claim cannot block bracket recovery forever.
+      bracketIntentAt: Date.now(),
+    });
     return { claimed: true, intentId };
+  },
+});
+
+/**
+ * End a bracket attempt whose outcome can no longer be in flight.
+ *
+ * A bracket claim exists to stop two passes placing two stops for one position.
+ * It is only meaningful while the request it fences could still be resolved, so
+ * this mutation refuses to touch a fresh claim (`not-stale`) and refuses unless
+ * the caller still holds the current intent id. The broker calls it AFTER it has
+ * read the exchange's stop-order book and found no resting bracket for this
+ * position, so expiring here cannot orphan a stop that actually landed — and any
+ * bracket that did land is adopted before this is ever reached.
+ */
+export const expireLiveBracketIntent = internalMutation({
+  args: { id: v.id("liveTrades"), intentId: v.string(), staleMs: v.number() },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade || !["pending", "open"].includes(trade.status)) {
+      return { ok: false, reason: "not-manageable" };
+    }
+    if (trade.exchangeStop === true || trade.bracketIntentStatus === "attached") {
+      return { ok: false, reason: "already-attached" };
+    }
+    if (String(trade.bracketIntentId ?? "") !== args.intentId) {
+      return { ok: false, reason: "intent-changed" };
+    }
+    if (!ACTIVE_BRACKET_INTENTS.has(String(trade.bracketIntentStatus))) {
+      return { ok: false, reason: "not-active" };
+    }
+    const claimedAt = Number(trade.bracketIntentAt ?? 0);
+    const ageMs = Date.now() - claimedAt;
+    if (!(claimedAt > 0) || !(ageMs >= args.staleMs)) {
+      return { ok: false, reason: "not-stale", ageMs };
+    }
+    await ctx.db.patch(args.id, {
+      bracketIntentStatus: "stale",
+      bracketStaleAt: Date.now(),
+      bracketLastError: `bracket intent expired after ${Math.round(ageMs / 60_000)}m with no resting exchange stop; retrying under a fresh claim`,
+    });
+    return { ok: true, ageMs };
   },
 });
 
@@ -964,6 +1012,11 @@ export const markLiveBracketFailed = internalMutation({
       bracketLastError: args.error,
       // An ambiguous attachment remains fenced until the next reconciliation
       // observes the exchange order. A definitive rejection is retryable.
+      //
+      // The staleness clock restarts HERE, not at the claim: an ambiguous
+      // outcome observed late must still get a full unresolved window before
+      // expireLiveBracketIntent may retry it.
+      bracketIntentAt: Date.now(),
     });
     return { ok: true };
   },
