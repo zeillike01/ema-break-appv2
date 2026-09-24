@@ -29,7 +29,7 @@ import { Activity, AlertTriangle } from "lucide-react";
 type HeartbeatRow = { job: string; lastRunAt: number; runs: number };
 
 export function EngineHeartbeat({ className }: { className?: string }) {
-  const rows = useQuery(api.heartbeat.list as any) as HeartbeatRow[] | undefined;
+  const rows = useQuery(api.heartbeat.list) as HeartbeatRow[] | undefined;
 
   // Ages have to advance on their own: the query only re-renders when a
   // heartbeat is written, and the whole point is spotting the case where

@@ -710,6 +710,10 @@ const schema = defineSchema(
     // tick and snapshotted here for the UI.
     liveAccount: defineTable({
       name: v.string(),                     // "live"
+      // First authenticated user to claim this deployment's single live
+      // account. Cron/internal calls do not need an identity; every public
+      // control must match this subject.
+      ownerSubject: v.optional(v.string()),
       enabled: v.boolean(),                 // button on/off (start/stop)
       leverage: v.number(),                 // exchange leverage on new entries (default 50, editable in UI)
       riskPct: v.number(),                  // % of live USDT equity risked per trade (default 1 — or the saved liveDefaults doc; editable in Risk settings)
@@ -759,6 +763,12 @@ const schema = defineSchema(
       lastRLockPending: v.optional(v.number()),
       lastRLockUnmanaged: v.optional(v.number()),
       lastRLockError: v.optional(v.string()),
+      // Durable MEXC order recovery is independent of market-sensitive cron
+      // cadences. Keep its last outcome separate from entry/exit summaries.
+      lastIntentAt: v.optional(v.number()),
+      lastIntentResult: v.optional(v.string()),
+      lastIntentPending: v.optional(v.number()),
+      lastIntentFailed: v.optional(v.number()),
       totalEntries: v.optional(v.number()),
       totalCloses: v.optional(v.number()),
       totalEntryErrors: v.optional(v.number()),

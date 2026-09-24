@@ -291,7 +291,14 @@ describe("manualCloseAck — trust the final ledger state over a stale action re
     });
   });
 
-  it("does not claim success while the ledger row remains open", () => {
+  it("reports acceptance without claiming the ledger fill is settled", () => {
+    expect(manualCloseAck({ reportedOk: false, stillOpen: true, accepted: true })).toEqual({
+      ok: true,
+      reason: "Close order accepted; awaiting the exchange fill and ledger reconciliation.",
+    });
+  });
+
+  it("does not claim success while an unaccepted order leaves the row open", () => {
     expect(manualCloseAck({ reportedOk: true, stillOpen: true })).toEqual({
       ok: false,
       reason:

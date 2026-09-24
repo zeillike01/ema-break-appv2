@@ -358,12 +358,20 @@ export async function recordLiveCloseWrite(
 export function manualCloseAck(args: {
   reportedOk: boolean;
   stillOpen: boolean;
+  /** MEXC accepted the fenced order; the ledger may still await its fill. */
+  accepted?: boolean;
   reason?: string;
 }): { ok: boolean; reason?: string } {
   if (!args.stillOpen) {
     return args.reportedOk
       ? { ok: true }
       : { ok: true, reason: "Close completed; the ledger row is already closed." };
+  }
+  if (args.accepted) {
+    return {
+      ok: true,
+      reason: args.reason ?? "Close order accepted; awaiting the exchange fill and ledger reconciliation.",
+    };
   }
   if (args.reportedOk) {
     return {

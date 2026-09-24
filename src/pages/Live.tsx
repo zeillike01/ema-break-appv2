@@ -2,7 +2,7 @@
  * Live Trading — /live (protected).
  *
  * The REAL Layer 2 auto-bot: same EMA Momentum + Order Flow engine as the
- * paper book (same config doc, same shared scoring, same Layer 1 metrics,
+ * paper book (same scoring and Layer 1 metrics, separate live config row,
  * same 15m cadence) but entries/exits are real orders on the trader's MEXC
  * futures account. Fresh ledger — live history only ever starts when the bot
  * is armed from this page. Runs in parallel with paper (see /dashboard).
@@ -65,7 +65,7 @@ import {
 // Display-only fallbacks mirroring liveEngine's built-in LIVE_DEFAULT_* seeds.
 // Real values come from the account row first, then the user-saved
 // liveDefaults doc; these only show in the brief moment before those load.
-const UI_DEFAULT_LEVERAGE = 50;
+const UI_DEFAULT_LEVERAGE = 20;
 const UI_DEFAULT_RISK_PCT = 1;
 const UI_DEFAULT_MAX_OPEN = 3;
 
@@ -145,6 +145,8 @@ export default function Live() {
   const lastProbe = account?.lastProbeAt ? pht(account.lastProbeAt) : null;
   const lastScan = account?.lastScanAt ? pht(account.lastScanAt, false) : null;
   const lastExit = account?.lastExitAt ? pht(account.lastExitAt, false) : null;
+  const lastRLock = account?.lastRLockAt ? pht(account.lastRLockAt, false) : null;
+  const lastIntent = account?.lastIntentAt ? pht(account.lastIntentAt, false) : null;
 
   // Stats are aggregated across the entire live ledger; the table is only a
   // bounded recent slice. Use the aggregate count for win/loss math so the
@@ -270,7 +272,7 @@ export default function Live() {
   const handleClose = async (id: string) => {
     setClosing(id);
     const res: any = await closeManual({ id }).catch((e: any) => ({ ok: false, reason: e?.message }));
-    if (res?.ok) toast.success("Close order placed", { description: "Ledger updated once the market fill is accepted." });
+    if (res?.ok) toast.success("Close order placed", { description: "The durable close intent will reconcile against the MEXC fill." });
     else toast.error("Close failed", { description: res?.reason ?? "Unknown error" });
     setClosing(null);
   };
@@ -586,7 +588,7 @@ export default function Live() {
                       <Td right className="font-mono font-semibold text-emerald-600">{usd(t.tpPrice, 4)}</Td>
                       <Td>
                         {t.exchangeStop === false || t.exchangeStop == null ? (
-                          <Chip tone="amber" title="No exchange-side bracket — the 5-minute R-lock/monitor pass closes this position">
+                          <Chip tone="amber" title="No exchange-side bracket — 5-minute stop/R-lock monitoring plus the 15-minute TP/settlement pass remain active">
                             monitor-managed
                           </Chip>
                         ) : (
@@ -774,9 +776,11 @@ export default function Live() {
             <span className="ml-auto hidden gap-2 sm:flex">
               {lastScan && <Chip tone="neutral" className="font-mono text-[10px]">entry scan {lastScan}</Chip>}
               {lastExit && <Chip tone="neutral" className="font-mono text-[10px]">exit check {lastExit}</Chip>}
+              {lastRLock && <Chip tone="neutral" className="font-mono text-[10px]">R-lock {lastRLock}</Chip>}
+              {lastIntent && <Chip tone="neutral" className="font-mono text-[10px]">recovery {lastIntent}</Chip>}
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             <div className="rounded-2xl border border-white/60 bg-white/45 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-md">
               <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Last entry scan</p>
               <p className="mt-1 break-words font-mono text-xs font-medium text-slate-700 leading-relaxed">
@@ -788,6 +792,31 @@ export default function Live() {
               <p className="mt-1 break-words font-mono text-xs font-medium text-slate-700 leading-relaxed">
                 {account?.lastExitResult ?? "No exit check yet — settlement runs on the 15-minute cadence; R-lock runs every 5 minutes."}
               </p>
+            </div>
+            <div className="rounded-2xl border border-white/60 bg-white/45 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-md">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Last R-lock / stop monitor</p>
+              <p className="mt-1 break-words font-mono text-xs font-medium text-slate-700 leading-relaxed">
+                {account?.lastRLockResult ?? "No R-lock pass yet — recovery runs every 5 minutes."}
+              </p>
+              {account?.lastRLockError && (
+                <p className="mt-1 break-words font-mono text-[10px] text-rose-600">{account.lastRLockError}</p>
+              )}
+              {(account?.lastRLockPending || account?.lastRLockUnmanaged) ? (
+                <p className="mt-1 font-mono text-[10px] text-amber-700">
+                  pending {account?.lastRLockPending ?? 0} · unmanaged {account?.lastRLockUnmanaged ?? 0}
+                </p>
+              ) : null}
+            </div>
+            <div className="rounded-2xl border border-white/60 bg-white/45 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-md">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Last durable-intent recovery</p>
+              <p className="mt-1 break-words font-mono text-xs font-medium text-slate-700 leading-relaxed">
+                {account?.lastIntentResult ?? "No recovery pass yet — runs every 5 minutes."}
+              </p>
+              {(account?.lastIntentPending || account?.lastIntentFailed) ? (
+                <p className="mt-1 font-mono text-[10px] text-amber-700">
+                  pending {account?.lastIntentPending ?? 0} · failed {account?.lastIntentFailed ?? 0}
+                </p>
+              ) : null}
             </div>
           </div>
 
@@ -804,14 +833,14 @@ export default function Live() {
           <ul className="space-y-1.5 pl-4 text-[11px] leading-relaxed text-slate-500 list-disc">
             <li>
               <span className="font-medium text-slate-600">Same engine as paper Layer 2:</span> identical EMA Momentum +
-              order-flow scoring, the same strategyConfig doc the Paper workspace edits, the same Layer 1 metrics, and the
-              same 15m signal rules (closed candles only).
+              order-flow scoring and Layer 1 metrics, with a separate live strategyConfig row so Paper/Live controls
+              cannot leak across books. Both use the same 15m closed-candle signal rules.
             </li>
             <li>
-              <span className="font-medium text-slate-600">Protective stops live on the exchange:</span> after each market
-              entry fills, the bot attaches the SL/TP bracket to the position on the exchange (TP/SL by position), so MEXC
-              closes it the instant a level trades — no waiting for the next poll. Positions whose bracket could not be
-              attached are monitor-managed by the 5-minute R-lock/exit safety pass and the 15-minute settlement check.
+              <span className="font-medium text-slate-600">Protective stops live on the exchange:</span> the fill and its
+              frozen SL/TP are written to the durable ledger first, then the fenced bracket reconciler attaches TP/SL by
+              position. MEXC owns the close once that order is accepted; rows without an exchange bracket remain protected by
+              the 5-minute stop/R-lock monitor and 15-minute settlement pass.
             </li>
             <li>
               <span className="font-medium text-slate-600">Fresh book:</span> no paper history is copied here. The live
@@ -822,9 +851,9 @@ export default function Live() {
               on the Paper workspace while this one trades.
             </li>
             <li>
-              <span className="font-medium text-slate-600">Exits:</span> the 5-minute R-lock pass and 15-minute settlement check reconcile the ledger with the
-              exchange. If a position closes on the exchange (TP/SL/manual/liquidation), the ledger is marked closed without
-              inventing a PnL.
+              <span className="font-medium text-slate-600">Exits:</span> the 5-minute R-lock pass owns trailing and
+              monitor stops, the 15-minute settlement pass checks brackets/vanished positions, and the independent
+              5-minute intent worker resolves accepted MEXC orders before any retry. Exchange fills replace ledger estimates.
             </li>
             <li>
               <span className="font-medium text-slate-600">Position cap:</span> never more than {maxOpen} concurrent live
@@ -838,7 +867,7 @@ export default function Live() {
           </ul>
           <p className="mt-3 flex items-center gap-1.5 text-[10px] text-slate-400">
             <ExternalLink className="size-3" />
-            Paper config changes in the workspace strategy console tune both engines.
+            Select Live in the strategy console to edit the live configuration; Paper edits remain isolated.
           </p>
         </GlassPanel>
       </div>

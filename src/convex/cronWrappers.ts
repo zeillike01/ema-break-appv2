@@ -25,15 +25,15 @@
 "use node";
 
 import { v } from "convex/values";
-import { action } from "./_generated/server";
+import { action, internalAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { manualCloseAck } from "../lib/live-math";
 
-export const liveEntryCron = action({
+export const liveEntryCron = internalAction({
   args: {},
   handler: async (ctx): Promise<{ status: string; scanned: number; entries: number; results: string[] }> => {
     const recovery: { pending: number } = await ctx.runAction(
-      api.liveReconcile.reconcileLiveIntents as any,
+      internal.liveReconcile.reconcileLiveIntents,
       {},
     ) as { pending: number };
     if ((recovery?.pending ?? 0) > 0) {
@@ -44,23 +44,34 @@ export const liveEntryCron = action({
         results: [`entry scan deferred: ${recovery.pending} durable intent(s) unresolved`],
       };
     }
-    return await ctx.runAction(api.liveBroker.liveEntryTick, {});
+    const result = await ctx.runAction(internal.liveBrokerRuntime.liveEntryTick, {});
+    // Normal fills are durably open before this runs. Reconcile their exchange
+    // brackets immediately rather than waiting for the next five-minute safety
+    // pass; an absent position or ambiguous request remains fenced and retried.
+    const brackets: { results: string[] } = await ctx.runAction(
+      internal.liveReconcile.reconcileLiveBrackets,
+      {},
+    );
+    return {
+      ...result,
+      results: [...result.results, ...(brackets.results ?? [])],
+    };
   },
 });
 
 /** live-exit: stamp liveness, then run the tick exactly as before. */
-export const liveExitCron = action({
+export const liveExitCron = internalAction({
   args: {},
   handler: async (ctx): Promise<{ status: string; checked: number; closed: number; results: string[] }> => {
     // Never allowed to break the tick: a heartbeat is observability.
     await ctx.runMutation(internal.heartbeat.record, { job: "live-exit" }).catch(() => {});
     // Resolve accepted-but-unsettled closes before the exit worker can issue
     // another order for the same ledger row.
-    await ctx.runAction(api.liveReconcile.reconcileLiveIntents, {}).catch((e: any) => {
+    await ctx.runAction(internal.liveReconcile.reconcileLiveIntents, {}).catch((e: any) => {
       console.warn(`[live-exit] intent reconciliation failed: ${e?.message ?? e}`);
     });
     const before: Array<{ _id: string }> = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
-    const result = await ctx.runAction(api.liveReconcile.liveExitTickSafe, {});
+    const result = await ctx.runAction(internal.liveReconcile.liveExitTickSafe, {});
     const after: Array<{ _id: string }> = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
     const afterIds = new Set(after.map((t) => t._id));
     const landed = before.filter((t) => !afterIds.has(t._id)).length;
@@ -82,7 +93,10 @@ export const liveExitCron = action({
 export const manualCloseLiveTradeSafe = action({
   args: { id: v.id("liveTrades") },
   handler: async (ctx, args): Promise<{ ok: boolean; reason?: string }> => {
-    const result: { ok: boolean; reason?: string } = await ctx.runAction(
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Authentication required");
+    await ctx.runMutation(api.liveEngine.assertLiveOwner, {});
+    const result: { ok: boolean; reason?: string; accepted?: boolean } = await ctx.runAction(
       api.liveReconcile.manualCloseLiveTradeSafe,
       { id: args.id },
     );
@@ -90,6 +104,7 @@ export const manualCloseLiveTradeSafe = action({
     return manualCloseAck({
       reportedOk: result.ok,
       stillOpen: open.some((t) => t._id === args.id),
+      accepted: result.accepted === true,
       reason: result.reason,
     });
   },

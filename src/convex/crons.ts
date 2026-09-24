@@ -294,14 +294,14 @@ if (CRONS_ENABLED) {
   crons.cron(
     "live-intent-reconcile",
     "*/5 * * * *",
-    api.liveReconcile.reconcileLiveIntents,
+    internal.liveReconcile.reconcileLiveIntents,
     {},
   );
 
   crons.cron(
     "live-entry",
     "3,18,33,48 * * * *",
-    api.cronWrappers.liveEntryCron,
+    internal.cronWrappers.liveEntryCron,
     {},
   );
   // live-exit (2026-09-09): 5 min → 15m BAR-ALIGNED (same slot as entries,
@@ -322,7 +322,7 @@ if (CRONS_ENABLED) {
   crons.cron(
     "live-exit",
     "3,18,33,48 * * * *",
-    api.cronWrappers.liveExitCron,
+    internal.cronWrappers.liveExitCron,
     {},
   );
 
@@ -347,7 +347,7 @@ if (CRONS_ENABLED) {
   crons.cron(
     "live-rlock-tick",
     "2,7,12,17,22,27,32,37,42,47,52,57 * * * *",
-    api.rLockExit.liveRLockTick,
+    internal.rLockExit.liveRLockTick,
     {},
   );
 
@@ -377,7 +377,7 @@ if (CRONS_ENABLED) {
   crons.interval(
     "live-close-analytics-backfill",
     { hours: 1 },
-    api.liveEngine.backfillLiveCloseAnalytics,
+    internal.liveEngine.backfillLiveCloseAnalytics,
     {},
   );
 

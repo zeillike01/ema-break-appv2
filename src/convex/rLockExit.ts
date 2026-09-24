@@ -74,7 +74,7 @@
  */
 "use node";
 
-import { action } from "./_generated/server";
+import { action, internalAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { toMexcSymbol } from "../lib/tracked-pairs";
 import { fetchAllTickers, fetchTickerPrice, fetchKlines } from "../lib/mexc/mexcFetchers";
@@ -88,17 +88,14 @@ import {
 import {
   privateRequest,
   fetchOpenPositions,
-  attachBracket,
-  contractMeta,
+  ensureLiveBracket,
   BRACKET_BACKSTOP_MS,
   submitLiveMarketClose,
 } from "./liveBroker";
 import {
   estimateExit,
-  expectedExitPrice,
   expectedMarketExitPrice,
   matchPositionEntry,
-  recordLiveCloseWrite,
 } from "../lib/live-math";
 
 const TAKER_FEE = 0.0006; // 0.06% taker — entry was market, and so is this exit
@@ -501,7 +498,7 @@ export const layer2ExitTick = action({
  * processPairLive) so the exchange can no longer close a winner at 2R ahead of
  * the ratchet. This pass is what banks the intermediate rungs.
  */
-export const liveRLockTick = action({
+export const liveRLockTick = internalAction({
   args: {},
   handler: async (ctx): Promise<{
     status: string;
@@ -520,6 +517,9 @@ export const liveRLockTick = action({
     let closed = 0;
     let closedViaLock = 0;
     let peakAdvanced = 0;
+    let pendingCloses = 0;
+    let unmanaged = 0;
+    let errors = 0;
 
     const openTrades: any[] = await ctx
       .runQuery(api.liveEngine.getLiveOpenTrades)
@@ -533,14 +533,21 @@ export const liveRLockTick = action({
       (t: any) => armedIds.has(t._id) || t.exchangeStop !== true,
     );
 
+    const now = Date.now();
     if (tracked.length === 0) {
       // Nothing to lock or monitor without a bracket — no price/private fetch.
+      await ctx.runMutation(internal.liveEngine.setLiveMeta, {
+        lastRLockAt: now,
+        lastRLockResult: "R-LOCK idle — no armed or monitor-managed positions",
+        lastRLockPending: 0,
+        lastRLockUnmanaged: 0,
+        lastRLockError: null,
+      }).catch(() => {});
       return { status: "ok", checked: 0, closed: 0, locked: 0, peakAdvanced: 0, results };
     }
 
     const pairs = [...new Set(tracked.map((t: any) => t.coin))];
     const priceMap = await priceMapFor(pairs);
-    const now = Date.now();
     barsCache.clear(); // per-pass: a cached window must not survive into the next run
 
     // Exchange truth, so a partial fill or a manual downscale can never make us
@@ -550,6 +557,7 @@ export const liveRLockTick = action({
     try {
       for (const [k, v] of await fetchOpenPositions()) positionMap.set(k, v);
     } catch {
+      errors += tracked.length;
       for (const t of tracked) results.push(`${t.coin}: r-lock/stop skip (positions fetch failed)`);
     }
 
@@ -568,50 +576,9 @@ export const liveRLockTick = action({
       if (!pos) {
         // Position absent or unknown — leave it to liveExitTick, which owns
         // bracket reconciliation and the "position vanished" labelling.
+        unmanaged++;
+        results.push(`${trade.coin}: unmanaged by R-lock — exact-side position not visible`);
         continue;
-      }
-      // A bracket can fail transiently at entry (position propagation, MEXC
-      // request race). Retry it on this 5-minute safety pass and persist the
-      // EXACT tick-rounded levels only after MEXC accepts them. Until then the
-      // bar-accurate monitor below remains the fallback.
-      if (!trade.exchangeStop) {
-        try {
-          const meta = await contractMeta(trade.coin);
-          const closeVol = pos.vol > 0 ? Math.min(trade.volContracts, pos.vol) : trade.volContracts;
-          const attach = await attachBracket({
-            pair: trade.coin,
-            positionId: pos.positionId,
-            vol: closeVol,
-            slPrice: trade.slPrice,
-            tpPrice: trade.tpPrice,
-            priceUnit: meta.priceUnit,
-          });
-          if (attach.ok && attach.slPrice && attach.tpPrice) {
-            const writeState = await recordLiveCloseWrite(() =>
-              ctx.runMutation(api.liveEngine.setLiveExchangeStop, {
-                id: trade._id,
-                slPrice: attach.slPrice!,
-                tpPrice: attach.tpPrice!,
-              }),
-            );
-            if (writeState === "already-closed") continue;
-            // Trust the accepted exchange bracket for the rest of THIS pass
-            // even if its acknowledgement patch failed; the next pass retries
-            // the ledger write rather than racing the live stop.
-            trade.exchangeStop = true;
-            trade.slPrice = attach.slPrice;
-            trade.tpPrice = attach.tpPrice;
-            trade.riskPx = Math.abs((trade.entryPrice ?? pos.avgPrice) - attach.slPrice);
-            results.push(
-              `${trade.coin}: exchange SL/TP bracket recovered` +
-                (writeState === "write-failed" ? " (ledger acknowledgement pending)" : ""),
-            );
-          } else {
-            results.push(`${trade.coin}: bracket retry failed — ${attach.error ?? "unknown error"}`);
-          }
-        } catch (e: any) {
-          results.push(`${trade.coin}: bracket retry error — ${e?.message ?? e}`);
-        }
       }
       const lockArmed = armedIds.has(trade._id);
       const params = {
@@ -642,7 +609,7 @@ export const liveRLockTick = action({
       });
       if (step.changed || step.replayCursor !== (trade.trailReplayCursor ?? 0)) {
         await ctx
-          .runMutation(api.liveEngine.setLiveTrailState, {
+          .runMutation(internal.liveEngine.setLiveTrailState, {
             id: trade._id,
             peakR: step.peakR,
             lockPrice: step.lockPrice,
@@ -650,13 +617,46 @@ export const liveRLockTick = action({
           })
           .then((ok: boolean) => {
             if (ok) peakAdvanced++;
-            else results.push(`${trade.coin}: trail state write was not acknowledged`);
+            else {
+              errors++;
+              results.push(`${trade.coin}: trail state write was not acknowledged`);
+            }
           })
           .catch((e: any) => {
+            errors++;
             results.push(`${trade.coin}: trail state write FAILED — ${e?.message ?? e}`);
           });
       }
-      if (!step.exit && !step.stopBreach) continue;
+      if (!step.exit && !step.stopBreach) {
+        // The stop/lock decision is authoritative for this pass. Only when it
+        // says "hold" may a missing exchange bracket be recovered. This keeps a
+        // freshly-breached stop from creating a new bracket that could race the
+        // market close below, and leaves the frozen R ruler untouched.
+        if (!trade.exchangeStop) {
+          try {
+            const bracket = await ensureLiveBracket({ ctx, trade, position: pos });
+            if (bracket.state === "attached") {
+              trade.exchangeStop = true;
+              results.push(
+                `${trade.coin}: exchange SL/TP bracket recovered` +
+                  (bracket.detail ? ` (${bracket.detail})` : ""),
+              );
+            } else {
+              if (bracket.state === "pending") pendingCloses++;
+              if (bracket.state === "unmanaged") unmanaged++;
+              if (bracket.state === "failed") errors++;
+              results.push(
+                `${trade.coin}: bracket ${bracket.state}` +
+                  (bracket.detail ? ` — ${bracket.detail}` : " — monitor fallback active"),
+              );
+            }
+          } catch (e: any) {
+            errors++;
+            results.push(`${trade.coin}: bracket reconciliation error — ${e?.message ?? e}`);
+          }
+        }
+        continue;
+      }
       // ── STOP-BREACH CLOSE (2026-09-24 live stop audit) ─────────────────
       // A breached ORIGINAL stop on a row with NO exchange bracket
       // (exchangeStop false — bracket attach failed or the position was not
@@ -676,7 +676,7 @@ export const liveRLockTick = action({
         const breachAt = trade.bracketBreachSince ?? step.stopBreach!.atTime;
         if (trade.bracketBreachSince == null) {
           await ctx
-            .runMutation(api.liveEngine.setLiveBracketBreach, {
+            .runMutation(internal.liveEngine.setLiveBracketBreach, {
               id: trade._id,
               since: breachAt,
             })
@@ -684,6 +684,7 @@ export const liveRLockTick = action({
         }
         const ageMs = Math.max(0, now - breachAt);
         if (ageMs < BRACKET_BACKSTOP_MS) {
+          pendingCloses++;
           results.push(
             `${trade.coin}: stop bracket breached ${Math.round(ageMs / 60_000)}m ago — ` +
               `waiting for exchange fill (backstop ${BRACKET_BACKSTOP_MS / 60_000}m)`,
@@ -696,27 +697,19 @@ export const liveRLockTick = action({
       // Real market close: close long = 4, close short = 2.
       const closeVol = pos.vol > 0 ? Math.min(trade.volContracts, pos.vol) : trade.volContracts;
       if (!(closeVol > 0)) {
-        results.push(`${trade.coin}: r-lock skip (no closeable vol)`);
+        unmanaged++;
+        results.push(`${trade.coin}: r-lock unmanaged — no closeable volume`);
         continue;
       }
       const trigger = stopOut ? "Stop Loss" : step.exit!.reason;
-      // FILL RULE splits exactly like the paper pass (its stop-out note above):
-      // a RUNG exit is a market order filled at the SAMPLED price — the rung
-      // decided WHEN, the market order decides AT WHAT. A STOP exit books the
-      // stop LEVEL plus stop slippage instead — the trade should have been flat
-      // at that level — which is also the booking liveExitTick's monitor stop
-      // close makes, so one event type keeps one convention on the ledger.
-      const expectedExit = stopOut
-        ? expectedExitPrice({
-            trigger: "Stop Loss",
-            side: isLong ? "LONG" : "SHORT",
-            slPrice: trade.slPrice,
-            tpPrice: trade.tpPrice,
-          })
-        : expectedMarketExitPrice({
-            side: isLong ? "LONG" : "SHORT",
-            price,
-          });
+      // Both paths submit a market close. The rung/stop decides WHY; the
+      // sampled ticker plus adverse slippage is the conservative estimate of
+      // WHERE that market order fills. Reconciliation replaces it with the
+      // exchange fill when the close order settles.
+      const expectedExit = expectedMarketExitPrice({
+        side: isLong ? "LONG" : "SHORT",
+        price,
+      });
       const closeRatio =
         trade.volContracts > 0 ? Math.min(1, closeVol / trade.volContracts) : 1;
       const est = estimateExit({
@@ -741,6 +734,9 @@ export const liveRLockTick = action({
       });
       if (submitted.sent) closedViaLock++;
       if (submitted.writeState === "recorded") closed++;
+      if (["submitted", "pending"].includes(submitted.writeState)) pendingCloses++;
+      if (submitted.writeState === "not-claimed" && submitted.intentId) pendingCloses++;
+      if (submitted.error) errors++;
       const writeNote =
         submitted.writeState === "write-failed"
           ? " · ⚠ close sent but ledger acknowledgement failed (reconciles next pass)"
@@ -771,6 +767,16 @@ export const liveRLockTick = action({
         `${closedViaLock} lock/stop close(s) sent — bracket reconciliation runs on the next live-exit tick`,
       );
     }
+    const firstError = results.find((line) => /error|failed|unresolved/i.test(line));
+    await ctx.runMutation(internal.liveEngine.setLiveMeta, {
+      lastRLockAt: now,
+      lastRLockResult:
+        `R-LOCK checked ${tracked.length} · locked ${armed.length} · closed ${closed} · ` +
+        `pending ${pendingCloses} · unmanaged ${unmanaged} · errors ${errors}`,
+      lastRLockPending: pendingCloses,
+      lastRLockUnmanaged: unmanaged,
+      lastRLockError: firstError ?? null,
+    }).catch(() => {});
     return {
       status: "ok",
       checked: tracked.length,

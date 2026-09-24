@@ -15,9 +15,22 @@
  * liveAccount.lastScanResult.
  */
 import { v } from "convex/values";
-import { action, mutation, query } from "./_generated/server";
+import { internalAction, internalMutation, mutation, query } from "./_generated/server";
+const action = internalAction;
 import type { MutationCtx } from "./_generated/server";
-import { api } from "./_generated/api";
+import { api as convexApi, internal } from "./_generated/api";
+
+// Preserve the module's existing `api.liveEngine.*` call syntax while routing
+// the backfill worker's ledger writes through internal functions.
+const api = convexApi as typeof convexApi & {
+  liveEngine: typeof convexApi.liveEngine & typeof internal.liveEngine;
+};
+Object.assign(api.liveEngine, {
+  setLiveMeta: internal.liveEngine.setLiveMeta,
+  markLiveClosed: internal.liveEngine.markLiveClosed,
+  setLiveBracketBreach: internal.liveEngine.setLiveBracketBreach,
+  patchLiveCloseAnalytics: internal.liveEngine.patchLiveCloseAnalytics,
+});
 import { tryAcquireLease } from "../lib/strategy-utils";
 import { detectAttributionAnomaly, planLiveExitRelabel } from "../lib/live-math";
 // Shared pure analytics — the SAME helpers paperTrading uses, so live and
@@ -81,6 +94,47 @@ async function readLiveDefaults(ctx: MutationCtx) {
 
 // ── Account ──
 
+/**
+ * Claim/check the single deployment-owned live account for a signed-in user.
+ * The first authenticated operator claims an unowned legacy account; after
+ * that, public controls are locked to the same Convex Auth subject.
+ */
+async function requireLiveOwner(ctx: MutationCtx) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) throw new Error("Authentication required");
+  let account = await ctx.db
+    .query("liveAccount")
+    .withIndex("by_name", (q) => q.eq("name", "live"))
+    .first();
+  if (!account) {
+    const seed = await readLiveDefaults(ctx);
+    const id = await ctx.db.insert("liveAccount", {
+      name: "live",
+      ownerSubject: identity.subject,
+      enabled: false,
+      leverage: seed.leverage,
+      riskPct: seed.riskPct,
+      maxOpenPositions: seed.maxOpenPositions,
+    });
+    return { id, subject: identity.subject };
+  }
+  if (account.ownerSubject && account.ownerSubject !== identity.subject) {
+    throw new Error("This live account belongs to a different authenticated user");
+  }
+  if (!account.ownerSubject) {
+    await ctx.db.patch(account._id, { ownerSubject: identity.subject });
+  }
+  return { id: account._id, subject: identity.subject };
+}
+
+export const assertLiveOwner = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const owner = await requireLiveOwner(ctx);
+    return { ok: true, subject: owner.subject };
+  },
+});
+
 export const ensureLiveAccount = mutation({
   args: {},
   handler: async (ctx) => {
@@ -116,7 +170,7 @@ export const getLiveAccount = query({
  *  (2026-09-09). Used by the deal-history reconciler for rows closed outside
  *  the engine (manual closes on MEXC). Refuses to touch open rows and
  *  refuses to overwrite a non-null pnlUsd (idempotent backfills). */
-export const patchLiveTradePnl = mutation({
+export const patchLiveTradePnl = internalMutation({
   args: {
     id: v.id("liveTrades"),
     exitPrice: v.optional(v.number()),
@@ -151,6 +205,7 @@ export const patchLiveTradePnl = mutation({
 export const setLiveEnabled = mutation({
   args: { enabled: v.boolean() },
   handler: async (ctx, args) => {
+    await requireLiveOwner(ctx);
     const acc = await ctx.db
       .query("liveAccount")
       .withIndex("by_name", (q) => q.eq("name", "live"))
@@ -189,6 +244,7 @@ export const updateLiveSettings = mutation({
     maxOpenPositions: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    await requireLiveOwner(ctx);
     const acc = await ctx.db
       .query("liveAccount")
       .withIndex("by_name", (q) => q.eq("name", "live"))
@@ -235,6 +291,7 @@ export const setLiveDefaults = mutation({
     maxOpenPositions: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    await requireLiveOwner(ctx);
     const doc = await ctx.db
       .query("liveDefaults")
       .withIndex("by_name", (q) => q.eq("name", "live"))
@@ -267,7 +324,7 @@ export const setLiveDefaults = mutation({
 });
 
 /** Generic account-meta patch used by the liveBroker actions after each run. */
-export const setLiveMeta = mutation({
+export const setLiveMeta = internalMutation({
   args: {
     balanceUsd: v.optional(v.number()),
     walletBalanceUsd: v.optional(v.number()),
@@ -282,7 +339,11 @@ export const setLiveMeta = mutation({
     lastRLockResult: v.optional(v.string()),
     lastRLockPending: v.optional(v.number()),
     lastRLockUnmanaged: v.optional(v.number()),
-    lastRLockError: v.optional(v.string()),
+    lastRLockError: v.optional(v.union(v.null(), v.string())),
+    lastIntentAt: v.optional(v.number()),
+    lastIntentResult: v.optional(v.string()),
+    lastIntentPending: v.optional(v.number()),
+    lastIntentFailed: v.optional(v.number()),
     // LIVE circuit breaker persisted state (2026-09-10) — written by the
     // entry tick when the loss-streak breaker trips. Nulls clear a pause.
     liveBreakerPausedUntil: v.optional(v.union(v.null(), v.number())),
@@ -321,7 +382,11 @@ export const setLiveMeta = mutation({
     // NULLABLE fields must honour an explicit `null`: it is the documented way
     // to CLEAR a breaker pause. The generic loop below skips nulls, so a pause
     // could never be cleared (2026-09-11 audit). Handle them separately.
-    const NULLABLE_CLEAR = ["liveBreakerPausedUntil", "liveBreakerTriggeredAt"] as const;
+    const NULLABLE_CLEAR = [
+      "liveBreakerPausedUntil",
+      "liveBreakerTriggeredAt",
+      "lastRLockError",
+    ] as const;
     for (const [k, val] of Object.entries(args)) {
       if ((NULLABLE_CLEAR as readonly string[]).includes(k)) continue;
       if (val != null) patch[k] = val;
@@ -342,7 +407,7 @@ export const setLiveMeta = mutation({
 
 // ── Run-guard lease (mirrors acquireStrategyTickLock, tested in strategy-utils) ──
 
-export const acquireLiveTickLock = mutation({
+export const acquireLiveTickLock = internalMutation({
   args: { leaseMs: v.number() },
   handler: async (ctx, args): Promise<{ locked: boolean; reason?: string }> => {
     const acc = await ctx.db
@@ -357,7 +422,7 @@ export const acquireLiveTickLock = mutation({
   },
 });
 
-export const releaseLiveTickLock = mutation({
+export const releaseLiveTickLock = internalMutation({
   args: {},
   handler: async (ctx) => {
     const acc = await ctx.db
@@ -408,7 +473,7 @@ export const getLiveTradesRaw = query({
  * re-arming starts with a fresh ledger, not a fresh account. Safe only with
  * no open exchange positions; the caller stops live first.
  */
-export const purgeLiveLedger = mutation({
+export const purgeLiveLedger = internalMutation({
   args: { reason: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const trades = await ctx.db.query("liveTrades").collect();
@@ -503,7 +568,7 @@ export const getLiveClosedStats = query({
  * Dedupe rules mirror paperTrading.insertTrade: same (coin, signalTime) can
  * never open twice, and a coin with an open live position can't re-enter.
  */
-export const recordLiveEntry = mutation({
+export const recordLiveEntry = internalMutation({
   args: {
     intentId: v.optional(v.id("liveTrades")),
     coin: v.string(),
@@ -705,7 +770,7 @@ const ACTIVE_BRACKET_INTENTS = new Set(["pending", "submitted", "unknown"]);
  * the exchange order first and inserted the row afterwards, so a successful
  * fill plus a failed insert became an unmanaged real position.
  */
-export const beginLiveEntry = mutation({
+export const beginLiveEntry = internalMutation({
   args: {
     coin: v.string(),
     type: v.string(),
@@ -780,7 +845,7 @@ export const beginLiveEntry = mutation({
   },
 });
 
-export const markLiveEntrySubmitting = mutation({
+export const markLiveEntrySubmitting = internalMutation({
   args: { id: v.id("liveTrades") },
   handler: async (ctx, args) => {
     const trade: any = await ctx.db.get(args.id);
@@ -794,7 +859,7 @@ export const markLiveEntrySubmitting = mutation({
   },
 });
 
-export const markLiveEntrySubmitted = mutation({
+export const markLiveEntrySubmitted = internalMutation({
   args: { id: v.id("liveTrades"), orderId: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const trade: any = await ctx.db.get(args.id);
@@ -812,7 +877,7 @@ export const markLiveEntrySubmitted = mutation({
   },
 });
 
-export const markLiveEntryIntentError = mutation({
+export const markLiveEntryIntentError = internalMutation({
   args: {
     id: v.id("liveTrades"),
     error: v.string(),
@@ -831,7 +896,7 @@ export const markLiveEntryIntentError = mutation({
 });
 
 /** Claim one bracket attachment attempt. A pending/unknown claim fences retries. */
-export const claimLiveBracket = mutation({
+export const claimLiveBracket = internalMutation({
   args: { id: v.id("liveTrades") },
   handler: async (ctx, args) => {
     const trade: any = await ctx.db.get(args.id);
@@ -850,7 +915,7 @@ export const claimLiveBracket = mutation({
   },
 });
 
-export const markLiveBracketAttached = mutation({
+export const markLiveBracketAttached = internalMutation({
   args: {
     id: v.id("liveTrades"),
     intentId: v.string(),
@@ -889,7 +954,7 @@ export const markLiveBracketAttached = mutation({
   },
 });
 
-export const markLiveBracketFailed = mutation({
+export const markLiveBracketFailed = internalMutation({
   args: { id: v.id("liveTrades"), intentId: v.string(), error: v.string(), definitive: v.boolean() },
   handler: async (ctx, args) => {
     const trade: any = await ctx.db.get(args.id);
@@ -905,7 +970,7 @@ export const markLiveBracketFailed = mutation({
 });
 
 /** Atomically claim the one close intent allowed to reach the exchange. */
-export const claimLiveClose = mutation({
+export const claimLiveClose = internalMutation({
   args: {
     id: v.id("liveTrades"),
     reason: v.string(),
@@ -946,7 +1011,7 @@ export const claimLiveClose = mutation({
   },
 });
 
-export const markLiveCloseSubmitted = mutation({
+export const markLiveCloseSubmitted = internalMutation({
   args: { id: v.id("liveTrades"), intentId: v.string(), orderId: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const trade: any = await ctx.db.get(args.id);
@@ -961,7 +1026,24 @@ export const markLiveCloseSubmitted = mutation({
   },
 });
 
-export const markLiveCloseFailed = mutation({
+/** Fence a malformed active close record without pretending an order exists. */
+export const markLiveCloseUnresolved = internalMutation({
+  args: { id: v.id("liveTrades"), error: v.string() },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (!trade || trade.status !== "open") return { ok: false, reason: "not-open" };
+    if (!ACTIVE_CLOSE_INTENTS.has(String(trade.closeIntentStatus))) {
+      return { ok: false, reason: "intent-not-active" };
+    }
+    await ctx.db.patch(args.id, {
+      closeIntentStatus: "unknown",
+      closeLastError: args.error,
+    });
+    return { ok: true };
+  },
+});
+
+export const markLiveCloseFailed = internalMutation({
   args: { id: v.id("liveTrades"), intentId: v.string(), error: v.string(), definitive: v.boolean() },
   handler: async (ctx, args) => {
     const trade: any = await ctx.db.get(args.id);
@@ -981,7 +1063,7 @@ export const markLiveCloseFailed = mutation({
  * entry. Missing doc = nothing to patch (e.g. row already closed by a fast
  * exit tick).
  */
-export const updateLiveEnrichment = mutation({
+export const updateLiveEnrichment = internalMutation({
   args: {
     id: v.id("liveTrades"),
     enrichment: v.object({
@@ -1024,7 +1106,7 @@ export const updateLiveEnrichment = mutation({
 });
 
 /** Refine a live entry with the exchange's actual average fill price. */
-export const refineLiveEntry = mutation({
+export const refineLiveEntry = internalMutation({
   args: { id: v.id("liveTrades"), entryPrice: v.number(), notionalUsd: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
@@ -1038,7 +1120,7 @@ export const refineLiveEntry = mutation({
 
 /** Persist a bracket that was attached on a later retry, using the exact
  * tick-rounded levels accepted by MEXC. */
-export const setLiveExchangeStop = mutation({
+export const setLiveExchangeStop = internalMutation({
   args: {
     id: v.id("liveTrades"),
     slPrice: v.number(),
@@ -1079,7 +1161,7 @@ export const setLiveExchangeStop = mutation({
  * and the position is still open; call with no `since` to clear it when price
  * recovers between the levels.
  */
-export const setLiveBracketBreach = mutation({
+export const setLiveBracketBreach = internalMutation({
   args: { id: v.id("liveTrades"), since: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
@@ -1139,7 +1221,7 @@ async function recomputeLiveStats(ctx: MutationCtx) {
  * lock back down (that would silently resurface a full-R loss the lock had
  * already banked).
  */
-export const setLiveTrailState = mutation({
+export const setLiveTrailState = internalMutation({
   args: {
     id: v.id("liveTrades"),
     peakR: v.number(),
@@ -1173,7 +1255,7 @@ export const setLiveTrailState = mutation({
   },
 });
 
-export const markLiveClosed = mutation({
+export const markLiveClosed = internalMutation({
   args: {
     id: v.id("liveTrades"),
     exitPrice: v.optional(v.number()),
@@ -1293,7 +1375,7 @@ export const markLiveClosed = mutation({
  * the work queue, `patchLiveCloseAnalytics` is the writer. Missing readings
  * stay missing — never zero.
  */
-export const patchLiveCloseAnalytics = mutation({
+export const patchLiveCloseAnalytics = internalMutation({
   args: {
     id: v.id("liveTrades"),
     mfeR: v.optional(v.number()),
@@ -1363,7 +1445,7 @@ export const patchLiveCloseAnalytics = mutation({
  * positives that re-flagged themselves after every refill, which is how the
  * mistake was caught; it must not be reinstated.
  */
-export const repairLiveCloseAnalytics = mutation({
+export const repairLiveCloseAnalytics = internalMutation({
   args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const limit = Math.min(Math.max(args.limit ?? 50, 1), 200);

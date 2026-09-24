@@ -152,6 +152,15 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     failOpen: false,
   },
   {
+    job: "live-intent-reconcile",
+    label: "Live intent recovery",
+    book: "live",
+    everyMin: 5,
+    staleAfterMin: 12,
+    consequence: "accepted entry/close orders stay unsettled and retries remain fenced",
+    failOpen: false,
+  },
+  {
     job: "live-entry",
     label: "Live entries",
     book: "live",

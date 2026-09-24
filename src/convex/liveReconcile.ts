@@ -1,12 +1,13 @@
 "use node";
 
 import { v } from "convex/values";
-import { action } from "./_generated/server";
+import { action, internalAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { fetchAllTickers, fetchTickerPrice } from "../lib/mexc/mexcFetchers";
 import { toMexcSymbol } from "../lib/tracked-pairs";
 import {
   BRACKET_BACKSTOP_MS,
+  ensureLiveBracket,
   fetchOpenPositions,
   reconcileLiveCloseIntents,
   reconcilePendingLiveEntries,
@@ -16,36 +17,109 @@ import {
 import {
   estimateExit,
   matchPositionEntry,
-  expectedExitPrice,
   expectedMarketExitPrice,
   manualCloseAck,
   nameExitFromFill,
   recordLiveCloseWrite,
 } from "../lib/live-math";
 
+type BracketRecovery = { checked: number; attached: number; pending: number; failed: number; unmanaged: number; results: string[] };
+
+/**
+ * Adopt or attach protection for every open row that has not been bracketed.
+ * This runs only after the entry ledger has acknowledged the fill; each write is
+ * fenced by liveEngine's durable bracket intent and every position match is
+ * exact-side aware.
+ */
+async function reconcileBrackets(ctx: any): Promise<BracketRecovery> {
+    const open: any[] = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
+    const targets = open.filter(
+      (trade) => trade.exchangeStop !== true && trade.bracketIntentStatus !== "attached",
+    );
+    const summary: BracketRecovery = {
+      checked: targets.length,
+      attached: 0,
+      pending: 0,
+      failed: 0,
+      unmanaged: 0,
+      results: [],
+    };
+    if (targets.length === 0) return summary;
+
+    let positions: Awaited<ReturnType<typeof fetchOpenPositions>>;
+    try {
+      positions = await fetchOpenPositions();
+    } catch (e: any) {
+      summary.failed = targets.length;
+      summary.results.push(`bracket recovery: exchange positions unavailable — ${e?.message ?? e}`);
+      return summary;
+    }
+
+    for (const trade of targets) {
+      const side: "LONG" | "SHORT" = trade.type === "LONG" ? "LONG" : "SHORT";
+      const position = matchPositionEntry(
+        positions,
+        toMexcSymbol(trade.coin),
+        side === "LONG" ? 1 : 2,
+      );
+      if (!position) {
+        summary.unmanaged++;
+        summary.results.push(`${trade.coin}: bracket recovery waiting for exact-side position`);
+        continue;
+      }
+      try {
+        const bracket = await ensureLiveBracket({ ctx, trade, position });
+        if (bracket.state === "attached") summary.attached++;
+        else if (bracket.state === "pending") summary.pending++;
+        else if (bracket.state === "failed") summary.failed++;
+        else summary.unmanaged++;
+        if (bracket.state !== "attached" || bracket.detail) {
+          summary.results.push(
+            `${trade.coin}: bracket ${bracket.state}${bracket.detail ? ` — ${bracket.detail}` : ""}`,
+          );
+        }
+      } catch (e: any) {
+        summary.failed++;
+        summary.results.push(`${trade.coin}: bracket recovery error — ${e?.message ?? e}`);
+      }
+    }
+    return summary;
+}
+
+export const reconcileLiveBrackets = internalAction({
+  args: {},
+  handler: reconcileBrackets,
+});
+
 /**
  * Crash-recovery pass for the real-money book. It is deliberately separate
  * from market-sensitive entry/exit actions: reconciliation is safe to run on a
  * short cadence, while the existing L1/L2/live cadences remain unchanged.
  */
-export const reconcileLiveIntents = action({
+export const reconcileLiveIntents = internalAction({
   args: {},
   handler: async (ctx) => {
+    await ctx.runMutation(internal.heartbeat.record, { job: "live-intent-reconcile" }).catch(() => {});
     const entries = await reconcilePendingLiveEntries(ctx);
     const closes = await reconcileLiveCloseIntents(ctx);
+    const brackets = await reconcileBrackets(ctx);
     const result = {
       status: "ok",
       entries,
       closes,
-      pending: entries.pending + closes.pending,
-      settled: entries.opened + closes.settled,
-      failed: entries.failed + closes.failed,
+      brackets,
+      pending: entries.pending + closes.pending + brackets.pending + brackets.unmanaged,
+      settled: entries.opened + closes.settled + brackets.attached,
+      failed: entries.failed + closes.failed + brackets.failed,
     };
-    await ctx.runMutation(api.liveEngine.setLiveMeta, {
-      lastScanAt: Date.now(),
-      lastScanResult:
+    await ctx.runMutation(internal.liveEngine.setLiveMeta, {
+      lastIntentAt: Date.now(),
+      lastIntentResult:
         `INTENT RECONCILIATION — entries ${entries.opened} opened/${entries.pending} pending/${entries.failed} failed · ` +
-        `closes ${closes.settled} settled/${closes.pending} pending/${closes.failed} failed`,
+        `closes ${closes.settled} settled/${closes.pending} pending/${closes.failed} failed · ` +
+        `brackets ${brackets.attached} attached/${brackets.pending + brackets.unmanaged} pending/${brackets.failed} failed`,
+      lastIntentPending: result.pending,
+      lastIntentFailed: result.failed,
     }).catch(() => {});
     return result;
   },
@@ -86,7 +160,7 @@ async function priceMapFor(pairs: string[]): Promise<Map<string, number>> {
  * durable close intent; every position lookup is side-aware. The old raw-order
  * path is intentionally not used here.
  */
-export const liveExitTickSafe = action({
+export const liveExitTickSafe = internalAction({
   args: {},
   handler: async (ctx): Promise<{ status: string; checked: number; closed: number; results: string[] }> => {
     await ctx.runMutation(internal.heartbeat.record, { job: "live-exit" }).catch(() => {});
@@ -94,7 +168,7 @@ export const liveExitTickSafe = action({
     const now = Date.now();
     const results: string[] = [];
     if (openTrades.length === 0) {
-      await ctx.runMutation(api.liveEngine.setLiveMeta, {
+      await ctx.runMutation(internal.liveEngine.setLiveMeta, {
         lastExitAt: now,
         lastExitResult: "no open positions",
       }).catch(() => {});
@@ -108,7 +182,7 @@ export const liveExitTickSafe = action({
       positions = await fetchOpenPositions();
     } catch (e: any) {
       const note = `open positions fetch failed — no ledger closes fabricated: ${e?.message ?? e}`;
-      await ctx.runMutation(api.liveEngine.setLiveMeta, {
+      await ctx.runMutation(internal.liveEngine.setLiveMeta, {
         lastExitAt: now,
         lastExitResult: note,
       }).catch(() => {});
@@ -143,7 +217,7 @@ export const liveExitTickSafe = action({
           trailLockPrice: trade.trailLockPrice,
         });
         const write = await recordLiveCloseWrite(() =>
-          ctx.runMutation(api.liveEngine.markLiveClosed, {
+          ctx.runMutation(internal.liveEngine.markLiveClosed, {
             id: trade._id,
             exitPrice: recon.exitPrice,
             exitTime: now,
@@ -174,7 +248,7 @@ export const liveExitTickSafe = action({
 
       if (!trigger) {
         if (trade.exchangeStop && trade.bracketBreachSince != null) {
-          await ctx.runMutation(api.liveEngine.setLiveBracketBreach, { id: trade._id }).catch(() => {});
+          await ctx.runMutation(internal.liveEngine.setLiveBracketBreach, { id: trade._id }).catch(() => {});
         }
         results.push(`${trade.coin}: holding (${price.toFixed(6)})`);
         continue;
@@ -182,7 +256,7 @@ export const liveExitTickSafe = action({
       if (trade.exchangeStop) {
         const breachAt = trade.bracketBreachSince ?? now;
         if (trade.bracketBreachSince == null) {
-          await ctx.runMutation(api.liveEngine.setLiveBracketBreach, { id: trade._id, since: now }).catch(() => {});
+          await ctx.runMutation(internal.liveEngine.setLiveBracketBreach, { id: trade._id, since: now }).catch(() => {});
         }
         if (now - breachAt < BRACKET_BACKSTOP_MS) {
           results.push(`${trade.coin}: ${trigger} breached — exchange bracket owns the close`);
@@ -195,9 +269,10 @@ export const liveExitTickSafe = action({
         results.push(`${trade.coin}: ${trigger} detected but no closeable volume`);
         continue;
       }
-      const expectedExit = trigger === "Stop Loss"
-        ? expectedExitPrice({ trigger, side, slPrice: sl, tpPrice: tp })
-        : expectedExitPrice({ trigger, side, slPrice: sl, tpPrice: tp });
+      // This worker submits a market close for both triggers. The sampled
+      // ticker plus adverse slippage is therefore the honest ledger estimate;
+      // booking the fixed TP (or stop level) would overstate a market fill.
+      const expectedExit = expectedMarketExitPrice({ side, price });
       const ratio = trade.volContracts > 0 ? Math.min(1, closeVol / trade.volContracts) : 1;
       const estimate = estimateExit({
         notionalUsd: (trade.notionalUsd ?? 0) * ratio,
@@ -227,7 +302,7 @@ export const liveExitTickSafe = action({
       );
     }
 
-    await ctx.runMutation(api.liveEngine.setLiveMeta, {
+    await ctx.runMutation(internal.liveEngine.setLiveMeta, {
       lastExitAt: now,
       lastExitResult: `${openTrades.length} checked · ${closed} closed · ${reconciled.pending} close intent(s) pending`,
     }).catch(() => {});
@@ -238,7 +313,10 @@ export const liveExitTickSafe = action({
 /** Manual close adapter with the same durable fence and side-aware match. */
 export const manualCloseLiveTradeSafe = action({
   args: { id: v.id("liveTrades") },
-  handler: async (ctx, args): Promise<{ ok: boolean; reason?: string }> => {
+  handler: async (ctx, args): Promise<{ ok: boolean; reason?: string; accepted?: boolean }> => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Authentication required");
+    await ctx.runMutation(api.liveEngine.assertLiveOwner, {});
     const open: any[] = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
     const trade = open.find((row) => row._id === args.id);
     if (!trade) return { ok: false, reason: "trade is not open" };
@@ -269,7 +347,7 @@ export const manualCloseLiveTradeSafe = action({
         trailLockPrice: trade.trailLockPrice,
       });
       const write = await recordLiveCloseWrite(() =>
-        ctx.runMutation(api.liveEngine.markLiveClosed, {
+        ctx.runMutation(internal.liveEngine.markLiveClosed, {
           id: trade._id,
           exitPrice: recon.exitPrice,
           exitTime: Date.now(),
@@ -307,10 +385,15 @@ export const manualCloseLiveTradeSafe = action({
       feesUsd: estimate.fees,
     });
     const stillOpen = submitted.writeState !== "recorded" && submitted.writeState !== "already-closed";
-    return manualCloseAck({
-      reportedOk: submitted.writeState === "recorded",
-      stillOpen,
-      reason: submitted.error ?? `close intent ${submitted.writeState}`,
-    });
+    const accepted = submitted.sent;
+    return {
+      ...manualCloseAck({
+        reportedOk: submitted.writeState === "recorded",
+        stillOpen,
+        accepted,
+        reason: submitted.error ?? `close intent ${submitted.writeState}`,
+      }),
+      accepted,
+    };
   },
 });
