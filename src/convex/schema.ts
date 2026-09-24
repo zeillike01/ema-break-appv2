@@ -876,8 +876,17 @@ const schema = defineSchema(
       trailReplayCursor: v.optional(v.number()),
       // Bracket lifecycle. A pending/unknown attachment is reconciled from the
       // exchange's open stop orders rather than submitted a second time.
-      bracketIntentStatus: v.optional(v.string()), // pending | submitted | attached | unknown | failed
+      bracketIntentStatus: v.optional(v.string()), // pending | submitted | attached | unknown | failed | stale
       bracketIntentId: v.optional(v.string()),
+      // BOUNDED FENCE (2026-09-24). bracketIntentAt is when the current claim was
+      // taken; expireLiveBracketIntent measures staleness from it, so a cut reply
+      // or a process death after the claim can no longer fence a retry forever.
+      // bracketStaleAt records when that claim was expired, which is the audit
+      // trail for the retry that follows it. Both are re-stamped by
+      // markLiveBracketFailed, so an ambiguous outcome observed late still gets a
+      // full unresolved window from the moment it was observed.
+      bracketIntentAt: v.optional(v.number()),
+      bracketStaleAt: v.optional(v.number()),
       bracketLastError: v.optional(v.string()),
       bracketAttachedAt: v.optional(v.number()),
       // Close side (filled server-side by liveExitTick / manual close)

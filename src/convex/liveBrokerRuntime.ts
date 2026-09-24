@@ -24,6 +24,7 @@ Object.assign(api.liveEngine, {
   markLiveEntrySubmitted: internal.liveEngine.markLiveEntrySubmitted,
   markLiveEntryIntentError: internal.liveEngine.markLiveEntryIntentError,
   claimLiveBracket: internal.liveEngine.claimLiveBracket,
+  expireLiveBracketIntent: internal.liveEngine.expireLiveBracketIntent,
   markLiveBracketAttached: internal.liveEngine.markLiveBracketAttached,
   markLiveBracketFailed: internal.liveEngine.markLiveBracketFailed,
   claimLiveClose: internal.liveEngine.claimLiveClose,
@@ -67,6 +68,15 @@ const EMA_MIN_BARS = 60;
 const TICK_LEASE_MS = 25 * 60_000; // run guard
 const ADVISOR_MAX_AGE_MS = 5 * 60 * 60 * 1000;
 export const BRACKET_BACKSTOP_MS = 10 * 60_000;
+// How long an unresolved bracket claim may fence a retry (2026-09-24).
+// A claim exists to stop two passes placing two stops for one position, which is
+// only a risk while the request it fences could still be resolved. MEXC requests
+// time out in seconds, so this is many times the lifetime of any in-flight
+// place — and it is only ever acted on AFTER the exchange's stop-order book has
+// been read and shows no resting bracket for the position (a bracket that did
+// land is adopted first). Without a bound, one cut reply or one process death
+// between claim and place left a REAL position with no stop at all, forever.
+export const BRACKET_INTENT_STALE_MS = 15 * 60_000;
 const metaCache = new Map<string, { meta: ContractMeta; at: number }>();
 const META_TTL_MS = 6 * 60 * 60 * 1000;
 
@@ -1051,7 +1061,24 @@ export async function ensureLiveBracket(args: {
   }
 
   if (["pending", "submitted", "unknown"].includes(String(trade.bracketIntentStatus))) {
-    return { state: "pending", detail: "earlier bracket request not resolved" };
+    // BOUNDED FENCE (2026-09-24). The stop-order book above was readable and
+    // holds NO bracket for this position, so an unresolved claim that is old
+    // enough that its request can no longer be in flight is protecting nothing —
+    // it is keeping a real position without a stop. Expire it and fall through
+    // to a fresh claim. A claim that is NOT yet stale still fences (its request
+    // may yet land), and a bracket that DID land was adopted above, so this can
+    // never duplicate a resting stop.
+    const expired: any = await ctx.runMutation(api.liveEngine.expireLiveBracketIntent, {
+      id: trade._id,
+      intentId: String(trade.bracketIntentId ?? ""),
+      staleMs: BRACKET_INTENT_STALE_MS,
+    });
+    if (!expired?.ok) {
+      return {
+        state: "pending",
+        detail: `earlier bracket request not resolved (${expired?.reason ?? "fenced"})`,
+      };
+    }
   }
 
   const claim: any = await ctx.runMutation(api.liveEngine.claimLiveBracket, { id: trade._id });

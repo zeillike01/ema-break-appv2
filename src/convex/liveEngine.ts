@@ -949,7 +949,12 @@ export const expireLiveBracketIntent = internalMutation({
     if (!ACTIVE_BRACKET_INTENTS.has(String(trade.bracketIntentStatus))) {
       return { ok: false, reason: "not-active" };
     }
-    const claimedAt = Number(trade.bracketIntentAt ?? 0);
+    // Rows claimed before this field existed carry no stamp. Fall back to the
+    // row's own creation time so a legacy fence — taken by a process that is
+    // long dead — can still expire instead of wedging the position forever.
+    // Current code stamps on every claim and on every ambiguous outcome, so
+    // this only ever applies to rows written before the stamp shipped.
+    const claimedAt = Number(trade.bracketIntentAt ?? 0) || Number(trade.entryTime ?? 0);
     const ageMs = Date.now() - claimedAt;
     if (!(claimedAt > 0) || !(ageMs >= args.staleMs)) {
       return { ok: false, reason: "not-stale", ageMs };

@@ -25,7 +25,11 @@
  * a bracket is placed exactly once per position (no duplicates on repeat passes
  * or concurrent attempts); an already-resting bracket is adopted; an ambiguous
  * stop-order read never triggers a placement; and hedge-mode opposite-side rows
- * are never mistaken for this trade's position.
+ * are never mistaken for this trade's position. It also proves the bracket fence
+ * is BOUNDED: a claim that is fresh still blocks a retry, but one old enough that
+ * its request can no longer be in flight — with the book readable and holding no
+ * bracket — is expired so the position gets its stop instead of staying
+ * unprotected forever.
  *
  * WHAT IT DOES NOT COVER (read before trusting it)
  * The ledger is a model. Bugs INSIDE the real `liveEngine` mutations or the
@@ -304,7 +308,32 @@ class MockLedger {
           const intentId = this.nextIntentId(row._id);
           row.bracketIntentStatus = "pending";
           row.bracketIntentId = intentId;
+          row.bracketIntentAt = Date.now();
           return { claimed: true, intentId };
+        }
+
+        case "liveEngine:expireLiveBracketIntent": {
+          if (!row || !["pending", "open"].includes(row.status)) {
+            return { ok: false, reason: "not-manageable" };
+          }
+          if (row.exchangeStop === true || row.bracketIntentStatus === "attached") {
+            return { ok: false, reason: "already-attached" };
+          }
+          if (String(row.bracketIntentId ?? "") !== args.intentId) {
+            return { ok: false, reason: "intent-changed" };
+          }
+          if (!ACTIVE_BRACKET_INTENTS.has(String(row.bracketIntentStatus))) {
+            return { ok: false, reason: "not-active" };
+          }
+          const claimedAt = Number(row.bracketIntentAt ?? 0) || Number(row.entryTime ?? 0);
+          const ageMs = Date.now() - claimedAt;
+          if (!(claimedAt > 0) || !(ageMs >= args.staleMs)) {
+            return { ok: false, reason: "not-stale", ageMs };
+          }
+          row.bracketIntentStatus = "stale";
+          row.bracketStaleAt = Date.now();
+          row.bracketLastError = `bracket intent expired after ${Math.round(ageMs / 60_000)}m with no resting exchange stop; retrying under a fresh claim`;
+          return { ok: true, ageMs };
         }
 
         case "liveEngine:markLiveBracketAttached": {
@@ -543,10 +572,10 @@ describe("live entry → bracket against a mock MEXC", () => {
     expect(mexc.count("POST", "/stoporder/place")).toBe(2);
   });
 
-  it("KNOWN GAP: an AMBIGUOUS place outcome fences the row forever, even once the book is readable", async () => {
+  it("recovers an AMBIGUOUS place: a FRESH claim still fences, an aged one expires", async () => {
     // Network cut on the placement: the request may or may not have landed, so
-    // the ledger correctly refuses to place again (a duplicate stop would be
-    // worse). But nothing ever expires that fence — see the harness report.
+    // the ledger correctly refuses to place again while the claim could still be
+    // resolved (a duplicate stop would be worse than a late one).
     const intent = pendingIntent("XRP", { _id: "lt-XRP" });
     ledger = new MockLedger(intent);
     mexc.orders = [{ ...fillOrder(), externalOid: `lv${ENTRY.entryTime}-xrp` }];
@@ -554,27 +583,40 @@ describe("live entry → bracket against a mock MEXC", () => {
     mexc.fault("POST", "/api/v1/private/stoporder/place", "network");
 
     await reconcilePendingLiveEntries(ledger.ctx());
-    expect(ledger.get("lt-XRP").bracketIntentStatus).toBe("unknown");
+    const row = ledger.get("lt-XRP");
+    expect(row.bracketIntentStatus).toBe("unknown");
     expect(mexc.count("POST", "/stoporder/place")).toBe(1);
 
     // The exchange has no bracket for this position (the request did not land).
     expect(mexc.stopOrders).toHaveLength(0);
 
-    // Every later pass — cron, recovery, R-lock — now short-circuits on the
-    // stale fence and places nothing. The position stays monitor-only.
-    for (let pass = 0; pass < 3; pass++) {
-      const out = await ensureLiveBracket({
-        ctx: ledger.ctx(),
-        trade: { ...ledger.get("lt-XRP") },
-        position: { vol: 5, avgPrice: 60050, positionId: 777 },
-      });
-      expect(out.state).toBe("pending");
-    }
+    // While the claim is fresh, later passes — cron, recovery, R-lock — still
+    // short-circuit on it. That is the point of the fence.
+    const fenced = await ensureLiveBracket({
+      ctx: ledger.ctx(),
+      trade: { ...row },
+      position: { vol: 5, avgPrice: 60050, positionId: 777 },
+    });
+    expect(fenced.state).toBe("pending");
     expect(mexc.count("POST", "/stoporder/place")).toBe(1);
-    expect(ledger.get("lt-XRP").exchangeStop).toBe(false);
+    expect(row.exchangeStop).toBe(false);
+
+    // Once the claim is old enough that its request can no longer be in flight —
+    // and with the book readable and holding no bracket — the fence expires and
+    // the position finally gets its stop instead of staying monitor-only forever.
+    row.bracketIntentAt = Date.now() - 30 * 60_000;
+    const out = await ensureLiveBracket({
+      ctx: ledger.ctx(),
+      trade: { ...row },
+      position: { vol: 5, avgPrice: 60050, positionId: 777 },
+    });
+    expect(out.state).toBe("attached");
+    expect(mexc.count("POST", "/stoporder/place")).toBe(2);
+    expect(ledger.get("lt-XRP").exchangeStop).toBe(true);
+    expect(ledger.get("lt-XRP").bracketStaleAt).toBeGreaterThan(0);
   });
 
-  it("KNOWN GAP: a crash between claim and place leaves the position unprotected with the same dead fence", async () => {
+  it("recovers a crash between claim and place under the same bounded fence", async () => {
     const row = {
       ...pendingIntent("LINK", { _id: "lt-LINK" }),
       status: "open",
@@ -586,21 +628,34 @@ describe("live entry → bracket against a mock MEXC", () => {
       // Exactly the state a process death after claimLiveBracket leaves behind.
       bracketIntentStatus: "pending",
       bracketIntentId: "br-lt-LINK-crashed",
+      bracketIntentAt: Date.now(),
     };
     ledger = new MockLedger(row);
     mexc.positions = [positionRow("LINK_USDT", 1)];
 
-    for (let pass = 0; pass < 2; pass++) {
-      const out = await ensureLiveBracket({
-        ctx: ledger.ctx(),
-        trade: { ...ledger.get("lt-LINK") },
-        position: { vol: 5, avgPrice: 60050, positionId: 777 },
-      });
-      expect(out.state).toBe("pending");
-    }
+    // The claim is fresh, so the row stays fenced: the dead process's request
+    // could still be in flight.
+    const fenced = await ensureLiveBracket({
+      ctx: ledger.ctx(),
+      trade: { ...row },
+      position: { vol: 5, avgPrice: 60050, positionId: 777 },
+    });
+    expect(fenced.state).toBe("pending");
     expect(mexc.count("POST", "/stoporder/place")).toBe(0);
+
+    // Aged past the window with the book readable and no bracket on it → the
+    // claim is expired and the unprotected position gets a stop.
+    row.bracketIntentAt = Date.now() - 20 * 60_000;
+    const out = await ensureLiveBracket({
+      ctx: ledger.ctx(),
+      trade: { ...row },
+      position: { vol: 5, avgPrice: 60050, positionId: 777 },
+    });
+    expect(out.state).toBe("attached");
     expect(mexc.count("GET", "/stoporder/list/orders")).toBeGreaterThan(0);
-    expect(ledger.get("lt-LINK").exchangeStop).toBe(false);
+    expect(mexc.count("POST", "/stoporder/place")).toBe(1);
+    expect(ledger.get("lt-LINK").exchangeStop).toBe(true);
+    expect(ledger.get("lt-LINK").bracketIntentStatus).toBe("attached");
   });
 
   it("self-heals: an ambiguous place that DID land is adopted on the next pass", async () => {
