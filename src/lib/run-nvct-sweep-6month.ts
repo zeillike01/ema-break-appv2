@@ -2,15 +2,16 @@
 /**
  * NVCT ADVISOR SWEEP · 6 MONTHS (2026-03-25 → 2026-09-25)
  *
- * Read-only. The gate sweep uses 1h and 4h closed candles because those are
- * the requested higher-timeframe advisor layers. MEXC klines contain OHLCV,
+ * Read-only. The gate sweep measures NVCT as a veto on 15m entries and as a
+ * 4h advisor. 1h remains signal-coverage-only because its cache tail is stale.
+ * MEXC klines contain OHLCV,
  * not buy/sell delta, so D is the specification's volume × CLV proxy.
  *
  * The grid is finite by design: "all possible settings" would be an infinite
  * search. It covers the gate-relevant settings across two common normalization
  * periods, two ATR periods, six absorption thresholds, three smoothing modes,
- * and both body-agreement modes on the 4H advisor. The 1H cache is included in
- * signal coverage, but not used as a six-month gate because its newest closed
+ * and both body-agreement modes on the 15m and 4H advisors. The 1H cache is
+ * included in signal coverage, but not used as a six-month gate because its
  * row is 2026-09-20, not the 2026-09-25 window end. Impulse thresholds are
  * included in a signal-only coverage table, but they do not change the measured
  * veto rule: nvctBlocksSide deliberately treats impulses as neutral.
@@ -56,10 +57,10 @@ const BASE: Partial<BacktestConfig> = {
   maxTargetR: 6,
 };
 
-// The 4H cache has full six-month coverage. The 1H cache is reported in
-// signalCoverage, but its tail ends five days early, so it is not promoted to a
-// six-month gate comparison.
-const GATE_TIMEFRAMES = ["4h"] as const;
+// The 15m and 4H caches have full six-month coverage. The 1H cache is
+// reported in signalCoverage, but its tail ends five days early, so it is not
+// promoted to a six-month gate comparison.
+const GATE_TIMEFRAMES = ["15m", "4h"] as const;
 const SIGNAL_TIMEFRAMES = ["15m", "1h", "4h"] as const;
 const NORM_PERIODS = [20, 50] as const;
 const ATR_PERIODS = [14, 20] as const;
@@ -422,7 +423,7 @@ async function main(): Promise<void> {
     method: {
       data: "MEXC OHLCV cache; D = volume × CLV because true delta is unavailable",
       gateTimeframes: GATE_TIMEFRAMES,
-      gateTimeframeReason: "1h cache tail ends 2026-09-20; 4h is the only full six-month advisor gate",
+      gateTimeframeReason: "15m measures a same-timeframe entry veto; 4h measures a higher-timeframe advisor gate. 1h remains coverage-only because its cache tail ends 2026-09-20.",
       signalTimeframes: SIGNAL_TIMEFRAMES,
       normPeriods: NORM_PERIODS,
       atrPeriods: ATR_PERIODS,
