@@ -27,7 +27,7 @@
     "backtest:chopgate": "bun run src/lib/run-4h-chop-gate-lab.ts",
     "backtest:displacement": "bun run src/lib/run-displacement-lab.ts",
     "audit:live": "bun run src/lib/audit-live-book.ts",
-    "journal:live": "bun run src/lib/journal-live-book.ts",
+    "journal:live": "bun run src/lib/journal-live-book.ts && bun run src/lib/check-shadow-tags.ts",
     "lab:stopfidelity": "bun run src/lib/run-paper-stop-fidelity-lab.ts",
     "lab:portfoliogate": "bun run src/lib/run-portfolio-gate-lab.ts",
     "lab:papervslive": "{ echo '#LIVE'; bun convex data liveTrades --limit 1000 --format jsonLines; echo '#PAPER'; bun convex data paperTrades --limit 3000 --format jsonLines; } | bun run src/lib/run-paper-vs-live-lab.ts",
