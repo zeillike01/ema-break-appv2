@@ -1,0 +1,366 @@
+{
+  "generatedAt": "2026-09-25T22:54:07.151Z",
+  "question": "Can we trade only the bot's A+ entries, scored from its own closed trades?",
+  "window": {
+    "start": "2025-10-01T00:00:00.000Z",
+    "end": "2026-09-19T00:00:00.000Z",
+    "days": 353
+  },
+  "population": {
+    "pairs": 24,
+    "scoredTrades": 6141,
+    "train": 4298,
+    "test": 1843,
+    "skipped": {
+      "PONS": "15m 6301 < 34888"
+    }
+  },
+  "priorArt": "data/lab/arm-score-lab.json already ran this on the 2-sided book: in-sample PF 1.490 vs 1.199 (beat 100% of 500 random controls), out-of-sample PF 1.321 vs 1.326 and a 49.4% beat rate against a random half-cut. Not promoted (t -1.52 vs bar 2.096).",
+  "method": {
+    "fullFeatures": [
+      "atrPct",
+      "emaStretchPct",
+      "rsi14",
+      "ema50SlopePct",
+      "dist4hEmaPct",
+      "barRangePct",
+      "closeInBar",
+      "volRatio",
+      "hourUtc",
+      "consecSameDir"
+    ],
+    "blindFeatures": [
+      "rsi14",
+      "ema50SlopePct",
+      "barRangePct",
+      "closeInBar",
+      "volRatio",
+      "hourUtc",
+      "consecSameDir"
+    ],
+    "contamination": "atrPct / emaStretchPct / dist4hEmaPct were chosen AFTER an earlier pass over this same book found volatility to be the strongest separator. The chronological split protects the fitted weights but not the feature set, so the BLIND variant drops them and is the honest read.",
+    "leakage": "Standardizer and logistic weights are fit on the chronological train split only, then applied unchanged to the test split. Features are read at the signal bar close.",
+    "null": "A tier is a trade-count reduction, so each is priced against 200 random subsets of identical size from the SAME test split. Only a tier above its own null's p95 is a finding."
+  },
+  "testSplitStats": {
+    "n": 1843,
+    "wr": 41.29137276180141,
+    "net": 50.13111231514671,
+    "rPerT": 0.027200820572515848,
+    "pf": 1.041550197324596,
+    "maxDD": 117.17966666666439
+  },
+  "singleSplit": {
+    "FULL (10 features)": {
+      "tiers": [
+        {
+          "tier": "A+ (top 20%)",
+          "n": 368,
+          "wr": 45.108695652173914,
+          "net": 48.00983333333467,
+          "rPerT": 0.13046150362319203,
+          "pf": 1.2126822749389103,
+          "maxDD": 25.952416666666455
+        },
+        {
+          "tier": "A (20-40%)",
+          "n": 368,
+          "wr": 41.57608695652174,
+          "net": 7.65287500000131,
+          "rPerT": 0.02079585597826443,
+          "pf": 1.0318637672973017,
+          "maxDD": 27.635458333332394
+        },
+        {
+          "tier": "B (40-60%)",
+          "n": 368,
+          "wr": 41.84782608695652,
+          "net": 21.657000000001297,
+          "rPerT": 0.05885054347826439,
+          "pf": 1.0906766520635416,
+          "maxDD": 28.951458333333175
+        },
+        {
+          "tier": "C (60-80%)",
+          "n": 368,
+          "wr": 38.858695652173914,
+          "net": -21.674999999998672,
+          "rPerT": -0.05889945652173552,
+          "pf": 0.913780472685885,
+          "maxDD": 43.92979166666585
+        },
+        {
+          "tier": "D (bottom 20%)",
+          "n": 371,
+          "wr": 39.083557951482476,
+          "net": -5.513596018191849,
+          "rPerT": -0.014861444792969943,
+          "pf": 0.9779789618510061,
+          "maxDD": 48.44354166666573
+        }
+      ],
+      "top": {
+        "n": 368,
+        "wr": 45.108695652173914,
+        "net": 48.00983333333467,
+        "rPerT": 0.13046150362319203,
+        "pf": 1.2126822749389103,
+        "maxDD": 25.952416666666455
+      },
+      "nullP50": 0.020389832427539646,
+      "nullP95": 0.1279908288043514,
+      "nullMax": 0.19792334692029367,
+      "percentile": 95.5,
+      "beats": true
+    },
+    "BLIND (7, no atr/stretch/dist4h)": {
+      "tiers": [
+        {
+          "tier": "A+ (top 20%)",
+          "n": 368,
+          "wr": 45.108695652173914,
+          "net": 47.48304166666798,
+          "rPerT": 0.12903000452898908,
+          "pf": 1.2105136668469672,
+          "maxDD": 22.242999999999697
+        },
+        {
+          "tier": "A (20-40%)",
+          "n": 368,
+          "wr": 44.29347826086957,
+          "net": 36.830416666668,
+          "rPerT": 0.10008265398551087,
+          "pf": 1.160737107099404,
+          "maxDD": 20.240666666666566
+        },
+        {
+          "tier": "B (40-60%)",
+          "n": 368,
+          "wr": 40.76086956521739,
+          "net": 7.413791666667996,
+          "rPerT": 0.02014617300724999,
+          "pf": 1.0304749426232374,
+          "maxDD": 42.36808333333272
+        },
+        {
+          "tier": "C (60-80%)",
+          "n": 368,
+          "wr": 39.67391304347826,
+          "net": -11.822624999998695,
+          "rPerT": -0.03212669836956167,
+          "pf": 0.9523247287777281,
+          "maxDD": 38.798999999999
+        },
+        {
+          "tier": "D (bottom 20%)",
+          "n": 371,
+          "wr": 36.65768194070081,
+          "net": -29.7735126848585,
+          "rPerT": -0.08025205575433558,
+          "pf": 0.8857367272375133,
+          "maxDD": 50.66033333333183
+        }
+      ],
+      "top": {
+        "n": 368,
+        "wr": 45.108695652173914,
+        "net": 47.48304166666798,
+        "rPerT": 0.12903000452898908,
+        "pf": 1.2105136668469672,
+        "maxDD": 22.242999999999697
+      },
+      "nullP50": 0.029736791845355024,
+      "nullP95": 0.1396783390233184,
+      "nullMax": 0.20568478260869888,
+      "percentile": 92,
+      "beats": false
+    }
+  },
+  "walkForward": {
+    "folds": [
+      {
+        "fold": 1,
+        "testN": 369,
+        "allTest": {
+          "n": 369,
+          "wr": 43.63143631436314,
+          "net": 62.33025000000142,
+          "rPerT": 0.16891666666667052,
+          "pf": 1.268609682206105,
+          "maxDD": 55.734958333332884
+        },
+        "full": {
+          "top": {
+            "n": 73,
+            "wr": 50.68493150684932,
+            "net": 38.380041666666955,
+            "rPerT": 0.5257539954337939,
+            "pf": 1.9563609897503313,
+            "maxDD": 14.843041666666554
+          },
+          "percentile": 97,
+          "beats": true
+        },
+        "blind": {
+          "top": {
+            "n": 73,
+            "wr": 52.054794520547944,
+            "net": 40.11091666666698,
+            "rPerT": 0.5494646118721505,
+            "pf": 2.027672566560638,
+            "maxDD": 13.982791666666582
+          },
+          "percentile": 98.5,
+          "beats": true
+        }
+      },
+      {
+        "fold": 2,
+        "testN": 369,
+        "allTest": {
+          "n": 369,
+          "wr": 39.295392953929536,
+          "net": -3.743333333332081,
+          "rPerT": -0.010144534778677727,
+          "pf": 0.9850024906816506,
+          "maxDD": 81.93720833333232
+        },
+        "full": {
+          "top": {
+            "n": 73,
+            "wr": 52.054794520547944,
+            "net": 21.61000000000024,
+            "rPerT": 0.29602739726027727,
+            "pf": 1.5542517857371934,
+            "maxDD": 14.528666666666588
+          },
+          "percentile": 96.5,
+          "beats": true
+        },
+        "blind": {
+          "top": {
+            "n": 73,
+            "wr": 49.31506849315068,
+            "net": 17.665583333333544,
+            "rPerT": 0.2419942922374458,
+            "pf": 1.428677448970106,
+            "maxDD": 9.755083333333317
+          },
+          "percentile": 91,
+          "beats": false
+        }
+      },
+      {
+        "fold": 3,
+        "testN": 369,
+        "allTest": {
+          "n": 369,
+          "wr": 28.72628726287263,
+          "net": -130.3095416666652,
+          "rPerT": -0.35314238934055614,
+          "pf": 0.5568162429861335,
+          "maxDD": 130.3095416666652
+        },
+        "full": {
+          "top": {
+            "n": 73,
+            "wr": 23.28767123287671,
+            "net": -37.3069166666664,
+            "rPerT": -0.511053652968033,
+            "pf": 0.40557798018960833,
+            "maxDD": 38.401958333333134
+          },
+          "percentile": 14,
+          "beats": false
+        },
+        "blind": {
+          "top": {
+            "n": 73,
+            "wr": 26.027397260273972,
+            "net": -32.30266666666641,
+            "rPerT": -0.4425022831050193,
+            "pf": 0.4662804082149706,
+            "maxDD": 35.10783333333313
+          },
+          "percentile": 24.5,
+          "beats": false
+        }
+      },
+      {
+        "fold": 4,
+        "testN": 369,
+        "allTest": {
+          "n": 369,
+          "wr": 36.043360433604335,
+          "net": -38.73533333333211,
+          "rPerT": -0.10497380307136073,
+          "pf": 0.8528272303692221,
+          "maxDD": 56.77191666666589
+        },
+        "full": {
+          "top": {
+            "n": 73,
+            "wr": 38.35616438356164,
+            "net": 1.1511666666669234,
+            "rPerT": 0.01576940639269758,
+            "pf": 1.0229623300764354,
+            "maxDD": 20.603749999999838
+          },
+          "percentile": 71.5,
+          "beats": false
+        },
+        "blind": {
+          "top": {
+            "n": 73,
+            "wr": 38.35616438356164,
+            "net": 0.893625000000263,
+            "rPerT": 0.012241438356167986,
+            "pf": 1.0178255000980798,
+            "maxDD": 20.90820833333319
+          },
+          "percentile": 79.5,
+          "beats": false
+        }
+      },
+      {
+        "fold": 5,
+        "testN": 369,
+        "allTest": {
+          "n": 369,
+          "wr": 44.173441734417345,
+          "net": 38.356862315141264,
+          "rPerT": 0.10394813635539638,
+          "pf": 1.16831362049199,
+          "maxDD": 30.12820833333293
+        },
+        "full": {
+          "top": {
+            "n": 73,
+            "wr": 45.20547945205479,
+            "net": 12.432875000000289,
+            "rPerT": 0.17031335616438753,
+            "pf": 1.2792879392582575,
+            "maxDD": 11.908083333333217
+          },
+          "percentile": 62,
+          "beats": false
+        },
+        "blind": {
+          "top": {
+            "n": 73,
+            "wr": 45.20547945205479,
+            "net": 14.673500000000267,
+            "rPerT": 0.20100684931507215,
+            "pf": 1.329590973412905,
+            "maxDD": 17.419208333333223
+          },
+          "percentile": 73,
+          "beats": false
+        }
+      }
+    ],
+    "fullBeats": 2,
+    "blindBeats": 1,
+    "foldsRun": 5
+  }
+}

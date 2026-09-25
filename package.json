@@ -27,6 +27,8 @@
     "backtest:confluence": "bun run src/lib/run-confluence-backtest.ts",
     "backtest:confluence-gates": "bun run src/lib/run-confluence-advisor-gates.ts",
     "lab:volr": "bun run src/lib/run-volatility-regime-lab.ts",
+    "lab:breaker": "bun run src/lib/run-portfolio-breaker-lab.ts",
+    "lab:atier": "bun run src/lib/run-quality-tier-lab.ts",
     "lab:layer2-diagnosis": "bun run src/lib/run-layer2-loss-diagnosis.ts",
     "lab:confluence-veto": "bun run src/lib/run-confluence-veto-lab.ts",
     "backtest:chopgate": "bun run src/lib/run-4h-chop-gate-lab.ts",
