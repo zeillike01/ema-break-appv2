@@ -54,6 +54,7 @@
     "lab:dd": "bun run src/lib/run-dd-reduction-lab.ts",
     "lab:lsi": "bun run src/lib/run-lockstep-lab.ts",
     "lab:ubilsi": "bun run src/lib/run-ubi-lsi-forward-lab.ts",
+    "lab:ubisweep": "bun run src/lib/run-ubi-ema-sweep-6month.ts",
     "lab:lsi3m": "bun run src/lib/run-lockstep-lookback-3month.ts",
     "lab:1hrejection": "bun run src/lib/run-one-hour-rejection-3month.ts",
     "lab:ema200": "bun run src/lib/run-ema200-gate-3month.ts",
