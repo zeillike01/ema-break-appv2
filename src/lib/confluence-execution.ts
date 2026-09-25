@@ -68,6 +68,17 @@ function levelTarget(
   return direction === "long" ? entry + fallbackR * risk : entry - fallbackR * risk;
 }
 
+function structuralTargetLevel(signal: ConfluenceSignal, direction: "long" | "short"): number | null {
+  // A/F fade the break, so the target is the level opposite the break:
+  // a bullish break targets RSL, a bearish break targets RSH. C instead
+  // fades a sweep and targets the opposite retained swing in trade direction.
+  if (signal.pattern === "A" || signal.pattern === "F") {
+    if (signal.fwmsEvent === "BOS_bull" || signal.fwmsEvent === "CHoCH_bull") return signal.RSL;
+    if (signal.fwmsEvent === "BOS_bear" || signal.fwmsEvent === "CHoCH_bear") return signal.RSH;
+  }
+  return direction === "long" ? signal.RSL : signal.RSH;
+}
+
 function eventPoint(signal: ConfluenceSignal, fwms: readonly FwmsPoint[]): FwmsPoint | null {
   if (signal.fwmsEventIndex != null) return fwms[signal.fwmsEventIndex] ?? null;
   // Pattern C is a sweep, not a structural break, so it intentionally has no
@@ -168,7 +179,7 @@ export function planConfluenceTrade(
   const baseFraction = signal.pattern === "C" || signal.pattern === "F" ? cfg.riskPct * 0.5 : cfg.riskPct;
   const riskFraction = baseFraction * (signal.htfAlignment === "counter_trend" ? 0.5 : 1);
   const targetPrice = signal.pattern === "A" || signal.pattern === "C" || signal.pattern === "F"
-    ? levelTarget(direction, direction === "long" ? signal.RSL : signal.RSH, entryPrice, signal.pattern === "F" ? 1 : 2, riskPrice)
+    ? levelTarget(direction, structuralTargetLevel(signal, direction), entryPrice, signal.pattern === "F" ? 1 : 2, riskPrice)
     : direction === "long" ? entryPrice + 2 * riskPrice : entryPrice - 2 * riskPrice;
 
   if ((direction === "long" && targetPrice <= entryPrice) || (direction === "short" && targetPrice >= entryPrice)) {
