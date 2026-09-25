@@ -251,6 +251,15 @@ counterfactuals over this same ledger:
 These are **in-sample lower bounds on one 111-trade window**, not a result. But the direction is not
 subtle: moving the arming rung down is worth more than every other lever on this book combined.
 
+> **Amended 2026-09-25 by `EXIT_SWEEP_JOURNAL.md`.** The rung claim was tested on the full
+> archive (8,525 shipped entries, both sides, 19 days, `bun run lab:exit`) and **did not
+> survive**: lowering the rung to 0.75R *costs* R/trade (0.19 → 0.13, t −1.19) because the
+> runners it clips pay more than the 1.0–1.5R rows it salvages. What it does deliver is the
+> flattest curve in the sweep (rung 0.5 → maxDD −71%, best net/DD) — a variance reducer, not an
+> edge improver. Everything else this document says stands: the counterfactual numbers below are
+> correctly labelled as in-sample on this window, and they remain the reason the mechanism is
+> worth a DD-focused forward test rather than the reason to move the rung today.
+
 ### Mistake 6 (structural) — the book's cost structure eats its edge
 
 +2.90R on price, **−$0.38 in dollars, with $1.12 of fees**. Fee load is the same order as the entire

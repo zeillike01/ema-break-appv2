@@ -1,0 +1,322 @@
+{
+ "generatedAt": "2026-09-25T03:19:27.677Z",
+ "sample": {
+  "entries": 8525,
+  "longs": 4696,
+  "days": 19,
+  "windowDays": 19.807813113425926
+ },
+ "config": {
+  "stopLossPct": 1.5,
+  "shipped": [
+   1.5,
+   0.25,
+   6
+  ]
+ },
+ "liveFeeR": 0.08264529886151509,
+ "kBar": 2.2293078072747154,
+ "variants": [
+  {
+   "name": "shipped 1.5/0.25/6",
+   "params": {
+    "name": "shipped 1.5/0.25/6",
+    "startR": 1.5,
+    "stepR": 0.25,
+    "maxR": 6
+   },
+   "metrics": {
+    "n": 8525,
+    "net": 1598.446110669175,
+    "rPerTrade": 0.18750101004917008,
+    "wr": 44.023460410557185,
+    "pf": 1.3405361872914991,
+    "maxDD": 296.7905724436322,
+    "netDD": 5.385771176989657,
+    "long": 4696,
+    "short": 3829,
+    "stopShare": 54.66275659824047
+   },
+   "firstHalfRPerTrade": 0.06157639285733356,
+   "secondHalfRPerTrade": 0.26679668755440983,
+   "pairedT": 0,
+   "blocks": 19
+  },
+  {
+   "name": "rung 1.25",
+   "params": {
+    "name": "rung 1.25",
+    "startR": 1.25,
+    "stepR": 0.25,
+    "maxR": 6
+   },
+   "metrics": {
+    "n": 8525,
+    "net": 1491.8231269078883,
+    "rPerTrade": 0.17499391517981094,
+    "wr": 47.847507331378296,
+    "pf": 1.340953725249178,
+    "maxDD": 226.60447709756784,
+    "netDD": 6.583378872366949,
+    "long": 4696,
+    "short": 3829,
+    "stopShare": 50.956011730205276
+   },
+   "firstHalfRPerTrade": 0.06452303223331768,
+   "secondHalfRPerTrade": 0.24455826012833867,
+   "pairedT": -0.8343235010181567,
+   "blocks": 19
+  },
+  {
+   "name": "rung 1.0",
+   "params": {
+    "name": "rung 1.0",
+    "startR": 1,
+    "stepR": 0.25,
+    "maxR": 6
+   },
+   "metrics": {
+    "n": 8525,
+    "net": 1242.1082041883597,
+    "rPerTrade": 0.14570184213353193,
+    "wr": 52.1524926686217,
+    "pf": 1.3090354815441227,
+    "maxDD": 199.5,
+    "netDD": 6.226106286658444,
+    "long": 4696,
+    "short": 3829,
+    "stopShare": 46.81524926686217
+   },
+   "firstHalfRPerTrade": 0.057073466909532466,
+   "secondHalfRPerTrade": 0.20151179586854506,
+   "pairedT": -1.3280298075400807,
+   "blocks": 19
+  },
+  {
+   "name": "rung 0.75",
+   "params": {
+    "name": "rung 0.75",
+    "startR": 0.75,
+    "stepR": 0.25,
+    "maxR": 6
+   },
+   "metrics": {
+    "n": 8525,
+    "net": 1084.8258197202933,
+    "rPerTrade": 0.12725229556836284,
+    "wr": 58.19354838709677,
+    "pf": 1.3090092612984607,
+    "maxDD": 159.5,
+    "netDD": 6.801415797619394,
+    "long": 4696,
+    "short": 3829,
+    "stopShare": 40.89149560117302
+   },
+   "firstHalfRPerTrade": 0.05714936247723135,
+   "secondHalfRPerTrade": 0.17139663921244386,
+   "pairedT": -1.1883739458467262,
+   "blocks": 19
+  },
+  {
+   "name": "rung 0.5",
+   "params": {
+    "name": "rung 0.5",
+    "startR": 0.5,
+    "stepR": 0.25,
+    "maxR": 6
+   },
+   "metrics": {
+    "n": 8525,
+    "net": 969.5560214903581,
+    "rPerTrade": 0.11373091161177222,
+    "wr": 66.41642228739003,
+    "pf": 1.3438249766514216,
+    "maxDD": 87,
+    "netDD": 11.144322086096071,
+    "long": 4696,
+    "short": 3829,
+    "stopShare": 32.85630498533724
+   },
+   "firstHalfRPerTrade": 0.04401942926533092,
+   "secondHalfRPerTrade": 0.15762875578098998,
+   "pairedT": -1.3699710631069129,
+   "blocks": 19
+  },
+  {
+   "name": "rung 2.0 (looser)",
+   "params": {
+    "name": "rung 2.0 (looser)",
+    "startR": 2,
+    "stepR": 0.25,
+    "maxR": 6
+   },
+   "metrics": {
+    "n": 8525,
+    "net": 1679.1760643858113,
+    "rPerTrade": 0.19697079934144415,
+    "wr": 38.076246334310845,
+    "pf": 1.323456306102795,
+    "maxDD": 512.7110818329695,
+    "netDD": 3.2750921988708868,
+    "long": 4696,
+    "short": 3829,
+    "stopShare": 60.457478005865106
+   },
+   "firstHalfRPerTrade": 0.05183918351563965,
+   "secondHalfRPerTrade": 0.2883612681868274,
+   "pairedT": 0.7766820366030024,
+   "blocks": 19
+  },
+  {
+   "name": "step 0.5",
+   "params": {
+    "name": "step 0.5",
+    "startR": 1.5,
+    "stepR": 0.5,
+    "maxR": 6
+   },
+   "metrics": {
+    "n": 8525,
+    "net": 1484.1961106691751,
+    "rPerTrade": 0.17409925051837832,
+    "wr": 44.023460410557185,
+    "pf": 1.3161961365770174,
+    "maxDD": 316.7905724436322,
+    "netDD": 4.685101893091418,
+    "long": 4696,
+    "short": 3829,
+    "stopShare": 54.66275659824047
+   },
+   "firstHalfRPerTrade": 0.04245070979722428,
+   "secondHalfRPerTrade": 0.2569993256733164,
+   "pairedT": -4.019323434462157,
+   "blocks": 19
+  },
+  {
+   "name": "target 3R",
+   "params": {
+    "name": "target 3R",
+    "startR": 1.5,
+    "stepR": 0.25,
+    "maxR": 3
+   },
+   "metrics": {
+    "n": 8525,
+    "net": 1557.4461106691751,
+    "rPerTrade": 0.18269162588494722,
+    "wr": 44.023460410557185,
+    "pf": 1.3318014644968055,
+    "maxDD": 298.0405724436322,
+    "netDD": 5.225617767070058,
+    "long": 4696,
+    "short": 3829,
+    "stopShare": 54.66275659824047
+   },
+   "firstHalfRPerTrade": 0.06028616820645317,
+   "secondHalfRPerTrade": 0.2597712622055282,
+   "pairedT": -3.1175254531913357,
+   "blocks": 19
+  },
+  {
+   "name": "target 2R (TP=2R)",
+   "params": {
+    "name": "target 2R (TP=2R)",
+    "startR": 1.5,
+    "stepR": 0.25,
+    "maxR": 2
+   },
+   "metrics": {
+    "n": 8525,
+    "net": 1352.9461106691754,
+    "rPerTrade": 0.15870335609022584,
+    "wr": 44.03519061583578,
+    "pf": 1.2882957906504484,
+    "maxDD": 319.0405724436321,
+    "netDD": 4.240671022831158,
+    "long": 4696,
+    "short": 3829,
+    "stopShare": 54.651026392961874
+   },
+   "firstHalfRPerTrade": 0.039187200386173925,
+   "secondHalfRPerTrade": 0.23396357725045278,
+   "pairedT": -7.7592041116385,
+   "blocks": 19
+  },
+  {
+   "name": "target 12R",
+   "params": {
+    "name": "target 12R",
+    "startR": 1.5,
+    "stepR": 0.25,
+    "maxR": 12
+   },
+   "metrics": {
+    "n": 8525,
+    "net": 1604.196110669175,
+    "rPerTrade": 0.18817549685268914,
+    "wr": 44.023460410557185,
+    "pf": 1.3417611789029502,
+    "maxDD": 296.7905724436322,
+    "netDD": 5.405145107747151,
+    "long": 4696,
+    "short": 3829,
+    "stopShare": 54.66275659824047
+   },
+   "firstHalfRPerTrade": 0.06157639285733356,
+   "secondHalfRPerTrade": 0.2678959037654594,
+   "pairedT": 1.2062765022838982,
+   "blocks": 19
+  },
+  {
+   "name": "break-even at +1R",
+   "params": {
+    "name": "break-even at +1R",
+    "startR": null,
+    "stepR": 0.25,
+    "maxR": 6,
+    "beR": 1
+   },
+   "metrics": {
+    "n": 8525,
+    "net": 1406.8927727985224,
+    "rPerTrade": 0.1650314102989469,
+    "wr": 15.695014662756599,
+    "pf": 1.3384959456967225,
+    "maxDD": 1085.61881415137,
+    "netDD": 1.2959362480267005,
+    "long": 4696,
+    "short": 3829,
+    "stopShare": 48.422287390029325
+   },
+   "firstHalfRPerTrade": -0.16807056951255836,
+   "secondHalfRPerTrade": 0.37478822954939595,
+   "pairedT": -0.555353225047432,
+   "blocks": 19
+  },
+  {
+   "name": "no lock (SL + 6R TP)",
+   "params": {
+    "name": "no lock (SL + 6R TP)",
+    "startR": null,
+    "stepR": 0.25,
+    "maxR": 6
+   },
+   "metrics": {
+    "n": 8525,
+    "net": 2076.816945097308,
+    "rPerTrade": 0.2436148909205053,
+    "wr": 24.480938416422287,
+    "pf": 1.3287511130686886,
+    "maxDD": 1403.7684608331033,
+    "netDD": 1.4794583316573207,
+    "long": 4696,
+    "short": 3829,
+    "stopShare": 73.524926686217
+   },
+   "firstHalfRPerTrade": -0.11981671406310332,
+   "secondHalfRPerTrade": 0.4724705030053858,
+   "pairedT": 0.06370950577516273,
+   "blocks": 19
+  }
+ ]
+}

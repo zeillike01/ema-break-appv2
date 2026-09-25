@@ -41,6 +41,7 @@
     "lab:armcheck": "bun run src/lib/check-arm-readiness.ts",
     "lab:candidatescore": "bun run src/lib/run-candidate-score-lab.ts",
     "lab:armscore": "bun run src/lib/run-arm-score-lab.ts",
+    "lab:exit": "bun run src/lib/run-exit-sweep-lab.ts",
     "lab:exhaustion": "bun run src/lib/run-exhaustion-lab.ts",
     "lab:volumesize": "bun run src/lib/run-volume-size-lab.ts",
     "lab:shadowcheck": "bun run src/lib/check-shadow-tags.ts",

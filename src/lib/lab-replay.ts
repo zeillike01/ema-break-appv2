@@ -136,6 +136,43 @@ export function simulateExit(args: {
   return done(last ? last.close : entry, "End of data");
 }
 
+/**
+ * The SHIPPED entry sequence: the guards-off base pass plus the book's two
+ * entry guards (EMA stretch, RSI-heat on longs) and its freshness rule — a pair
+ * must go quiet or flip side before it can re-signal. Every lab that reasons
+ * about "the book we run" must reason about this ONE sequence; a second copy is
+ * how lab verdicts silently stop being comparable. (Moved here from
+ * run-arm-score-lab.ts, 2026-09-25, for exactly that reason.)
+ */
+export function guardedEntries(
+  obs: BaseBar[],
+  cfg: { maxEmaStretchPct: number; maxRsiLong: number; rsiLongGuard: boolean },
+): BaseBar[] {
+  const out: BaseBar[] = [];
+  const prevGated = new Map<string, boolean>();
+  const prevSide = new Map<string, "LONG" | "SHORT" | null>();
+  for (const o of obs) {
+    const fresh = !(prevGated.get(o.pair) ?? false);
+    const wasSide = prevSide.get(o.pair) ?? null;
+    let side: "LONG" | "SHORT" | null = null;
+    if (o.baseSide !== null) {
+      const st =
+        o.emaFast > 0
+          ? o.baseSide === "LONG"
+            ? ((o.lastClose - o.emaFast) / o.emaFast) * 100
+            : ((o.emaFast - o.lastClose) / o.emaFast) * 100
+          : 0;
+      const rsiOk = o.baseSide !== "LONG" || !cfg.rsiLongGuard || o.rsi7 <= cfg.maxRsiLong;
+      if (st <= cfg.maxEmaStretchPct && rsiOk) side = o.baseSide;
+    }
+    prevGated.set(o.pair, side !== null);
+    prevSide.set(o.pair, side);
+    if (side === null || (!fresh && side === wasSide)) continue;
+    out.push(o);
+  }
+  return out;
+}
+
 // ── Base bar (computed once; every lab arm is a filter over these) ───────────
 
 export type BaseBar = {

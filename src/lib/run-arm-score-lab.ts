@@ -34,6 +34,7 @@ import {
   dayPairedT,
   f1,
   f2,
+  guardedEntries,
   iso,
   metrics,
   type BaseBar,
@@ -101,39 +102,6 @@ function quantileOf(sorted: number[], p: number): number {
   if (sorted.length === 0) return NaN;
   const i = Math.min(sorted.length - 1, Math.max(0, Math.floor(p * (sorted.length - 1))));
   return sorted[i]!;
-}
-
-/**
- * The shipped entry sequence with its guards ON, plus freshness semantics copied
- * from the exhaustion lab: a pair must go quiet or flip side before it can
- * re-signal. Every arm below is a pure FILTER over this one sequence, so no arm
- * can gain entries the shipped book would not have taken, and freshness is
- * identical across arms.
- */
-function guardedEntries(obs: BaseBar[], cfg: { maxEmaStretchPct: number; maxRsiLong: number; rsiLongGuard: boolean }): BaseBar[] {
-  const out: BaseBar[] = [];
-  const prevGated = new Map<string, boolean>();
-  const prevSide = new Map<string, "LONG" | "SHORT" | null>();
-  for (const o of obs) {
-    const fresh = !(prevGated.get(o.pair) ?? false);
-    const wasSide = prevSide.get(o.pair) ?? null;
-    let side: "LONG" | "SHORT" | null = null;
-    if (o.baseSide !== null) {
-      const st =
-        o.emaFast > 0
-          ? o.baseSide === "LONG"
-            ? ((o.lastClose - o.emaFast) / o.emaFast) * 100
-            : ((o.emaFast - o.lastClose) / o.emaFast) * 100
-          : 0;
-      const rsiOk = o.baseSide !== "LONG" || !cfg.rsiLongGuard || o.rsi7 <= cfg.maxRsiLong;
-      if (st <= cfg.maxEmaStretchPct && rsiOk) side = o.baseSide;
-    }
-    prevGated.set(o.pair, side !== null);
-    prevSide.set(o.pair, side);
-    if (side === null || (!fresh && side === wasSide)) continue;
-    out.push(o);
-  }
-  return out;
 }
 
 /**
