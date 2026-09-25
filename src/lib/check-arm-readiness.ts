@@ -69,6 +69,15 @@ type Config = {
   minGap?: number;
   maxNetBtcBeta?: number;
   trailLockStartR?: number;
+  ubiGateEnabled?: boolean;
+  ubiLongMax?: number;
+};
+type UbiCache = {
+  value?: number;
+  pairs?: number;
+  lockstep?: number;
+  lockstepPairs?: number;
+  computedAt?: number;
 };
 type Regime = { regime?: string; ema?: number; slopePct?: number; barOpenTime?: number };
 type Advisor = {
@@ -125,6 +134,30 @@ console.log(
 console.log(`  advisor               vetoes ${advisor.vetoLong}/32 longs · ${advisor.vetoShort}/32 shorts · snapshot ${fmtAge(advisor.timestamp)}`);
 console.log(`  config sides          allowLong=${liveCfg.allowLong} allowShort=${liveCfg.allowShort}`);
 
+// UBI — Universe Breadth (2026-09-25, LIVE GATE). Shared per-tick reading
+// from ubiCache: the share of tracked pairs whose 15m EMA50 rose over 4h.
+// The gate blocks LONGs below ubiLongMax (lab default -0.2); it fails open
+// when the reading is missing, which the arm-check calls out explicitly.
+const ubiCache = runJson<UbiCache | null>(`bunx convex run ubiCache:getUbi '{}'`);
+const ubiVal = typeof ubiCache?.value === "number" ? ubiCache.value : null;
+const ubiOn = liveCfg.ubiGateEnabled !== false;
+const ubiLine = typeof liveCfg.ubiLongMax === "number" ? liveCfg.ubiLongMax : -0.2;
+console.log(`\n── 2b · UBI (universe breadth, LIVE GATE) ──`);
+if (ubiVal == null) {
+  console.log(
+    `  UBI reading            NONE — the gate FAILS OPEN (longs are not blocked by UBI until a reading exists)`,
+  );
+} else {
+  const longBlocked = ubiVal < ubiLine;
+  console.log(
+    `  UBI reading            ${ubiVal.toFixed(3)} (${ubiCache?.pairs ?? "?"} pairs) · cache ${fmtAge(ubiCache?.computedAt)}`,
+  );
+  console.log(
+    `  UBI gate               ${ubiOn ? `ON` : "OFF (recorded only)"} · blocks LONGs while UBI < ${ubiLine.toFixed(2)}` +
+      ` → LONGs ${ubiOn && longBlocked ? "BLOCKED right now" : "allowed by UBI"} · SHORTs never blocked by UBI`,
+  );
+}
+
 // ── 3 · TAPE ─────────────────────────────────────────────────────────────────
 const htf = sh(`bunx convex data htfCache --limit 200 --format jsonl`)
   .split("\n")
@@ -152,15 +185,17 @@ const blocked = new Set(liveCfg.blocklist ?? []);
 const tradable = priced.filter((h) => !blocked.has(h.coin)).sort((a, b) => a.coin.localeCompare(b.coin));
 const eligibleLong: string[] = [];
 const eligibleShort: string[] = [];
+const ubiBlocksLongs = ubiOn && ubiVal != null && ubiVal < ubiLine;
 
 console.log(`\n── 4 · UNIVERSE — ${tradable.length} tradable (blocklist removes ${blocked.size} of ${htf.length}) ──`);
-console.log(`  ${pad("pair", 7)} ${pad("price", 11)} ${pad("4hEMA75", 11)} ${pad("dist", 8)} ${pad("4H filter", 10)} ${pad("advisor L/S", 12)} eligible`);
+console.log(`  ${pad("pair", 7)} ${pad("price", 11)} ${pad("4hEMA75", 11)} ${pad("dist", 8)} ${pad("4H filter", 10)} ${pad("advisor L/S", 12)} ${pad("UBI", 6)} eligible`);
 for (const h of tradable) {
   const a = advisor.metrics?.[h.coin] ?? {};
   const filt = h.dist > 0 ? "LONG ok" : "SHORT ok";
   const ls = `${a.longStatus}/${a.shortStatus}`;
+  const ubiCell = ubiBlocksLongs ? "L-block" : "ok";
   let verdict = "no";
-  if (h.dist > 0 && a.longStatus === "ok") {
+  if (h.dist > 0 && a.longStatus === "ok" && !ubiBlocksLongs) {
     verdict = "LONG";
     eligibleLong.push(h.coin);
   } else if (h.dist < 0 && a.shortStatus === "ok") {
@@ -169,8 +204,11 @@ for (const h of tradable) {
   }
   console.log(
     `  ${pad(h.coin, 7)} ${pad(h.px!.toPrecision(6), 11)} ${pad(h.ema.toFixed(4), 11)} ` +
-      `${pad(`${h.dist >= 0 ? "+" : ""}${f1(h.dist)}%`, 8)} ${pad(filt, 10)} ${pad(ls, 12)} ${verdict}`,
+      `${pad(`${h.dist >= 0 ? "+" : ""}${f1(h.dist)}%`, 8)} ${pad(filt, 10)} ${pad(ls, 12)} ${pad(ubiCell, 6)} ${verdict}`,
   );
+}
+if (ubiBlocksLongs) {
+  console.log(`  UBI ${ubiVal?.toFixed(3)} < ${ubiLine.toFixed(2)} — every LONG above is blocked by the UBI gate this tick.`);
 }
 
 // ── 5 · BASELINE ─────────────────────────────────────────────────────────────
@@ -189,10 +227,14 @@ console.log(
 );
 if (enterable.length === 0) {
   console.log("      Nothing is enterable right now: a quiet book here is the gates working, not a fault.");
-} else if (median > 10) {
+} else if (median > 10) {console.log(
+  `      Universe median +${f1(median)}% above its 4h EMA75, so the 4H filter is permissive everywhere — ` +
+    `entries available now are LONG into extension.`,
+  );
+} else if (ubiBlocksLongs) {
   console.log(
-    `      Universe median +${f1(median)}% above its 4h EMA75, so the 4H filter is permissive everywhere — ` +
-      `entries available now are LONG into extension.`,
+    `      UBI is the binding gate right now: breadth ${ubiVal?.toFixed(3)} is below ${ubiLine.toFixed(2)}, ` +
+    `so NO long can enter until breadth recovers.`,
   );
 }
 console.log("      No validated instrument exists for the cluster risk (many correlated longs stopped together):");

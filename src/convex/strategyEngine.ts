@@ -56,7 +56,7 @@ import {
   betaCapBlocks,
 } from "../lib/btc-beta";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
-import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiShadowTags } from "../lib/h4-shadow";
+import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiGateBlocks, ubiShadowTags } from "../lib/h4-shadow";
 import {
   lockstep3hShadowTags,
   lockstepShadowTags,
@@ -551,6 +551,15 @@ export const updateConfig = mutation({
     h4PullbackBigBlock: v.optional(v.boolean()),
     h4PullbackDeadBlock: v.optional(v.boolean()),
     rsiHeatMax: v.optional(v.number()),
+    // UBI GATE (2026-09-25, BOTH books — user "wire UBI in the live"):
+    // ubiGateEnabled blocks LONG entries while the universe-breadth reading
+    // (share of tracked pairs whose 15m EMA50 rose over 4h) is below
+    // `ubiLongMax`. Defaults resolve in layer2-signal.resolveConfig: ON with
+    // ubiLongMax = −0.2 (the L1 replay's measured veto line). A missing
+    // reading fails OPEN inside ubiGateBlocks. SHORTs are deliberately
+    // untouched — the lab measured shorts into broad downtrends as winners.
+    ubiGateEnabled: v.optional(v.boolean()),
+    ubiLongMax: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;
@@ -1072,6 +1081,22 @@ async function processPair(
         pair,
         result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}${signal.rsiLongBlocked ? " · RSI wick veto" : ""}${signal.trendBlocked ? " · trend-gate veto" : ""}`,
       };
+    }
+
+    // UBI GATE (2026-09-25, wired into the paper book on the same default as
+    // live): block LONGs while most pairs' 15m EMA50 is falling. Pure +
+    // unit-tested (src/lib/h4-shadow.ts ubiGateBlocks); a missing reading
+    // fails open, and the decision above still records ubiAtDecision + tag.
+    const ubiBlock = ubiGateBlocks({
+      ubi:
+        ubiState?.value != null
+          ? { value: ubiState.value, pairs: ubiState.pairs ?? 0, computedAt: ubiState.computedAt }
+          : null,
+      side: signal.side,
+      cfg: { ubiGateEnabled: cfg.ubiGateEnabled, ubiLongMax: cfg.ubiLongMax },
+    });
+    if (ubiBlock) {
+      return { pair, result: `${pair}: ${signal.side} blocked — ${ubiBlock}` };
     }
 
     // Side kill switch (manual, from the front-end panel). Checked BEFORE any

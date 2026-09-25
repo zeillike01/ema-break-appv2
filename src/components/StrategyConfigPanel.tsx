@@ -123,6 +123,11 @@ const FIELDS: FieldDef[] = [
   // blocks BOTH sides (80 = lab default; 0 = off). The three boolean H4
   // gates live in their own switch section above.
   { key: "rsiHeatMax", label: "RSI heat ceiling (0 = off)", type: "number", min: 0, max: 95, step: 1, group: "Filters" },
+  // UBI gate (2026-09-25, both books, default ON): block LONGs while universe
+  // breadth (share of tracked pairs whose 15m EMA50 rose over 4h) is below
+  // this line. -0.2 = the L1 replay's measured veto line; -1 effectively off.
+  // The on/off kill-switch lives on the config row (ubiGateEnabled).
+  { key: "ubiLongMax", label: "UBI gate - block LONGs below (‑1 = off)", type: "number", min: -1, max: 0, step: 0.05, group: "Filters" },
   // HTF gate EMA periods — see the HTF 1H gate section for what each vetoes.
   { key: "htfShortEma", label: "HTF gate EMA · short", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
   { key: "htfLongEma", label: "HTF gate EMA · long", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
@@ -241,6 +246,10 @@ export function StrategyConfigPanel() {
   const [h4VolClimaxBlock, setH4VolClimaxBlock] = useState(true);
   const [h4PullbackBigBlock, setH4PullbackBigBlock] = useState(true);
   const [h4PullbackDeadBlock, setH4PullbackDeadBlock] = useState(true);
+  // UBI gate (2026-09-25): block LONGs while universe breadth (share of
+  // tracked pairs whose 15m EMA50 rose over 4h) is below `ubiLongMax`.
+  // Wired into BOTH books on the user's call. Default ON, −0.2 threshold.
+  const [ubiGateEnabled, setUbiGateEnabled] = useState(true);
   const [h4GateSaving, setH4GateSaving] = useState(false);
   const [h4GateFlash, setH4GateFlash] = useState<string | null>(null);
   // Hard EMA trend gates (2026-09-10, paper + live shared): LONG requires
@@ -330,6 +339,7 @@ export function StrategyConfigPanel() {
     setH4VolClimaxBlock((config as any).h4VolClimaxBlock !== false);
     setH4PullbackBigBlock((config as any).h4PullbackBigBlock !== false);
     setH4PullbackDeadBlock((config as any).h4PullbackDeadBlock !== false);
+    setUbiGateEnabled((config as any).ubiGateEnabled !== false);
     setLongTrendGate((config as any).longTrendGate !== false);
     setShortTrendGate((config as any).shortTrendGate !== false);
     setBreakerEnabled((config as any).breakerEnabled !== false);
@@ -629,7 +639,7 @@ export function StrategyConfigPanel() {
 
   // H4 quality gates (2026-09-23): one toggle per lab filter. Both books
   // share the same lab defaults; a flip writes the boolean to the book's row.
-  const toggleH4Gate = async (key: "h4VolClimaxBlock" | "h4PullbackBigBlock" | "h4PullbackDeadBlock", cur: boolean, set: (v: boolean) => void) => {
+  const toggleH4Gate = async (key: "h4VolClimaxBlock" | "h4PullbackBigBlock" | "h4PullbackDeadBlock" | "ubiGateEnabled", cur: boolean, set: (v: boolean) => void) => {
     if (!(await askLiveConfirm("Changing an H4 quality gate — these block entries after extreme 4h bars / RSI heat (see the journal labs)."))) return;
     const next = !cur;
     set(next);
@@ -1010,7 +1020,7 @@ export function StrategyConfigPanel() {
             prompt entries and then let the pair in later at a worse price, so it is parked until re-measured. Off = no
             anchors, no blocking, no capped dry scan.
           </p>
-          <GateRow
+            <GateRow
             title="Enable chase guard"
             blurb={
               chaseGuardEnabled
@@ -1045,7 +1055,7 @@ export function StrategyConfigPanel() {
             2026-09-22) is why: it did <strong className="font-semibold text-slate-500">not</strong> clear the promotion
             bar (Δ net/t +0.009, paired-day t 0.34, IS +0.030 → OOS −0.012). Stays parked, re-runnable, off by default.
           </p>
-          <GateRow
+            <GateRow
             title="Enable 4H chop gate"
             blurb={
               chopGateEnabled

@@ -46,7 +46,7 @@ import { newestClosedBarOpen } from "./htfCache";
 import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { getBtcRegimeCached } from "./btcRegimeCache";
-import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiShadowTags } from "../lib/h4-shadow";
+import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiGateBlocks, ubiShadowTags } from "../lib/h4-shadow";
 import { lockstep3hShadowTags, lockstepShadowTags, universeLsi3h, type LockstepState } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
 import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
@@ -1400,6 +1400,13 @@ async function processPairLive(
 
     const h4GateBlock = h4GateBlocks({ h4: h4Shadow, extAtr: extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct), rsi7: shadowRsi7, side: signal.side, cfg: { h4VolClimaxBlock: cfg.h4VolClimaxBlock, h4PullbackBigBlock: cfg.h4PullbackBigBlock, h4PullbackDeadBlock: cfg.h4PullbackDeadBlock, rsiHeatMax: cfg.rsiHeatMax } });
     if (h4GateBlock) return { pair, result: `${pair}: ${signal.side} blocked — ${h4GateBlock}`, entered: false };
+    // UBI LIVE GATE (2026-09-25, user "wire UBI in the live"): block LONGs
+    // while the shared universe-breadth reading (share of tracked pairs whose
+    // 15m EMA50 rose over 4h) is below the lab's −0.2 line. Same tick reading
+    // the tag/ubiAtDecision above came from, so a blocked long is still
+    // journaled with its UBI number. Fails open when the reading is missing.
+    const ubiBlock = ubiGateBlocks({ ubi: ubiState?.value != null ? { value: ubiState.value, pairs: ubiState.pairs ?? 0, computedAt: ubiState.computedAt } : null, side: signal.side, cfg: { ubiGateEnabled: cfg.ubiGateEnabled, ubiLongMax: cfg.ubiLongMax } });
+    if (ubiBlock) return { pair, result: `${pair}: ${signal.side} blocked — ${ubiBlock}`, entered: false };
     if (signal.side === "LONG" && !cfg.allowLong) return { pair, result: `${pair}: LONG disabled`, entered: false };
     if (signal.side === "SHORT" && !cfg.allowShort) return { pair, result: `${pair}: SHORT disabled`, entered: false };
     const allowedSessions = signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions;

@@ -74,7 +74,13 @@ export const SHADOW_TAG_RSI80 = "rsi-heat-80";
 // share that fell, in [-1, +1]. A whole-universe trend-health read. The lab's
 // side-split: longs with UBI < −0.2 LOST (−0.09 R/t), shorts with UBI < −0.2
 // WON (+0.26) — the candidate rule is side-ALIGNMENT, not a blanket veto.
-// SHADOW-ONLY (user decision): recorded on decisions/entries, blocks nothing.
+//
+// TWO ROLES, TWO THRESHOLDS (do not conflate them):
+//   · the *_ALIGN_* constants below are the SHADOW-TAG band (UBI < 0 tags a
+//     long as "against the universe") that the forward record prices;
+//   · the LIVE GATE (ubiGateBlocks, 2026-09-25) uses the lab-measured veto
+//     threshold UBI_GATE_LONG_MAX = −0.2, and is wired into both books with
+//     a config kill-switch (ubiGateEnabled, default ON).
 export const UBI_ALIGN_LONG = 0; // longs want the universe agreeing (UBI ≥ 0)
 export const UBI_ALIGN_SHORT = 0; // shorts want it disagreeing (UBI ≤ 0)
 export const SHADOW_TAG_UBI_LONG_AGAINST = "ubi-long-against"; // LONG while UBI < 0
@@ -108,8 +114,39 @@ export function computeUbi(
 }
 
 /**
+ * The UBI LIVE GATE (2026-09-25). Blocks LONG entries while the universe's
+ * 15m EMA50 breadth is below the lab-measured veto line (−0.2): over the
+ * shipped-base replay, the trades it removes (2,307 of 30,168) were flat to
+ * slightly negative (0.001 R/t) while the kept book improved from 0.205 to
+ * 0.222 R/t and max drawdown fell from 1,284R to 960R. SHORTs are untouched:
+ * the same lab measured shorts INTO broad downtrends as the book's better
+ * cohort, and a symmetric short-side rule was never replay-tested.
+ *
+ * Fails OPEN when the shared reading is missing (no cache / not enough
+ * history) — this gate never turns a data outage into a silent full halt.
+ * The decision still records ubiAtDecision + the tag, so the forward record
+ * prices every entry it touches.
+ */
+export const UBI_GATE_LONG_MAX = -0.2;
+
+export type UbiGateCfg = { ubiGateEnabled: boolean; ubiLongMax: number };
+
+export function ubiGateBlocks(input: {
+  ubi: UbiState | null;
+  side: "LONG" | "SHORT";
+  cfg: UbiGateCfg;
+}): string | null {
+  const { ubi, side, cfg } = input;
+  if (!cfg.ubiGateEnabled || !ubi) return null;
+  if (side === "LONG" && ubi.value < cfg.ubiLongMax) {
+    return `UBI gate (universe breadth ${ubi.value.toFixed(2)} < ${cfg.ubiLongMax} — longs blocked while most pairs' 15m EMA50 is falling, ${ubi.pairs} pair(s))`;
+  }
+  return null;
+}
+
+/**
  * The UBI side-alignment tags. Pure: given UBI and the candidate's side,
- * returns the tag(s) — recorded only, never read by a gate.
+ * returns the tag(s) — recorded on every decision/entry row.
  */
 export function ubiShadowTags(ubi: UbiState | null, side: "LONG" | "SHORT"): string[] {
   if (!ubi) return [];

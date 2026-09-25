@@ -20,8 +20,11 @@ import {
   SHADOW_TAG_UBI_LONG_AGAINST,
   SHADOW_TAG_UBI_SHORT_AGAINST,
   computeUbi,
+  ubiGateBlocks,
   ubiShadowTags,
+  UBI_GATE_LONG_MAX,
   type H4GateCfg,
+  type UbiGateCfg,
 } from "../h4-shadow";
 
 /** n identical flat 4h bars with per-bar volume overrides. */
@@ -260,7 +263,48 @@ describe("h4GateBlocks — paper quality gates (2026-09-23)", () => {
   });
 });
 
-describe("UBI — Universe Breadth Index (shadow-only, 2026-09-23)", () => {
+describe("ubiGateBlocks — UBI live gate (2026-09-25)", () => {
+  const ON: UbiGateCfg = { ubiGateEnabled: true, ubiLongMax: UBI_GATE_LONG_MAX };
+  const u = (value: number) => ({ value, pairs: 12, computedAt: 1 });
+  const call = (value: number | null, side: "LONG" | "SHORT", cfg: UbiGateCfg = ON) =>
+    ubiGateBlocks({ ubi: value == null ? null : u(value), side, cfg });
+
+  it("uses the lab-measured -0.2 line", () => {
+    expect(UBI_GATE_LONG_MAX).toBe(-0.2);
+  });
+
+  it("blocks LONGs below the line", () => {
+    expect(call(-0.21, "LONG")).toMatch(/UBI gate/);
+    expect(call(-0.8, "LONG")).toMatch(/UBI gate/);
+  });
+
+  it("allows LONGs at or above the line", () => {
+    expect(call(-0.2, "LONG")).toBeNull();
+    expect(call(0, "LONG")).toBeNull();
+    expect(call(0.7, "LONG")).toBeNull();
+  });
+
+  it("never blocks SHORTs (the lab measured shorts into downtrends as winners)", () => {
+    expect(call(-1, "SHORT")).toBeNull();
+    expect(call(0.9, "SHORT")).toBeNull();
+  });
+
+  it("fails open when the reading is missing", () => {
+    expect(call(null, "LONG")).toBeNull();
+  });
+
+  it("honours the on/off switch", () => {
+    expect(call(-0.5, "LONG", { ubiGateEnabled: false, ubiLongMax: -0.2 })).toBeNull();
+  });
+
+  it("honours a custom threshold", () => {
+    // A stricter line (-0.5) lets a -0.45 reading through; -0.55 is blocked.
+    expect(call(-0.45, "LONG", { ubiGateEnabled: true, ubiLongMax: -0.5 })).toBeNull();
+    expect(call(-0.55, "LONG", { ubiGateEnabled: true, ubiLongMax: -0.5 })).toMatch(/UBI gate/);
+  });
+});
+
+describe("UBI — Universe Breadth Index (2026-09-23; live gate 2026-09-25)", () => {
   /** A pair series: flat for 80 bars, then a linear drift over the last 20. */
   const S = (drift: number) => {
     const closeTimes = Array.from({ length: 100 }, (_, i) => i * 900_000);

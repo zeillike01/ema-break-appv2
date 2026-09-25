@@ -17,6 +17,7 @@
  * the paper book spent 57% of its entries on pairs live refuses).
  */
 
+import { UBI_GATE_LONG_MAX } from "./h4-shadow";
 import { wilderRsi } from "./wilder-rsi";
 
 // Re-exported so every existing importer keeps resolving it from here.
@@ -298,6 +299,16 @@ export interface StrategyConfig {
   h4PullbackDeadBlock: boolean;
   /** side-aligned RSI(7) ceiling, both sides; 0 = off. Lab default 80. */
   rsiHeatMax: number;
+  /**
+   * UBI GATE (2026-09-25, both books — user "wire UBI in the live"): block
+   * LONG entries while universe breadth (share of tracked pairs whose 15m
+   * EMA50 rose over 4h) is below `ubiLongMax`. Lab-measured veto line −0.2;
+   * default-ON, only an explicit stored `false` turns it off. A missing
+   * reading fails OPEN inside ubiGateBlocks (never a silent full halt).
+   */
+  ubiGateEnabled: boolean;
+  /** Block LONGs when UBI < this. −0.2 = lab default; −1 = effectively off. */
+  ubiLongMax: number;
 }
 
 /**
@@ -512,6 +523,11 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   h4PullbackBigBlock: true,
   h4PullbackDeadBlock: true,
   rsiHeatMax: 80,
+  // UBI gate (2026-09-25): wired into the live book on the user's call. The
+  // L1 replay (30,168 entries) measured the −0.2 long-veto: kept book 0.205
+  // → 0.222 R/t, maxDD 1,284R → 960R, removed trades were ~flat (0.001 R/t).
+  ubiGateEnabled: true,
+  ubiLongMax: UBI_GATE_LONG_MAX,
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -684,6 +700,13 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       typeof c.rsiHeatMax === "number" && Number.isFinite(c.rsiHeatMax)
         ? c.rsiHeatMax
         : DEFAULT_CONFIG.rsiHeatMax,
+    // UBI gate: default-ON (only an EXPLICIT stored false turns it off) and
+    // threshold-preserving like rsiHeatMax (−1 disables by never tripping).
+    ubiGateEnabled: c.ubiGateEnabled !== false,
+    ubiLongMax:
+      typeof c.ubiLongMax === "number" && Number.isFinite(c.ubiLongMax)
+        ? c.ubiLongMax
+        : DEFAULT_CONFIG.ubiLongMax,
   };
 }
 
