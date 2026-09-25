@@ -65,6 +65,7 @@ type PairInput = {
   k15: Kline[];
   h4: Kline[];
   h1: Kline[];
+  d1: Kline[];
   nvct: ReturnType<typeof computeNvctSeries>;
   fwms15: FwmsPoint[];
   fwms4: FwmsPoint[];
@@ -212,17 +213,19 @@ function ema50Series(bars: readonly Kline[]): number[] {
 }
 
 async function loadPair(coin: string, endMs: number, baseTf: ConfluenceBaseTf): Promise<PairInput | null> {
-  const [k15, h4, h1] = await Promise.all([
+  const [k15, h4, h1, d1] = await Promise.all([
     getCachedKlines(coin, baseTf, { localOnly: true, readOnly: true, endMs }),
     getCachedKlines(coin, "4h", { localOnly: true, readOnly: true, endMs }),
     getCachedKlines(coin, "1h", { localOnly: true, readOnly: true, endMs }),
+    baseTf === "4h" ? getCachedKlines(coin, "1d", { localOnly: true, readOnly: true, endMs }) : Promise.resolve([] as Kline[]),
   ]);
   if (k15.length < 400 || h4.length < 200 || h1.length < 120) return null;
+  if (baseTf === "4h" && d1.length < 90) return null;
   const nvct = computeNvctSeries(k15, NVCT_DEFAULTS);
   const fwms15 = computeFwmsSeries(k15, FWMS_DEFAULTS);
-  const fwms4 = computeFwmsSeries(h4, FWMS_DEFAULTS);
+  const fwms4 = computeFwmsSeries(baseTf === "4h" ? d1 : h4, FWMS_DEFAULTS);
   const signals = computeConfluenceSeries(k15, nvct, fwms15, fwms4).filter((s): s is ConfluenceSignal => s != null);
-  return { coin, k15, h4, h1, nvct, fwms15, fwms4, signals, l1: { ts: [], rows: [] } };
+  return { coin, k15, h4, h1, d1, nvct, fwms15, fwms4, signals, l1: { ts: [], rows: [] } };
 }
 
 function makeVariants(): Variant[] {
@@ -278,6 +281,7 @@ function processPair(pair: PairInput, ctx: {
     // On a 1h base the "1H advisor" role has no separate rung below 4h, so it
     // confirms on the base series itself rather than inventing a new TF.
     h1: baseTf === "1h" ? pair.k15 : pair.h1,
+    d1: baseTf === "4h" ? pair.d1 : undefined,
     btcH4,
     btcH1,
     universe,
@@ -486,9 +490,11 @@ function buildReport(shards: Shard[], variants: Variant[], meta: {
     },
     methodology: {
       signalEngine: `NVCT + FWMS + Confluence on closed ${meta.baseTf} bars, with 4H FWMS for HTF context. No Layer 2 involvement in the raw book.`,
-      timeframeMap: meta.baseTf === "1h"
-        ? "Base 1H, HTF 4H. The '1H advisor' rung has no separate TF below 4H on this ladder, so it confirms on the 1H base series itself."
-        : "Base 15m, HTF 4H, 1H advisor on the 1H series.",
+      timeframeMap: meta.baseTf === "4h"
+        ? "Base 4H, HTF 1D, 1H advisor on the 1H series. On a 4H base the 4H rung of the ladder IS the entry timeframe, so the HTF gates and the confluence bias both move up to 1D."
+        : meta.baseTf === "1h"
+          ? "Base 1H, HTF 4H. The '1H advisor' rung has no separate TF below 4H on this ladder, so it confirms on the 1H base series itself."
+          : "Base 15m, HTF 4H, 1H advisor on the 1H series.",
       horizonScaling: `Entry and hold horizons are rescaled from the 15m defaults (8h to enter, 24h to hold) so the ${meta.baseTf} replay covers the same wall-clock window. Without this a 1H run would silently hold 4x longer.`,
       warmUp: "A pair loads only with >=400 closed 15m, >=200 closed 4H, >=120 closed 1H bars. Every gate reads a series prefix bounded by the anchor close time, so no gate can see a future bar.",
       gateEvaluation: "Each eligible signal is evaluated ONCE with all gates enabled; every variant reuses that evaluation, so single-gate A/B results are exactly comparable.",
@@ -573,7 +579,7 @@ async function main() {
   const args = process.argv.slice(2);
   const forced = args.filter((a) => !a.startsWith("--")).map((a) => a.toUpperCase());
   const tfArg = args.find((a) => a.startsWith("--tf="))?.slice("--tf=".length);
-  const baseTf: ConfluenceBaseTf = tfArg === "1h" ? "1h" : "15m";
+  const baseTf: ConfluenceBaseTf = tfArg === "1h" ? "1h" : tfArg === "4h" ? "4h" : "15m";
   const shardDir = `${SHARD_ROOT}-${baseTf}`;
   const manifestPath = path.join(shardDir, "manifest.json");
   const outPath = OUT_PATH.replace(/\.json$/, `-${baseTf}.json`);

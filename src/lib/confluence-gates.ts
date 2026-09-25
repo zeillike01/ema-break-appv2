@@ -31,9 +31,9 @@ export type ConfluenceDirection = "long" | "short";
  * shipped default; 1h is the slower, lower-frequency replay. The HTF context
  * stays 4h either way.
  */
-export type ConfluenceBaseTf = "15m" | "1h";
+export type ConfluenceBaseTf = "15m" | "1h" | "4h";
 
-export const CONFLUENCE_BASE_TF_MINUTES: Record<ConfluenceBaseTf, number> = { "15m": 15, "1h": 60 };
+export const CONFLUENCE_BASE_TF_MINUTES: Record<ConfluenceBaseTf, number> = { "15m": 15, "1h": 60, "4h": 240 };
 
 export type ConfluenceGateId =
   | "advisor_4h_pair"
@@ -188,6 +188,8 @@ export type ConfluenceGateContext = {
   k15: readonly Kline[];
   h4: readonly Kline[];
   h1?: readonly Kline[];
+  /** Daily series. Only read when the base TF is 4h and the HTF ladder moves to 1D. */
+  d1?: readonly Kline[];
   btcH4: readonly Kline[];
   btcH1?: readonly Kline[];
   l1?: L1Snapshot | null;
@@ -234,10 +236,16 @@ const LABEL: Record<ConfluenceGateId, string> = {
 
 export const CONFLUENCE_GATE_IDS = Object.keys(LABEL) as ConfluenceGateId[];
 
-/** Display label for a gate, re-labelled for the base timeframe in use. */
-export function confluenceGateLabel(id: ConfluenceGateId, baseTf: ConfluenceBaseTf = "15m"): string {
+/** Display label for a gate, re-labelled for the timeframes in use. */
+export function confluenceGateLabel(
+  id: ConfluenceGateId,
+  baseTf: ConfluenceBaseTf = "15m",
+  htfTf: "1h" | "4h" | "1d" = "4h",
+): string {
   const label = LABEL[id];
-  return baseTf === "15m" ? label : label.replace("15m ", `${baseTf} `);
+  const withBase = baseTf === "15m" ? label : label.replace("15m ", `${baseTf} `);
+  if (id === "htf_ema_4h" && htfTf !== "4h") return withBase.replace("HTF EMA", `HTF EMA (${htfTf.toUpperCase()})`);
+  return withBase;
 }
 
 /** The 8h-entry / 24h-hold defaults rescaled to the base timeframe. */
@@ -441,6 +449,9 @@ export function evaluateConfluenceGates(input: {
   const { signal, context, cfg } = input;
   const enabled = input.enabled ?? new Set(CONFLUENCE_GATE_IDS);
   const baseTf = context.baseTf ?? "15m";
+  // On a 4H base the "4H" rung of the ladder IS the entry timeframe, so the
+  // HTF gates have to move up to 1D or they stop being HTF gates at all.
+  const htfTf: "1h" | "4h" | "1d" = baseTf === "4h" ? "1d" : cfg.htfTf;
   const side = signal.direction as ConfluenceDirection;
   const at = signal.anchorCloseTime;
   const decisions = {} as Record<ConfluenceGateId, ConfluenceGateDecision>;
@@ -455,7 +466,7 @@ export function evaluateConfluenceGates(input: {
 
   const put = (id: ConfluenceGateId, value: ConfluenceGateDecision) => {
     const gated = enabled.has(id) ? value : disabledDecision(id, "not selected for this variant");
-    decisions[id] = { ...gated, label: confluenceGateLabel(id, baseTf) };
+    decisions[id] = { ...gated, label: confluenceGateLabel(id, baseTf, htfTf) };
   };
 
   const cfg4 = advisorConfig(cfg, "4h");
@@ -600,14 +611,14 @@ export function evaluateConfluenceGates(input: {
           : decision("btc_long_slope", "pass", "BTC long slope is sufficient", { slopePct: slope }));
 
   const htfPeriod = side === "long" ? cfg.htfLongEma : cfg.htfShortEma;
-  const htfSource = cfg.htfTf === "4h" ? h4 : h1;
-  const htf = htf4hAt(htfSource, htfPeriod, side, cfg.htfTf);
+  const htfSource = htfTf === "1h" ? h1 : htfTf === "1d" ? (context.d1 ?? []) : h4;
+  const htf = htf4hAt(htfSource, htfPeriod, side, htfTf === "1d" ? "4h" : htfTf);
   const htfBlock = htf?.verdict === (side === "long" ? "down" : "up");
   put("htf_ema_4h", !(side === "long" ? cfg.htfGateLong : cfg.htfGateShort)
     ? disabledDecision("htf_ema_4h")
     : !htf ? unavailableDecision("htf_ema_4h", "HTF EMA unavailable")
-      : htfBlock ? decision("htf_ema_4h", "block", `HTF ${cfg.htfTf.toUpperCase()} EMA ${htfPeriod} disagrees`, { verdict: htf.verdict, ema: htf.raw.ema, close: htf.raw.close })
-        : decision("htf_ema_4h", "pass", `HTF ${cfg.htfTf.toUpperCase()} EMA ${htfPeriod} agrees`, { verdict: htf.verdict, ema: htf.raw.ema, close: htf.raw.close }));
+      : htfBlock ? decision("htf_ema_4h", "block", `HTF ${htfTf.toUpperCase()} EMA ${htfPeriod} disagrees`, { verdict: htf.verdict, ema: htf.raw.ema, close: htf.raw.close })
+        : decision("htf_ema_4h", "pass", `HTF ${htfTf.toUpperCase()} EMA ${htfPeriod} agrees`, { verdict: htf.verdict, ema: htf.raw.ema, close: htf.raw.close }));
 
   const chop = chopGateVerdict(h4.map((k) => k.close), {
     chopGateEnabled: cfg.chopGateEnabled,
