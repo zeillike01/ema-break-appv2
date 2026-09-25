@@ -46,7 +46,7 @@ export type LiveTrade = {
   htfEma20_4h?: number; htfEma50_4h?: number;
   htfVol4h?: number; htfVol4hAvg?: number;
   btcChange1h?: number; btcTrendAtEntry?: string; htfTrend1h?: string;
-  regime?: string; session?: string; dayOfWeek?: number;
+  regime?: string; session?: string; dayOfWeek?: number; durationBucket?: string;
   longScore?: number; shortScore?: number;
   churnPctAtEntry?: number; churnRatioAtEntry?: number; churnTradedUsdAtEntry?: number;
   pairVsBtc1h?: number;
