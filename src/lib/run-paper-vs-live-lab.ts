@@ -533,12 +533,15 @@ out.push("| knob | paper row (`ema-momentum`) | live row (`live`) | what it does
 out.push("|---|---|---|---|");
 out.push("| `blocklist` | ENA, JASMY (2) | **21 pairs** incl. ADA, WIF, DOT, XRP, RENDER, ARB, ZEC, ONDO, WLD, SEI, LINK, PENDLE, PYTH | a listed pair is refused outright, before any signal is scored |");
 out.push("| `longSessions` | `[]` (all five) | `asia, london, ny, late` — **`ldn-ny` blocked** | LONG entries in the London–NY overlap are refused |");
+out.push("| `advisor1hEnabled` | **absent → off** (`=== true` in `resolveConfig`) | **true**, btc mode, 3.5v LONG | a live-only 1H advisor layer — see `MISSED_GATES_JOURNAL.md` §2b: it fired **0 of 49** recorded hours |");
 out.push("| `h4PullbackBigBlock` / `h4PullbackDeadBlock` | **true / true** | absent (default off) | live is the PERMISSIVE book on the 4H pullback clauses |");
 out.push("| `btcRegimeLongSlopeMin` | 1 | absent | paper is the STRICTER book on BTC long-slope |");
 out.push("| `htfGateLong/Short` + `htfLongEma` | true/true, 4h EMA75 | true/true, 4h EMA75 | identical |");
 out.push("| `btcRegimeEnabled` / `btcRegimeDownBlock` | true / true | true / true | identical (both enforce in `strategyEngine` and `processPairLive`) |");
 out.push("| `allowLong` / `allowShort` | true / true | true / true | identical — the 0-short live book is signal scarcity in this window, not a switch |");
-out.push("| `liveBreakerEnabled` | false | true (3-loss trip, 720 min) | a live-only circuit breaker that can halt entries outright |");
+out.push("| `chaseGuardEnabled` | false | absent → **false** | OFF on both — cannot have blocked anything |");
+out.push("| `maxNetBtcBeta` | 0 | absent → **0** | beta cap OFF on both (`> 0` arms it) — cannot have blocked anything |");
+out.push("| `liveBreakerEnabled` | false | **false** | OFF on both — the live circuit breaker did not run |");
 out.push("");
 const onBL = paperOnly.filter((r) => LIVE_BLOCKLIST.has(r.coin));
 const offBL = paperOnly.filter((r) => !LIVE_BLOCKLIST.has(r.coin));
@@ -574,7 +577,11 @@ for (const [lab, sel] of [
 }
 out.push("");
 out.push(
-  "Two honest limits on that table. (1) The blocklist stamp is a *config* timestamp, not a per-signal record: the live list was written at 2026-09-19T04:27Z and the union landed 2026-09-22, so the rows between those dates are the overlap and the split is a bracket, not a boundary. (2) The remainder — the missed signals on pairs NEITHER row blocks — cannot be attributed from the ledger at all. The remaining live-only gates read state the paper rows do not carry: the 4H and 1H advisor vetoes (which `LIVE_BOOK_TRADE_JOURNAL.md` §3 already measured as firing on 20 of 111 live entries with a 60% stop rate against the book's 62%, i.e. no discrimination, and whose blocked cohort was worth **+0.11 R/t versus the book's +0.03**), the momentum stretch cap, the BTC beta cap added 2026-09-23, the 1h per-pair cooldown, the chase guard, and the live-only loss-streak breaker.",
+  "Two honest limits on that table. (1) The blocklist stamp is a *config* timestamp, not a per-signal record: the live list was written at 2026-09-19T04:27Z and the union landed 2026-09-22, so the rows between those dates are the overlap and the split is a bracket, not a boundary. (2) The remainder — the missed signals on pairs NEITHER row blocks — is not attributable from the ledger alone, because the gates that could have taken them read state a paper row does not carry.",
+);
+out.push("");
+out.push(
+  "**That remainder is now measured.** `bun run lab:missedgates` (`MISSED_GATES_JOURNAL.md`) replays the live broker's whole admission path over all 208 missed signals and attributes each to the first gate that fires, using the shipped detectors and the recorded `advisorTicks` state. The result: **blocklist 123 · 1h cooldown 21 · session block 16 · 4H advisor 1 · 1H advisor 1 · unexplained 46.** So the three knobs in the table above plus the live-state cooldown own 160 of the 208, the live-only 1H advisor layer fired in **0 of 49** recorded hours (BTC's long vote peaked at 3 against a 3.5 threshold), and the 46-signal residual is worth only +0.139R/t — the case for instrumenting the live path is about knowledge, not about recovering missed profit.",
 );
 out.push("");
 out.push(
