@@ -33,6 +33,14 @@ const schema = defineSchema(
     }).index("email", ["email"]), // index for the email. do not remove or modify
 
     // Paper trading account (MEXC live data, simulated funds — single shared record)
+        // CONFLUENCE_TABLES
+    confluenceBookAccount: defineTable({
+      name: v.string(), enabled: v.boolean(), startingBalance: v.number(), balance: v.number(), createdAt: v.number(),
+      lastScanAt: v.optional(v.number()), lastScanBarClose: v.optional(v.number()), lastScanResult: v.optional(v.string()),
+      scanLockUntil: v.optional(v.number()), processedBars: v.optional(v.record(v.string(), v.number())),
+      pairs: v.optional(v.array(v.string())), riskPct: v.optional(v.number()),
+    }).index("by_name", ["name"]),
+
     paperAccount: defineTable({
       name: v.string(),            // "main"
       balance: v.number(),         // realized balance, starts at 300
@@ -67,6 +75,47 @@ const schema = defineSchema(
     // Paper trades (simulated — no orders ever placed)
     // NOTE: the live MEXC tables (liveAccount/liveTrades) and the main book
     // were removed 2026-09; their rows were purged via mining.purgeRemovedBooks.
+        // CONFLUENCE_SIGNALS
+    confluenceBookSignals: defineTable({
+      coin: v.string(), anchorOpenTime: v.number(), anchorCloseTime: v.number(), pattern: v.string(),
+      direction: v.string(), conviction: v.string(), htfBias: v.string(), htfAlignment: v.string(),
+      nvctSignal: v.optional(v.string()), fwmsEvent: v.optional(v.string()), fwmsClassification: v.optional(v.string()),
+      weight: v.number(), tension: v.number(), notes: v.string(), tradeEligible: v.boolean(),
+      advisorLongStatus: v.string(), advisorLongVotes: v.number(), advisorLongReasons: v.array(v.string()),
+      advisorShortStatus: v.string(), advisorShortVotes: v.number(), advisorShortReasons: v.array(v.string()), createdAt: v.number(),
+    }).index("by_coin_anchor", ["coin", "anchorOpenTime"]).index("by_anchorClose", ["anchorCloseTime"]),
+
+    // CONFLUENCE_TRADES
+    confluenceBookTrades: defineTable({
+      coin: v.string(), direction: v.string(), pattern: v.string(), anchorOpenTime: v.number(), anchorCloseTime: v.number(),
+      signalId: v.optional(v.id("confluenceBookSignals")), entryTime: v.number(), entryPrice: v.number(),
+      stopPrice: v.number(), targetPrice: v.number(), riskPrice: v.number(), riskUsd: v.number(), riskFraction: v.number(),
+      entryMode: v.string(), status: v.string(), exitTime: v.optional(v.number()), exitPrice: v.optional(v.number()),
+      grossR: v.optional(v.number()), netR: v.optional(v.number()), pnlUsd: v.optional(v.number()), reason: v.optional(v.string()),
+      htfBias: v.string(), htfAlignment: v.string(), nvctSignal: v.optional(v.string()), fwmsEvent: v.optional(v.string()),
+      weight: v.number(), tension: v.number(), notes: v.string(),
+      advisorLongStatus: v.string(), advisorLongVotes: v.number(), advisorLongReasons: v.array(v.string()),
+      advisorShortStatus: v.string(), advisorShortVotes: v.number(), advisorShortReasons: v.array(v.string()),
+      openedAt: v.number(), closedAt: v.optional(v.number()),
+    }).index("by_status", ["status"]).index("by_coin_anchor", ["coin", "anchorOpenTime"]).index("by_coin_status", ["coin", "status"]).index("by_entryTime", ["entryTime"]),
+
+    // CONFLUENCE_PENDING
+    confluenceBookPending: defineTable({
+      coin: v.string(), anchorOpenTime: v.number(), anchorCloseTime: v.number(), signalId: v.id("confluenceBookSignals"),
+      direction: v.string(), pattern: v.string(), expiresAt: v.number(), createdAt: v.number(),
+    }).index("by_coin_anchor", ["coin", "anchorOpenTime"]).index("by_expiresAt", ["expiresAt"]),
+
+    // CONFLUENCE_JOURNAL
+    confluenceBookJournal: defineTable({
+      kind: v.string(), title: v.string(), body: v.string(), coin: v.optional(v.string()),
+      tradeId: v.optional(v.id("confluenceBookTrades")), tags: v.optional(v.array(v.string())), createdAt: v.number(),
+    }).index("by_createdAt", ["createdAt"]),
+
+    // CONFLUENCE_BACKTEST_REPORTS
+    confluenceBacktestReports: defineTable({
+      label: v.string(), from: v.optional(v.number()), to: v.optional(v.number()), report: v.any(), createdAt: v.number(),
+    }).index("by_createdAt", ["createdAt"]),
+
     paperTrades: defineTable({
       coin: v.string(),
       type: v.string(),            // "LONG" | "SHORT"
