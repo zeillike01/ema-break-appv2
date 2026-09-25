@@ -1,0 +1,315 @@
+{
+  "generatedAt": "2026-09-25T23:29:22.624Z",
+  "source": "data/shadow/trades.json (paper bot, real trades)",
+  "population": {
+    "recorded": 160,
+    "closed": 138,
+    "books": {
+      "layer2": 102,
+      "proxy": 36
+    },
+    "from": "2026-09-13T23:31:38.083Z",
+    "to": "2026-09-18T12:18:05.098Z",
+    "days": 4.53,
+    "meanR": 0.3739,
+    "pf": 1.74,
+    "winRate": 50.72
+  },
+  "fieldClassification": {
+    "rule": "A feature may predict an outcome only if it was knowable when the entry was taken.",
+    "postHoc": [
+      {
+        "field": "realizedR",
+        "corrWithRealizedR": 1,
+        "n": 138,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "pnlPercent",
+        "corrWithRealizedR": 1,
+        "n": 138,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "pnlUsd",
+        "corrWithRealizedR": 0.992,
+        "n": 138,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "mfeR",
+        "corrWithRealizedR": 0.703,
+        "n": 138,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "maeR",
+        "corrWithRealizedR": -0.7,
+        "n": 138,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "mfeCaptureRatio",
+        "corrWithRealizedR": 0.64,
+        "n": 134,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "timeToMae",
+        "corrWithRealizedR": -0.325,
+        "n": 101,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "timeToMfe",
+        "corrWithRealizedR": 0.28,
+        "n": 101,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "exitTime",
+        "corrWithRealizedR": 0.117,
+        "n": 138,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "volAtExit",
+        "corrWithRealizedR": -0.114,
+        "n": 138,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "ethMoveDuringTrade",
+        "corrWithRealizedR": -0.095,
+        "n": 138,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "btcMoveDuringTrade",
+        "corrWithRealizedR": -0.084,
+        "n": 138,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "exitPrice",
+        "corrWithRealizedR": -0.07,
+        "n": 138,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "volDelta",
+        "corrWithRealizedR": 0.05,
+        "n": 138,
+        "use": "label / diagnosis only"
+      },
+      {
+        "field": "barsHeld",
+        "corrWithRealizedR": -0.004,
+        "n": 138,
+        "use": "label / diagnosis only"
+      }
+    ],
+    "causal": [
+      {
+        "field": "htfTrend1hUp",
+        "corrWithRealizedR": -0.2,
+        "n": 133,
+        "use": "predictor"
+      },
+      {
+        "field": "htfTrend1hDown",
+        "corrWithRealizedR": 0.2,
+        "n": 133,
+        "use": "predictor"
+      },
+      {
+        "field": "stopDistancePct",
+        "corrWithRealizedR": 0.176,
+        "n": 138,
+        "use": "predictor"
+      },
+      {
+        "field": "spreadPct",
+        "corrWithRealizedR": -0.143,
+        "n": 138,
+        "use": "predictor"
+      },
+      {
+        "field": "btcTrendBull",
+        "corrWithRealizedR": -0.132,
+        "n": 131,
+        "use": "predictor"
+      },
+      {
+        "field": "atrPctAtEntry",
+        "corrWithRealizedR": -0.129,
+        "n": 138,
+        "use": "predictor"
+      },
+      {
+        "field": "volAtEntry",
+        "corrWithRealizedR": -0.129,
+        "n": 138,
+        "use": "predictor"
+      },
+      {
+        "field": "volPct",
+        "corrWithRealizedR": -0.129,
+        "n": 138,
+        "use": "predictor"
+      },
+      {
+        "field": "htfVolRatio",
+        "corrWithRealizedR": -0.128,
+        "n": 134,
+        "use": "predictor"
+      },
+      {
+        "field": "btcTrendBear",
+        "corrWithRealizedR": -0.121,
+        "n": 131,
+        "use": "predictor"
+      },
+      {
+        "field": "oiAtEntry",
+        "corrWithRealizedR": -0.109,
+        "n": 138,
+        "use": "predictor"
+      },
+      {
+        "field": "btcChange1h",
+        "corrWithRealizedR": -0.101,
+        "n": 131,
+        "use": "predictor"
+      },
+      {
+        "field": "dayOfWeek",
+        "corrWithRealizedR": 0.091,
+        "n": 138,
+        "use": "predictor"
+      },
+      {
+        "field": "scoreEdge",
+        "corrWithRealizedR": -0.065,
+        "n": 102,
+        "use": "predictor"
+      },
+      {
+        "field": "distToHtfEma50Pct",
+        "corrWithRealizedR": -0.056,
+        "n": 134,
+        "use": "predictor"
+      },
+      {
+        "field": "fundingRate",
+        "corrWithRealizedR": -0.052,
+        "n": 138,
+        "use": "predictor"
+      },
+      {
+        "field": "htfEmaSpreadPct",
+        "corrWithRealizedR": -0.049,
+        "n": 134,
+        "use": "predictor"
+      },
+      {
+        "field": "sideScore",
+        "corrWithRealizedR": -0.047,
+        "n": 102,
+        "use": "predictor"
+      },
+      {
+        "field": "distToHtfEma20Pct",
+        "corrWithRealizedR": -0.043,
+        "n": 134,
+        "use": "predictor"
+      },
+      {
+        "field": "bidAskImbalance",
+        "corrWithRealizedR": 0.039,
+        "n": 138,
+        "use": "predictor"
+      },
+      {
+        "field": "sessionAsia",
+        "corrWithRealizedR": 0.031,
+        "n": 138,
+        "use": "predictor"
+      },
+      {
+        "field": "distToSwingSr",
+        "corrWithRealizedR": -0.027,
+        "n": 134,
+        "use": "predictor"
+      }
+    ],
+    "strongestCausal": {
+      "field": "htfTrend1hUp",
+      "corr": -0.2
+    },
+    "strongestPostHoc": {
+      "field": "realizedR",
+      "corr": 1,
+      "note": "not knowable at entry -- this is the leakage hazard"
+    }
+  },
+  "leakageDemo": {
+    "causalOnly": {
+      "top": {
+        "n": 27,
+        "wr": 70.37037037037037,
+        "net": 25.119999999999962,
+        "rPerT": 0.930370370370369,
+        "pf": 4.058441558441567
+      },
+      "all": {
+        "n": 138,
+        "wr": 50.72463768115942,
+        "net": 51.60220000000015,
+        "rPerT": 0.37392898550724746,
+        "pf": 1.7400166544451252
+      },
+      "nullP50": 0.38445555555555516,
+      "nullP95": 0.7948111111111105,
+      "percentile": 99,
+      "nFeatures": 13
+    },
+    "withMfe": {
+      "top": {
+        "n": 27,
+        "wr": 96.29629629629629,
+        "net": 46.96716666666673,
+        "rPerT": 1.739524691358027,
+        "pf": 46.47410037114766
+      },
+      "all": {
+        "n": 138,
+        "wr": 50.72463768115942,
+        "net": 51.60220000000003,
+        "rPerT": 0.3739289855072466,
+        "pf": 1.7400166544451254
+      },
+      "nullP50": 0.4071345679012359,
+      "nullP95": 0.8067222222222225,
+      "percentile": 100,
+      "nFeatures": 14,
+      "legal": false
+    }
+  },
+  "walkForward": {
+    "folds": [],
+    "beats": 0,
+    "foldsRun": 0
+  },
+  "power": {
+    "closedTrades": 138,
+    "features": 13,
+    "observationsPerFeature": 10.6,
+    "daysOfHistory": 4.53,
+    "rowsForReliableQuintile": 250,
+    "rowsForComfortable": 390,
+    "daysToQuintile": 4,
+    "daysToComfortable": 8,
+    "verdict": "n=138 across 4.5 days cannot validate a tiered score. Any A+ result from this file is an in-sample artifact."
+  }
+}
