@@ -710,14 +710,10 @@ const schema = defineSchema(
     // tick and snapshotted here for the UI.
     liveAccount: defineTable({
       name: v.string(),                     // "live"
-      // First authenticated user to claim this deployment's single live
-      // account. Cron/internal calls do not need an identity; every public
-      // control must match this subject.
+      // INERT legacy fields (2026-09-25): the single-user ownership lock was
+      // removed, so nothing reads or writes these. Existing rows keep their
+      // stored values; new rows leave them undefined.
       ownerSubject: v.optional(v.string()),
-      // Stable half of ownerSubject (see src/lib/live-owner.ts). The raw
-      // subject is a per-session anonymous id on this deployment, so it is
-      // NOT a durable owner identity — this normalized key is what the guard
-      // compares, and it survives browser/session churn.
       ownerKey: v.optional(v.string()),
       enabled: v.boolean(),                 // button on/off (start/stop)
       leverage: v.number(),                 // exchange leverage on new entries (default 50, editable in UI)

@@ -199,8 +199,8 @@ const layers: Layer[] = [];
 const add = (order: number, id: string, gate: string, knob: string, status: Status, evidence: string) =>
   layers.push({ order, id, gate, knob, status, evidence });
 
-add(0, "arm-ownership", "Arming / ownership guard", "liveAccount.ownerSubject", "OK",
-  `Stored owner "${String(account.ownerSubject ?? "none")}" is an anonymous per-session subject. Guard compared it by exact string, so every new session was refused. Fixed 2026-09-25: ownership now compares the stable owner key (src/lib/live-owner.ts) with a stopped+flat-guarded take-over as the recovery path. This was the arming blocker — MEXC itself probed clean (balance $${(account.balanceUsd ?? 0).toFixed(2)}).`);
+add(0, "arm-ownership", "Arming / ownership guard", "(disabled)", "OK",
+  `Ownership lock removed 2026-09-25: this is a private single-user app, so any signed-in session can arm/stop/configure the book (the guard only ever locked the owner out on anonymous per-session subjects). MEXC itself probes clean (balance $${(account.balanceUsd ?? 0).toFixed(2)}).`);
 
 add(1, "account-enabled", "Account armed flag", "liveAccount.enabled", account.enabled ? "OK" : "OFF",
   `enabled=${!!account.enabled}. The entry tick returns "paused" before any gate runs while this is false — every gate below is currently unreachable, which is correct for a stopped book.`);

@@ -57,7 +57,8 @@ import { fetchKlines } from "../lib/mexc/mexcFetchers";
 // clearing the stop plus costs. The entry path additionally clamps any
 // configured leverage to maxSafeLeverage(stopLossPct) (see live-math.ts), so
 // a stale 60x account row is capped automatically on the next entry.
-import { liveOwnerKey, isLiveOwner, liveClaimBlockedReason, LIVE_OWNER_MISMATCH_MESSAGE } from "../lib/live-owner";
+// No live-owner import: the ownership lock is disabled on this single-user
+// app (see requireLiveOwner below). The legacy helper module is gone.
 
 export const LIVE_DEFAULT_LEVERAGE = 20;
 export const LIVE_DEFAULT_RISK_PCT = 1;
@@ -97,24 +98,29 @@ async function readLiveDefaults(ctx: MutationCtx) {
 // ── Account ──
 
 /**
- * Claim/check the single deployment-owned live account for a signed-in user.
- * The first authenticated operator claims an unowned legacy account; after
- * that, public controls are locked to the same STABLE owner identity.
+ * Single-user live account (2026-09-25): the OWNERSHIP LOCK IS DISABLED.
  *
- * Ownership is compared on `ownerKey` — the normalized half of the auth
- * subject (src/lib/live-owner.ts) — NOT on the raw `ownerSubject`. Every
- * session on this deployment is an anonymous Convex Auth identity and the
- * platform subject is pipe-joined (`<per-session anonymous id>|<platform
- * id>`), so pinning to the raw subject locked the operator out of their own
- * real-money book the first time the browser lost its auth storage: the
- * probe and the arm mutation both threw "belongs to a different
- * authenticated user" while the MEXC connection was perfectly healthy.
+ * The guard that used to live here pinned the live book to one auth identity
+ * (`ownerSubject` / `ownerKey`, src/lib/live-owner.ts). It was added because
+ * a shared deployment must not let a visitor arm someone else's real-money
+ * bot, but on this deployment it only ever locked the OWNER out: every
+ * sign-in is an anonymous Convex Auth identity whose first subject segment is
+ * re-minted when browser storage is cleared, so the arm/stop/settings
+ * mutations threw "belongs to a different authenticated user" for a session
+ * that was in fact the same human.
+ *
+ * This app is private and single-user, so the identity pin is gone. What
+ * remains is the check that actually matters: the caller must be signed in
+ * (the /live route is behind RequireAuth, and the crons are internal). Any
+ * signed-in session can now arm, stop, and configure the book.
+ *
+ * `ownerSubject` / `ownerKey` stay in the schema as inert legacy fields —
+ * existing rows keep their values and nothing reads them.
  */
 async function requireLiveOwner(ctx: MutationCtx) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Authentication required");
-  const callerKey = liveOwnerKey(identity.subject);
-  let account = await ctx.db
+  const account = await ctx.db
     .query("liveAccount")
     .withIndex("by_name", (q) => q.eq("name", "live"))
     .first();
@@ -122,27 +128,12 @@ async function requireLiveOwner(ctx: MutationCtx) {
     const seed = await readLiveDefaults(ctx);
     const id = await ctx.db.insert("liveAccount", {
       name: "live",
-      ownerSubject: identity.subject,
-      ownerKey: callerKey,
       enabled: false,
       leverage: seed.leverage,
       riskPct: seed.riskPct,
       maxOpenPositions: seed.maxOpenPositions,
     });
     return { id, subject: identity.subject };
-  }
-  const owns = isLiveOwner({
-    callerSubject: identity.subject,
-    storedSubject: account.ownerSubject,
-    storedOwnerKey: account.ownerKey,
-  });
-  if (!owns) {
-    throw new Error(LIVE_OWNER_MISMATCH_MESSAGE);
-  }
-  // Backfill / repair the durable key. Idempotent: only writes when the row
-  // is unowned or its key predates the normalization.
-  if (!account.ownerSubject || account.ownerKey !== callerKey) {
-    await ctx.db.patch(account._id, { ownerSubject: account.ownerSubject ?? identity.subject, ownerKey: callerKey });
   }
   return { id: account._id, subject: identity.subject };
 }
@@ -163,12 +154,9 @@ export const ensureLiveAccount = mutation({
       .withIndex("by_name", (q) => q.eq("name", "live"))
       .first();
     if (existing) return existing;
-    const identity = await ctx.auth.getUserIdentity();
     const seed = await readLiveDefaults(ctx);
     const id = await ctx.db.insert("liveAccount", {
       name: "live",
-      ownerSubject: identity?.subject,
-      ownerKey: identity ? liveOwnerKey(identity.subject) : undefined,
       enabled: false,
       leverage: seed.leverage,
       riskPct: seed.riskPct,
@@ -261,100 +249,31 @@ export const setLiveEnabled = mutation({
 });
 
 /**
- * Take over the live account (2026-09-25 arming audit).
- *
- * The ownership guard is a REAL-MONEY guard: it stops any other signed-in
- * visitor from arming or stopping this deployment's single live book. But a
- * strict lock with no recovery path is a one-way door — when the stored
- * owner is an identity the operator can no longer produce (which is exactly
- * what happened here: an anonymous per-session subject went stale), the book
- * can never be armed again from the UI and the only way out is editing the
- * database by hand.
- *
- * This action is the deliberate, audited way through that door. It is
- * refused unless the book is in the provably safe state:
- *   · NOT armed (no new orders can be generated during the handover)
- *   · zero open positions (nothing unmanaged can be left behind)
- *   · zero in-flight entry / close / bracket intents (no order can settle
- *     into an account whose ledger is about to change hands)
- *
- * The new owner is stored as BOTH the raw subject and the stable
- * `ownerKey`, so the next session churn does not re-lock the book.
+ * RETIRED (2026-09-25): the ownership lock is disabled on this single-user
+ * app, so there is nothing left to take over. The endpoint is kept only so
+ * any stale client call fails loudly instead of "function not found"; it
+ * now just confirms auth and touches nothing.
  */
 export const claimLiveOwnership = mutation({
   args: {},
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Authentication required");
-    const account = await ctx.db
-      .query("liveAccount")
-      .withIndex("by_name", (q) => q.eq("name", "live"))
-      .first();
-    if (!account) {
-      // Nothing to take over — the next owner-guarded call creates the row.
-      return { ok: true, claimed: false, reason: "no live account row yet" };
-    }
-    const alreadyOwner = isLiveOwner({
-      callerSubject: identity.subject,
-      storedSubject: account.ownerSubject,
-      storedOwnerKey: account.ownerKey,
-    });
-    const openPositions = await ctx.db
-      .query("liveTrades")
-      .withIndex("by_status", (q) => q.eq("status", "open"))
-      .collect();
-    const pendingRows = await ctx.db
-      .query("liveTrades")
-      .withIndex("by_status", (q) => q.eq("status", "pending"))
-      .collect();
-    const pendingIntents = pendingRows.filter(
-      (t: any) =>
-        ACTIVE_ENTRY_INTENTS.has(String(t.entryIntentStatus ?? "pending")) ||
-        ACTIVE_CLOSE_INTENTS.has(String(t.closeIntentStatus ?? "")) ||
-        ACTIVE_BRACKET_INTENTS.has(String(t.bracketIntentStatus ?? "")),
-    ).length;
-    const blocked = liveClaimBlockedReason({
-      enabled: !!account.enabled,
-      openPositions: openPositions.length,
-      pendingIntents,
-    });
-    if (blocked) return { ok: false, claimed: false, reason: blocked };
-    if (alreadyOwner) {
-      // Repair a legacy row that has no durable key yet.
-      if (account.ownerKey !== liveOwnerKey(identity.subject)) {
-        await ctx.db.patch(account._id, { ownerKey: liveOwnerKey(identity.subject) });
-      }
-      return { ok: true, claimed: false, reason: "already the owner" };
-    }
-    await ctx.db.patch(account._id, {
-      ownerSubject: identity.subject,
-      ownerKey: liveOwnerKey(identity.subject),
-    });
-    return { ok: true, claimed: true };
+    return {
+      ok: true,
+      claimed: false,
+      reason: "ownership disabled — any signed-in session can arm the book",
+    };
   },
 });
 
-/** Whether the current caller owns the live account, and why not if not. */
+/** RETIRED with the ownership lock: always reports "allowed" once signed in. */
 export const getLiveOwnership = query({
   args: {},
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
-    const account = await ctx.db
-      .query("liveAccount")
-      .withIndex("by_name", (q) => q.eq("name", "live"))
-      .first();
-    if (!identity) return { authenticated: false, isOwner: false, reason: "Authentication required" };
-    if (!account) return { authenticated: true, isOwner: true, reason: null };
-    const isOwner = isLiveOwner({
-      callerSubject: identity.subject,
-      storedSubject: account.ownerSubject,
-      storedOwnerKey: account.ownerKey,
-    });
-    return {
-      authenticated: true,
-      isOwner,
-      reason: isOwner ? null : LIVE_OWNER_MISMATCH_MESSAGE,
-    };
+    if (!identity) return { authenticated: false, isOwner: true, reason: "Authentication required" };
+    return { authenticated: true, isOwner: true, reason: null };
   },
 });
 
