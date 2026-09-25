@@ -90,7 +90,7 @@ export const RUN_FEATURE_LABELS: Record<RunFeatureKey, string> = {
   extFastPct: "extension above fast EMA (%)",
   extAtr: "extension above slow EMA (ATR)",
   run: "consecutive-close streak",
-  rsi7: "RSI(7)",
+  rsi7: "RSI(7) in trade frame",
   atrPct: "ATR(14) % of price",
   volMult: "volume vs 20-bar mean (x)",
   rangePos: "position in the 21-bar range",
@@ -174,7 +174,10 @@ export function extractRunFeatures(b: RunFeatureInput): RunFeatures | null {
     extFastPct,
     extAtr,
     run: sign * b.run,
-    rsi7: b.rsi7,
+    // RSI in trade frame too: a SHORT reads as 100 − RSI, so "hot for the side"
+    // means the same thing on both sides. Without the mirror the fit averages a
+    // long's RSI effect together with a short's opposite one.
+    rsi7: sign > 0 ? b.rsi7 : 100 - b.rsi7,
     atrPct: b.atrPct,
     volMult,
     rangePos,

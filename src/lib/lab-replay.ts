@@ -210,6 +210,10 @@ export type BaseBar = {
   /** outcomes from this bar, both sides, shipped rlock exit */
   long: Exit;
   short: Exit;
+  /** realised peak excursion in R on each side (`simulateExitDetailed`): the ARM
+   *  event the arm-score lab predicts is peak ≥ trailLockStartR */
+  longPeak: number;
+  shortPeak: number;
 };
 
 export type BuildReport = {
@@ -354,13 +358,16 @@ export async function buildBaseBars(verbose = false): Promise<BuildReport> {
         lockStepR: cfg.trailLockStepR,
         lockMaxR: cfg.trailLockMaxR,
       };
-      const longEx = simulateExit({
+      // Detailed twins: identical loop, plus the realised peak (the ARM event).
+      // Equivalence of r/reason with simulateExit is pinned in
+      // src/lib/run-score.test.ts — if the two ever drift, that test fails.
+      const longEx = simulateExitDetailed({
         side: "LONG",
         entry: bar.close,
         sl: bar.close * (1 - cfg.stopLossPct / 100),
         ...lock,
       });
-      const shortEx = simulateExit({
+      const shortEx = simulateExitDetailed({
         side: "SHORT",
         entry: bar.close,
         sl: bar.close * (1 + cfg.stopLossPct / 100),
@@ -414,6 +421,8 @@ export async function buildBaseBars(verbose = false): Promise<BuildReport> {
         volWindow: slice.slice(-21).map((b) => b.volume),
         long: longEx,
         short: shortEx,
+        longPeak: longEx.peakR,
+        shortPeak: shortEx.peakR,
       });
       scored++;
     }
