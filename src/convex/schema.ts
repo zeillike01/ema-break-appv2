@@ -714,6 +714,11 @@ const schema = defineSchema(
       // account. Cron/internal calls do not need an identity; every public
       // control must match this subject.
       ownerSubject: v.optional(v.string()),
+      // Stable half of ownerSubject (see src/lib/live-owner.ts). The raw
+      // subject is a per-session anonymous id on this deployment, so it is
+      // NOT a durable owner identity — this normalized key is what the guard
+      // compares, and it survives browser/session churn.
+      ownerKey: v.optional(v.string()),
       enabled: v.boolean(),                 // button on/off (start/stop)
       leverage: v.number(),                 // exchange leverage on new entries (default 50, editable in UI)
       riskPct: v.number(),                  // % of live USDT equity risked per trade (default 1 — or the saved liveDefaults doc; editable in Risk settings)

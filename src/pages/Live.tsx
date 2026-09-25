@@ -98,6 +98,8 @@ export default function Live() {
 
   const ensure = useMutation(api.liveEngine.ensureLiveAccount as any);
   const setEnabled = useMutation(api.liveEngine.setLiveEnabled as any);
+  const claimOwnership = useMutation(api.liveEngine.claimLiveOwnership as any);
+  const ownershipQuery = useQuery(api.liveEngine.getLiveOwnership as any);
   const updateSettings = useMutation(api.liveEngine.updateLiveSettings as any);
   const saveDefaults = useMutation(api.liveEngine.setLiveDefaults as any);
   const defaultsQuery = useQuery(api.liveEngine.getLiveDefaults as any);
@@ -108,6 +110,8 @@ export default function Live() {
   const [probing, setProbing] = useState(false);
   const [arming, setArming] = useState(false);
   const [confirmStart, setConfirmStart] = useState(false);
+  const [takeOver, setTakeOver] = useState(false);
+  const [takingOver, setTakingOver] = useState(false);
   const [closing, setClosing] = useState<string | null>(null);
   // Risk inputs are UNCONTROLLED (defaultValue = current account value) behind
   // a dirty flag, so a field can be cleared and retyped freely — a controlled
@@ -168,13 +172,40 @@ export default function Live() {
         return;
       }
       await setEnabled({ enabled: true });
+      setTakeOver(false);
       toast.success("Live bot ARMED", {
         description: "Same Layer 2 engine, real MEXC orders. First entry scan runs on the 15m cron.",
       });
     } catch (e: any) {
-      toast.error("Failed to arm", { description: e?.message ?? "Unknown error" });
+      const message = e?.message ?? "Unknown error";
+      // The ownership guard is a real-money guard, so a mismatch is not
+      // retried behind the user's back — it is offered as an explicit,
+      // guarded take-over (stopped + flat book only). See claimLiveOwnership.
+      if (message.includes("different authenticated user")) setTakeOver(true);
+      toast.error("Failed to arm", { description: message });
     } finally {
       setArming(false);
+    }
+  };
+
+  const handleTakeOver = async () => {
+    setTakingOver(true);
+    try {
+      const res: any = await claimOwnership({});
+      if (!res?.ok) {
+        toast.error("Cannot take over the live account", { description: res?.reason ?? "Unknown reason." });
+        return;
+      }
+      setTakeOver(false);
+      if (res.claimed) {
+        toast.success("Live account ownership transferred to this session", {
+          description: "You can now arm the bot.",
+        });
+      }
+    } catch (e: any) {
+      toast.error("Take-over failed", { description: e?.message ?? "Unknown error" });
+    } finally {
+      setTakingOver(false);
     }
   };
 
@@ -371,6 +402,27 @@ export default function Live() {
             </div>
           </div>
         </GlassPanel>
+
+        {/* Ownership lockout: the arm button is hard-blocked for a non-owner,
+            so say so up front instead of letting the click fail silently. */}
+        {ownershipQuery && ownershipQuery.authenticated && ownershipQuery.isOwner === false && (
+          <GlassPanel className="mb-4 border-amber-300/50 p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="flex items-center gap-2 text-xs font-medium text-amber-800">
+                <AlertTriangle className="size-4 shrink-0 text-amber-600" />
+                This live account is owned by a different sign-in, so it cannot be armed or stopped from this session.
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 rounded-xl border-amber-300/60 bg-amber-50/70 px-3 text-xs font-semibold text-amber-700"
+                onClick={() => setTakeOver(true)}
+              >
+                Take over (stopped + flat only)
+              </Button>
+            </div>
+          </GlassPanel>
+        )}
 
         {/* ── Connection detail ── */}
         <GlassPanel className="mb-4 p-3.5 sm:px-5">
@@ -873,6 +925,29 @@ export default function Live() {
       </div>
 
       {/* ── Arm confirmation ── */}
+      <AlertDialog open={takeOver} onOpenChange={setTakeOver}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="size-4 text-amber-500" />
+              This live account is owned by another sign-in
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              The stored owner is an identity this browser can no longer reproduce (sign-ins on this deployment are
+              anonymous and change between sessions), so the arm button is blocked. Taking over re-points the live
+              account at this session. It only works while the book is stopped with no open positions and no orders in
+              flight — it can never hand over an active, unmanaged book.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleTakeOver} disabled={takingOver}>
+              {takingOver ? "Transferring…" : "Take over and continue"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog open={confirmStart} onOpenChange={setConfirmStart}>
         <AlertDialogContent>
           <AlertDialogHeader>

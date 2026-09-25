@@ -1,0 +1,505 @@
+{
+  "generatedAt": "2026-09-25T09:02:28.815Z",
+  "scope": "live book — advisors, admission gates, runtime health, arming",
+  "readOnly": true,
+  "liveConfig": {
+    "name": "live",
+    "updatedAt": "2026-09-23 20:51",
+    "updatedBy": "layer2-v4-downblock-migration"
+  },
+  "account": {
+    "enabled": false,
+    "balanceUsd": 7.69912908,
+    "riskPct": 1.5,
+    "leverage": 60,
+    "maxOpenPositions": 7,
+    "totalEntries": 115,
+    "totalCloses": 115,
+    "totalEntryErrors": 0,
+    "lastScanResult": "31 scanned · 0 entered · 0 error(s) · positions 2/7",
+    "lastProbeOk": true
+  },
+  "advisorLayers": {
+    "4h": {
+      "long": {
+        "ticks": 13,
+        "coverage": "2026-09-23 12:01 → 2026-09-25 08:02",
+        "maxVotes": 6,
+        "meanVotes": 2.15,
+        "atOrAbove": [
+          {
+            "at": 1790179322966,
+            "votes": 5,
+            "status": "veto"
+          },
+          {
+            "at": 1790193722953,
+            "votes": 6,
+            "status": "veto"
+          },
+          {
+            "at": 1790208122776,
+            "votes": 5,
+            "status": "veto"
+          },
+          {
+            "at": 1790222521069,
+            "votes": 4,
+            "status": "veto"
+          },
+          {
+            "at": 1790236922993,
+            "votes": 5,
+            "status": "veto"
+          }
+        ],
+        "storedVeto": 5,
+        "fired": 5,
+        "fireRatePct": 38.5,
+        "worstGapH": 4
+      },
+      "short": {
+        "ticks": 13,
+        "coverage": "2026-09-23 12:01 → 2026-09-25 08:02",
+        "maxVotes": 3,
+        "meanVotes": 1.31,
+        "atOrAbove": [
+          {
+            "at": 1790164918980,
+            "votes": 1,
+            "status": "veto"
+          },
+          {
+            "at": 1790171405458,
+            "votes": 1,
+            "status": "veto"
+          },
+          {
+            "at": 1790179322966,
+            "votes": 1,
+            "status": "veto"
+          },
+          {
+            "at": 1790222521069,
+            "votes": 2,
+            "status": "veto"
+          },
+          {
+            "at": 1790236922993,
+            "votes": 2,
+            "status": "veto"
+          },
+          {
+            "at": 1790251323037,
+            "votes": 2,
+            "status": "veto"
+          },
+          {
+            "at": 1790265721099,
+            "votes": 2,
+            "status": "veto"
+          },
+          {
+            "at": 1790280123052,
+            "votes": 3,
+            "status": "veto"
+          },
+          {
+            "at": 1790294521086,
+            "votes": 1,
+            "status": "veto"
+          },
+          {
+            "at": 1790308921154,
+            "votes": 1,
+            "status": "veto"
+          },
+          {
+            "at": 1790323321000,
+            "votes": 1,
+            "status": "veto"
+          }
+        ],
+        "storedVeto": 11,
+        "fired": 11,
+        "fireRatePct": 84.6,
+        "worstGapH": 4
+      }
+    },
+    "1h": {
+      "long": {
+        "ticks": 49,
+        "coverage": "2026-09-23 09:02 → 2026-09-25 09:02",
+        "maxVotes": 3,
+        "meanVotes": 1.06,
+        "atOrAbove": [],
+        "storedVeto": 15,
+        "fired": 0,
+        "fireRatePct": 0,
+        "worstGapH": 1
+      },
+      "short": {
+        "ticks": 49,
+        "coverage": "2026-09-23 09:02 → 2026-09-25 09:02",
+        "maxVotes": 2.5,
+        "meanVotes": 0.59,
+        "atOrAbove": [
+          {
+            "at": 1790204533073,
+            "votes": 2.5,
+            "status": "veto"
+          },
+          {
+            "at": 1790208132507,
+            "votes": 2.5,
+            "status": "veto"
+          },
+          {
+            "at": 1790211732902,
+            "votes": 2.5,
+            "status": "veto"
+          }
+        ],
+        "storedVeto": 13,
+        "fired": 3,
+        "fireRatePct": 6.1,
+        "worstGapH": 1
+      }
+    }
+  },
+  "sessions": {
+    "engineTaxonomy": [
+      "asia",
+      "london",
+      "ldn-ny",
+      "ny",
+      "late"
+    ],
+    "longMissing": [
+      "ldn-ny"
+    ],
+    "shortMissing": [
+      "ldn-ny"
+    ],
+    "entered": {
+      "asia": 39,
+      "late": 10,
+      "ny": 30,
+      "london": 26,
+      "ldn-ny": 10
+    }
+  },
+  "sizing": {
+    "riskUsd": 0.11548693619999999,
+    "notionalAtRisk": 7.69912908,
+    "equityFractionPct": 100
+  },
+  "protection": {
+    "closed": 115,
+    "withExchangeStop": 114,
+    "intentEraRows": 7,
+    "preIntentEraRows": 108,
+    "intentEraNotAttached": 0,
+    "offEngineCloses": [
+      {
+        "coin": "SUI",
+        "type": "LONG",
+        "r": 0.046052631578947394,
+        "reason": "Closed off-engine (fill matches no bracket)"
+      },
+      {
+        "coin": "TAO",
+        "type": "LONG",
+        "r": -0.020599250936329683,
+        "reason": "Closed off-engine (fill matches no bracket)"
+      },
+      {
+        "coin": "TIA",
+        "type": "LONG",
+        "r": -2.060679414266665,
+        "reason": "Closed off-engine (fill matches no bracket)"
+      },
+      {
+        "coin": "AVAX",
+        "type": "LONG",
+        "r": 0.4287245444801702,
+        "reason": "Closed off-engine (fill matches no bracket)"
+      },
+      {
+        "coin": "DOGE",
+        "type": "LONG",
+        "r": 0.15408836632834239,
+        "reason": "Closed off-engine (fill matches no bracket)"
+      },
+      {
+        "coin": "SUI",
+        "type": "LONG",
+        "r": 2.4069737184491373,
+        "reason": "Closed off-engine (fill matches no bracket)"
+      },
+      {
+        "coin": "SUI",
+        "type": "LONG",
+        "r": 2.2526636225266317,
+        "reason": "Closed off-engine (fill matches no bracket)"
+      },
+      {
+        "coin": "APT",
+        "type": "LONG",
+        "r": 2.102416470382971,
+        "reason": "Closed off-engine (fill matches no bracket)"
+      },
+      {
+        "coin": "TAO",
+        "type": "LONG",
+        "r": 2.6990854338612627,
+        "reason": "Closed off-engine (fill matches no bracket)"
+      },
+      {
+        "coin": "SUI",
+        "type": "LONG",
+        "r": 2.771230626383822,
+        "reason": "Closed off-engine (fill matches no bracket)"
+      },
+      {
+        "coin": "SUI",
+        "type": "LONG",
+        "r": 3.163967988088601,
+        "reason": "Closed off-engine (fill matches no bracket)"
+      }
+    ]
+  },
+  "crons": [
+    {
+      "job": "advisor-htf-tick",
+      "ageMin": 60.5,
+      "runs": 27
+    },
+    {
+      "job": "layer2-strategy",
+      "ageMin": 14.4,
+      "runs": 413
+    },
+    {
+      "job": "live-entry",
+      "ageMin": 14.4,
+      "runs": 413
+    },
+    {
+      "job": "live-exit",
+      "ageMin": 14,
+      "runs": 477
+    },
+    {
+      "job": "proxy-entry-tick",
+      "ageMin": 13.8,
+      "runs": 413
+    },
+    {
+      "job": "proxy-exit-tick",
+      "ageMin": 9,
+      "runs": 413
+    },
+    {
+      "job": "live-rlock-tick",
+      "ageMin": 4.7,
+      "runs": 1239
+    },
+    {
+      "job": "live-intent-reconcile",
+      "ageMin": 2.4,
+      "runs": 231
+    },
+    {
+      "job": "layer1-market-data",
+      "ageMin": 2.1,
+      "runs": 769
+    },
+    {
+      "job": "advisor-1h-tick",
+      "ageMin": 0.3,
+      "runs": 104
+    },
+    {
+      "job": "layer2-exit-tick",
+      "ageMin": 0.3,
+      "runs": 1240
+    }
+  ],
+  "layers": [
+    {
+      "order": 0,
+      "id": "arm-ownership",
+      "gate": "Arming / ownership guard",
+      "knob": "liveAccount.ownerSubject",
+      "status": "OK",
+      "evidence": "Stored owner \"jx7e38pnaw4k8sn0f0mgpbndw58f304y|jh74fcv5xanfkct34ast1563n98f2ys3\" is an anonymous per-session subject. Guard compared it by exact string, so every new session was refused. Fixed 2026-09-25: ownership now compares the stable owner key (src/lib/live-owner.ts) with a stopped+flat-guarded take-over as the recovery path. This was the arming blocker — MEXC itself probed clean (balance $7.70)."
+    },
+    {
+      "order": 1,
+      "id": "account-enabled",
+      "gate": "Account armed flag",
+      "knob": "liveAccount.enabled",
+      "status": "OFF",
+      "evidence": "enabled=false. The entry tick returns \"paused\" before any gate runs while this is false — every gate below is currently unreachable, which is correct for a stopped book."
+    },
+    {
+      "order": 2,
+      "id": "creds",
+      "gate": "MEXC credentials",
+      "knob": "MEXC_API_KEY / MEXC_API_SECRET",
+      "status": "OK",
+      "evidence": "Internal probe ran clean against the exchange: ok, configured, balance $7.70, positions/assets readable."
+    },
+    {
+      "order": 3,
+      "id": "stale-metrics",
+      "gate": "Layer 1 metrics freshness (8 min)",
+      "knob": "STALE_METRICS_MAX_AGE_MS = 8 min",
+      "status": "OK",
+      "evidence": "Newest layer1Ticks row 2.0 min old across 31 pairs; worst gap in the retained window 20.0 min. Under 8 min = the scan proceeds; an all-stale window halts the whole scan loudly."
+    },
+    {
+      "order": 4,
+      "id": "advisor-4h",
+      "gate": "4H advisor veto (BTC mode leg)",
+      "knob": "advisorEnabled, thr L≥2 S≥1",
+      "status": "OK",
+      "evidence": "LONG 5/13 ticks blocked (peak 6v), SHORT 11/13 (peak 3v) over 13 ticks (2026-09-23 12:01 → 2026-09-25 08:02). Worst cron gap 4h < the 5h freshness bound, so the layer is never silently absent."
+    },
+    {
+      "order": 5,
+      "id": "advisor-1h",
+      "gate": "1H advisor veto (live-only layer)",
+      "knob": "advisor1hEnabled, thr L≥3.5 S≥2.5",
+      "status": "DEFECT",
+      "evidence": "LONG 0/49 ticks blocked — observed peak 3v NEVER reaches the 3.5v threshold, so the LONG half of this layer is a placebo knob. SHORT is live but rare: 3/49 (6.1%), peak 2.5v vs threshold 2.5."
+    },
+    {
+      "order": 6,
+      "id": "blocklist",
+      "gate": "Config blocklist",
+      "knob": "blocklist (21 pairs)",
+      "status": "OK",
+      "evidence": "21 of the 31 scanned pairs are blocked, leaving 10 tradable. Read-time union means the live book also inherits the paper row's list."
+    },
+    {
+      "order": 7,
+      "id": "sessions",
+      "gate": "Session allow-list",
+      "knob": "longSessions / shortSessions",
+      "status": "DEFECT",
+      "evidence": "Engine can emit asia, london, ldn-ny, ny, late (trade-context.ts sessionOf). Live longSessions is missing [ldn-ny], shortSessions missing [ldn-ny]. Entries in a missing session are rejected with \"session blocked\" — the list looks complete, so the gap is invisible in config review. Live sessions entered: {\"asia\":39,\"late\":10,\"ny\":30,\"london\":26,\"ldn-ny\":10}."
+    },
+    {
+      "order": 8,
+      "id": "cooldown",
+      "gate": "Per-pair 1h entry cooldown",
+      "knob": "COOLDOWN_MS = 1h",
+      "status": "IDLE",
+      "evidence": "ON and correctly wired, but it has never bound on this book: 0 same-pair re-entries inside 1h across 115 live entries, and only 2 pair(s) ever re-entered at all. It is insurance against a fast second signal on the same pair, not an active filter here — so its effect cannot be read off this ledger either way."
+    },
+    {
+      "order": 9,
+      "id": "htf-ema75",
+      "gate": "4H EMA75 price-vs-EMA gate",
+      "knob": "htfGateLong/Short, EMA75/75 @ 4h",
+      "status": "OK",
+      "evidence": "Cache holds 31 rows, but 27 are older than the newest closed 4h bar (2026-09-25 04:00). Cold cache is SAFE — the path refetches per candidate and puts the row back — but it costs one extra MEXC fetch per candidate pair per signal. Not a correctness fault."
+    },
+    {
+      "order": 10,
+      "id": "btc-regime",
+      "gate": "BTC regime side gate",
+      "knob": "btcRegimeEnabled",
+      "status": "OK",
+      "evidence": "Cached verdict \"up\" (slope 2.45%, bar 2026-09-25 04:00). Rule: LONG dies in chop, SHORT dies in up, so TODAY this gate blocks every SHORT and passes every LONG."
+    },
+    {
+      "order": 11,
+      "id": "btc-downblock",
+      "gate": "BTC DOWN-BLOCK (both sides)",
+      "knob": "btcRegimeDownBlock",
+      "status": "IDLE",
+      "evidence": "Armed and correctly wired, but it only fires in regime \"down\" and the cached regime is \"up\", so it is inactive right now. Inactive-by-regime is the intended behaviour, not a dead knob — unlike the 1H advisor above, which is unreachable at ANY regime."
+    },
+    {
+      "order": 12,
+      "id": "short-flow",
+      "gate": "Short flow gate",
+      "knob": "shortFlowGate",
+      "status": "OK",
+      "evidence": "ON. Blocks SHORT unless flowBias < 0; also blocks when the flow reading is missing rather than assuming no sell flow. Only reachable for SHORT signals, which the BTC \"up\" regime is currently blocking first."
+    },
+    {
+      "order": 13,
+      "id": "cap",
+      "gate": "Concurrent position cap",
+      "knob": "maxOpenPositions = 7",
+      "status": "IDLE",
+      "evidence": "Peak concurrency in the live ledger was 6 against a cap of 7, so the cap has never bound on this book. Note this is the cap that the paper-vs-live re-simulation tested: at 7 slots it kept 166/264 paper signals worth +44.17R, and the trades it would drop are ordinary (21.9th deletion percentile), so its silence here is not costing edge."
+    },
+    {
+      "order": 14,
+      "id": "chase-guard",
+      "gate": "Chase guard",
+      "knob": "chaseGuardEnabled",
+      "status": "OFF",
+      "evidence": "OFF on live. Cannot have blocked anything; with it off a signal that appears while capped is simply dropped rather than anchored."
+    },
+    {
+      "order": 15,
+      "id": "beta-cap",
+      "gate": "Net BTC beta cap",
+      "knob": "maxNetBtcBeta = 0",
+      "status": "OFF",
+      "evidence": "OFF on live (0 = disabled), so no BTC close series is fetched for beta and the cap never blocks."
+    },
+    {
+      "order": 16,
+      "id": "breaker",
+      "gate": "Live circuit breaker",
+      "knob": "liveBreakerEnabled",
+      "status": "OFF",
+      "evidence": "OFF on live. Stored pause 2026-09-11 02:46 is long expired, so even if re-enabled it would not block today."
+    },
+    {
+      "order": 17,
+      "id": "sizing",
+      "gate": "Order sizing vs exchange minimums",
+      "knob": "risk 1.5% × stop 1.5% on $7.70",
+      "status": "DEFECT",
+      "evidence": "Risk $0.115 at a 1.5% stop implies $7.70 notional = 100% of equity — the whole account, every trade. Sizing passes the engine's own guards, but that notional sits just above MEXC's minimum and leaves the book unable to hold two independent positions. Fills observed: $5.88–$11.72."
+    },
+    {
+      "order": 18,
+      "id": "bracket",
+      "gate": "Post-fill bracket attach",
+      "knob": "attachBracket after fill",
+      "status": "DEFECT",
+      "evidence": "Protection is judged on the ledger, not on the attach call: 115 closed rows, 114 carry an exchange-enforced stop. 108 rows predate the durable bracket-intent feature (earliest 2026-09-24 17:03), so their missing bracketIntentStatus is a schema era, not a failure — 7 rows are from the intent era and 0 of those failed to attach. 11 row(s) closed off-engine with no matching bracket: SUI LONG 0.05R, TAO LONG -0.02R, TIA LONG -2.06R, AVAX LONG 0.43R, DOGE LONG 0.15R, SUI LONG 2.41R, SUI LONG 2.25R, APT LONG 2.10R, TAO LONG 2.70R, SUI LONG 2.77R, SUI LONG 3.16R."
+    },
+    {
+      "order": 19,
+      "id": "exit-protection",
+      "gate": "Exit / R-lock / intent reconcile",
+      "knob": "live-exit, live-rlock-tick, live-intent-reconcile",
+      "status": "OK",
+      "evidence": "All three run while the book is STOPPED (they protect open positions regardless of the arm flag): exit 2026-09-25 08:48 (477 runs), r-lock 2026-09-25 08:57 (1239), reconcile 2026-09-25 09:00 (231). Account agrees: \"R-LOCK idle — no armed or monitor-managed positions\"."
+    },
+    {
+      "order": 20,
+      "id": "crons",
+      "gate": "Cron fleet",
+      "knob": "11 registered jobs",
+      "status": "OK",
+      "evidence": "Each job is checked against its OWN schedule (5m / 15m / 1h / 4h), not a flat threshold: 0 late. Stalest relative to its cadence: layer2-strategy. Every layer's data source is being refreshed — no gate is starved by a dead cron."
+    }
+  ],
+  "counts": {
+    "OK": 10,
+    "OFF": 4,
+    "DEFECT": 4,
+    "IDLE": 3
+  }
+}
