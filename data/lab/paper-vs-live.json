@@ -1,0 +1,140 @@
+{
+  "generatedAt": "2026-09-25T06:56:15.155Z",
+  "sources": {
+    "live": "liveTrades",
+    "paper": "paperTrades book=layer2",
+    "config": "strategyConfig (mirrored in source)"
+  },
+  "liveWindow": {
+    "firstEntry": "2026-09-19T17:03:03.190Z",
+    "lastEntry": "2026-09-25T00:18:03.954Z"
+  },
+  "matchKey": "coin+side+|entryTime|<=120000ms",
+  "books": {
+    "paperLayer2": {
+      "n": 403,
+      "wr": 0.5186,
+      "netR": 159.8419,
+      "rt": 0.3966,
+      "t": 5.688,
+      "avgWin": 1.7114,
+      "avgLoss": -1.0198,
+      "maxDD": 18.5921,
+      "avgFeeR": 0.074,
+      "holdHrs": 5.2562,
+      "coins": 30
+    },
+    "paperProxyExcluded": {
+      "n": 40,
+      "netR": 6.1094
+    },
+    "live": {
+      "n": 115,
+      "wr": 0.3652,
+      "netR": 0.8709,
+      "rt": 0.0076,
+      "t": 0.0565,
+      "avgWin": 1.8008,
+      "avgLoss": -1.0242,
+      "maxDD": 22.6359,
+      "avgFeeR": 0.0689,
+      "holdHrs": 2.3281,
+      "coins": 9,
+      "universe": [
+        "APT",
+        "AVAX",
+        "DOGE",
+        "HYPE",
+        "INJ",
+        "PUMP",
+        "SUI",
+        "TAO",
+        "TIA"
+      ]
+    }
+  },
+  "decomposition": {
+    "gapR": 83.1244,
+    "paperOnlyNeverTaken": {
+      "n": 208,
+      "netR": 77.429,
+      "share": 0.9315
+    },
+    "matchedExecution": {
+      "n": 56,
+      "netR": 9.3955,
+      "share": 0.113
+    },
+    "liveOnlyNeverTaken": {
+      "n": 59,
+      "netR": 3.7002,
+      "share": -0.0445
+    }
+  },
+  "executionByEra": {
+    "preFix": {
+      "n": 36,
+      "paperR": 18.5564,
+      "liveR": 8.0044
+    },
+    "postFix": {
+      "n": 20,
+      "paperR": -11.9901,
+      "liveR": -10.8336
+    },
+    "fixDate": "2026-09-22T00:00:00Z"
+  },
+  "missedByGate": {
+    "onLiveBlocklist": {
+      "n": 123,
+      "netR": 29.5832
+    },
+    "offLiveBlocklist": {
+      "n": 85,
+      "netR": 47.8458
+    },
+    "inRefusedSession": {
+      "n": 43,
+      "netR": 11.3211
+    }
+  },
+  "resim": [
+    {
+      "arm": "A0 paper LONG in-window (base)",
+      "n": 264,
+      "netR": 83.9953,
+      "rt": 0.3182,
+      "wr": 0.4848,
+      "maxDD": 17.5724
+    },
+    {
+      "arm": "A1 + 7-slot cap (live's maxOpenPositions)",
+      "n": 166,
+      "netR": 44.1654,
+      "rt": 0.2661,
+      "wr": 0.4639,
+      "maxDD": 12.4739
+    },
+    {
+      "arm": "A2 + live 9-coin universe",
+      "n": 134,
+      "netR": 51.4904,
+      "rt": 0.3843,
+      "wr": 0.5,
+      "maxDD": 13.7521
+    },
+    {
+      "arm": "A3 + cap + universe",
+      "n": 132,
+      "netR": 48.4769,
+      "rt": 0.3672,
+      "wr": 0.4924,
+      "maxDD": 13.7521
+    }
+  ],
+  "hitRateStandardisation": {
+    "liveNetR": 0.8709,
+    "liveAtPaperWR": 36.5889,
+    "paperWR": 0.4848
+  }
+}
