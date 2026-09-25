@@ -51,17 +51,15 @@ import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 import { COSTS } from "./costs";
 import { volatilityRegimeAt, type VolatilityRegimeCfg, type VolatilityRegimeRead } from "./volatility-regime";
 
-const WINDOW_START = Date.parse("2026-06-19T00:00:00Z");
-const WINDOW_END = Date.parse("2026-09-19T00:00:00Z");
-const MID = WINDOW_START + Math.floor((WINDOW_END - WINDOW_START) / 2);
+const DEFAULT_START = "2026-06-19";
+const DEFAULT_END = "2026-09-19";
 const BAR_MS = 900_000;
 const SL_PCT = 1.5;
 const LEVERAGE = 50;
 const R_POINTS = SL_PCT * LEVERAGE;
 const SHIPPED_LOCK = { startR: 1.5, stepR: 0.25, maxR: 6 } as const;
-const WARMUP_15M_BARS = 560;
-const LEAST_BARS = WARMUP_15M_BARS + 96;
-const OUT = path.join(process.cwd(), "data", "lab", "volatility-regime-lab.json");
+const WARMUP_15M_BARS = 1000;
+const OUT_PATH = path.join(process.cwd(), "data", "lab", "volatility-regime-lab.json");
 
 const BASE: Partial<BacktestConfig> = {
   pivotLookback: 5,
@@ -160,7 +158,18 @@ const line = (label: string, s: Stats) =>
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  console.log("=== VOLR VOLATILITY REGIME GATE . 92 DAYS . 2026-06-19 -> 2026-09-19 ===");
+  const arg = (name: string, dflt: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? dflt;
+  const WINDOW_START = Date.parse(`${arg("start", DEFAULT_START)}T00:00:00Z`);
+  const WINDOW_END = Date.parse(`${arg("end", DEFAULT_END)}T00:00:00Z`);
+  const MID = WINDOW_START + Math.floor((WINDOW_END - WINDOW_START) / 2);
+  const WINDOW_DAYS = Math.round((WINDOW_END - WINDOW_START) / 86_400_000);
+  const OUT = OUT_PATH.replace(/\.json$/, WINDOW_DAYS === 92 ? ".json" : `-${WINDOW_DAYS}d.json`);
+  // A pair only qualifies if it covers the whole window PLUS the warm-up that
+  // precedes it. A pair that starts late would otherwise contribute a partial
+  // window that looks like a pair that simply stopped trading.
+  const windowBars = Math.ceil((WINDOW_DAYS * 86_400_000) / BAR_MS);
+  const need15 = WARMUP_15M_BARS + windowBars;
+  console.log(`=== VOLR VOLATILITY REGIME GATE . ${WINDOW_DAYS} DAYS . ${arg("start", DEFAULT_START)} -> ${arg("end", DEFAULT_END)} ===`);
   console.log(`engine: backtest.ts (audited) . EMA50 break + HL/LH . 4H EMA75 . confirmLag ON`);
   console.log(`exit  : shipped R-lock 1.5R/0.25/6 . SL 1.5% . costs ${COSTS.takerFeePct}/${COSTS.makerFeePct}bp`);
   console.log(`gate  : ATR% rank vs own trailing window . read at signal candle close`);
@@ -169,6 +178,7 @@ async function main(): Promise<void> {
   const since15 = WINDOW_START - WARMUP_15M_BARS * BAR_MS;
   const since4h = WINDOW_START - 300 * 4 * 3_600_000;
   const data = new Map<string, { k15: Kline[]; k4h: Kline[]; atr: number[] }>();
+  const skipReasons: Record<string, string> = {};
   let skipped = 0;
   for (const pair of SEP11_25_SNAPSHOT) {
     try {
@@ -177,11 +187,27 @@ async function main(): Promise<void> {
         getCachedKlines(pair, "4h", { startMs: since4h, endMs: WINDOW_END, localOnly: true }),
       ]);
       const k15 = toK(b15), k4h = toK(b4h);
-      if (k15.length < LEAST_BARS || k4h.length < 90) { skipped++; continue; }
+      if (k15.length < need15) {
+        skipReasons[pair] = `15m ${k15.length} bars < ${need15} needed (window ${WINDOW_DAYS}d + ${WARMUP_15M_BARS} warm-up)`;
+        skipped++;
+        continue;
+      }
+      if (k4h.length < 90) {
+        skipReasons[pair] = `4h ${k4h.length} bars < 90`;
+        skipped++;
+        continue;
+      }
       data.set(pair, { k15, k4h, atr: atrPctSeries(k15) });
     } catch { skipped++; }
   }
-  console.log(`loaded ${data.size}/${SEP11_25_SNAPSHOT.length} pairs (${skipped} skipped) . ${[...data.values()].reduce((a, d) => a + d.k15.length, 0).toLocaleString()} 15m bars . ${((Date.now() - t0) / 1000).toFixed(1)}s\n`);
+  console.log(`loaded ${data.size}/${SEP11_25_SNAPSHOT.length} pairs (${skipped} skipped) . ${[...data.values()].reduce((a, d) => a + d.k15.length, 0).toLocaleString()} 15m bars . ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  if (skipped) {
+    console.log(`need ${need15} 15m bars for a ${WINDOW_DAYS}-day window. Skip reasons:`);
+    for (const [p, why] of Object.entries(skipReasons).slice(0, 6)) console.log(`  ${p.padEnd(10)} ${why}`);
+    if (skipped > 6) console.log(`  ... and ${skipped - 6} more`);
+    console.log("");
+  }
+  if (data.size === 0) throw new Error(`no pair covers a ${WINDOW_DAYS}-day window from ${arg("start", DEFAULT_START)}; shorten the window or fetch more klines`);
 
   const runEngine = (veto?: (pair: string, side: "LONG" | "SHORT", sigTime: number) => boolean): Row[] => {
     const rows: Row[] = [];
@@ -215,7 +241,7 @@ async function main(): Promise<void> {
 
   const out: Record<string, unknown> = {
     generatedAt: new Date().toISOString(),
-    window: { start: new Date(WINDOW_START).toISOString(), end: new Date(WINDOW_END).toISOString(), days: 92, splitAt: new Date(MID).toISOString() },
+    window: { start: new Date(WINDOW_START).toISOString(), end: new Date(WINDOW_END).toISOString(), days: WINDOW_DAYS, splitAt: new Date(MID).toISOString() },
     engine: { ...BASE, rPoints: R_POINTS, costs: COSTS },
     pairsLoaded: data.size, pairsSkipped: skipped,
     fdrBar: FDR_BAR, cells: CELLS.length, randomArms: RANDOM_ARMS,
@@ -274,37 +300,91 @@ async function main(): Promise<void> {
     });
   }
 
-  // Random-veto control: same block rate as the best static arm, random entries.
-  const bestIdx = CELLS.map((_, i) => i).sort((a, b) => blockedBy(b).length - blockedBy(a).length)[0];
-  if (bestIdx != null) {
-    const targetRate = blockedBy(bestIdx).length / Math.max(1, baseline.length);
-    const rnd = mulberry32(0x5eed);
+  // Random-veto control, built the SAME way as the real arm: through the engine
+  // with a veto, so freed slots refill. A null built from static deletion would
+  // be an unfair comparison in the real arm's favour, because re-simulation
+  // changes which trades follow the blocked one.
+  const controlFor = (blockCount: number, resim: boolean) => {
+    const targetRate = blockCount / Math.max(1, baseline.length);
+    const want = Math.max(1, Math.round(baseline.length * targetRate));
     const arms: { net: number; pf: number; maxDD: number }[] = [];
     for (let a = 0; a < RANDOM_ARMS; a++) {
-      const pick = new Set<Row>();
-      let guard = 0;
-      const want = Math.round(baseline.length * targetRate);
-      while (pick.size < want && guard++ < want * 20) pick.add(baseline[Math.floor(rnd() * baseline.length)]!);
-      const bs = new Set(pick);
-      const kept = baseline.filter((r) => !bs.has(r));
-      const s = stats(kept);
-      arms.push({ net: s.net, pf: s.pf, maxDD: s.maxDD });
+      const rnd = mulberry32(0x5eed + a * 7919);
+      if (!resim) {
+        const pick = new Set<Row>();
+        let guard = 0;
+        while (pick.size < want && guard++ < want * 20) pick.add(baseline[Math.floor(rnd() * baseline.length)]!);
+        const bs = new Set(pick);
+        const s = stats(baseline.filter((r) => !bs.has(r)));
+        arms.push({ net: s.net, pf: Number.isFinite(s.pf) ? s.pf : 0, maxDD: s.maxDD });
+        continue;
+      }
+      // Re-simulated null: veto a RANDOM SUBSET OF CANDIDATE SIGNALS, not of
+      // taken trades, so the slot-refill dynamic matches a real gate.
+      const keepProb = 1 - targetRate;
+      const s = stats(runEngine((_pair, _side, sigTime) => rnd() > keepProb));
+      arms.push({ net: s.net, pf: Number.isFinite(s.pf) ? s.pf : 0, maxDD: s.maxDD });
     }
+    return { targetRate, arms };
+  };
+  const pctOf = (values: number[], v: number) => (values.filter((x) => x <= v).length / Math.max(1, values.length)) * 100;
+
+  const controlRows: Record<string, unknown>[] = [];
+  for (const [i, cell] of CELLS.entries()) {
+    const blockCount = blockedBy(i).length;
+    if (blockCount < 100) continue;
+    const { targetRate, arms } = controlFor(blockCount, false);
     const nets = arms.map((a) => a.net).sort((a, b) => a - b);
-    const pfs = arms.map((a) => a.pf).filter(Number.isFinite).sort((a, b) => a - b);
+    const pfs = arms.map((a) => a.pf).sort((a, b) => a - b);
     const dds = arms.map((a) => a.maxDD).sort((a, b) => a - b);
     const q = (arr: number[], p: number) => (arr.length ? arr[Math.min(arr.length - 1, Math.floor(p * arr.length))]! : NaN);
-    out.randomControl = {
-      matchedTo: CELLS[bestIdx]!.label, blockRate: targetRate, arms: RANDOM_ARMS,
-      net: { median: q(nets, 0.5), p05: q(nets, 0.05), p95: q(nets, 0.95), best: nets[nets.length - 1] },
-      pf: { median: q(pfs, 0.5), p95: q(pfs, 0.95), best: pfs[pfs.length - 1] },
-      maxDD: { median: q(dds, 0.5), p05: q(dds, 0.05) },
-      note: "Static-deletion arms of the same block rate. If a real arm is not outside this band, its number is what chance produces.",
+    const row: Record<string, unknown> = {
+      matchedTo: cell.label, blockRate: Number(targetRate.toFixed(4)), arms: RANDOM_ARMS,
+      net: { p05: q(nets, 0.05), median: q(nets, 0.5), p95: q(nets, 0.95), best: nets[nets.length - 1] },
+      pf: { p05: q(pfs, 0.05), median: q(pfs, 0.5), p95: q(pfs, 0.95), best: pfs[pfs.length - 1] },
+      maxDD: { p05: q(dds, 0.05), median: q(dds, 0.5), best: dds[dds.length - 1] },
     };
-    console.log(`\n--- RANDOM-VETO CONTROL (${RANDOM_ARMS} arms at ${(targetRate * 100).toFixed(1)}% block, matched to ${CELLS[bestIdx]!.label}) ---`);
-    console.log(`net R  median ${num(q(nets, 0.5), 1)}  p05 ${num(q(nets, 0.05), 1)}  p95 ${num(q(nets, 0.95), 1)}  best ${num(nets[nets.length - 1], 1)}`);
-    console.log(`PF     median ${num(q(pfs, 0.5), 3)}  p95 ${num(q(pfs, 0.95), 3)}  best ${num(pfs[pfs.length - 1], 3)}`);
-    console.log(`maxDD  median ${num(q(dds, 0.5), 1)}  p05 ${num(q(dds, 0.05), 1)}   (baseline DD ${num(sBase.maxDD, 1)})`);
+    const sim = (out.reSimulation as Array<{ cell: string; stats: Stats }>).find((r) => r.cell === cell.label);
+    if (sim) {
+      // The decisive read: where does the REAL arm sit inside a null built the
+      // same way it was built? Above the 95th percentile is the only claim
+      // worth making. The re-simulated null is the one that counts.
+      const resim = controlFor(blockCount, true);
+      const rNets = resim.arms.map((a) => a.net).sort((a, b) => a - b);
+      const rPfs = resim.arms.map((a) => a.pf).sort((a, b) => a - b);
+      const rDds = resim.arms.map((a) => a.maxDD).sort((a, b) => a - b);
+      const rq = (arr: number[], p: number) => (arr.length ? arr[Math.min(arr.length - 1, Math.floor(p * arr.length))]! : NaN);
+      row.resimulatedNull = {
+        arms: RANDOM_ARMS,
+        net: { p05: rq(rNets, 0.05), median: rq(rNets, 0.5), p95: rq(rNets, 0.95), best: rNets[rNets.length - 1] },
+        pf: { p05: rq(rPfs, 0.05), median: rq(rPfs, 0.5), p95: rq(rPfs, 0.95), best: rPfs[rPfs.length - 1] },
+        maxDD: { p05: rq(rDds, 0.05), median: rq(rDds, 0.5) },
+      };
+      row.realArm = {
+        cell: cell.label, net: sim.stats.net, pf: sim.stats.pf, maxDD: sim.stats.maxDD,
+        resimNetPercentile: Number(pctOf(rNets, sim.stats.net).toFixed(1)),
+        resimPfPercentile: Number(pctOf(rPfs, sim.stats.pf).toFixed(1)),
+        beatsResimNullP95: sim.stats.net > rq(rNets, 0.95) && sim.stats.pf > rq(rPfs, 0.95),
+        staticNetPercentile: Number(pctOf(nets, sim.stats.net).toFixed(1)),
+      };
+    }
+    controlRows.push(row);
+  }
+  out.randomControl = {
+    armsPerCell: RANDOM_ARMS,
+    note: "Random entry vetoes at each cell's own block rate. A real arm that is not above the 95th percentile of its own null is inside the range chance produces.",
+    cells: controlRows,
+  };
+  console.log(`\n--- RANDOM-VETO CONTROL (${RANDOM_ARMS} arms/cell, block rate matched; RE-SIMULATED null for the arms that won) ---`);
+  console.log("cell            block%   real net  resim p95  pctile |  real PF  resim p95  pctile | beats p95");
+  for (const row of controlRows) {
+    const c = row as { matchedTo: string; blockRate: number; net: { p95: number }; pf: { p95: number }; resimulatedNull?: { net: { p95: number }; pf: { p95: number } }; realArm?: { net: number; resimNetPercentile: number; pf: number; resimPfPercentile: number; beatsResimNullP95: boolean } };
+    const r = c.realArm;
+    if (!r || !c.resimulatedNull) {
+      console.log(`${c.matchedTo.padEnd(14)} ${(c.blockRate * 100).toFixed(1).padStart(6)}   (static only)`);
+      continue;
+    }
+    console.log(`${c.matchedTo.padEnd(14)} ${(c.blockRate * 100).toFixed(1).padStart(6)} ${num(r.net, 1).padStart(9)} ${num(c.resimulatedNull.net.p95, 1).padStart(10)} ${num(r.resimNetPercentile, 1).padStart(6)}% | ${num(r.pf, 3).padStart(7)} ${num(c.resimulatedNull.pf.p95, 3).padStart(10)} ${num(r.resimPfPercentile, 1).padStart(6)}% | ${r.beatsResimNullP95 ? "YES" : "no"}`);
   }
 
   writeFileSync(OUT, JSON.stringify(out, null, 2));
