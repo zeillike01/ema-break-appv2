@@ -740,6 +740,52 @@ export function confluenceGateStats(trades: readonly { netR: number; grossR: num
   return { trades: trades.length, wins, winRate: trades.length ? wins / trades.length : 0, netR, grossR, feesR, profitFactor: negative > 0 ? positive / negative : positive > 0 ? Infinity : 0, maxDrawdownR };
 }
 
+/** Two-sided standard-normal tail probability (Abramowitz & Stegun 26.2.17). */
+function normalCdf(z: number): number {
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const d = 0.3989422804014327 * Math.exp((-z * z) / 2);
+  const p = d * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return z > 0 ? 1 - p : p;
+}
+
+/**
+ * Is this book distinguishable from zero, or just a short losing streak that
+ * happens to end positive?
+ *
+ * Ranking gate variants by net R alone is how a 21-trade +1.8R book gets
+ * mistaken for an edge. The 95% interval is on TOTAL R, so it answers the
+ * question that matters: could the true result plausibly have been a loss?
+ * Normal approximation rather than t — these samples are far too small for a
+ * t quantile to be meaningful, and this is only ever read as
+ * "separated from zero" or "not".
+ */
+export function confluenceGateSignificance(trades: readonly { netR: number }[]) {
+  const n = trades.length;
+  if (n === 0) return { n: 0, meanR: 0, sdR: 0, seR: 0, tStat: 0, pValue: 1, degenerateSd: true, ci95LowR: 0, ci95HighR: 0 };
+  const sum = trades.reduce((s, t) => s + t.netR, 0);
+  const meanR = sum / n;
+  const sdR = n > 1 ? Math.sqrt(trades.reduce((s, t) => s + (t.netR - meanR) ** 2, 0) / (n - 1)) : 0;
+  const seR = sdR / Math.sqrt(n);
+  const tStat = seR > 0 ? meanR / seR : 0;
+  const margin = 1.96 * sdR * Math.sqrt(n);
+  // sdR === 0 means the variance estimate is degenerate, not that the book is
+  // certain. A zero-width interval would otherwise read as the strongest
+  // possible result in the report, so it is flagged and never claims
+  // significance.
+  const degenerateSd = sdR === 0;
+  return {
+    n,
+    meanR,
+    sdR,
+    seR,
+    tStat,
+    pValue: degenerateSd ? 1 : Math.min(1, Math.max(0, 2 * (1 - normalCdf(Math.abs(tStat))))),
+    degenerateSd,
+    ci95LowR: sum - margin,
+    ci95HighR: sum + margin,
+  };
+}
+
 export function advisorFamilySignals(state: AdvisorPairState | undefined, cfg: ConfluenceGateConfig): Array<{ id: string; side: ConfluenceDirection; weight: number; reason: string }> {
   if (!state) return [];
   const w = advisorSignalWeights({ advisorStrongWeight: cfg.advisorStrongWeight, advisorWeakWeight: cfg.advisorWeakWeight, advisorMacdWeight: cfg.advisorMacdWeight, advisorSmartVolWeight: cfg.advisorSmartVolWeight, advisorRsiDivWeight: cfg.advisorRsiDivWeight });

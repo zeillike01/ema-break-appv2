@@ -26,6 +26,7 @@ import { computeConfluenceSeries, type ConfluencePattern, type ConfluenceSignal 
 import {
   CONFLUENCE_GATE_IDS,
   confluenceGateStats,
+  confluenceGateSignificance,
   evaluateConfluenceGates,
   simulateConfluenceGateVariant,
   type ConfluenceGateConfig,
@@ -246,6 +247,10 @@ function makeVariants(): Variant[] {
   variants.push({ id: "no_pattern_c", label: "Signal: drop Pattern C", kind: "signal", gates: [], signalFilter: notC });
   variants.push({ id: "highest_conviction", label: "Signal: highest conviction only", kind: "signal", gates: [], signalFilter: (s) => s.conviction === "highest" });
   variants.push({ id: "no_c_gated", label: "Signal: drop C + all gates", kind: "signal", gates: [...CONFLUENCE_GATE_IDS], signalFilter: notC });
+  // The one cell both timeframes argue for independently: the advisor layer
+  // discriminated, and Pattern C carried the bleed. Kept as its own variant so
+  // it is not quietly mixed into the combined rows.
+  variants.push({ id: "advisors_no_c", label: "Advisors + drop Pattern C", kind: "signal", gates: [...ADVISOR_GATES], signalFilter: notC });
   return variants;
 }
 
@@ -456,6 +461,20 @@ function buildReport(shards: Shard[], variants: Variant[], meta: {
       deltaVsRawR: round(summary.netR - rawNet),
       deltaVsRawTrades: summary.trades - raw.length,
       blockedSignals: summary.blockedSignals,
+      significance: (() => {
+        const s = confluenceGateSignificance(trades);
+        return {
+          n: s.n,
+          meanR: round(s.meanR),
+          sdR: round(s.sdR),
+          tStat: round(s.tStat),
+          pValue: Number(s.pValue.toPrecision(3)),
+          degenerateSd: s.degenerateSd,
+          ci95LowR: round(s.ci95LowR),
+          ci95HighR: round(s.ci95HighR),
+          separatedFromZero: s.n > 0 && !s.degenerateSd && s.ci95LowR > 0,
+        };
+      })(),
       byPattern: Object.fromEntries(Object.entries(summary.byPattern).map(([k, v]) => [k, { trades: v.trades, netR: round(v.netR), winRate: round(v.winRate) }])),
       byDirection: Object.fromEntries(Object.entries(summary.byDirection).map(([k, v]) => [k, { trades: v.trades, netR: round(v.netR), winRate: round(v.winRate) }])),
       segments: {
@@ -554,6 +573,8 @@ function buildReport(shards: Shard[], variants: Variant[], meta: {
     advisorSplit: {
       advisorApproved: confluenceGateStats(rawTagged.filter((t) => !t.advisorVeto)),
       advisorVetoed: confluenceGateStats(rawTagged.filter((t) => t.advisorVeto)),
+      advisorApprovedSignificance: confluenceGateSignificance(rawTagged.filter((t) => !t.advisorVeto)),
+      advisorVetoedSignificance: confluenceGateSignificance(rawTagged.filter((t) => t.advisorVeto)),
       vetoGates: ADVISOR_GATES.map((gate) => {
         const blocked = rawTagged.filter((t) => t.advisorVetoGates.includes(gate));
         return { gate, trades: blocked.length, netR: round(blocked.reduce((s, t) => s + t.netR, 0)) };
@@ -587,13 +608,24 @@ async function main() {
   const l1 = loadL1Archive();
   fs.mkdirSync(shardDir, { recursive: true });
 
-  const existing = readJson<{ endMs: number }>(manifestPath);
+  const existing = readJson<{ endMs: number; variantIds: string[] }>(manifestPath);
   // The window is pinned on the first run so shards produced by separate
   // invocations (and separate sandbox sessions) stay comparable.
   const endMs = existing?.endMs ?? Date.now();
   const startMs = endMs - WINDOW_DAYS * 86_400_000;
   const midMs = startMs + Math.floor((WINDOW_DAYS / 2) * 86_400_000);
-  if (!existing) writeJson(manifestPath, { endMs, windowDays: WINDOW_DAYS, baseTf, createdAt: new Date().toISOString() });
+  const variantIds = makeVariants().map((v) => v.id);
+  // Shards record the variants they were built with. A shard set from an older
+  // variant list is discarded rather than merged: a missing variant would
+  // otherwise merge in as an empty book and read as "that gate trades nothing".
+  const stale = !existing || JSON.stringify(existing.variantIds ?? []) !== JSON.stringify(variantIds);
+  if (stale) {
+    process.stderr.write(`shard set is stale or absent; rebuilding all ${SEP11_25_SNAPSHOT.length} pairs\n`);
+    for (const f of fs.existsSync(shardDir) ? fs.readdirSync(shardDir) : []) {
+      if (/^p?[A-Z0-9]+\.json$/.test(f)) fs.rmSync(path.join(shardDir, f));
+    }
+  }
+  writeJson(manifestPath, { endMs, windowDays: WINDOW_DAYS, baseTf, variantIds, createdAt: new Date().toISOString() });
   process.stderr.write(`base timeframe ${baseTf}; entry/hold ${JSON.stringify(confluenceExecConfig(baseTf))}\n`);
 
   const targets = SEP11_25_SNAPSHOT.filter((c) => forced.length === 0 || forced.includes(c));

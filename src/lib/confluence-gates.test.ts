@@ -4,6 +4,7 @@ import {
   confluenceExecConfig,
   confluenceGateLabel,
   confluenceGateStats,
+  confluenceGateSignificance,
   evaluateConfluenceGates,
   simulateConfluenceGateVariant,
   type ConfluenceGateConfig,
@@ -267,5 +268,56 @@ describe("confluence gate stats", () => {
     expect(stats.netR).toBe(0);
     expect(stats.maxDrawdownR).toBe(0);
     expect(stats.profitFactor).toBe(0);
+  });
+});
+
+describe("confluence gate significance", () => {
+  test("a book whose interval spans zero is reported as not significant", () => {
+    // 21 trades averaging +0.09R with the same spread as a real book: the
+    // point estimate is positive and the conclusion is still "noise".
+    const trades = Array.from({ length: 21 }, (_, i) => ({ netR: i % 2 === 0 ? 1.1 : -0.93 }));
+    const sig = confluenceGateSignificance(trades);
+    expect(sig.n).toBe(21);
+    expect(sig.meanR).toBeGreaterThan(0);
+    expect(sig.ci95LowR).toBeLessThan(0);
+    expect(sig.ci95HighR).toBeGreaterThan(0);
+    expect(sig.pValue).toBeGreaterThan(0.05);
+  });
+
+  test("a tight, consistently positive book is flagged rather than celebrated", () => {
+    // Zero observed variance is a degenerate estimate, not certainty: the
+    // interval collapses to a point and must not be read as significance.
+    const trades = Array.from({ length: 120 }, () => ({ netR: 0.5 }));
+    const sig = confluenceGateSignificance(trades);
+    expect(sig.meanR).toBeCloseTo(0.5, 6);
+    expect(sig.ci95LowR).toBeCloseTo(60, 6);
+    expect(sig.ci95HighR).toBeCloseTo(60, 6);
+    expect(sig.degenerateSd).toBe(true);
+    expect(sig.pValue).toBe(1);
+  });
+
+  test("a single-trade book cannot claim significance", () => {
+    const sig = confluenceGateSignificance([{ netR: 2 }]);
+    expect(sig.n).toBe(1);
+    expect(sig.pValue).toBe(1);
+    expect(sig.degenerateSd).toBe(true);
+    expect(sig.ci95LowR).toBe(2);
+    expect(sig.ci95HighR).toBe(2);
+  });
+
+  test("an empty book is not significant rather than NaN", () => {
+    const sig = confluenceGateSignificance([]);
+    expect(sig.n).toBe(0);
+    expect(sig.pValue).toBe(1);
+    expect(Number.isNaN(sig.tStat)).toBe(false);
+  });
+
+  test("a real book with genuine dispersion can clear the interval", () => {
+    const trades = Array.from({ length: 200 }, (_, i) => ({ netR: (i % 10) * 0.08 - 0.3 }));
+    const sig = confluenceGateSignificance(trades);
+    expect(sig.degenerateSd).toBe(false);
+    expect(sig.sdR).toBeGreaterThan(0);
+    expect(sig.ci95LowR).toBeGreaterThan(0);
+    expect(sig.pValue).toBeLessThan(0.05);
   });
 });
