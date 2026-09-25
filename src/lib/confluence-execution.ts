@@ -7,6 +7,7 @@ export type ConfluenceExecutionConfig = {
   maxHoldBars: number;
   feeRate: number;
   stopBufferPct: number;
+  riskPct: number;
 };
 
 export const CONFLUENCE_EXECUTION_DEFAULTS: ConfluenceExecutionConfig = {
@@ -14,6 +15,7 @@ export const CONFLUENCE_EXECUTION_DEFAULTS: ConfluenceExecutionConfig = {
   maxHoldBars: 96,
   feeRate: 0.0005,
   stopBufferPct: 0.001,
+  riskPct: 0.01,
 };
 
 export type PaperTradePlan = {
@@ -24,7 +26,7 @@ export type PaperTradePlan = {
   targetPrice: number;
   riskPrice: number;
   riskFraction: number;
-  entryMode: "next_open" | "retest" | "anchor_break";
+  entryMode: "next_open" | "anchor_close" | "retest" | "anchor_break";
 };
 
 export type PaperTradeOutcome = {
@@ -32,13 +34,13 @@ export type PaperTradeOutcome = {
   entryIndex: number;
   entryTime: number;
   entryPrice: number;
-  exitIndex: number;
-  exitTime: number;
-  exitPrice: number;
-  grossR: number;
-  netR: number;
-  feesR: number;
-  reason: "stop" | "target" | "timeout";
+  exitIndex: number | null;
+  exitTime: number | null;
+  exitPrice: number | null;
+  grossR: number | null;
+  netR: number | null;
+  feesR: number | null;
+  reason: "stop" | "target" | "timeout" | null;
 };
 
 function cfgOrDefault(config: Partial<ConfluenceExecutionConfig>): ConfluenceExecutionConfig {
@@ -47,20 +49,47 @@ function cfgOrDefault(config: Partial<ConfluenceExecutionConfig>): ConfluenceExe
     maxHoldBars: Number.isInteger(config.maxHoldBars) && config.maxHoldBars! > 0 ? config.maxHoldBars! : 96,
     feeRate: Number.isFinite(config.feeRate) && config.feeRate! >= 0 ? config.feeRate! : 0.0005,
     stopBufferPct: Number.isFinite(config.stopBufferPct) && config.stopBufferPct! >= 0 ? config.stopBufferPct! : 0.001,
+    riskPct: Number.isFinite(config.riskPct) && config.riskPct! > 0 && config.riskPct! <= 1 ? config.riskPct! : 0.01,
   };
 }
 
-function opposite(direction: "long" | "short"): 1 | -1 {
+function sign(direction: "long" | "short"): 1 | -1 {
   return direction === "long" ? 1 : -1;
 }
 
-function levelTarget(direction: "long" | "short", level: number | null, entry: number, fallbackR: number, risk: number): number {
-  if (level != null && ((direction === "long" && level < entry) || (direction === "short" && level > entry))) return level;
+function levelTarget(
+  direction: "long" | "short",
+  level: number | null,
+  entry: number,
+  fallbackR: number,
+  risk: number,
+): number {
+  if (level != null && ((direction === "long" && level > entry) || (direction === "short" && level < entry))) return level;
   return direction === "long" ? entry + fallbackR * risk : entry - fallbackR * risk;
 }
 
 function eventPoint(signal: ConfluenceSignal, fwms: readonly FwmsPoint[]): FwmsPoint | null {
-  return signal.fwmsEventIndex != null ? fwms[signal.fwmsEventIndex] ?? null : null;
+  if (signal.fwmsEventIndex != null) return fwms[signal.fwmsEventIndex] ?? null;
+  // Pattern C is a sweep, not a structural break, so it intentionally has no
+  // fwms.event/eventIndex. The anchor point is its execution context.
+  if (signal.pattern === "C") return fwms[signal.anchorIndex] ?? null;
+  return null;
+}
+
+function openOutcome(plan: PaperTradePlan, candles: readonly Kline[]): PaperTradeOutcome {
+  return {
+    status: "open",
+    entryIndex: plan.entryIndex!,
+    entryTime: candles[plan.entryIndex!]!.openTime,
+    entryPrice: plan.entryPrice!,
+    exitIndex: null,
+    exitTime: null,
+    exitPrice: null,
+    grossR: null,
+    netR: null,
+    feesR: null,
+    reason: null,
+  };
 }
 
 /** Build a plan and resolve entries that are available in the supplied closed-bar window. */
@@ -79,19 +108,21 @@ export function planConfluenceTrade(
   if (!anchor || !event) return { status: "none", plan: null, reason: "missing-anchor" };
 
   const direction = signal.direction;
-  const sign = opposite(direction);
-  const entryMode = signal.pattern === "B" ? "retest" : signal.pattern === "C" ? "anchor_break" : "next_open";
+  const entryMode = signal.pattern === "B"
+    ? "retest"
+    : signal.pattern === "C"
+      ? "anchor_break"
+      : "anchor_close";
   const max = Math.min(candles.length - 1, signal.anchorIndex + cfg.maxEntryBars);
   let entryIndex: number | null = null;
   let entryPrice: number | null = null;
   let retest: Kline | null = null;
 
-  if (entryMode === "next_open") {
-    const next = candles[signal.anchorIndex + 1];
-    if (next) {
-      entryIndex = signal.anchorIndex + 1;
-      entryPrice = next.open;
-    }
+  if (entryMode === "anchor_close") {
+    // A/D/F specify a close-of-anchor entry. The candle is already closed, so
+    // the next bar is the first bar whose path can be evaluated for SL/TP.
+    entryIndex = signal.anchorIndex;
+    entryPrice = anchor.close;
   } else if (entryMode === "retest") {
     const level = signal.brokenLevel;
     if (level == null || level <= 0) return { status: "none", plan: null, reason: "missing-retest-level" };
@@ -121,7 +152,7 @@ export function planConfluenceTrade(
 
   const buffer = entryPrice * cfg.stopBufferPct;
   let stop: number;
-  if (signal.pattern === "A") {
+  if (signal.pattern === "A" || signal.pattern === "F") {
     stop = direction === "long" ? event.low - buffer : event.high + buffer;
   } else if (signal.pattern === "C") {
     stop = direction === "long" ? anchor.low - buffer : anchor.high + buffer;
@@ -134,10 +165,10 @@ export function planConfluenceTrade(
   const riskPrice = Math.abs(entryPrice - stop);
   if (!Number.isFinite(riskPrice) || riskPrice <= 0) return { status: "none", plan: null, reason: "invalid-stop" };
 
-  const baseFraction = signal.pattern === "C" || signal.pattern === "F" ? 0.005 : 0.01;
+  const baseFraction = signal.pattern === "C" || signal.pattern === "F" ? cfg.riskPct * 0.5 : cfg.riskPct;
   const riskFraction = baseFraction * (signal.htfAlignment === "counter_trend" ? 0.5 : 1);
-  const targetPrice = signal.pattern === "A" || signal.pattern === "C"
-    ? levelTarget(direction, direction === "long" ? signal.RSL : signal.RSH, entryPrice, 2, riskPrice)
+  const targetPrice = signal.pattern === "A" || signal.pattern === "C" || signal.pattern === "F"
+    ? levelTarget(direction, direction === "long" ? signal.RSL : signal.RSH, entryPrice, signal.pattern === "F" ? 1 : 2, riskPrice)
     : direction === "long" ? entryPrice + 2 * riskPrice : entryPrice - 2 * riskPrice;
 
   if ((direction === "long" && targetPrice <= entryPrice) || (direction === "short" && targetPrice >= entryPrice)) {
@@ -152,7 +183,8 @@ export function planConfluenceTrade(
 /**
  * Conservative closed-bar execution. A same-bar stop/target collision books the
  * stop first; an intrabar retest/break starts checking on the NEXT bar because
- * the bar's path before the fill is unknowable from OHLC.
+ * the bar's path before the fill is unknowable from OHLC. If the supplied
+ * window has not reached the full holding horizon, the trade remains open.
  */
 export function simulateConfluenceTrade(
   plan: PaperTradePlan,
@@ -161,9 +193,15 @@ export function simulateConfluenceTrade(
 ): PaperTradeOutcome | null {
   const cfg = cfgOrDefault(config);
   if (plan.entryIndex == null || plan.entryPrice == null) return null;
-  const sign = opposite(plan.direction);
+  if (plan.entryIndex < 0 || plan.entryIndex >= candles.length) return null;
+  if (!Number.isFinite(plan.entryPrice) || plan.entryPrice <= 0) return null;
+
+  const tradeSign = sign(plan.direction);
   const start = plan.entryMode === "next_open" ? plan.entryIndex : plan.entryIndex + 1;
-  const end = Math.min(candles.length - 1, plan.entryIndex + cfg.maxHoldBars - 1);
+  const fullEnd = plan.entryIndex + cfg.maxHoldBars - 1;
+  const end = Math.min(candles.length - 1, fullEnd);
+  if (start > end) return openOutcome(plan, candles);
+
   let exitIndex = -1;
   let exitPrice = 0;
   let reason: PaperTradeOutcome["reason"] = "timeout";
@@ -185,12 +223,16 @@ export function simulateConfluenceTrade(
       break;
     }
   }
+
   if (exitIndex < 0) {
-    if (end < start) return null;
+    // Do not manufacture a timeout while the closed-candle window is shorter
+    // than the configured maximum hold. The live paper tick will retry later.
+    if (candles.length - 1 < fullEnd) return openOutcome(plan, candles);
     exitIndex = end;
     exitPrice = candles[end]!.close;
   }
-  const grossR = sign * (exitPrice - plan.entryPrice) / plan.riskPrice;
+
+  const grossR = tradeSign * (exitPrice - plan.entryPrice) / plan.riskPrice;
   const feesR = ((plan.entryPrice + exitPrice) * cfg.feeRate) / plan.riskPrice;
   return {
     status: "closed",

@@ -15,7 +15,7 @@ export type ConfluenceConfig = {
 export const CONFLUENCE_DEFAULTS: ConfluenceConfig = {
   window: 2,
   requireHtfAgree: false,
-  minConviction: "none",
+  minConviction: "high",
 };
 
 export type ConfluenceSignal = {
@@ -71,6 +71,9 @@ function htfAlignment(direction: TradeDirection, bias: FwmsBias): HtfAlignment {
     : "counter_trend";
 }
 
+// Anchors are always the later candle. Therefore nearby source readings are
+// searched backwards only; searching anchor + distance would leak a future
+// signal into an earlier candle and invalidate the backtest.
 function nearestSignal(
   anchor: number,
   window: number,
@@ -78,10 +81,9 @@ function nearestSignal(
   predicate: (signal: NvctSignal | undefined) => boolean,
 ): number | null {
   for (let distance = 0; distance <= window; distance++) {
-    for (const index of distance === 0 ? [anchor] : [anchor - distance, anchor + distance]) {
-      if (index < 0 || index >= values.length) continue;
-      if (predicate(values[index]?.signal)) return index;
-    }
+    const index = anchor - distance;
+    if (index < 0) break;
+    if (predicate(values[index]?.signal)) return index;
   }
   return null;
 }
@@ -93,10 +95,9 @@ function nearestEvent(
   predicate: (point: FwmsPoint) => boolean,
 ): number | null {
   for (let distance = 0; distance <= window; distance++) {
-    for (const index of distance === 0 ? [anchor] : [anchor - distance, anchor + distance]) {
-      if (index < 0 || index >= values.length) continue;
-      if (predicate(values[index]!)) return index;
-    }
+    const index = anchor - distance;
+    if (index < 0) break;
+    if (predicate(values[index]!)) return index;
   }
   return null;
 }
@@ -130,8 +131,6 @@ function baseSignal(
   htfBias: FwmsBias,
   notes: string,
 ): ConfluenceSignal {
-  const alignment = htfAlignment(direction, htfBias);
-  const tradeEligible = pattern !== "E" && conviction !== "veto";
   return {
     anchorOpenTime: candles[anchorIndex]!.openTime,
     anchorCloseTime: candles[anchorIndex]!.closeTime,
@@ -139,7 +138,7 @@ function baseSignal(
     pattern,
     direction,
     conviction,
-    htfAlignment: alignment,
+    htfAlignment: htfAlignment(direction, htfBias),
     htfBias,
     nvctSignal: nvct.signal ?? null,
     nvctIndex,
@@ -149,7 +148,9 @@ function baseSignal(
     weight: fwms.weight,
     tension: nvct.T,
     notes,
-    tradeEligible: tradeEligible && (!tradeEligible || alignment !== "counter_trend" || true),
+    // Counter-trend trades are intentionally eligible. The execution layer
+    // halves their risk; only requireHtfAgree=true suppresses them.
+    tradeEligible: pattern !== "E" && conviction !== "veto",
     brokenLevel: fwms.brokenLevel,
     RSH: fwms.RSH?.price ?? null,
     RSL: fwms.RSL?.price ?? null,
@@ -171,12 +172,18 @@ export function computeConfluenceSeries(
 ): Array<ConfluenceSignal | undefined> {
   const n = Math.min(candles.length, nvct.length, fwms.length);
   const window = Number.isInteger(config.window) && config.window >= 0 ? config.window : 2;
+  const minConviction = config.minConviction === "none" ? "none" : "high";
+  const requireHtfAgree = config.requireHtfAgree === true;
   const out = new Array<ConfluenceSignal | undefined>(n);
 
   for (let anchor = 0; anchor < n; anchor++) {
     const f = fwms[anchor]!;
     const v = nvct[anchor]!;
     const bias = biasAt(htfFwms, candles[anchor]!.closeTime);
+
+    // A structural bias and both retained swings are required. This prevents
+    // sweep signals from appearing before FWMS warm-up has established state.
+    if (f.bias === "none" || !f.RSH || !f.RSL) continue;
 
     // Hard veto is deliberately evaluated before trade candidates and only on
     // this exact anchor. It suppresses with-break continuation/reversal (B/D)
@@ -215,15 +222,17 @@ export function computeConfluenceSeries(
       }
     }
 
-    // F — vacuum plus a contradicted break. The break and vacuum are anchored
-    // together; this is a fade, so Pattern E's rationale does not veto it.
-    if (f.classification === "contradicted_break" && f.event && v.signal === "vacuum") {
+    // F — vacuum plus a contradicted break. The break is the anchor, while
+    // the vacuum may be the nearest reading in the configured causal window.
+    const fVacuum = nearestSignal(anchor, window, nvct, (s) => s === "vacuum");
+    if (f.classification === "contradicted_break" && f.event && fVacuum != null) {
       out[anchor] = baseSignal(anchor, candles, "F", isBullEvent(f.event) ? "short" : "long", "high",
-        v, anchor, f, bias, "A contradicted break with a vacuum candle: fade the fake move.");
+        nvct[fVacuum]!, fVacuum, f, bias, "A contradicted break with a vacuum candle: fade the fake move.");
       continue;
     }
 
-    // C — sweep plus nearby absorption.
+    // C — sweep plus nearby absorption. A sweep is not a break, so its
+    // fwms.event is normally null; execution uses the anchor/sweep candle.
     const cEvent = nearestEvent(anchor, window, fwms, (p) => p.isSweep);
     if (cEvent != null) {
       const ce = fwms[cEvent]!;
@@ -249,12 +258,12 @@ export function computeConfluenceSeries(
   }
 
   // Keep index alignment: a filtered signal is `undefined`, never removed from
-  // the array. This prevents a later consumer from accidentally shifting the
-  // candle↔signal join when a counter-trend signal is suppressed.
+  // the array. This prevents a later consumer from shifting the candle↔signal
+  // join when a counter-trend signal is suppressed.
   return out.map((signal) => {
     if (!signal) return undefined;
-    if (signal.pattern !== "E" && config.minConviction === "high" && signal.conviction === "veto") return undefined;
-    if (config.requireHtfAgree && signal.htfAlignment === "counter_trend") return undefined;
-    return { ...signal, tradeEligible: signal.tradeEligible && signal.htfAlignment !== "counter_trend" };
+    if (minConviction === "high" && signal.conviction === "veto") return undefined;
+    if (requireHtfAgree && signal.htfAlignment === "counter_trend") return undefined;
+    return signal;
   });
 }

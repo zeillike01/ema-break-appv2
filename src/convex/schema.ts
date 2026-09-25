@@ -82,7 +82,9 @@ const schema = defineSchema(
       nvctSignal: v.optional(v.string()), fwmsEvent: v.optional(v.string()), fwmsClassification: v.optional(v.string()),
       weight: v.number(), tension: v.number(), notes: v.string(), tradeEligible: v.boolean(),
       advisorLongStatus: v.string(), advisorLongVotes: v.number(), advisorLongReasons: v.array(v.string()),
-      advisorShortStatus: v.string(), advisorShortVotes: v.number(), advisorShortReasons: v.array(v.string()), createdAt: v.number(),
+      advisorShortStatus: v.string(), advisorShortVotes: v.number(), advisorShortReasons: v.array(v.string()),
+      advisorSignals: v.optional(v.array(v.object({ id: v.string(), side: v.string(), active: v.boolean(), weight: v.number(), reasons: v.array(v.string()) }))),
+      createdAt: v.number(),
     }).index("by_coin_anchor", ["coin", "anchorOpenTime"]).index("by_anchorClose", ["anchorCloseTime"]),
 
     // CONFLUENCE_TRADES
@@ -91,11 +93,12 @@ const schema = defineSchema(
       signalId: v.optional(v.id("confluenceBookSignals")), entryTime: v.number(), entryPrice: v.number(),
       stopPrice: v.number(), targetPrice: v.number(), riskPrice: v.number(), riskUsd: v.number(), riskFraction: v.number(),
       entryMode: v.string(), status: v.string(), exitTime: v.optional(v.number()), exitPrice: v.optional(v.number()),
-      grossR: v.optional(v.number()), netR: v.optional(v.number()), pnlUsd: v.optional(v.number()), reason: v.optional(v.string()),
+      grossR: v.optional(v.number()), feesR: v.optional(v.number()), netR: v.optional(v.number()), pnlUsd: v.optional(v.number()), reason: v.optional(v.string()),
       htfBias: v.string(), htfAlignment: v.string(), nvctSignal: v.optional(v.string()), fwmsEvent: v.optional(v.string()),
       weight: v.number(), tension: v.number(), notes: v.string(),
       advisorLongStatus: v.string(), advisorLongVotes: v.number(), advisorLongReasons: v.array(v.string()),
       advisorShortStatus: v.string(), advisorShortVotes: v.number(), advisorShortReasons: v.array(v.string()),
+      advisorSignals: v.optional(v.array(v.object({ id: v.string(), side: v.string(), active: v.boolean(), weight: v.number(), reasons: v.array(v.string()) }))),
       openedAt: v.number(), closedAt: v.optional(v.number()),
     }).index("by_status", ["status"]).index("by_coin_anchor", ["coin", "anchorOpenTime"]).index("by_coin_status", ["coin", "status"]).index("by_entryTime", ["entryTime"]),
 

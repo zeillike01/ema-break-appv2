@@ -19,12 +19,14 @@ async function main() {
   }
 
   const allTrades = results.flatMap((r) => r.trades);
-  const byPattern: Record<string, { trades: number; netR: number; winRate: number }> = {};
+  const byPattern: Record<string, { trades: number; grossR: number; feesR: number; netR: number; winRate: number }> = {};
   const byAdvisor: Record<string, { signals: number; trades: number; netR: number; winRate: number }> = {};
   for (const result of results) {
     for (const [pattern, value] of Object.entries(result.byPattern)) {
-      const row = byPattern[pattern] ?? { trades: 0, netR: 0, winRate: 0 };
+      const row = byPattern[pattern] ?? { trades: 0, grossR: 0, feesR: 0, netR: 0, winRate: 0 };
       row.trades += value.trades;
+      row.grossR += result.trades.filter((t) => t.pattern === pattern).reduce((sum, t) => sum + t.grossR, 0);
+      row.feesR += result.trades.filter((t) => t.pattern === pattern).reduce((sum, t) => sum + t.feesR, 0);
       row.netR += value.netR;
       byPattern[pattern] = row;
     }
@@ -36,14 +38,17 @@ async function main() {
       byAdvisor[bucket] = row;
     }
   }
-  for (const row of Object.values(byPattern)) {
-    const trades = allTrades.filter((t) => t.pattern === Object.keys(byPattern).find((p) => byPattern[p] === row));
+  for (const [pattern, row] of Object.entries(byPattern)) {
+    const trades = allTrades.filter((t) => t.pattern === pattern);
     row.winRate = trades.length ? trades.filter((t) => t.netR > 0).length / trades.length : 0;
   }
   for (const [bucket, row] of Object.entries(byAdvisor)) {
     const trades = allTrades.filter((t) => {
-      const status = t.direction === "long" ? t.advisor.longStatus : t.advisor.shortStatus;
-      return `${t.direction}:${status}` === bucket;
+      if (bucket.startsWith("aggregate:")) {
+        const status = t.direction === "long" ? t.advisor.longStatus : t.advisor.shortStatus;
+        return `aggregate:${t.direction}:${status}` === bucket;
+      }
+      return t.advisor.signals.some((s) => `${s.id}:${s.side}` === bucket);
     });
     row.winRate = trades.length ? trades.filter((t) => t.netR > 0).length / trades.length : 0;
   }
@@ -53,11 +58,13 @@ async function main() {
     source: "data/klines (local-only closed candles)",
     requestedPairs: SEP11_25_SNAPSHOT.length,
     completedPairs: results.length,
-    from: Math.min(...results.map((r) => r.from)),
-    to: Math.max(...results.map((r) => r.to)),
+    from: results.length ? Math.min(...results.map((r) => r.from)) : null,
+    to: results.length ? Math.max(...results.map((r) => r.to)) : null,
     totals: {
       signals: results.reduce((n, r) => n + r.signals, 0),
       trades: allTrades.length,
+      grossR: allTrades.reduce((n, t) => n + t.grossR, 0),
+      feesR: allTrades.reduce((n, t) => n + t.feesR, 0),
       netR: allTrades.reduce((n, t) => n + t.netR, 0),
       wins: allTrades.filter((t) => t.netR > 0).length,
     },

@@ -197,6 +197,17 @@ if (CRONS_ENABLED) {
     { cron: true },
   );
 
+  // ── CONFLUENCE PAPER BOOK (isolated) ────────────────────────
+  // NVCT + FWMS + Confluence run on 15m. The 4H series is read only for
+  // FWMS alignment. This book has its own account, signal, trade, pending,
+  // and journal tables; it never reads or writes the Layer 2/Proxy books.
+  crons.cron(
+    "confluence-paper-tick",
+    "4,19,34,49 * * * *",
+    api.confluenceBook.confluenceTick,
+    { cron: true },
+  );
+
   // Layer 2 Exit Scanner — checks SL/TP for all open Layer 2 trades every 5 min
   // strategyTick enters; this exits. Prices now come from ONE batched universe
   // request (fetchAllTickers) instead of one per-pair ticker per open pair

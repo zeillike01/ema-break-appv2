@@ -114,15 +114,24 @@ export function computeFwmsSeries(
   for (let i = 0; i < candles.length; i++) {
     const candle = candles[i]!;
     const pivot = i - cfg.lookback;
-    if (pivot >= 0) {
+
+    // A pivot is confirmable only when both the lookback bars to its left and
+    // the lookback bars to its right exist. In particular, i === lookback has
+    // pivot === 0 but no left-side bars and must not be evaluated.
+    if (pivot >= cfg.lookback && pivot + cfg.lookback < candles.length) {
       const center = candles[pivot]!;
       let isHigh = true;
       let isLow = true;
       for (let j = 1; j <= cfg.lookback; j++) {
-        if (center.high <= candles[pivot - j]!.high || center.high <= candles[pivot + j]!.high) isHigh = false;
-        if (center.low >= candles[pivot - j]!.low || center.low >= candles[pivot + j]!.low) isLow = false;
+        const left = candles[pivot - j]!;
+        const right = candles[pivot + j]!;
+
+        // Strictly higher/lower than the older neighbor. An equal older
+        // neighbor is allowed so the more recent pivot wins the tie; an equal
+        // future neighbor invalidates this pivot so the future pivot can win.
+        if (center.high < left.high || center.high === right.high) isHigh = false;
+        if (center.low > left.low || center.low === right.low) isLow = false;
       }
-      // Equal prices keep the more recent confirmed pivot.
       if (isHigh && (!rsh || pivot >= rsh.index)) {
         rsh = { price: center.high, index: pivot, openTime: center.openTime };
       }
@@ -163,17 +172,34 @@ export function computeFwmsSeries(
     let zDelta = 0;
     let weight = 0;
     let classification: FwmsClassification | null = null;
-    if (event && i >= cfg.volPeriod) {
-      // Relative volume intentionally uses the PRIOR N completed bars. The
-      // breaking candle is the numerator, not part of its own baseline.
-      const baseline = rollingMean(volumes, i - 1, cfg.volPeriod);
-      const absDma = rollingMean(absD, i, cfg.volPeriod);
-      relVol = baseline > 0 ? candle.volume / baseline : 0;
-      zDelta = absDma > 0 ? D[i]! / absDma : 0;
-      const participation = cfg.useSqrtRelVol ? Math.sqrt(Math.max(0, relVol)) : relVol;
-      weight = (isBull(event) ? 1 : -1) * participation * zDelta;
-      classification = classify(weight, cfg.highThreshold);
+
+    if (event) {
+      if (i >= cfg.volPeriod) {
+        // Relative volume intentionally uses the PRIOR N completed bars. The
+        // breaking candle is the numerator, not part of its own baseline.
+        const baseline = rollingMean(volumes, i - 1, cfg.volPeriod);
+        const absDma = rollingMean(absD, i, cfg.volPeriod);
+        relVol = baseline > 0 ? candle.volume / baseline : 0;
+        zDelta = absDma > 0 ? D[i]! / absDma : 0;
+        const participation = cfg.useSqrtRelVol ? Math.sqrt(Math.max(0, relVol)) : relVol;
+        weight = (isBull(event) ? 1 : -1) * participation * zDelta;
+        classification = classify(weight, cfg.highThreshold);
+      }
+
+      // Bias is structural state, not a flow classification. Update it even
+      // during volume warm-up; the resulting rows remain non-emittable until
+      // NVCT/FWMS classification warm-up is complete.
       bias = isBull(event) ? "up" : "down";
+
+      // A break consumes the prior structural level. Without this update, a
+      // close that remains beyond the old RSH/RSL would emit a new BOS every
+      // candle. The current extreme is the replacement level until a later
+      // confirmed pivot supersedes it.
+      if (isBull(event)) {
+        rsh = { price: candle.high, index: i, openTime: candle.openTime };
+      } else {
+        rsl = { price: candle.low, index: i, openTime: candle.openTime };
+      }
     }
 
     out[i] = {
@@ -198,8 +224,6 @@ export function computeFwmsSeries(
       zDelta,
       isSweep,
       sweepSide: isSweep ? sweepSide : null,
-      // A sweep-through records the structurally secondary side of a candle
-      // that closed through both retained levels; it is never a trade event.
       sweepThrough: event && bullBreak && bearBreak ? sweepThrough : null,
     };
   }
