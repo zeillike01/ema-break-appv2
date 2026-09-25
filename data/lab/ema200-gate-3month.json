@@ -1,0 +1,406 @@
+{
+  "window": {
+    "start": "2026-06-19T00:00:00.000Z",
+    "end": "2026-09-19T00:00:00.000Z",
+    "days": 92
+  },
+  "pairs": 25,
+  "skipped": 0,
+  "gateReadAt": "signal candle close",
+  "fdrBar": 2.039333980337618,
+  "baseline": {
+    "n": 1618,
+    "wr": 41.10012360939431,
+    "net": 49.100070648479154,
+    "netPerT": 0.030346149968157696,
+    "maxDDr": 94.38499999999885,
+    "pf": 1.046201652966402
+  },
+  "cells": [
+    {
+      "label": "P",
+      "cfg": {
+        "period": 200,
+        "slopeLookbackBars": 0,
+        "touchLookbackBars": 0,
+        "touchTolerancePct": 0.35,
+        "maxTouchAgeBars": 3,
+        "maxExtensionPct": 0
+      },
+      "sideFilter": null,
+      "blocked": {
+        "n": 119,
+        "wr": 40.33613445378151,
+        "net": 0.16787500000055888,
+        "netPerT": 0.0014107142857189823,
+        "maxDDr": 12.282458333332999,
+        "pf": 1.0021183811761216,
+        "longs": 69,
+        "shorts": 50
+      },
+      "kept": {
+        "n": 1499,
+        "wr": 41.160773849232825,
+        "net": 48.932195648478526,
+        "netPerT": 0.032643225916263195,
+        "maxDDr": 87.33387499999897,
+        "pf": 1.0497537678957019
+      },
+      "blockedVsKept": {
+        "days": 59,
+        "diff": 0.006928940195804337,
+        "t": 0.0430668257134762,
+        "better": 26
+      },
+      "clearsFdrBar": false,
+      "verdicts": {
+        "wrong-side": 119
+      }
+    },
+    {
+      "label": "P+S",
+      "cfg": {
+        "period": 200,
+        "slopeLookbackBars": 20,
+        "touchLookbackBars": 0,
+        "touchTolerancePct": 0.35,
+        "maxTouchAgeBars": 3,
+        "maxExtensionPct": 0
+      },
+      "sideFilter": null,
+      "blocked": {
+        "n": 192,
+        "wr": 40.625,
+        "net": 8.0375416666675,
+        "netPerT": 0.0418621961805599,
+        "maxDDr": 16.116624999999747,
+        "pf": 1.063124698940277,
+        "longs": 112,
+        "shorts": 80
+      },
+      "kept": {
+        "n": 1426,
+        "wr": 41.164095371669,
+        "net": 41.06252898181168,
+        "netPerT": 0.028795602371536944,
+        "maxDDr": 82.23558333333064,
+        "pf": 1.0438980784340983
+      },
+      "blockedVsKept": {
+        "days": 71,
+        "diff": 0.0866328460404425,
+        "t": 0.5958171062053135,
+        "better": 34
+      },
+      "clearsFdrBar": false,
+      "verdicts": {
+        "slope-against": 73,
+        "wrong-side": 119
+      }
+    },
+    {
+      "label": "P+T(tight)",
+      "cfg": {
+        "period": 200,
+        "slopeLookbackBars": 0,
+        "touchLookbackBars": 20,
+        "touchTolerancePct": 0.35,
+        "maxTouchAgeBars": 3,
+        "maxExtensionPct": 0
+      },
+      "sideFilter": null,
+      "blocked": {
+        "n": 1323,
+        "wr": 40.816326530612244,
+        "net": 26.000445648478145,
+        "netPerT": 0.019652642213513337,
+        "maxDDr": 71.85954166666396,
+        "pf": 1.0297992295054932,
+        "longs": 651,
+        "shorts": 672
+      },
+      "kept": {
+        "n": 295,
+        "wr": 42.3728813559322,
+        "net": 23.09962500000108,
+        "netPerT": 0.0783038135593257,
+        "maxDDr": 32.46912499999958,
+        "pf": 1.1214406193046464
+      },
+      "blockedVsKept": {
+        "days": 78,
+        "diff": -0.05917628447743594,
+        "t": -0.4730494767674212,
+        "better": 37
+      },
+      "clearsFdrBar": false,
+      "verdicts": {
+        "no-touch": 1204,
+        "wrong-side": 119
+      }
+    },
+    {
+      "label": "P+T(loose)",
+      "cfg": {
+        "period": 200,
+        "slopeLookbackBars": 0,
+        "touchLookbackBars": 30,
+        "touchTolerancePct": 1,
+        "maxTouchAgeBars": 10,
+        "maxExtensionPct": 0
+      },
+      "sideFilter": null,
+      "blocked": {
+        "n": 966,
+        "wr": 40.89026915113871,
+        "net": 28.793362315143494,
+        "netPerT": 0.029806793286898028,
+        "maxDDr": 66.48933333333184,
+        "pf": 1.0452990967864555,
+        "longs": 503,
+        "shorts": 463
+      },
+      "kept": {
+        "n": 652,
+        "wr": 41.41104294478527,
+        "net": 20.306708333335667,
+        "netPerT": 0.03114525817996268,
+        "maxDDr": 66.51395833333252,
+        "pf": 1.047544854169808
+      },
+      "blockedVsKept": {
+        "days": 87,
+        "diff": -0.06879677808259055,
+        "t": -0.7952065410601185,
+        "better": 39
+      },
+      "clearsFdrBar": false,
+      "verdicts": {
+        "no-touch": 847,
+        "wrong-side": 119
+      }
+    },
+    {
+      "label": "P+S+T(loose)",
+      "cfg": {
+        "period": 200,
+        "slopeLookbackBars": 20,
+        "touchLookbackBars": 30,
+        "touchTolerancePct": 1,
+        "maxTouchAgeBars": 10,
+        "maxExtensionPct": 0
+      },
+      "sideFilter": null,
+      "blocked": {
+        "n": 1039,
+        "wr": 40.904716073147256,
+        "net": 36.663028981810456,
+        "netPerT": 0.03528684213841237,
+        "maxDDr": 51.38199999999832,
+        "pf": 1.0536237408350417,
+        "longs": 546,
+        "shorts": 493
+      },
+      "kept": {
+        "n": 579,
+        "wr": 41.45077720207254,
+        "net": 12.43704166666873,
+        "netPerT": 0.02148021013241577,
+        "maxDDr": 57.16254166666595,
+        "pf": 1.032813234477398
+      },
+      "blockedVsKept": {
+        "days": 87,
+        "diff": -0.008963040648607798,
+        "t": -0.10456118642041985,
+        "better": 42
+      },
+      "clearsFdrBar": false,
+      "verdicts": {
+        "slope-against": 73,
+        "no-touch": 847,
+        "wrong-side": 119
+      }
+    },
+    {
+      "label": "P+S+T+X(loose)",
+      "cfg": {
+        "period": 200,
+        "slopeLookbackBars": 20,
+        "touchLookbackBars": 30,
+        "touchTolerancePct": 1,
+        "maxTouchAgeBars": 10,
+        "maxExtensionPct": 3
+      },
+      "sideFilter": null,
+      "blocked": {
+        "n": 1058,
+        "wr": 40.737240075614366,
+        "net": 32.26182064847717,
+        "netPerT": 0.030493214223513393,
+        "maxDDr": 51.8266249999979,
+        "pf": 1.0462084085157506,
+        "longs": 557,
+        "shorts": 501
+      },
+      "kept": {
+        "n": 560,
+        "wr": 41.785714285714285,
+        "net": 16.83825000000201,
+        "netPerT": 0.03006830357143216,
+        "maxDDr": 55.604833333332735,
+        "pf": 1.0461887149571207
+      },
+      "blockedVsKept": {
+        "days": 87,
+        "diff": -0.03010198796871536,
+        "t": -0.34543370272561413,
+        "better": 39
+      },
+      "clearsFdrBar": false,
+      "verdicts": {
+        "slope-against": 73,
+        "no-touch": 847,
+        "wrong-side": 119,
+        "extended": 19
+      }
+    },
+    {
+      "label": "T(loose) longs",
+      "cfg": {
+        "period": 200,
+        "slopeLookbackBars": 0,
+        "touchLookbackBars": 30,
+        "touchTolerancePct": 1,
+        "maxTouchAgeBars": 10,
+        "maxExtensionPct": 0
+      },
+      "sideFilter": "LONG",
+      "blocked": {
+        "n": 503,
+        "wr": 43.33996023856859,
+        "net": 62.80977898180837,
+        "netPerT": 0.12487033594792916,
+        "maxDDr": 54.785958333332786,
+        "pf": 1.1987327964095924,
+        "longs": 503,
+        "shorts": 0
+      },
+      "kept": {
+        "n": 1115,
+        "wr": 40.08968609865471,
+        "net": -13.709708333329182,
+        "netPerT": -0.012295702541102405,
+        "maxDDr": 90.92249999999913,
+        "pf": 0.9816391769283573
+      },
+      "blockedVsKept": {
+        "days": 82,
+        "diff": -0.05773626510208681,
+        "t": -0.46348140344684485,
+        "better": 41
+      },
+      "clearsFdrBar": false,
+      "verdicts": {
+        "wrong-side": 69,
+        "no-touch": 434
+      }
+    },
+    {
+      "label": "T(loose) shorts",
+      "cfg": {
+        "period": 200,
+        "slopeLookbackBars": 0,
+        "touchLookbackBars": 30,
+        "touchTolerancePct": 1,
+        "maxTouchAgeBars": 10,
+        "maxExtensionPct": 0
+      },
+      "sideFilter": "SHORT",
+      "blocked": {
+        "n": 463,
+        "wr": 38.22894168466522,
+        "net": -34.016416666664846,
+        "netPerT": -0.07346958243340139,
+        "maxDDr": 57.04420833333282,
+        "pf": 0.8935577728430084,
+        "longs": 0,
+        "shorts": 463
+      },
+      "kept": {
+        "n": 1155,
+        "wr": 42.25108225108225,
+        "net": 83.11648731514406,
+        "netPerT": 0.07196232667977841,
+        "maxDDr": 74.15383333333244,
+        "pf": 1.1118423227444858
+      },
+      "blockedVsKept": {
+        "days": 75,
+        "diff": -0.19039064721446683,
+        "t": -1.6095938038024826,
+        "better": 32
+      },
+      "clearsFdrBar": false,
+      "verdicts": {
+        "no-touch": 413,
+        "wrong-side": 50
+      }
+    }
+  ],
+  "reSimulated": [
+    {
+      "label": "P",
+      "stats": {
+        "n": 1518,
+        "wr": 41.50197628458498,
+        "net": 62.311487315145335,
+        "netPerT": 0.04104841061603777,
+        "maxDDr": 87.07929166666564,
+        "pf": 1.0629269399131387
+      },
+      "deltaNetR": 13.211416666666182,
+      "deletedCohortNetR": 0.16787500000055888,
+      "refillNetR": 13.043541666665623,
+      "deltaNetPerT": 0.010702260647880074
+    },
+    {
+      "label": "P+T(loose)",
+      "stats": {
+        "n": 692,
+        "wr": 42.19653179190752,
+        "net": 36.403291666669126,
+        "netPerT": 0.05260591281310567,
+        "maxDDr": 69.0050416666658,
+        "pf": 1.0813835404004462
+      },
+      "deltaNetR": -12.696778981810027,
+      "deletedCohortNetR": 28.793362315143494,
+      "refillNetR": -41.490141296953524,
+      "deltaNetPerT": 0.022259762844947975
+    },
+    {
+      "label": "P+S+T+X(loose)",
+      "stats": {
+        "n": 605,
+        "wr": 42.14876033057851,
+        "net": 25.32100000000216,
+        "netPerT": 0.04185289256198704,
+        "maxDDr": 61.82404166666589,
+        "pf": 1.0646853653012016
+      },
+      "deltaNetR": -23.779070648476992,
+      "deletedCohortNetR": 32.26182064847717,
+      "refillNetR": -56.04089129695416,
+      "deltaNetPerT": 0.011506742593829347
+    }
+  ],
+  "randomControl": {
+    "arm": "P+T(loose)",
+    "nDeleted": 966,
+    "draws": 500,
+    "netBeatPct": 47.4,
+    "ddMatchPct": 90.2,
+    "rtBeatPct": 47.4
+  }
+}
