@@ -98,7 +98,18 @@ export const pruneH4ShadowCache = internalMutation({
       await ctx.db.delete(row._id);
       ubiDeleted++;
     }
-    return { deleted, cutoff, ubiDeleted };
+    // NVCT shadow cache follows the same bounded-retention rule. A config
+    // change creates a new key, so stale config rows must be reclaimed too.
+    const nvctRows = await ctx.db
+      .query("nvctShadowCache")
+      .withIndex("by_fetched", (q) => q.lt("fetchedAt", cutoff))
+      .take(MAX_DELETIONS_PER_RUN);
+    let nvctDeleted = 0;
+    for (const row of nvctRows) {
+      await ctx.db.delete(row._id);
+      nvctDeleted++;
+    }
+    return { deleted, cutoff, ubiDeleted, nvctDeleted };
   },
 });
 

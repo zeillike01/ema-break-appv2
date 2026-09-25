@@ -443,6 +443,21 @@ const schema = defineSchema(
       fetchedAt: v.number(),
     }).index("by_pair", ["pair"]).index("by_fetched", ["fetchedAt"]),
 
+    // ── NVCT SHADOW CACHE (2026-09-25) ──
+    // One reading per pair / 4h bar / NVCT config. The config key is part of
+    // the row because changing a threshold must invalidate a cached reading;
+    // the reading is only a label for the forward shadow record, never a gate.
+    nvctShadowCache: defineTable({
+      pair: v.string(),
+      configKey: v.string(),
+      barOpenTime: v.number(),
+      signal: v.optional(v.string()),
+      fetchedAt: v.number(),
+    })
+      .index("by_pair", ["pair"])
+      .index("by_pair_config", ["pair", "configKey"])
+      .index("by_fetched", ["fetchedAt"]),
+
     // ── UBI SHADOW CACHE (2026-09-23) ──
     // One shared Universe Breadth Index reading per 30-min bucket
     // (src/convex/ubiCache.ts): share of tracked pairs whose 15m EMA50 rose

@@ -128,6 +128,14 @@ const FIELDS: FieldDef[] = [
   // this line. -0.2 = the L1 replay's measured veto line; -1 effectively off.
   // The on/off kill-switch lives on the config row (ubiGateEnabled).
   { key: "ubiLongMax", label: "UBI gate - block LONGs below (‑1 = off)", type: "number", min: -1, max: 0, step: 0.05, group: "Filters" },
+  // NVCT shadow recorder (2026-09-25): 4h closed-bar tags only. No NVCT
+  // control on this panel blocks an entry; the 6-month sweep cleared 0/144
+  // arms at the promotion bar. norm=50 follows the spec's 1h+ guidance.
+  { key: "nvctNormPeriod", label: "NVCT 4h · norm SMA", type: "number", min: 5, max: 100, step: 1, group: "Filters" },
+  { key: "nvctAtrPeriod", label: "NVCT 4h · ATR SMA", type: "number", min: 5, max: 50, step: 1, group: "Filters" },
+  { key: "nvctAbsThresh", label: "NVCT · absorption threshold", type: "number", min: 0, max: 5, step: 0.05, group: "Filters" },
+  { key: "nvctImpThresh", label: "NVCT · impulse threshold", type: "number", min: 0, max: 5, step: 0.05, group: "Filters" },
+  { key: "nvctSmoothSpan", label: "NVCT · smoothing EMA (blank = off)", type: "number", min: 1, max: 20, step: 1, group: "Filters", emptyIsNull: true },
   // HTF gate EMA periods — see the HTF 1H gate section for what each vetoes.
   { key: "htfShortEma", label: "HTF gate EMA · short", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
   { key: "htfLongEma", label: "HTF gate EMA · long", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
@@ -250,6 +258,7 @@ export function StrategyConfigPanel() {
   // tracked pairs whose 15m EMA50 rose over 4h) is below `ubiLongMax`.
   // Wired into BOTH books on the user's call. Default ON, −0.2 threshold.
   const [ubiGateEnabled, setUbiGateEnabled] = useState(true);
+  // NVCT shadow recorder settings are persisted by the shared config save path.
   const [h4GateSaving, setH4GateSaving] = useState(false);
   const [h4GateFlash, setH4GateFlash] = useState<string | null>(null);
   // Hard EMA trend gates (2026-09-10, paper + live shared): LONG requires

@@ -57,6 +57,7 @@ import {
 } from "../lib/btc-beta";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiGateBlocks, ubiShadowTags } from "../lib/h4-shadow";
+import { nvctConfigFromSettings, nvctTag } from "../lib/nvct";
 import {
   lockstep3hShadowTags,
   lockstepShadowTags,
@@ -64,6 +65,7 @@ import {
   type LockstepState,
 } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
+import { getNvctShadowCached } from "./nvctShadowCache";
 import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 
 // ── Constants ──
@@ -560,6 +562,15 @@ export const updateConfig = mutation({
     // untouched — the lab measured shorts into broad downtrends as winners.
     ubiGateEnabled: v.optional(v.boolean()),
     ubiLongMax: v.optional(v.number()),
+    // NVCT (2026-09-25): record-only 4h tags. These settings affect the
+    // shadow read and its tag ONLY — there is intentionally no NVCT veto.
+    nvctShadowEnabled: v.optional(v.boolean()),
+    nvctNormPeriod: v.optional(v.number()),
+    nvctAtrPeriod: v.optional(v.number()),
+    nvctAbsThresh: v.optional(v.number()),
+    nvctImpThresh: v.optional(v.number()),
+    nvctSmoothSpan: v.optional(v.union(v.null(), v.number())),
+    nvctRequireBodyAgreement: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const { book, ...rest } = args;
@@ -944,6 +955,20 @@ async function processPair(
     // or scores: the tags ride on the decision record and the entry row so the
     // forward test can price each candidate filter at journal time.
     const h4Shadow = await getH4ShadowCached(ctx, pair);
+    // NVCT (2026-09-25): 4h closed-bar SHADOW tag only. The six-month sweep
+    // cleared 0/144 arms at the promotion bar, so this deliberately never
+    // calls nvctBlocksSide() and cannot reject a candidate.
+    const nvctConfig = nvctConfigFromSettings({
+      enabled: cfg.nvctShadowEnabled,
+      normPeriod: cfg.nvctNormPeriod,
+      atrPeriod: cfg.nvctAtrPeriod,
+      absThresh: cfg.nvctAbsThresh,
+      impThresh: cfg.nvctImpThresh,
+      smoothSpan: cfg.nvctSmoothSpan,
+      requireBodyAgreement: cfg.nvctRequireBodyAgreement,
+    });
+    const nvct = nvctConfig ? await getNvctShadowCached(ctx, pair, nvctConfig) : null;
+    const nvctTags = nvct ? [nvctTag(nvct.signal)] : [];
     const shadowRsi7 = rsi7FromCloses(closes);
     const shadowSide: "LONG" | "SHORT" | null =
       signal.side ?? (signal.longScore >= signal.shortScore ? "LONG" : "SHORT");
@@ -980,7 +1005,7 @@ async function processPair(
     const lsiTags = shadowSideForLsi != null ? lockstepShadowTags(lsi, shadowSideForLsi) : [];
     const lsi3hTags = shadowSideForLsi != null ? lockstep3hShadowTags(lsi3h, shadowSideForLsi) : [];
     const shadowFields = {
-      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags],
+      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags, ...nvctTags],
       // null readings stay null — a missing reading is never rendered as zero.
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),

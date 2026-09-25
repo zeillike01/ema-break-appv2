@@ -309,6 +309,21 @@ export interface StrategyConfig {
   ubiGateEnabled: boolean;
   /** Block LONGs when UBI < this. −0.2 = lab default; −1 = effectively off. */
   ubiLongMax: number;
+  /**
+   * NVCT — Net Volume Candle Tension (2026-09-25), SHADOW-ONLY instrumentation.
+   * Both books stamp the newest CLOSED 4h NVCT tag on candidates and entries;
+   * no NVCT setting is a veto. The six-month 4h sweep cleared no arm at the
+   * pre-committed promotion bar, so a blocking gate is intentionally absent.
+   * `nvctSmoothSpan: null` means no EMA; the 4h default uses the spec's
+   * higher-timeframe normPeriod=50.
+   */
+  nvctShadowEnabled: boolean;
+  nvctNormPeriod: number;
+  nvctAtrPeriod: number;
+  nvctAbsThresh: number;
+  nvctImpThresh: number;
+  nvctSmoothSpan: number | null;
+  nvctRequireBodyAgreement: boolean;
 }
 
 /**
@@ -528,6 +543,16 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // → 0.222 R/t, maxDD 1,284R → 960R, removed trades were ~flat (0.001 R/t).
   ubiGateEnabled: true,
   ubiLongMax: UBI_GATE_LONG_MAX,
+  // NVCT is measured as a 4h shadow tag, never as a gate. Defaults follow the
+  // user's 1h+ guidance (normPeriod 50); 4h was the only interval with full
+  // six-month cache coverage for the validation sweep.
+  nvctShadowEnabled: true,
+  nvctNormPeriod: 50,
+  nvctAtrPeriod: 14,
+  nvctAbsThresh: 1.5,
+  nvctImpThresh: 1.5,
+  nvctSmoothSpan: 3,
+  nvctRequireBodyAgreement: true,
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -707,6 +732,34 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       typeof c.ubiLongMax === "number" && Number.isFinite(c.ubiLongMax)
         ? c.ubiLongMax
         : DEFAULT_CONFIG.ubiLongMax,
+    // NVCT shadow recorder. The enabled flag is deliberately independent of
+    // any live gate: true records a tag, false omits the extra 4h cache read.
+    nvctShadowEnabled: c.nvctShadowEnabled !== false,
+    nvctNormPeriod:
+      typeof c.nvctNormPeriod === "number" && Number.isInteger(c.nvctNormPeriod) && c.nvctNormPeriod > 0
+        ? c.nvctNormPeriod
+        : DEFAULT_CONFIG.nvctNormPeriod,
+    nvctAtrPeriod:
+      typeof c.nvctAtrPeriod === "number" && Number.isInteger(c.nvctAtrPeriod) && c.nvctAtrPeriod > 0
+        ? c.nvctAtrPeriod
+        : DEFAULT_CONFIG.nvctAtrPeriod,
+    nvctAbsThresh:
+      typeof c.nvctAbsThresh === "number" && Number.isFinite(c.nvctAbsThresh) && c.nvctAbsThresh >= 0
+        ? c.nvctAbsThresh
+        : DEFAULT_CONFIG.nvctAbsThresh,
+    nvctImpThresh:
+      typeof c.nvctImpThresh === "number" && Number.isFinite(c.nvctImpThresh) && c.nvctImpThresh >= 0
+        ? c.nvctImpThresh
+        : DEFAULT_CONFIG.nvctImpThresh,
+    // null is a meaningful user choice: no smoothing. Undefined/non-finite
+    // falls back to the default rather than silently disabling the EMA.
+    nvctSmoothSpan:
+      c.nvctSmoothSpan === null
+        ? null
+        : typeof c.nvctSmoothSpan === "number" && Number.isInteger(c.nvctSmoothSpan) && c.nvctSmoothSpan > 0
+          ? c.nvctSmoothSpan
+          : DEFAULT_CONFIG.nvctSmoothSpan,
+    nvctRequireBodyAgreement: c.nvctRequireBodyAgreement !== false,
   };
 }
 

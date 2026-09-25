@@ -47,8 +47,10 @@ import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiGateBlocks, ubiShadowTags } from "../lib/h4-shadow";
+import { nvctConfigFromSettings, nvctTag } from "../lib/nvct";
 import { lockstep3hShadowTags, lockstepShadowTags, universeLsi3h, type LockstepState } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
+import { getNvctShadowCached } from "./nvctShadowCache";
 import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 import { buildTradeEnrichment } from "./paperTrading";
 import { estimateBtcBeta, netBtcBeta, signedBeta, betaCapBlocks, BTC_BETA_FALLBACK } from "../lib/btc-beta";
@@ -1396,7 +1398,19 @@ async function processPairLive(
       };
     }
 
-    const h4Shadow=await getH4ShadowCached(ctx,pair), shadowRsi7=rsi7FromCloses(closes), shadowPullback=extAtrApprox(signal.side,closes[closes.length-1]??0,signal.emaSlow,metrics.atrPct)<PULLBACK_EXT_ATR, shadow=evalShadowTags({h4:h4Shadow,rsi7:shadowRsi7,pullback:shadowPullback}), ubiTags=ubiShadowTags(ubiState?.value!=null?{value:ubiState.value,pairs:ubiState.pairs??0,computedAt:ubiState.computedAt}:null,signal.side), lsi=(lsiState??(ubiState as {lsi?:LockstepState|null}|null|undefined)?.lsi??null) as LockstepState|null, lsi3h=universeLsi3h(lsi3hState,ubiState), lsiTags=lockstepShadowTags(lsi,signal.side), shadowFields:any={shadowTags:[...shadow.tags,...ubiTags,...lsiTags,...lockstep3hShadowTags(lsi3h,signal.side)]}; if(shadow.h4RangePct!=null)shadowFields.shadowH4RangePct=shadow.h4RangePct; if(shadow.h4VolLog2!=null)shadowFields.shadowH4VolLog2=shadow.h4VolLog2; if(shadow.rsi7!=null)shadowFields.shadowRsi7=shadow.rsi7; if(ubiState?.value!=null)shadowFields.ubiAtDecision=ubiState.value; if(lsi)shadowFields.lockstepAtDecision=lsi.value; if(lsi3h)Object.assign(shadowFields,{lockstep3hAtDecision:lsi3h.value,lockstep3hComputedAt:lsi3h.computedAt});
+    // NVCT (2026-09-25): forward-test label only. No NVCT veto is wired here
+    // because the six-month 4h sweep cleared none of its 144 arms.
+    const nvctConfig = nvctConfigFromSettings({
+      enabled: cfg.nvctShadowEnabled,
+      normPeriod: cfg.nvctNormPeriod,
+      atrPeriod: cfg.nvctAtrPeriod,
+      absThresh: cfg.nvctAbsThresh,
+      impThresh: cfg.nvctImpThresh,
+      smoothSpan: cfg.nvctSmoothSpan,
+      requireBodyAgreement: cfg.nvctRequireBodyAgreement,
+    });
+    const nvct = nvctConfig ? await getNvctShadowCached(ctx, pair, nvctConfig) : null;
+    const h4Shadow=await getH4ShadowCached(ctx,pair), shadowRsi7=rsi7FromCloses(closes), shadowPullback=extAtrApprox(signal.side,closes[closes.length-1]??0,signal.emaSlow,metrics.atrPct)<PULLBACK_EXT_ATR, shadow=evalShadowTags({h4:h4Shadow,rsi7:shadowRsi7,pullback:shadowPullback}), ubiTags=ubiShadowTags(ubiState?.value!=null?{value:ubiState.value,pairs:ubiState.pairs??0,computedAt:ubiState.computedAt}:null,signal.side), lsi=(lsiState??(ubiState as {lsi?:LockstepState|null}|null|undefined)?.lsi??null) as LockstepState|null, lsi3h=universeLsi3h(lsi3hState,ubiState), lsiTags=lockstepShadowTags(lsi,signal.side), shadowFields:any={shadowTags:[...shadow.tags,...ubiTags,...lsiTags,...lockstep3hShadowTags(lsi3h,signal.side),...(nvct ? [nvctTag(nvct.signal)] : [])]}; if(shadow.h4RangePct!=null)shadowFields.shadowH4RangePct=shadow.h4RangePct; if(shadow.h4VolLog2!=null)shadowFields.shadowH4VolLog2=shadow.h4VolLog2; if(shadow.rsi7!=null)shadowFields.shadowRsi7=shadow.rsi7; if(ubiState?.value!=null)shadowFields.ubiAtDecision=ubiState.value; if(lsi)shadowFields.lockstepAtDecision=lsi.value; if(lsi3h)Object.assign(shadowFields,{lockstep3hAtDecision:lsi3h.value,lockstep3hComputedAt:lsi3h.computedAt});
 
     const h4GateBlock = h4GateBlocks({ h4: h4Shadow, extAtr: extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct), rsi7: shadowRsi7, side: signal.side, cfg: { h4VolClimaxBlock: cfg.h4VolClimaxBlock, h4PullbackBigBlock: cfg.h4PullbackBigBlock, h4PullbackDeadBlock: cfg.h4PullbackDeadBlock, rsiHeatMax: cfg.rsiHeatMax } });
     if (h4GateBlock) return { pair, result: `${pair}: ${signal.side} blocked — ${h4GateBlock}`, entered: false };

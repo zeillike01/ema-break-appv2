@@ -71,6 +71,13 @@ type Config = {
   trailLockStartR?: number;
   ubiGateEnabled?: boolean;
   ubiLongMax?: number;
+  nvctShadowEnabled?: boolean;
+  nvctNormPeriod?: number;
+  nvctAtrPeriod?: number;
+  nvctAbsThresh?: number;
+  nvctImpThresh?: number;
+  nvctSmoothSpan?: number | null;
+  nvctRequireBodyAgreement?: boolean;
 };
 type UbiCache = {
   value?: number;
@@ -116,6 +123,7 @@ console.log(`  breaker               ${account.liveBreakerEnabled ? "enabled" : 
 console.log(`  last probe            ${account.lastProbeOk ? "ok" : "FAILED"} (${fmtAge(account.lastProbeAt)})`);
 console.log(`  last scan             ${fmtAge(account.lastScanAt)} · ${account.lastScanAt ? new Date(account.lastScanAt).toISOString().slice(0, 16) + "Z" : "never"}`);
 console.log(`  maxNetBtcBeta         ${liveCfg.maxNetBtcBeta ?? 0} ${liveCfg.maxNetBtcBeta ? "" : "(OFF — measured null, 2026-09-23)"}`);
+console.log(`  NVCT shadow           ${liveCfg.nvctShadowEnabled === false ? "OFF" : "ON"} · 4h tags only · never blocks (0/144 sweep arms cleared the promotion bar)`);
 
 // ── 2 · REGIME ───────────────────────────────────────────────────────────────
 const regime = runJson<Regime>(`bunx convex run btcRegimeCache:getBtcRegime`);
