@@ -31,6 +31,7 @@
     "lab:atier": "bun run src/lib/run-quality-tier-lab.ts",
     "lab:livetier": "bun run src/lib/run-live-tier-lab.ts",
     "lab:profile": "bun run src/lib/run-live-profile-lab.ts",
+    "lab:liveedge": "bun run src/lib/run-live-edge-lab.ts",
     "lab:layer2-diagnosis": "bun run src/lib/run-layer2-loss-diagnosis.ts",
     "lab:confluence-veto": "bun run src/lib/run-confluence-veto-lab.ts",
     "backtest:chopgate": "bun run src/lib/run-4h-chop-gate-lab.ts",

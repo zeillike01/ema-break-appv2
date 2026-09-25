@@ -1,0 +1,479 @@
+{
+  "generatedAt": "2026-09-25T23:57:32.885Z",
+  "baseline": {
+    "n": 581,
+    "wr": 48.19277108433735,
+    "net": 176.86012232890914,
+    "rPerT": 0.3044064067623221,
+    "pf": 1.5747443985525031,
+    "maxDD": 30.92711128791305
+  },
+  "concentration": [
+    {
+      "label": "hour UTC",
+      "buckets": 24,
+      "bucketsHit": 24,
+      "maxBucket": 8,
+      "bestKey": "09:00",
+      "bestLift": 2.27,
+      "bestN": 16,
+      "top3Share": 39
+    },
+    {
+      "label": "session",
+      "buckets": 5,
+      "bucketsHit": 5,
+      "maxBucket": 24,
+      "bestKey": "ny",
+      "bestLift": 1.3,
+      "bestN": 123,
+      "top3Share": 83
+    },
+    {
+      "label": "coin",
+      "buckets": 31,
+      "bucketsHit": 24,
+      "maxBucket": 12,
+      "bestKey": "PUMP",
+      "bestLift": 1.87,
+      "bestN": 35,
+      "top3Share": 41
+    },
+    {
+      "label": "DAY",
+      "buckets": 13,
+      "bucketsHit": 11,
+      "maxBucket": 24,
+      "bestKey": "2026-09-19",
+      "bestLift": 2.23,
+      "bestN": 26,
+      "top3Share": 83
+    }
+  ],
+  "dayTable": [
+    {
+      "day": "2026-09-13",
+      "n": 1,
+      "net": -1.02,
+      "rPerT": -1.02,
+      "bestR": -1.02,
+      "inTop": 0,
+      "winners": 0
+    },
+    {
+      "day": "2026-09-14",
+      "n": 12,
+      "net": 1.17,
+      "rPerT": 0.097,
+      "bestR": 1.67,
+      "inTop": 0,
+      "winners": 5
+    },
+    {
+      "day": "2026-09-15",
+      "n": 16,
+      "net": 8.51,
+      "rPerT": 0.532,
+      "bestR": 2,
+      "inTop": 2,
+      "winners": 9
+    },
+    {
+      "day": "2026-09-16",
+      "n": 14,
+      "net": -6.03,
+      "rPerT": -0.431,
+      "bestR": 2,
+      "inTop": 1,
+      "winners": 3
+    },
+    {
+      "day": "2026-09-17",
+      "n": 50,
+      "net": 29.52,
+      "rPerT": 0.59,
+      "bestR": 2,
+      "inTop": 8,
+      "winners": 29
+    },
+    {
+      "day": "2026-09-18",
+      "n": 84,
+      "net": 51.85,
+      "rPerT": 0.617,
+      "bestR": 2,
+      "inTop": 4,
+      "winners": 51
+    },
+    {
+      "day": "2026-09-19",
+      "n": 26,
+      "net": -2.7,
+      "rPerT": -0.104,
+      "bestR": 2,
+      "inTop": 8,
+      "winners": 8
+    },
+    {
+      "day": "2026-09-20",
+      "n": 64,
+      "net": 28.4,
+      "rPerT": 0.444,
+      "bestR": 3.16,
+      "inTop": 16,
+      "winners": 33
+    },
+    {
+      "day": "2026-09-21",
+      "n": 136,
+      "net": 70.13,
+      "rPerT": 0.516,
+      "bestR": 3.91,
+      "inTop": 24,
+      "winners": 74
+    },
+    {
+      "day": "2026-09-22",
+      "n": 74,
+      "net": 2,
+      "rPerT": 0.027,
+      "bestR": 3.35,
+      "inTop": 6,
+      "winners": 30
+    },
+    {
+      "day": "2026-09-23",
+      "n": 31,
+      "net": -13.47,
+      "rPerT": -0.434,
+      "bestR": 2.07,
+      "inTop": 1,
+      "winners": 7
+    },
+    {
+      "day": "2026-09-24",
+      "n": 49,
+      "net": 5.39,
+      "rPerT": 0.11,
+      "bestR": 2.66,
+      "inTop": 8,
+      "winners": 20
+    },
+    {
+      "day": "2026-09-25",
+      "n": 24,
+      "net": 3.11,
+      "rPerT": 0.13,
+      "bestR": 2.47,
+      "inTop": 2,
+      "winners": 11
+    }
+  ],
+  "topNet": 182.5356359987857,
+  "topN": 80,
+  "note": "The top-80 cut selects trades above 1.485R, which is 72% of all winners. It measures tail fatness, not quality: 2026-09-18 has R/t 0.721 with 1 trade in the top 80.",
+  "breaker": {
+    "arms": [
+      {
+        "threshold": -1,
+        "halts": 10,
+        "haltedTrades": 332,
+        "cutPct": 57.1,
+        "n": 239,
+        "wr": 56.48535564853556,
+        "net": 130.1800998098093,
+        "rPerT": 0.5446866100828841,
+        "pf": 2.22433537470796,
+        "maxDD": 23.089725907128795,
+        "half1": {
+          "n": 100,
+          "net": 60.36,
+          "rPerT": 0.604
+        },
+        "half2": {
+          "n": 139,
+          "net": 69.82,
+          "rPerT": 0.502
+        },
+        "halvesPositive": true,
+        "nullTradePctile": 100,
+        "nullDayPctile": 99.8,
+        "nullDayP95": 112.44,
+        "rPerDD": -5.96
+      },
+      {
+        "threshold": -1.5,
+        "halts": 9,
+        "haltedTrades": 308,
+        "cutPct": 53,
+        "n": 264,
+        "wr": 53.03030303030303,
+        "net": 119.61749268008407,
+        "rPerT": 0.45309656318213665,
+        "pf": 1.943106829157102,
+        "maxDD": 23.08972590712878,
+        "half1": {
+          "n": 121,
+          "net": 53.88,
+          "rPerT": 0.445
+        },
+        "half2": {
+          "n": 143,
+          "net": 65.74,
+          "rPerT": 0.46
+        },
+        "halvesPositive": true,
+        "nullTradePctile": 98.5,
+        "nullDayPctile": 96.5,
+        "nullDayP95": 115.96,
+        "rPerDD": -7.3
+      },
+      {
+        "threshold": -2,
+        "halts": 9,
+        "haltedTrades": 308,
+        "cutPct": 53,
+        "n": 264,
+        "wr": 53.03030303030303,
+        "net": 119.61749268008407,
+        "rPerT": 0.45309656318213665,
+        "pf": 1.943106829157102,
+        "maxDD": 23.08972590712878,
+        "half1": {
+          "n": 121,
+          "net": 53.88,
+          "rPerT": 0.445
+        },
+        "half2": {
+          "n": 143,
+          "net": 65.74,
+          "rPerT": 0.46
+        },
+        "halvesPositive": true,
+        "nullTradePctile": 97.3,
+        "nullDayPctile": 96,
+        "nullDayP95": 115.96,
+        "rPerDD": -7.3
+      },
+      {
+        "threshold": -2.5,
+        "halts": 8,
+        "haltedTrades": 255,
+        "cutPct": 43.9,
+        "n": 318,
+        "wr": 52.83018867924528,
+        "net": 142.04875934675053,
+        "rPerT": 0.4466942117822344,
+        "pf": 1.9259891641521398,
+        "maxDD": 23.08972590712878,
+        "half1": {
+          "n": 171,
+          "net": 80.39,
+          "rPerT": 0.47
+        },
+        "half2": {
+          "n": 147,
+          "net": 61.66,
+          "rPerT": 0.419
+        },
+        "halvesPositive": true,
+        "nullTradePctile": 99.5,
+        "nullDayPctile": 96,
+        "nullDayP95": 137.73,
+        "rPerDD": -4.44
+      },
+      {
+        "threshold": -3,
+        "halts": 8,
+        "haltedTrades": 255,
+        "cutPct": 43.9,
+        "n": 318,
+        "wr": 52.83018867924528,
+        "net": 142.04875934675053,
+        "rPerT": 0.4466942117822344,
+        "pf": 1.9259891641521398,
+        "maxDD": 23.08972590712878,
+        "half1": {
+          "n": 171,
+          "net": 80.39,
+          "rPerT": 0.47
+        },
+        "half2": {
+          "n": 147,
+          "net": 61.66,
+          "rPerT": 0.419
+        },
+        "halvesPositive": true,
+        "nullTradePctile": 99.5,
+        "nullDayPctile": 94.5,
+        "nullDayP95": 149.97,
+        "rPerDD": -4.44
+      },
+      {
+        "threshold": -4,
+        "halts": 7,
+        "haltedTrades": 227,
+        "cutPct": 39.1,
+        "n": 347,
+        "wr": 51.5850144092219,
+        "net": 140.04223876053166,
+        "rPerT": 0.4035799387911575,
+        "pf": 1.815284925027822,
+        "maxDD": 23.089725907128766,
+        "half1": {
+          "n": 175,
+          "net": 76.29,
+          "rPerT": 0.436
+        },
+        "half2": {
+          "n": 172,
+          "net": 63.75,
+          "rPerT": 0.371
+        },
+        "halvesPositive": true,
+        "nullTradePctile": 96.8,
+        "nullDayPctile": 94.3,
+        "nullDayP95": 141.81,
+        "rPerDD": -4.7
+      },
+      {
+        "threshold": -5,
+        "halts": 7,
+        "haltedTrades": 192,
+        "cutPct": 33,
+        "n": 382,
+        "wr": 49.21465968586388,
+        "net": 131.44805149729638,
+        "rPerT": 0.3441048468515612,
+        "pf": 1.6630361087082761,
+        "maxDD": 23.089725907128795,
+        "half1": {
+          "n": 194,
+          "net": 70.91,
+          "rPerT": 0.365
+        },
+        "half2": {
+          "n": 188,
+          "net": 60.54,
+          "rPerT": 0.322
+        },
+        "halvesPositive": true,
+        "nullTradePctile": 78,
+        "nullDayPctile": 78.5,
+        "nullDayP95": 156.76,
+        "rPerDD": -5.79
+      },
+      {
+        "threshold": -6,
+        "halts": 5,
+        "haltedTrades": 170,
+        "cutPct": 29.3,
+        "n": 406,
+        "wr": 48.76847290640394,
+        "net": 134.57876053813945,
+        "rPerT": 0.3314747796505898,
+        "pf": 1.632783428584618,
+        "maxDD": 23.089725907128766,
+        "half1": {
+          "n": 207,
+          "net": 77.23,
+          "rPerT": 0.373
+        },
+        "half2": {
+          "n": 199,
+          "net": 57.35,
+          "rPerT": 0.288
+        },
+        "halvesPositive": true,
+        "nullTradePctile": 71.3,
+        "nullDayPctile": 76.5,
+        "nullDayP95": 161.41,
+        "rPerDD": -5.39
+      },
+      {
+        "threshold": -8,
+        "halts": 3,
+        "haltedTrades": 95,
+        "cutPct": 16.4,
+        "n": 483,
+        "wr": 47.4120082815735,
+        "net": 134.99745510447264,
+        "rPerT": 0.2794978366552228,
+        "pf": 1.5197673653636035,
+        "maxDD": 24.82776458241773,
+        "half1": {
+          "n": 210,
+          "net": 74.18,
+          "rPerT": 0.353
+        },
+        "half2": {
+          "n": 273,
+          "net": 60.82,
+          "rPerT": 0.223
+        },
+        "halvesPositive": true,
+        "nullTradePctile": 17,
+        "nullDayPctile": 53,
+        "nullDayP95": 180.75,
+        "rPerDD": -6.86
+      },
+      {
+        "threshold": -10,
+        "halts": 2,
+        "haltedTrades": 35,
+        "cutPct": 6,
+        "n": 544,
+        "wr": 48.161764705882355,
+        "net": 166.52279313345747,
+        "rPerT": 0.30610807561297326,
+        "pf": 1.5778195026550061,
+        "maxDD": 28.825706144148228,
+        "half1": {
+          "n": 267,
+          "net": 109.7,
+          "rPerT": 0.411
+        },
+        "half2": {
+          "n": 277,
+          "net": 56.82,
+          "rPerT": 0.205
+        },
+        "halvesPositive": true,
+        "nullTradePctile": 51,
+        "nullDayPctile": 55.8,
+        "nullDayP95": 187.22,
+        "rPerDD": -4.92
+      }
+    ],
+    "best": {
+      "threshold": -1,
+      "halts": 10,
+      "haltedTrades": 332,
+      "cutPct": 57.1,
+      "n": 239,
+      "wr": 56.48535564853556,
+      "net": 130.1800998098093,
+      "rPerT": 0.5446866100828841,
+      "pf": 2.22433537470796,
+      "maxDD": 23.089725907128795,
+      "half1": {
+        "n": 100,
+        "net": 60.36,
+        "rPerT": 0.604
+      },
+      "half2": {
+        "n": 139,
+        "net": 69.82,
+        "rPerT": 0.502
+      },
+      "halvesPositive": true,
+      "nullTradePctile": 100,
+      "nullDayPctile": 99.8,
+      "nullDayP95": 112.44,
+      "rPerDD": -5.96
+    },
+    "midDay": "2026-09-21",
+    "nullArms": 400,
+    "method": "Halt the book for the remainder of any UTC day once realized R <= threshold. Two nulls: random trades of the same count, and whole random days to the same count. A daily breaker can only skip whole days, so the day null is the fair one."
+  }
+}
