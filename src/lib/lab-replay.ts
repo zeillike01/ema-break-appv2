@@ -3,7 +3,8 @@
  *
  * Owns everything the labs must do identically so their entry sets are
  * comparable byte-for-byte:
- *   - L1 snapshot archive loading (data/lab/2sided-l1, paged, cached on disk)
+ *   - L1 snapshot archive loading (shared src/lib/l1-archive.ts: paged, cached
+ *     on disk, tail page always re-fetched so a growing archive is picked up)
  *   - paper config loading (data/lab/2sided-config.json, else getConfig)
  *   - the per-bar BASE pass: one computeLayer2Signal call with the exhaustion
  *     guards OFF (trend gates + funding as-shipped) — every lab arm is then a
@@ -23,6 +24,7 @@ import path from "node:path";
 
 import { getCachedKlines, type CachedKline } from "./kline-cache";
 import { candFeatures } from "./candidate-score";
+import { loadL1Ticks, type L1PairRow, type L1Tick } from "./l1-archive";
 import {
   computeLayer2Signal,
   resolveFundingRate,
@@ -31,51 +33,18 @@ import {
 } from "./layer2-signal";
 
 export const LAB_DIR = path.join(process.cwd(), "data", "lab");
-export const L1_DIR = path.join(LAB_DIR, "2sided-l1");
 export const CONFIG_JSON = path.join(LAB_DIR, "2sided-config.json");
 
 export const EMA_KLINE_BARS = 400; // strategyEngine.EMA_KLINE_BARS
 export const MIN_BARS = 60; // strategyEngine.EMA_MIN_BARS
 export const L1_MAX_STALE_MS = 20 * 60_000;
 export const FWD_BARS = 192; // 48h of 15m — every outcome fully resolved
-export const L1_LIMIT = 576;
 export const MIN_N = 30; // a cut/curve arm below this is reported but cannot win
 export const CONTROL_DRAWS = 500;
 
-// ── L1 archive ───────────────────────────────────────────────────────────────
-
-export type L1PairRow = [string, number, number, number, number, number, number, number, number];
-export type L1Tick = [number, L1PairRow[]];
-export type L1Page = { rows: L1Tick[]; count: number; nextStart: number | null };
-
-export function loadL1Ticks(verbose: boolean): L1Tick[] {
-  fs.mkdirSync(L1_DIR, { recursive: true });
-  const merged: L1Tick[] = [];
-  let start = 0;
-  for (let page = 0; page < 400; page++) {
-    const file = path.join(L1_DIR, `p${String(page).padStart(3, "0")}.json`);
-    let payload: L1Page;
-    if (fs.existsSync(file)) {
-      payload = JSON.parse(fs.readFileSync(file, "utf8")) as L1Page;
-    } else {
-      const out = execSync(
-        `bunx convex run marketData:exportLayer1Ticks '{"startMs":${start},"endMs":99999999999999,"limit":${L1_LIMIT}}'`,
-        { cwd: process.cwd(), encoding: "utf8", maxBuffer: 512 * 1024 * 1024 },
-      );
-      payload = JSON.parse(out) as L1Page;
-      fs.writeFileSync(file, JSON.stringify(payload));
-      if (verbose && payload.count > 0) {
-        const t = payload.rows[payload.rows.length - 1]![0];
-        console.log(`  fetched page ${page}: ${payload.count} ticks -> ${new Date(t).toISOString()}`);
-      }
-    }
-    for (const row of payload.rows) merged.push(row);
-    if (payload.nextStart == null) break;
-    start = payload.nextStart;
-  }
-  merged.sort((a, b) => a[0] - b[0]);
-  return merged;
-}
+// ── L1 archive (shared loader; see src/lib/l1-archive.ts for the tail fence) ──
+export { L1_DIR, L1_LIMIT, loadL1Ticks } from "./l1-archive";
+export type { L1Page, L1PairRow, L1Tick } from "./l1-archive";
 
 export function loadConfig(): StrategyConfig {
   const raw = fs.existsSync(CONFIG_JSON)

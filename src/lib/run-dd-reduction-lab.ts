@@ -103,8 +103,14 @@ type Row = { bar: BaseBar; side: "LONG" | "SHORT"; r: number };
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  console.log("═══ DD-REDUCTION LAB · L1 09-05 → 09-22 · shipped base + rlock exit ═══");
+  console.log("═══ DD-REDUCTION LAB · shipped base + rlock exit ═══");
   const rep = await buildBaseBars();
+  const days = (rep.t1 - rep.t0) / 86_400_000;
+  // The span is printed, never hard-coded: the archive grows (see
+  // src/lib/l1-archive.ts) and a frozen label is how a stale sample hides.
+  console.log(
+    `L1 ${new Date(rep.t0).toISOString()} → ${new Date(rep.t1).toISOString()} (${days.toFixed(1)} d)`,
+  );
   console.log(`bars: ${rep.bars.length} · base entries: ${rep.bars.filter((b) => b.baseSide != null).length} · ${((Date.now() - t0) / 1000).toFixed(1)}s\n`);
 
   const rows: Row[] = [];

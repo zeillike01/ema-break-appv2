@@ -57,10 +57,14 @@ function mulberry32(seed: number): () => number {
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  console.log("═══ FUNDING-EXTREME LAB · L1 window 2026-09-05 → 09-22 · shipped base + rlock exit ═══");
+  console.log("═══ FUNDING-EXTREME LAB · shipped base + rlock exit ═══");
   const rep = await buildBaseBars();
   console.log(
     `bars: ${rep.bars.length} · scored: ${rep.scored} · series: ${rep.seriesSize} pairs · staleSkipped ${rep.staleSkipped} · noFeature ${rep.noFeature} · ${((Date.now() - t0) / 1000).toFixed(1)}s`,
+  );
+  // Printed, never hard-coded — the L1 archive grows (src/lib/l1-archive.ts).
+  console.log(
+    `L1 ${new Date(rep.t0).toISOString()} → ${new Date(rep.t1).toISOString()} (${((rep.t1 - rep.t0) / 86_400_000).toFixed(1)} d)`,
   );
 
   // Entry = the shipped base side's exit (guards-off base pass → the side the

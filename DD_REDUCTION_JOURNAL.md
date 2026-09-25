@@ -99,6 +99,48 @@ free lunch; you choose between shallower equity and fewer trades.
 4. **Don't ship** the daily soft stop or DD throttle as replayed — their
    replay gains are artifacts of deleting days, not skill.
 
+## Re-run 2026-09-25 — same verdicts on 50% more entries
+
+The two fences that held every lab on a frozen window were fixed the same day (see
+L1_ARCHIVE_FENCE_JOURNAL.md), so this lab was re-run: 42,720 bars and **30,168 base entries**
+instead of 20,124, over L1 2026-09-05 07:52 → 09-25 02:45 (19.8 d). Base book: net **+6,178.34R**,
+R/t **0.20**, WR 44.5%, PF 1.37, maxDD 1,284.02R.
+
+**ARM A (UBI) — the shape is identical, the bar is still not cleared.**
+
+| UBI at entry | n | R/t | WR | PF |
+|---|---|---|---|---|
+| ≤ −0.5 (broad down) | 5,423 | +0.02 | 37.8% | 1.03 |
+| −0.5..−0.2 | 3,789 | +0.21 | 44.2% | 1.38 |
+| −0.2..+0.2 (chop) | 5,968 | +0.05 | 38.8% | 1.09 |
+| +0.2..+0.5 | 3,111 | +0.04 | 38.8% | 1.07 |
+| ≥ +0.5 (broad up) | 11,877 | **+0.41** | **52.1%** | **1.88** |
+
+The money is still made in broad-up tape. Side-split, again: **LONG with UBI < −0.2 → 0.00 R/t**
+(n=2,307) against 0.44 for UBI ≥ +0.2 (n=11,501); **SHORT with UBI < −0.2 → 0.13** (n=6,905)
+against −0.03 for UBI ≥ +0.2 (n=3,487). And the veto arms fail their bar again, exactly where
+they failed before:
+
+| arm | kept | deleted | deleted R/t | t | maxDD (base 1,284.02) |
+|---|---|---|---|---|---|
+| veto UBI < −0.2 (both sides) | 20,956 | 9,212 | 0.10 | 0.59 | 683.05 |
+| veto UBI < −0.5 (both sides) | 24,745 | 5,423 | 0.02 | 1.59 | **517.52** |
+| veto UBI < −0.2 (long only) | 27,861 | 2,307 | 0.00 | 0.96 | 959.52 |
+| veto UBI < −0.5 (long only) | 29,179 | 989 | −0.05 | 0.66 | 1,198.27 |
+
+So the one arm that halves maxDD (517 vs 1,284) is still the one whose paired-t (1.59) misses the
+bar, and the long-side alignment read that looks cleanest in the buckets still needs the forward
+test it was left to. **Nothing to promote.**
+
+**ARM B — still an artifact.** stop −6R/day: kept 8,625, blocked 21,543, R/t 0.63, maxDD 105.67,
+paired-t **−3.31**. stop −10R/day: R/t 0.58, maxDD 121.42, t **−3.77**. The negative t is the
+tell: the arm deletes days, not losses. Not shippable, unchanged.
+
+**ARM C — still a trade-off, not a lever.** pause ≥ 12R off peak: kept 804 of 30,168 entries,
+maxDD exactly 12.00R, net 494.76R instead of 6,178.34R. Appending three days to the window left
+ARM C's maxDD identical to the 17-day run, which is what a *hard* cap does — it truncates the
+same peak-to-trough at the same place rather than removing the losses that created it.
+
 ## Config impact
 
 None. Lab-only. `lab:dd` command + `data/lab/dd-reduction-lab.json`.

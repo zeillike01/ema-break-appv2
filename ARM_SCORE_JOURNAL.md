@@ -1,6 +1,7 @@
 # Arm Score Journal — an entry score whose target is the event that pays
 
 **Run:** 2026-09-25 · `bun run lab:armscore` · raw output in `data/lab/arm-score-lab.json`
+**Re-run:** 2026-09-25 on the extended 19-day archive — see *Re-run* before the verdict summary.
 **Code:** `src/lib/run-score.ts` (score + fit, 18 tests in `run-score.test.ts`) · `src/lib/run-arm-score-lab.ts`
 **Harness:** `src/lib/lab-replay.ts` — `simulateExitDetailed` (the shipped exit PLUS the
 realised peak) now wired into `buildBaseBars`, so every base bar carries `longPeak`/`shortPeak`.
@@ -159,7 +160,77 @@ Promotion bar on the pre-declared headline arm:
   else here. If a drawdown-focused entry cut is ever revisited, that is where to look first.
 - The precondition for any future entry-score work is more days of archive, not more weights.
   At 17 days of L1 and a 48h outcome horizon the lab has 14 scoreable days, and every split of
-  14 days has 5–12 test days in it.
+  14 days has 5–12 test days in it. **That precondition was met the same day and did not change
+  the answer — see the Re-run section.**
+
+## Re-run 2026-09-25 — the precondition met (19 d), verdict unchanged
+
+This journal ended by naming the precondition for any future entry-score work: *more days of
+archive, not more weights*. Both fences holding the window shut were then fixed — the shared L1
+loader no longer trusts a cached `nextStart: null`, and the kline cache was topped up to 09-25
+(see L1_ARCHIVE_FENCE_JOURNAL.md). Same lab, same code, same pre-declared arm (`score ≥ train
+median`), **19 scoreable days instead of 14**.
+
+| | first run | re-run |
+|---|---|---|
+| L1 archive | 09-05 07:52 → 09-22 07:35 (17.0 d) | → 09-25 02:45 (19.8 d) |
+| scoreable days | 14 (train 9 / test 5) | **19 (train 13 / test 6)** |
+| gated entries | 5,616 | **8,525** |
+| OOS pool / walk-forward | 2,322 / 5,111 over 12 d | **3,217 / 8,020 over 17 d** |
+| ARM base rate (peak ≥ 1.5R) | 43.8% | 42.0% |
+
+**Part 2 — OOS ranking (unseen days).** Still inverted: Q1 (lowest score) 45.4% armed / 0.29
+R/t, Q5 (highest) 35.1% / 0.10. Day-paired t on top-half vs bottom-half: **−1.49** over 6 days
+(was −1.76 over 5).
+
+**Part 3 — the sweep (OOS; every arm filters the same 3,217 entries).**
+
+| arm | n | netR | R/t | maxDD | stops% | keep% | armed% |
+|---|---|---|---|---|---|---|---|
+| **book (no score filter)** | 3,217 | **605.50** | **0.19** | 145.62 | 52.9 | 100 | — |
+| score ≥ train p30 (39.4) | 2,228 | 405.58 | 0.18 | 114.77 | 51.9 | 69.3 | 39.1 |
+| **score ≥ train p50 (44.1) — headline** | 1,594 | 247.25 | 0.16 | 88.10 | 51.7 | 49.5 | 37.5 |
+| score ≥ train p70 (48.4) | 902 | 96.01 | 0.11 | 56.29 | 51.8 | 28.0 | 35.3 |
+| top 1/day by score | 6 | 2.23 | 0.37 | 2.00 | 33.3 | 0.2 | 50.0 |
+| top 2/day by score | 12 | −1.27 | −0.11 | 4.50 | 58.3 | 0.4 | 33.3 |
+| shipped own-score ≥ p50 (26.9) | 1,820 | 371.66 | 0.20 | 92.33 | 53.2 | 56.6 | 40.8 |
+
+Every cut still lands **below the unfiltered book** on R/trade. The entries the headline arm
+threw away: **358.25 netR at 0.22 R/trade** — the discards beat the keeps again.
+
+**Part 4 — controls (matched-n random thinning of the same pool).** The headline arm beats
+**10.6%** of uniform draws and **34.6%** of side-matched draws — i.e. it loses to ~89% of random
+halves of the same book (was 0.8% / 1.8%; the arm is *less* bad here, not good).
+
+**Part 6 — power check (all 19 days; fit and evaluation share data, so optimistic).** Base
+arming 42.0%, in-sample margin **t = 2.43** over 19 days — *down from 3.70 over 14*, with the
+sweep's multiplicity bar at 2.10. Kept 45.9% armed at 0.26 R/t vs dropped 38.2% at 0.11, beating
+100% of controls. Read together with Part 7, this says the same thing it said before: the
+features carry arming information **in sample** and the information does not survive refitting.
+
+**Part 7 — walk-forward (refit before every day, 17 test days, 8,020 entries).**
+
+| | n | netR | R/t | maxDD | stops% | armed% |
+|---|---|---|---|---|---|---|
+| walk-forward arm | 3,959 | 705.75 | 0.18 | 170.32 | 55.2 | 41.9 |
+| walk-forward dropped | 4,061 | 729.15 | 0.18 | 138.25 | 54.6 | 41.5 |
+| walk-forward book | 8,020 | 1,434.89 | 0.18 | 296.79 | 54.9 | — |
+
+- day-paired t on kept-vs-dropped: **−0.41** (was −0.02); control: beats 49.4% of draws
+- kept-vs-dropped arming **41.9% vs 41.5%** — the one event the score exists to predict is
+  indistinguishable across its own cut out of time (was 43.3% vs 43.5%)
+- maxDD is still *worse* for the kept set (170.32 vs 138.25)
+
+**Verdict: UNCHANGED — NULL.** (a) beat p90 of matched-n random thinning: **FAIL** · (b) same
+sign R/trade IS/OOS: pass (0.31 / 0.16, both under the book) · (c) day-paired |t| > 2.0:
+**FAIL** (−1.52 in the split, −0.41 walk-forward).
+
+What the extra days actually bought is a **cleaner reading of the failure**: the in-sample edge
+fell from t 3.70 to 2.43 the moment five more days were added, which is what a fit that learned
+its own window does as the window moves — so the "learnable arming" result was already an
+overstatement at 14 days. And the drawdown shape repeated for the third straight run: **p70 cut
+maxDD 56.29 vs the book's 145.62 (−61%) while R/trade fell 0.19 → 0.11.** Deleting 72% of trades
+to get a shallower equity curve is a smaller book, not a better entry — it fails the same bar.
 
 ## What did NOT change
 
