@@ -1,0 +1,426 @@
+{
+  "generatedAt": "2026-09-25T22:17:28.505Z",
+  "question": "Does confluence work as a VETO on the 2-sided book rather than as an entry signal?",
+  "population": {
+    "source": "data/lab/2sided-score-lab.json",
+    "setups": 5054,
+    "pairs": 32,
+    "from": "2026-09-05T08:00:00.000Z",
+    "to": "2026-09-18T13:15:00.000Z",
+    "days": 13.2,
+    "totalR": 1179.22,
+    "meanR": 0.2333,
+    "winRate": 0.4557
+  },
+  "method": {
+    "vote": "The most recent trade-eligible confluence signal whose anchor closed at or before the 2-sided entry time. An older anchor is treated as no opinion.",
+    "windows": "Lookback swept over 2/4/8/24h. A veto that only works at one window is a curve fit, so the sweep is reported rather than the best cell.",
+    "caveat": "This is a filter test on an already-selected 2-sided setup, not a confluence entry. It cannot tell you confluence is a good signal; only whether it adds information to a book that already works."
+  },
+  "results": {
+    "15m": {
+      "timeframe": "15m",
+      "pairsWithConfluenceData": 32,
+      "pairsRequested": 32,
+      "confluenceSignalsInWindow": 12447,
+      "windows": [
+        {
+          "windowHours": 2,
+          "agree": {
+            "n": 283,
+            "sumR": -29.01,
+            "meanR": -0.1025,
+            "winRate": 0.3357,
+            "ci95LowR": -71.08,
+            "ci95HighR": 13.06,
+            "pValue": 0.177
+          },
+          "disagree": {
+            "n": 326,
+            "sumR": 99.15,
+            "meanR": 0.3041,
+            "winRate": 0.4939,
+            "ci95LowR": 51.49,
+            "ci95HighR": 146.8,
+            "pValue": 0.0000455
+          },
+          "silent": {
+            "n": 4445,
+            "sumR": 1109.08,
+            "meanR": 0.2495,
+            "winRate": 0.4605,
+            "ci95LowR": 929.32,
+            "ci95HighR": 1288.84,
+            "pValue": 0
+          },
+          "edgeAgreeMinusDisagreeR": -0.4066,
+          "welch": {
+            "diffR": -0.4066,
+            "seR": 0.1064,
+            "tStat": -3.823,
+            "pValue": 0.000132
+          },
+          "keepAgreeOnlyTotalR": -29.01,
+          "keepAgreeOnlyN": 283,
+          "keepDisagreeOnlyTotalR": 99.15,
+          "keepDisagreeOnlyN": 326,
+          "baselineTotalR": 1179.22
+        },
+        {
+          "windowHours": 4,
+          "agree": {
+            "n": 468,
+            "sumR": -15.21,
+            "meanR": -0.0325,
+            "winRate": 0.359,
+            "ci95LowR": -70.77,
+            "ci95HighR": 40.34,
+            "pValue": 0.591
+          },
+          "disagree": {
+            "n": 565,
+            "sumR": 152.59,
+            "meanR": 0.2701,
+            "winRate": 0.4832,
+            "ci95LowR": 90.46,
+            "ci95HighR": 214.73,
+            "pValue": 0.00000148
+          },
+          "silent": {
+            "n": 4021,
+            "sumR": 1041.84,
+            "meanR": 0.2591,
+            "winRate": 0.4631,
+            "ci95LowR": 870.37,
+            "ci95HighR": 1213.31,
+            "pValue": 0
+          },
+          "edgeAgreeMinusDisagreeR": -0.3026,
+          "welch": {
+            "diffR": -0.3026,
+            "seR": 0.0826,
+            "tStat": -3.665,
+            "pValue": 0.000247
+          },
+          "keepAgreeOnlyTotalR": -15.21,
+          "keepAgreeOnlyN": 468,
+          "keepDisagreeOnlyTotalR": 152.59,
+          "keepDisagreeOnlyN": 565,
+          "baselineTotalR": 1179.22
+        },
+        {
+          "windowHours": 8,
+          "agree": {
+            "n": 781,
+            "sumR": 46.86,
+            "meanR": 0.06,
+            "winRate": 0.3918,
+            "ci95LowR": -26.54,
+            "ci95HighR": 120.26,
+            "pValue": 0.211
+          },
+          "disagree": {
+            "n": 1023,
+            "sumR": 295.63,
+            "meanR": 0.289,
+            "winRate": 0.4888,
+            "ci95LowR": 211.18,
+            "ci95HighR": 380.07,
+            "pValue": 6.85e-12
+          },
+          "silent": {
+            "n": 3250,
+            "sumR": 836.74,
+            "meanR": 0.2575,
+            "winRate": 0.4606,
+            "ci95LowR": 682.26,
+            "ci95HighR": 991.21,
+            "pValue": 0
+          },
+          "edgeAgreeMinusDisagreeR": -0.229,
+          "welch": {
+            "diffR": -0.229,
+            "seR": 0.0638,
+            "tStat": -3.588,
+            "pValue": 0.000333
+          },
+          "keepAgreeOnlyTotalR": 46.86,
+          "keepAgreeOnlyN": 781,
+          "keepDisagreeOnlyTotalR": 295.63,
+          "keepDisagreeOnlyN": 1023,
+          "baselineTotalR": 1179.22
+        },
+        {
+          "windowHours": 24,
+          "agree": {
+            "n": 1646,
+            "sumR": 121.24,
+            "meanR": 0.0737,
+            "winRate": 0.3913,
+            "ci95LowR": 12.52,
+            "ci95HighR": 229.96,
+            "pValue": 0.0288
+          },
+          "disagree": {
+            "n": 2020,
+            "sumR": 571.11,
+            "meanR": 0.2827,
+            "winRate": 0.4812,
+            "ci95LowR": 451.71,
+            "ci95HighR": 690.5,
+            "pValue": 0
+          },
+          "silent": {
+            "n": 1388,
+            "sumR": 486.87,
+            "meanR": 0.3508,
+            "winRate": 0.495,
+            "ci95LowR": 386.06,
+            "ci95HighR": 587.67,
+            "pValue": 0
+          },
+          "edgeAgreeMinusDisagreeR": -0.209,
+          "welch": {
+            "diffR": -0.2091,
+            "seR": 0.0452,
+            "tStat": -4.623,
+            "pValue": 0.00000378
+          },
+          "keepAgreeOnlyTotalR": 121.24,
+          "keepAgreeOnlyN": 1646,
+          "keepDisagreeOnlyTotalR": 571.11,
+          "keepDisagreeOnlyN": 2020,
+          "baselineTotalR": 1179.22
+        }
+      ],
+      "patternMixAtWidestWindow": {
+        "D": {
+          "agreeN": 71,
+          "agreeMeanR": -0.0563,
+          "disagreeN": 45,
+          "disagreeMeanR": 0.878
+        },
+        "B": {
+          "agreeN": 255,
+          "agreeMeanR": -0.3032,
+          "disagreeN": 190,
+          "disagreeMeanR": 0.0578
+        },
+        "C": {
+          "agreeN": 1237,
+          "agreeMeanR": 0.1625,
+          "disagreeN": 1665,
+          "disagreeMeanR": 0.2974
+        },
+        "A": {
+          "agreeN": 83,
+          "agreeMeanR": 0.0181,
+          "disagreeN": 120,
+          "disagreeMeanR": 0.2125
+        }
+      }
+    },
+    "1h": {
+      "timeframe": "1h",
+      "pairsWithConfluenceData": 32,
+      "pairsRequested": 32,
+      "confluenceSignalsInWindow": 2681,
+      "windows": [
+        {
+          "windowHours": 2,
+          "agree": {
+            "n": 111,
+            "sumR": -38.25,
+            "meanR": -0.3446,
+            "winRate": 0.2342,
+            "ci95LowR": -63.07,
+            "ci95HighR": -13.43,
+            "pValue": 0.00252
+          },
+          "disagree": {
+            "n": 81,
+            "sumR": -2,
+            "meanR": -0.0247,
+            "winRate": 0.358,
+            "ci95LowR": -25.6,
+            "ci95HighR": 21.6,
+            "pValue": 0.868
+          },
+          "silent": {
+            "n": 4862,
+            "sumR": 1219.47,
+            "meanR": 0.2508,
+            "winRate": 0.4624,
+            "ci95LowR": 1031.99,
+            "ci95HighR": 1406.94,
+            "pValue": 0
+          },
+          "edgeAgreeMinusDisagreeR": -0.3199,
+          "welch": {
+            "diffR": -0.3199,
+            "seR": 0.1874,
+            "tStat": -1.707,
+            "pValue": 0.0878
+          },
+          "keepAgreeOnlyTotalR": -38.25,
+          "keepAgreeOnlyN": 111,
+          "keepDisagreeOnlyTotalR": -2,
+          "keepDisagreeOnlyN": 81,
+          "baselineTotalR": 1179.22
+        },
+        {
+          "windowHours": 4,
+          "agree": {
+            "n": 176,
+            "sumR": -59.25,
+            "meanR": -0.3366,
+            "winRate": 0.2386,
+            "ci95LowR": -90.44,
+            "ci95HighR": -28.06,
+            "pValue": 0.000196
+          },
+          "disagree": {
+            "n": 122,
+            "sumR": -2.53,
+            "meanR": -0.0208,
+            "winRate": 0.377,
+            "ci95LowR": -30.78,
+            "ci95HighR": 25.72,
+            "pValue": 0.86
+          },
+          "silent": {
+            "n": 4756,
+            "sumR": 1241,
+            "meanR": 0.2609,
+            "winRate": 0.4657,
+            "ci95LowR": 1055.39,
+            "ci95HighR": 1426.62,
+            "pValue": 0
+          },
+          "edgeAgreeMinusDisagreeR": -0.3158,
+          "welch": {
+            "diffR": -0.3159,
+            "seR": 0.1488,
+            "tStat": -2.123,
+            "pValue": 0.0337
+          },
+          "keepAgreeOnlyTotalR": -59.25,
+          "keepAgreeOnlyN": 176,
+          "keepDisagreeOnlyTotalR": -2.53,
+          "keepDisagreeOnlyN": 122,
+          "baselineTotalR": 1179.22
+        },
+        {
+          "windowHours": 8,
+          "agree": {
+            "n": 267,
+            "sumR": -49.64,
+            "meanR": -0.1859,
+            "winRate": 0.2959,
+            "ci95LowR": -91.1,
+            "ci95HighR": -8.18,
+            "pValue": 0.0189
+          },
+          "disagree": {
+            "n": 246,
+            "sumR": 19.45,
+            "meanR": 0.0791,
+            "winRate": 0.4106,
+            "ci95LowR": -21.28,
+            "ci95HighR": 60.17,
+            "pValue": 0.349
+          },
+          "silent": {
+            "n": 4541,
+            "sumR": 1209.41,
+            "meanR": 0.2663,
+            "winRate": 0.4675,
+            "ci95LowR": 1028.06,
+            "ci95HighR": 1390.77,
+            "pValue": 0
+          },
+          "edgeAgreeMinusDisagreeR": -0.265,
+          "welch": {
+            "diffR": -0.265,
+            "seR": 0.1158,
+            "tStat": -2.288,
+            "pValue": 0.0221
+          },
+          "keepAgreeOnlyTotalR": -49.64,
+          "keepAgreeOnlyN": 267,
+          "keepDisagreeOnlyTotalR": 19.45,
+          "keepDisagreeOnlyN": 246,
+          "baselineTotalR": 1179.22
+        },
+        {
+          "windowHours": 24,
+          "agree": {
+            "n": 672,
+            "sumR": -39.87,
+            "meanR": -0.0593,
+            "winRate": 0.3393,
+            "ci95LowR": -108.41,
+            "ci95HighR": 28.66,
+            "pValue": 0.254
+          },
+          "disagree": {
+            "n": 593,
+            "sumR": 153.04,
+            "meanR": 0.2581,
+            "winRate": 0.4823,
+            "ci95LowR": 89.1,
+            "ci95HighR": 216.98,
+            "pValue": 0.00000272
+          },
+          "silent": {
+            "n": 3789,
+            "sumR": 1066.05,
+            "meanR": 0.2814,
+            "winRate": 0.4722,
+            "ci95LowR": 900.38,
+            "ci95HighR": 1231.73,
+            "pValue": 0
+          },
+          "edgeAgreeMinusDisagreeR": -0.3174,
+          "welch": {
+            "diffR": -0.3174,
+            "seR": 0.0757,
+            "tStat": -4.192,
+            "pValue": 0.0000277
+          },
+          "keepAgreeOnlyTotalR": -39.87,
+          "keepAgreeOnlyN": 672,
+          "keepDisagreeOnlyTotalR": 153.04,
+          "keepDisagreeOnlyN": 593,
+          "baselineTotalR": 1179.22
+        }
+      ],
+      "patternMixAtWidestWindow": {
+        "C": {
+          "agreeN": 549,
+          "agreeMeanR": 0.0644,
+          "disagreeN": 436,
+          "disagreeMeanR": 0.0968
+        },
+        "D": {
+          "agreeN": 19,
+          "agreeMeanR": -0.9717,
+          "disagreeN": 41,
+          "disagreeMeanR": 0.6759
+        },
+        "B": {
+          "agreeN": 62,
+          "agreeMeanR": -0.8347,
+          "disagreeN": 48,
+          "disagreeMeanR": 0.6083
+        },
+        "A": {
+          "agreeN": 42,
+          "agreeMeanR": -0.119,
+          "disagreeN": 68,
+          "disagreeMeanR": 0.793
+        }
+      }
+    }
+  }
+}
