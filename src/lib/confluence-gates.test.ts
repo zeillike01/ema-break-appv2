@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import {
   CONFLUENCE_GATE_IDS,
+  confluenceExecConfig,
+  confluenceGateLabel,
   confluenceGateStats,
   evaluateConfluenceGates,
   simulateConfluenceGateVariant,
@@ -212,6 +214,33 @@ describe("confluence gate variant simulation", () => {
     }).trades;
     const fresh = run(pick("session"));
     expect(cached.map((t) => t.netR)).toEqual(fresh.map((t) => t.netR));
+  });
+});
+
+describe("confluence base timeframe", () => {
+  test("entry and hold horizons are rescaled to keep the same wall-clock window", () => {
+    // 15m defaults are 32 bars to enter (8h) and 96 bars to hold (24h). A 1h
+    // run that kept 96 bars would silently hold for 4 days, which would make
+    // any 15m-vs-1h comparison meaningless.
+    expect(confluenceExecConfig("15m")).toEqual({ maxEntryBars: 32, maxHoldBars: 96 });
+    expect(confluenceExecConfig("1h")).toEqual({ maxEntryBars: 8, maxHoldBars: 24 });
+  });
+
+  test("base-TF gates are relabelled, while HTF gates keep their own name", () => {
+    expect(confluenceGateLabel("ema_trend", "15m")).toBe("15m EMA trend");
+    expect(confluenceGateLabel("ema_trend", "1h")).toBe("1h EMA trend");
+    expect(confluenceGateLabel("htf_ema_4h", "1h")).toBe("HTF EMA");
+  });
+
+  test("a 1h evaluation still reports the base-TF label on the decision", () => {
+    const bars = series(120);
+    const evaluation = evaluateConfluenceGates({
+      signal: testSignal,
+      context: { ...contextFor("SOL", bars), baseTf: "1h" },
+      cfg: config(),
+      enabled: pick("ema_trend"),
+    });
+    expect(evaluation.decisions.ema_trend.label).toBe("1h EMA trend");
   });
 });
 

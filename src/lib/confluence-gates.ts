@@ -3,7 +3,7 @@ import { atrPctSeries } from "./backtest";
 import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "./btc-regime";
 import { chopGateVerdict } from "./chop-gate";
 import type { ConfluenceSignal } from "./confluence";
-import { planConfluenceTrade, simulateConfluenceTrade, type PaperTradePlan } from "./confluence-execution";
+import { planConfluenceTrade, simulateConfluenceTrade, type ConfluenceExecutionConfig, type PaperTradePlan } from "./confluence-execution";
 import { emaSmaSeeded } from "./mexc/mexcFetchers";
 import type { Kline } from "./mexc/types";
 import {
@@ -25,6 +25,15 @@ import { htfTrendFromCloses, htfTrendRawFromCloses, resolveFundingRate, wilderRs
 import { sessionOf } from "./trade-context";
 
 export type ConfluenceDirection = "long" | "short";
+
+/**
+ * The timeframe the confluence signal itself is computed on. 15m is the
+ * shipped default; 1h is the slower, lower-frequency replay. The HTF context
+ * stays 4h either way.
+ */
+export type ConfluenceBaseTf = "15m" | "1h";
+
+export const CONFLUENCE_BASE_TF_MINUTES: Record<ConfluenceBaseTf, number> = { "15m": 15, "1h": 60 };
 
 export type ConfluenceGateId =
   | "advisor_4h_pair"
@@ -175,6 +184,7 @@ export type UniverseBarSeries = {
 
 export type ConfluenceGateContext = {
   coin: string;
+  /** Base (signal) timeframe series. Named k15 for historical reasons. */
   k15: readonly Kline[];
   h4: readonly Kline[];
   h1?: readonly Kline[];
@@ -184,6 +194,14 @@ export type ConfluenceGateContext = {
   /** Resolve the most recent valid L1 snapshot at a closed anchor time. */
   l1At?: (at: number) => L1Snapshot | null;
   universe?: readonly UniverseBarSeries[];
+  /** Drives gate labels and the default entry/hold horizons. Defaults to 15m. */
+  baseTf?: ConfluenceBaseTf;
+  /**
+   * Entry/hold horizons. Left unset, they are scaled from the 15m defaults
+   * (8h to enter, 24h to hold) so a 1h replay covers the same wall-clock time
+   * and the comparison is not confounded by a 4x longer hold.
+   */
+  exec?: Partial<ConfluenceExecutionConfig>;
 };
 
 const LABEL: Record<ConfluenceGateId, string> = {
@@ -215,6 +233,18 @@ const LABEL: Record<ConfluenceGateId, string> = {
 };
 
 export const CONFLUENCE_GATE_IDS = Object.keys(LABEL) as ConfluenceGateId[];
+
+/** Display label for a gate, re-labelled for the base timeframe in use. */
+export function confluenceGateLabel(id: ConfluenceGateId, baseTf: ConfluenceBaseTf = "15m"): string {
+  const label = LABEL[id];
+  return baseTf === "15m" ? label : label.replace("15m ", `${baseTf} `);
+}
+
+/** The 8h-entry / 24h-hold defaults rescaled to the base timeframe. */
+export function confluenceExecConfig(baseTf: ConfluenceBaseTf = "15m"): Partial<ConfluenceExecutionConfig> {
+  const scale = CONFLUENCE_BASE_TF_MINUTES["15m"] / CONFLUENCE_BASE_TF_MINUTES[baseTf];
+  return { maxEntryBars: Math.max(1, Math.round(32 * scale)), maxHoldBars: Math.max(1, Math.round(96 * scale)) };
+}
 
 function decision(
   id: ConfluenceGateId,
@@ -410,6 +440,7 @@ export function evaluateConfluenceGates(input: {
 }): ConfluenceGateEvaluation {
   const { signal, context, cfg } = input;
   const enabled = input.enabled ?? new Set(CONFLUENCE_GATE_IDS);
+  const baseTf = context.baseTf ?? "15m";
   const side = signal.direction as ConfluenceDirection;
   const at = signal.anchorCloseTime;
   const decisions = {} as Record<ConfluenceGateId, ConfluenceGateDecision>;
@@ -423,7 +454,8 @@ export function evaluateConfluenceGates(input: {
   const l1 = context.l1At ? context.l1At(at) : context.l1 ?? null;
 
   const put = (id: ConfluenceGateId, value: ConfluenceGateDecision) => {
-    decisions[id] = enabled.has(id) ? value : disabledDecision(id, "not selected for this variant");
+    const gated = enabled.has(id) ? value : disabledDecision(id, "not selected for this variant");
+    decisions[id] = { ...gated, label: confluenceGateLabel(id, baseTf) };
   };
 
   const cfg4 = advisorConfig(cfg, "4h");
@@ -664,9 +696,9 @@ export function simulateConfluenceGateVariant(input: {
     const blocked = evaluation ? evaluation.blocked.filter((id) => enabled.has(id)) : [];
     const unavailable = evaluation ? evaluation.unavailable.filter((id) => enabled.has(id)) : [];
     if (blocked.length > 0 || (requireAvailable && unavailable.length > 0) || signal.anchorIndex <= occupiedUntil) continue;
-    const planned = planConfluenceTrade(signal, k15, fwms);
+    const planned = planConfluenceTrade(signal, k15, fwms, context.exec ?? {});
     if (planned.status !== "ready" || !planned.plan) continue;
-    const outcome = simulateConfluenceTrade(planned.plan, k15);
+    const outcome = simulateConfluenceTrade(planned.plan, k15, context.exec ?? {});
     if (!outcome || outcome.status !== "closed") continue;
     trades.push({
       coin: context.coin,

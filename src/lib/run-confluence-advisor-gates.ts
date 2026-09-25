@@ -33,6 +33,8 @@ import {
   type ConfluenceGateId,
   type ConfluenceGateTrade,
   type L1Snapshot,
+  confluenceExecConfig,
+  type ConfluenceBaseTf,
   type UniverseBarSeries,
 } from "./confluence-gates";
 import { resolvePaperConfig } from "./layer2-signal";
@@ -42,8 +44,7 @@ import type { FwmsPoint } from "./fwms";
 
 const CONFIG_PATH = path.join(process.cwd(), "data", "lab", "2sided-config.json");
 const OUT_PATH = path.join(process.cwd(), "data", "lab", "confluence-advisor-gates.json");
-const SHARD_DIR = path.join(process.cwd(), "data", "lab", "confluence-gate-shards");
-const MANIFEST_PATH = path.join(SHARD_DIR, "manifest.json");
+const SHARD_ROOT = path.join(process.cwd(), "data", "lab", "confluence-gate-shards");
 const WINDOW_DAYS = 183;
 const DEFAULT_L1_STALE_MS = 20 * 60_000;
 /** Leave headroom under the sandbox hard timeout so a shard is never half-written. */
@@ -210,9 +211,9 @@ function ema50Series(bars: readonly Kline[]): number[] {
   return emaSeeded(bars.map((k) => k.close), 50);
 }
 
-async function loadPair(coin: string, endMs: number): Promise<PairInput | null> {
+async function loadPair(coin: string, endMs: number, baseTf: ConfluenceBaseTf): Promise<PairInput | null> {
   const [k15, h4, h1] = await Promise.all([
-    getCachedKlines(coin, "15m", { localOnly: true, readOnly: true, endMs }),
+    getCachedKlines(coin, baseTf, { localOnly: true, readOnly: true, endMs }),
     getCachedKlines(coin, "4h", { localOnly: true, readOnly: true, endMs }),
     getCachedKlines(coin, "1h", { localOnly: true, readOnly: true, endMs }),
   ]);
@@ -267,17 +268,22 @@ function processPair(pair: PairInput, ctx: {
   btcH1: Kline[];
   universe: UniverseBarSeries[];
   l1: PairSeries;
+  baseTf: ConfluenceBaseTf;
 }, variants: Variant[]): Shard {
-  const { cfg, btcH4, btcH1, universe, l1 } = ctx;
+  const { cfg, btcH4, btcH1, universe, l1, baseTf } = ctx;
   const context = {
     coin: pair.coin,
     k15: pair.k15,
     h4: pair.h4,
-    h1: pair.h1,
+    // On a 1h base the "1H advisor" role has no separate rung below 4h, so it
+    // confirms on the base series itself rather than inventing a new TF.
+    h1: baseTf === "1h" ? pair.k15 : pair.h1,
     btcH4,
     btcH1,
     universe,
     l1At: (at: number) => l1At(l1, at),
+    baseTf,
+    exec: confluenceExecConfig(baseTf),
   };
 
   // One all-gates evaluation per eligible anchor. Every variant reuses it, so
@@ -392,6 +398,7 @@ function buildReport(shards: Shard[], variants: Variant[], meta: {
   requested: number;
   l1: Map<string, PairSeries>;
   cfg: ConfluenceGateConfig;
+  baseTf: ConfluenceBaseTf;
 }) {
   const tradesByVariant = new Map<string, ConfluenceGateTrade[]>(variants.map((v) => [v.id, []]));
   const blocked = new Map<string, number>();
@@ -469,7 +476,8 @@ function buildReport(shards: Shard[], variants: Variant[], meta: {
   return {
     generatedAt: new Date().toISOString(),
     mode: "offline-local-cache",
-    source: "data/klines + data/lab/2sided-l1",
+    baseTimeframe: meta.baseTf,
+    source: `data/klines (${meta.baseTf} base, 4H HTF) + data/lab/2sided-l1`,
     window: {
       days: WINDOW_DAYS,
       from: new Date(meta.startMs).toISOString(),
@@ -477,7 +485,11 @@ function buildReport(shards: Shard[], variants: Variant[], meta: {
       splitAt: new Date(meta.midMs).toISOString(),
     },
     methodology: {
-      signalEngine: "NVCT + FWMS + Confluence on closed 15m bars, with 4H FWMS for HTF context. No Layer 2 involvement in the raw book.",
+      signalEngine: `NVCT + FWMS + Confluence on closed ${meta.baseTf} bars, with 4H FWMS for HTF context. No Layer 2 involvement in the raw book.`,
+      timeframeMap: meta.baseTf === "1h"
+        ? "Base 1H, HTF 4H. The '1H advisor' rung has no separate TF below 4H on this ladder, so it confirms on the 1H base series itself."
+        : "Base 15m, HTF 4H, 1H advisor on the 1H series.",
+      horizonScaling: `Entry and hold horizons are rescaled from the 15m defaults (8h to enter, 24h to hold) so the ${meta.baseTf} replay covers the same wall-clock window. Without this a 1H run would silently hold 4x longer.`,
       warmUp: "A pair loads only with >=400 closed 15m, >=200 closed 4H, >=120 closed 1H bars. Every gate reads a series prefix bounded by the anchor close time, so no gate can see a future bar.",
       gateEvaluation: "Each eligible signal is evaluated ONCE with all gates enabled; every variant reuses that evaluation, so single-gate A/B results are exactly comparable.",
       unavailableInputs: "Gates whose live-only inputs (L1 spread/ATR/flow/funding) are missing return state 'unavailable' and are NOT counted as blocks (requireAvailable=false). unavailableRate is reported per gate so silent data loss stays visible.",
@@ -560,23 +572,29 @@ function buildReport(shards: Shard[], variants: Variant[], meta: {
 async function main() {
   const args = process.argv.slice(2);
   const forced = args.filter((a) => !a.startsWith("--")).map((a) => a.toUpperCase());
+  const tfArg = args.find((a) => a.startsWith("--tf="))?.slice("--tf=".length);
+  const baseTf: ConfluenceBaseTf = tfArg === "1h" ? "1h" : "15m";
+  const shardDir = `${SHARD_ROOT}-${baseTf}`;
+  const manifestPath = path.join(shardDir, "manifest.json");
+  const outPath = OUT_PATH.replace(/\.json$/, `-${baseTf}.json`);
   const cfg = loadLayer2Config();
   const l1 = loadL1Archive();
-  fs.mkdirSync(SHARD_DIR, { recursive: true });
+  fs.mkdirSync(shardDir, { recursive: true });
 
-  const existing = readJson<{ endMs: number }>(MANIFEST_PATH);
+  const existing = readJson<{ endMs: number }>(manifestPath);
   // The window is pinned on the first run so shards produced by separate
   // invocations (and separate sandbox sessions) stay comparable.
   const endMs = existing?.endMs ?? Date.now();
   const startMs = endMs - WINDOW_DAYS * 86_400_000;
   const midMs = startMs + Math.floor((WINDOW_DAYS / 2) * 86_400_000);
-  if (!existing) writeJson(MANIFEST_PATH, { endMs, windowDays: WINDOW_DAYS, createdAt: new Date().toISOString() });
+  if (!existing) writeJson(manifestPath, { endMs, windowDays: WINDOW_DAYS, baseTf, createdAt: new Date().toISOString() });
+  process.stderr.write(`base timeframe ${baseTf}; entry/hold ${JSON.stringify(confluenceExecConfig(baseTf))}\n`);
 
   const targets = SEP11_25_SNAPSHOT.filter((c) => forced.length === 0 || forced.includes(c));
-  const pending = targets.filter((c) => !fs.existsSync(path.join(SHARD_DIR, `${c}.json`)));
+  const pending = targets.filter((c) => !fs.existsSync(path.join(shardDir, `${c}.json`)));
   if (forced.length > 0) {
     for (const c of targets) {
-      const f = path.join(SHARD_DIR, `${c}.json`);
+      const f = path.join(shardDir, `${c}.json`);
       if (fs.existsSync(f)) fs.rmSync(f);
     }
   }
@@ -586,11 +604,11 @@ async function main() {
   const variants = makeVariants();
   const btcH4 = await getCachedKlines("BTC", "4h", { localOnly: true, readOnly: true, endMs });
   const btcH1 = await getCachedKlines("BTC", "1h", { localOnly: true, readOnly: true, endMs });
-  const btc15 = await getCachedKlines("BTC", "15m", { localOnly: true, readOnly: true, endMs });
-  // The UBI / lockstep gates read the whole universe, so the 15m EMA50 picture
-  // is built once and shared by every pair instead of rebuilt per pair.
+  const btcBase = await getCachedKlines("BTC", baseTf, { localOnly: true, readOnly: true, endMs });
+  // The UBI / lockstep gates read the whole universe, so the base-TF EMA50
+  // picture is built once and shared by every pair instead of rebuilt per pair.
   const universe: UniverseBarSeries[] = (await Promise.all(
-    SEP11_25_SNAPSHOT.map((c) => getCachedKlines(c, "15m", { localOnly: true, readOnly: true, endMs })),
+    SEP11_25_SNAPSHOT.map((c) => getCachedKlines(c, baseTf, { localOnly: true, readOnly: true, endMs })),
   ))
     .filter((k) => k.length > 0)
     .map((bars) => ({ closeTimes: bars.map((b) => b.closeTime), ema50: ema50Series(bars), closes: bars.map((b) => b.close) }));
@@ -604,28 +622,28 @@ async function main() {
       break;
     }
     const t0 = Date.now();
-    const pair = await loadPair(coin, endMs);
+    const pair = await loadPair(coin, endMs, baseTf);
     if (!pair) {
       process.stderr.write(`${coin}: skipped (insufficient cached history)\n`);
       done++;
       continue;
     }
-    const shard = processPair(pair, { cfg, btcH4, btcH1, universe, l1: l1.get(coin) ?? { ts: [], rows: [] } }, variants);
-    writeJson(path.join(SHARD_DIR, `${coin}.json`), shard);
+    const shard = processPair(pair, { cfg, btcH4, btcH1, universe, baseTf, l1: l1.get(coin) ?? { ts: [], rows: [] } }, variants);
+    writeJson(path.join(shardDir, `${coin}.json`), shard);
     done++;
     process.stderr.write(`${coin} signals=${shard.signals} eligible=${shard.eligibleSignals} raw=${shard.tradesByVariant.raw!.length} in ${Date.now() - t0}ms\n`);
   }
 
   const shards = targets
-    .map((c) => readJson<Shard>(path.join(SHARD_DIR, `${c}.json`)))
+    .map((c) => readJson<Shard>(path.join(shardDir, `${c}.json`)))
     .filter((s): s is Shard => s != null);
   const report = buildReport(shards, variants, {
-    endMs, startMs, midMs, cfg, l1,
-    btc: btc15,
+    endMs, startMs, midMs, cfg, l1, baseTf,
+    btc: btcBase,
     requested: SEP11_25_SNAPSHOT.length,
   });
-  writeJson(OUT_PATH, report);
-  process.stderr.write(`merged ${shards.length} shard(s) -> ${OUT_PATH}\n`);
+  writeJson(outPath, report);
+  process.stderr.write(`merged ${shards.length} shard(s) -> ${outPath}\n`);
 }
 
 main().catch((error) => {
