@@ -1,16 +1,35 @@
+/**
+ * Offline replay of the Confluence Gated book.
+ *
+ * Runs the 15m NVCT + FWMS + Confluence signal engine over the locally cached
+ * klines, then replays every closed signal through each shipped Layer 2
+ * advisor / entry gate individually and combined. Raw and gated books are kept
+ * separate so "did the gates save the book?" stays answerable against "did the
+ * base signal have edge?".
+ *
+ * The sandbox this runs in enforces a hard per-command timeout, so the replay
+ * is resumable: each pair is written to its own shard under
+ * data/lab/confluence-gate-shards/ as soon as it is finished, and re-running
+ * the script picks up exactly where it stopped. The analysis window is pinned
+ * once in a manifest so shards from different invocations stay comparable.
+ *
+ * Nothing here is merged into the Layer 2 or Proxy books; this only reads the
+ * same cached data and the same Layer 2 config they use.
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { getCachedKlines } from "./kline-cache";
 import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 import { computeNvctSeries, NVCT_DEFAULTS } from "./nvct";
 import { computeFwmsSeries, FWMS_DEFAULTS } from "./fwms";
-import { computeConfluenceSeries, type ConfluenceSignal } from "./confluence";
+import { computeConfluenceSeries, type ConfluencePattern, type ConfluenceSignal } from "./confluence";
 import {
   CONFLUENCE_GATE_IDS,
   confluenceGateStats,
   evaluateConfluenceGates,
   simulateConfluenceGateVariant,
   type ConfluenceGateConfig,
+  type ConfluenceGateEvaluation,
   type ConfluenceGateId,
   type ConfluenceGateTrade,
   type L1Snapshot,
@@ -23,11 +42,23 @@ import type { FwmsPoint } from "./fwms";
 
 const CONFIG_PATH = path.join(process.cwd(), "data", "lab", "2sided-config.json");
 const OUT_PATH = path.join(process.cwd(), "data", "lab", "confluence-advisor-gates.json");
+const SHARD_DIR = path.join(process.cwd(), "data", "lab", "confluence-gate-shards");
+const MANIFEST_PATH = path.join(SHARD_DIR, "manifest.json");
 const WINDOW_DAYS = 183;
 const DEFAULT_L1_STALE_MS = 20 * 60_000;
+/** Leave headroom under the sandbox hard timeout so a shard is never half-written. */
+const BUDGET_MS = Number(process.env.GATE_REPLAY_BUDGET_MS ?? 110_000);
+const ADVISOR_GATES: ConfluenceGateId[] = ["advisor_4h_pair", "advisor_4h_btc", "advisor_1h_pair", "advisor_1h_btc"];
 
 type PairSeries = { ts: number[]; rows: L1Snapshot[] };
-type Variant = { id: string; label: string; gates: ConfluenceGateId[] };
+type Variant = {
+  id: string;
+  label: string;
+  kind: "baseline" | "gate" | "group" | "signal";
+  gates: ConfluenceGateId[];
+  /** Signal-level pre-filter, applied before any gate runs. */
+  signalFilter?: (signal: ConfluenceSignal) => boolean;
+};
 type PairInput = {
   coin: string;
   k15: Kline[];
@@ -45,18 +76,66 @@ type GateImpact = {
   signals: number;
   blockedSignals: number;
   blockedTrades: number;
+  blockedWins: number;
   blockedNetR: number;
-  retainedTrades: number;
-  retainedNetR: number;
+  blockedGrossR: number;
+  blockedFeesR: number;
   unavailableSignals: number;
   reasonCounts: Record<string, number>;
 };
+
+type Shard = {
+  coin: string;
+  signals: number;
+  eligibleSignals: number;
+  bars: { k15: number; h4: number; h1: number };
+  blockedSignalsByVariant: Record<string, number>;
+  signalsByVariant: Record<string, number>;
+  impacts: GateImpact[];
+  tradesByVariant: Record<string, ConfluenceGateTrade[]>;
+  /** Raw-book trades tagged with whether the advisor layer vetoed them. */
+  rawAdvisorTagged: Array<ConfluenceGateTrade & { advisorVeto: boolean; advisorVetoGates: string[] }>;
+};
+
+type VariantSummary = ReturnType<typeof confluenceGateStats> & {
+  blockedSignals: number;
+  byPattern: Record<string, ReturnType<typeof confluenceGateStats>>;
+  byDirection: Record<string, ReturnType<typeof confluenceGateStats>>;
+  segments: { tune: ReturnType<typeof confluenceGateStats>; validation: ReturnType<typeof confluenceGateStats> };
+};
+
+/** Stable per-signal identity so attribution lookups stay O(1). */
+function tradeKey(signal: ConfluenceSignal): string {
+  return `${signal.anchorOpenTime}:${signal.pattern}:${signal.direction}`;
+}
+
+function round(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function readJson<T>(file: string): T | null {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8")) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeJson(file: string, value: unknown) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value));
+  fs.renameSync(tmp, file);
+}
 
 function loadLayer2Config(): ConfluenceGateConfig {
   const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8")) as Record<string, any>;
   const resolved = resolvePaperConfig(raw);
   return {
     ...resolved,
+    // resolvePaperConfig pins fundingMode to "off" for the live book; the stored
+    // config is the operator's choice and is what the gate A/B should honour.
+    fundingMode: raw.fundingMode === "strict" || raw.fundingMode === "bonus" ? raw.fundingMode : "off",
     advisorMode: raw.advisorMode ?? "both",
     advisor1hMode: raw.advisor1hMode ?? raw.advisorMode ?? "both",
     advisor1hLongThreshold: raw.advisor1hLongThreshold ?? raw.advisorLongThreshold ?? 2,
@@ -110,6 +189,7 @@ function loadL1Archive(): Map<string, PairSeries> {
   return out;
 }
 
+/** Most recent L1 snapshot at or before `at`, or null when stale/absent. */
 function l1At(series: PairSeries | undefined, at: number): L1Snapshot | null {
   if (!series || series.ts.length === 0) return null;
   let lo = 0;
@@ -124,10 +204,6 @@ function l1At(series: PairSeries | undefined, at: number): L1Snapshot | null {
   }
   if (best < 0 || at - series.ts[best]! > DEFAULT_L1_STALE_MS) return null;
   return series.rows[best]!;
-}
-
-function barCloseTime(k: Kline): number {
-  return k.closeTime;
 }
 
 function ema50Series(bars: readonly Kline[]): number[] {
@@ -149,11 +225,23 @@ async function loadPair(coin: string, endMs: number): Promise<PairInput | null> 
 }
 
 function makeVariants(): Variant[] {
-  const variants: Variant[] = [{ id: "raw", label: "Raw confluence (baseline)", gates: [] }];
-  for (const gate of CONFLUENCE_GATE_IDS) variants.push({ id: gate, label: gate, gates: [gate] });
-  variants.push({ id: "all_advisors", label: "All advisor gates", gates: ["advisor_4h_pair", "advisor_4h_btc", "advisor_1h_pair", "advisor_1h_btc"] });
-  variants.push({ id: "all_entry_gates", label: "All non-advisor entry gates", gates: CONFLUENCE_GATE_IDS.filter((g) => !g.startsWith("advisor_")) });
-  variants.push({ id: "combined", label: "All advisors + gates", gates: [...CONFLUENCE_GATE_IDS] });
+  const variants: Variant[] = [{ id: "raw", label: "Raw confluence (baseline)", kind: "baseline", gates: [] }];
+  for (const gate of CONFLUENCE_GATE_IDS) variants.push({ id: gate, label: gate, kind: "gate", gates: [gate] });
+  variants.push({ id: "all_advisors", label: "All advisor gates", kind: "group", gates: [...ADVISOR_GATES] });
+  variants.push({
+    id: "all_entry_gates",
+    label: "All non-advisor entry gates",
+    kind: "group",
+    gates: CONFLUENCE_GATE_IDS.filter((g) => !ADVISOR_GATES.includes(g)),
+  });
+  variants.push({ id: "combined", label: "All advisors + gates", kind: "group", gates: [...CONFLUENCE_GATE_IDS] });
+  // Signal-level variants. These are NOT Layer 2 gates: they change which
+  // confluence signals the book is allowed to consider at all, which is the
+  // only way to test the Pattern C sweep / conviction-strength hypotheses.
+  const notC = (s: ConfluenceSignal) => s.pattern !== "C";
+  variants.push({ id: "no_pattern_c", label: "Signal: drop Pattern C", kind: "signal", gates: [], signalFilter: notC });
+  variants.push({ id: "highest_conviction", label: "Signal: highest conviction only", kind: "signal", gates: [], signalFilter: (s) => s.conviction === "highest" });
+  variants.push({ id: "no_c_gated", label: "Signal: drop C + all gates", kind: "signal", gates: [...CONFLUENCE_GATE_IDS], signalFilter: notC });
   return variants;
 }
 
@@ -162,108 +250,382 @@ function mergeReasons(map: Record<string, number>, reason: string) {
   map[key] = (map[key] ?? 0) + 1;
 }
 
-function impactFor(input: PairInput, cfg: ConfluenceGateConfig, universe: UniverseBarSeries[]): GateImpact[] {
-  const impacts = new Map<ConfluenceGateId, GateImpact>();
-  for (const gate of CONFLUENCE_GATE_IDS) impacts.set(gate, { gate, signals: 0, blockedSignals: 0, blockedTrades: 0, blockedNetR: 0, retainedTrades: 0, retainedNetR: 0, unavailableSignals: 0, reasonCounts: {} });
-  const raw = simulateConfluenceGateVariant({ signals: input.signals, k15: input.k15, fwms: input.fwms15, context: { coin: input.coin, k15: input.k15, h4: input.h4, h1: input.h1, btcH4: [], l1: l1At(input.l1, input.k15[0]!.closeTime) }, cfg, enabled: new Set(), requireAvailable: false });
-  const rawTrades = new Set(raw.trades.map((t) => `${t.signal.anchorOpenTime}:${t.signal.pattern}:${t.signal.direction}`));
-  for (const signal of input.signals) {
+function emptyImpacts(): Map<ConfluenceGateId, GateImpact> {
+  const out = new Map<ConfluenceGateId, GateImpact>();
+  for (const gate of CONFLUENCE_GATE_IDS) {
+    out.set(gate, {
+      gate, signals: 0, blockedSignals: 0, blockedTrades: 0, blockedWins: 0,
+      blockedNetR: 0, blockedGrossR: 0, blockedFeesR: 0, unavailableSignals: 0, reasonCounts: {},
+    });
+  }
+  return out;
+}
+
+function processPair(pair: PairInput, ctx: {
+  cfg: ConfluenceGateConfig;
+  btcH4: Kline[];
+  btcH1: Kline[];
+  universe: UniverseBarSeries[];
+  l1: PairSeries;
+}, variants: Variant[]): Shard {
+  const { cfg, btcH4, btcH1, universe, l1 } = ctx;
+  const context = {
+    coin: pair.coin,
+    k15: pair.k15,
+    h4: pair.h4,
+    h1: pair.h1,
+    btcH4,
+    btcH1,
+    universe,
+    l1At: (at: number) => l1At(l1, at),
+  };
+
+  // One all-gates evaluation per eligible anchor. Every variant reuses it, so
+  // single-gate A/B numbers are exactly comparable and cannot drift per pass.
+  const evaluationsByAnchor = new Map<number, ConfluenceGateEvaluation>();
+  let eligible = 0;
+  for (const signal of pair.signals) {
     if (!signal.tradeEligible || signal.direction === "none") continue;
-    const context = {
-      coin: input.coin,
-      k15: input.k15,
-      h4: input.h4,
-      h1: input.h1,
-      btcH4: [],
-      l1: l1At(input.l1, signal.anchorCloseTime),
-      universe,
-    };
-    const evaluation = evaluateConfluenceGates({ signal, context, cfg, enabled: new Set(CONFLUENCE_GATE_IDS) });
+    eligible++;
+    evaluationsByAnchor.set(
+      signal.anchorOpenTime,
+      evaluateConfluenceGates({ signal, context, cfg, enabled: new Set(CONFLUENCE_GATE_IDS) }),
+    );
+  }
+
+  const runs = variants.map((variant) => ({
+    variant,
+    run: simulateConfluenceGateVariant({
+      signals: variant.signalFilter ? pair.signals.filter(variant.signalFilter) : pair.signals,
+      k15: pair.k15,
+      fwms: pair.fwms15,
+      context,
+      cfg,
+      enabled: new Set(variant.gates),
+      requireAvailable: false,
+      evaluationsByAnchor,
+    }),
+  }));
+
+  const rawRun = runs[0]!.run;
+  const rawByAnchor = new Map<number, ConfluenceGateTrade>();
+  for (const t of rawRun.trades) rawByAnchor.set(t.signal.anchorOpenTime, t);
+
+  const tradesByVariant: Record<string, ConfluenceGateTrade[]> = {};
+  const blockedSignalsByVariant: Record<string, number> = {};
+  const signalsByVariant: Record<string, number> = {};
+  for (const { variant, run } of runs) {
+    tradesByVariant[variant.id] = run.trades;
+    const considered = (variant.signalFilter ? pair.signals.filter(variant.signalFilter) : pair.signals).filter(
+      (s) => s.tradeEligible && s.direction !== "none",
+    );
+    signalsByVariant[variant.id] = considered.length;
+    blockedSignalsByVariant[variant.id] = considered.filter((s) => {
+      const e = evaluationsByAnchor.get(s.anchorOpenTime);
+      return e ? e.blocked.some((id) => variant.gates.includes(id)) : false;
+    }).length;
+  }
+
+  const rawAdvisorTagged = rawRun.trades.map((t) => {
+    const e = evaluationsByAnchor.get(t.signal.anchorOpenTime);
+    const vetoes = e ? e.blocked.filter((id) => ADVISOR_GATES.includes(id)) : [];
+    return { ...t, advisorVeto: vetoes.length > 0, advisorVetoGates: vetoes };
+  });
+
+  const impacts = emptyImpacts();
+  for (const [anchor, evaluation] of evaluationsByAnchor) {
+    const blockedTrade = rawByAnchor.get(anchor);
     for (const gate of CONFLUENCE_GATE_IDS) {
       const row = impacts.get(gate)!;
       row.signals++;
       const d = evaluation.decisions[gate];
       if (d.state === "unavailable") row.unavailableSignals++;
-      if (d.state === "block") {
-        row.blockedSignals++;
-        mergeReasons(row.reasonCounts, d.reason);
-        const key = `${signal.anchorOpenTime}:${signal.pattern}:${signal.direction}`;
-        if (rawTrades.has(key)) {
-          const trade = raw.trades.find((t) => `${t.signal.anchorOpenTime}:${t.signal.pattern}:${t.signal.direction}` === key)!;
-          row.blockedTrades++;
-          row.blockedNetR += trade.netR;
-        }
-      }
+      if (d.state !== "block") continue;
+      row.blockedSignals++;
+      mergeReasons(row.reasonCounts, d.reason);
+      if (!blockedTrade) continue;
+      row.blockedTrades++;
+      if (blockedTrade.netR > 0) row.blockedWins++;
+      row.blockedNetR += blockedTrade.netR;
+      row.blockedGrossR += blockedTrade.grossR;
+      row.blockedFeesR += blockedTrade.feesR;
     }
   }
-  const rawNet = raw.trades.reduce((sum, t) => sum + t.netR, 0);
-  for (const row of impacts.values()) {
-    row.retainedTrades = raw.trades.length - row.blockedTrades;
-    row.retainedNetR = rawNet - row.blockedNetR;
-  }
-  return [...impacts.values()];
+
+  return {
+    coin: pair.coin,
+    signals: pair.signals.length,
+    eligibleSignals: eligible,
+    bars: { k15: pair.k15.length, h4: pair.h4.length, h1: pair.h1.length },
+    blockedSignalsByVariant,
+    signalsByVariant,
+    impacts: [...impacts.values()],
+    tradesByVariant,
+    rawAdvisorTagged,
+  };
 }
 
-async function main() {
-  const cfg = loadLayer2Config();
-  const l1 = loadL1Archive();
-  const endMs = Date.now();
-  const startMs = endMs - WINDOW_DAYS * 86_400_000;
-  const loaded = (await Promise.all(SEP11_25_SNAPSHOT.map((coin) => loadPair(coin, endMs)))).filter((x): x is PairInput => x != null);
-  const btc = await getCachedKlines("BTC", "15m", { localOnly: true, readOnly: true, endMs });
-  const btcH4 = await getCachedKlines("BTC", "4h", { localOnly: true, readOnly: true, endMs });
-  const btcH1 = await getCachedKlines("BTC", "1h", { localOnly: true, readOnly: true, endMs });
-  const universeSeries = loaded.map((p) => ({ closeTimes: p.k15.map(barCloseTime), ema50: ema50Series(p.k15), closes: p.k15.map((k) => k.close) }));
-  const variants = makeVariants();
-  const results: Record<string, { stats: ReturnType<typeof confluenceGateStats>; trades: ConfluenceGateTrade[] }> = {};
-  const impacts: GateImpact[] = [];
-  for (const pair of loaded) {
-    pair.l1 = l1.get(pair.coin) ?? { ts: [], rows: [] };
-    impacts.push(...impactFor(pair, cfg, universeSeries));
-    const context = { coin: pair.coin, k15: pair.k15, h4: pair.h4, h1: pair.h1, btcH4, btcH1, universe: universeSeries };
+function summarize(trades: readonly ConfluenceGateTrade[], midMs: number): VariantSummary {
+  const byPattern: Record<string, ReturnType<typeof confluenceGateStats>> = {};
+  for (const pattern of ["A", "B", "C", "D", "E", "F"] as ConfluencePattern[]) {
+    byPattern[pattern] = confluenceGateStats(trades.filter((t) => t.signal.pattern === pattern));
+  }
+  const byDirection: Record<string, ReturnType<typeof confluenceGateStats>> = {};
+  for (const dir of ["long", "short"]) byDirection[dir] = confluenceGateStats(trades.filter((t) => t.signal.direction === dir));
+  return {
+    ...confluenceGateStats(trades),
+    blockedSignals: 0,
+    byPattern,
+    byDirection,
+    segments: {
+      tune: confluenceGateStats(trades.filter((t) => t.entryTime < midMs)),
+      validation: confluenceGateStats(trades.filter((t) => t.entryTime >= midMs)),
+    },
+  };
+}
+
+function buildReport(shards: Shard[], variants: Variant[], meta: {
+  endMs: number;
+  startMs: number;
+  midMs: number;
+  btc: Kline[];
+  requested: number;
+  l1: Map<string, PairSeries>;
+  cfg: ConfluenceGateConfig;
+}) {
+  const tradesByVariant = new Map<string, ConfluenceGateTrade[]>(variants.map((v) => [v.id, []]));
+  const blocked = new Map<string, number>();
+  const considered = new Map<string, number>();
+  const rawTagged: Shard["rawAdvisorTagged"] = [];
+  const impacts = emptyImpacts();
+  let eligibleSignals = 0;
+
+  for (const shard of shards) {
+    eligibleSignals += shard.eligibleSignals;
+    rawTagged.push(...shard.rawAdvisorTagged);
     for (const variant of variants) {
-      const run = simulateConfluenceGateVariant({ signals: pair.signals, k15: pair.k15, fwms: pair.fwms15, context: { ...context, l1: l1At(pair.l1, pair.k15[0]!.closeTime) }, cfg, enabled: new Set(variant.gates), requireAvailable: false });
-      const bucket = results[variant.id] ?? { stats: confluenceGateStats([]), trades: [] };
-      bucket.trades.push(...run.trades);
-      bucket.stats = confluenceGateStats(bucket.trades);
-      results[variant.id] = bucket;
+      tradesByVariant.get(variant.id)!.push(...(shard.tradesByVariant[variant.id] ?? []));
+      blocked.set(variant.id, (blocked.get(variant.id) ?? 0) + (shard.blockedSignalsByVariant[variant.id] ?? 0));
+      considered.set(variant.id, (considered.get(variant.id) ?? 0) + (shard.signalsByVariant?.[variant.id] ?? 0));
+    }
+    for (const row of shard.impacts) {
+      const out = impacts.get(row.gate)!;
+      out.signals += row.signals;
+      out.blockedSignals += row.blockedSignals;
+      out.blockedTrades += row.blockedTrades;
+      out.blockedWins += row.blockedWins;
+      out.blockedNetR += row.blockedNetR;
+      out.blockedGrossR += row.blockedGrossR;
+      out.blockedFeesR += row.blockedFeesR;
+      out.unavailableSignals += row.unavailableSignals;
+      for (const [reason, count] of Object.entries(row.reasonCounts)) out.reasonCounts[reason] = (out.reasonCounts[reason] ?? 0) + count;
     }
   }
-  // Re-run combined variants with the correct per-anchor L1 snapshot and the
-  // shared BTC/universe context. The first pass above intentionally remains
-  // cheap and deterministic; this pass is the actual book replay.
+
+  const raw = tradesByVariant.get("raw")!;
+  const rawNet = raw.reduce((s, t) => s + t.netR, 0);
+  const variantsOut: Record<string, unknown> = {};
   for (const variant of variants) {
-    const trades: ConfluenceGateTrade[] = [];
-    for (const pair of loaded) {
-      const context = { coin: pair.coin, k15: pair.k15, h4: pair.h4, h1: pair.h1, btcH4, btcH1, universe: universeSeries, l1: l1At(pair.l1, pair.k15[0]!.closeTime) };
-      const run = simulateConfluenceGateVariant({ signals: pair.signals, k15: pair.k15, fwms: pair.fwms15, context, cfg, enabled: new Set(variant.gates), requireAvailable: false });
-      trades.push(...run.trades);
-    }
-    results[variant.id] = { trades, stats: confluenceGateStats(trades) };
+    const trades = tradesByVariant.get(variant.id)!;
+    const summary = summarize(trades, meta.midMs);
+    summary.blockedSignals = blocked.get(variant.id) ?? 0;
+    variantsOut[variant.id] = {
+      label: variant.label,
+      kind: variant.kind,
+      signalsConsidered: considered.get(variant.id) ?? 0,
+      trades: summary.trades,
+      wins: summary.wins,
+      winRate: round(summary.winRate),
+      netR: round(summary.netR),
+      grossR: round(summary.grossR),
+      feesR: round(summary.feesR),
+      profitFactor: Number.isFinite(summary.profitFactor) ? round(summary.profitFactor) : null,
+      maxDrawdownR: round(summary.maxDrawdownR),
+      avgR: summary.trades ? round(summary.netR / summary.trades) : 0,
+      deltaVsRawR: round(summary.netR - rawNet),
+      deltaVsRawTrades: summary.trades - raw.length,
+      blockedSignals: summary.blockedSignals,
+      byPattern: Object.fromEntries(Object.entries(summary.byPattern).map(([k, v]) => [k, { trades: v.trades, netR: round(v.netR), winRate: round(v.winRate) }])),
+      byDirection: Object.fromEntries(Object.entries(summary.byDirection).map(([k, v]) => [k, { trades: v.trades, netR: round(v.netR), winRate: round(v.winRate) }])),
+      segments: {
+        tune: { trades: summary.segments.tune.trades, netR: round(summary.segments.tune.netR), winRate: round(summary.segments.tune.winRate) },
+        validation: { trades: summary.segments.validation.trades, netR: round(summary.segments.validation.netR), winRate: round(summary.segments.validation.winRate) },
+      },
+    };
   }
-  const aggregateImpacts = new Map<ConfluenceGateId, GateImpact>();
-  for (const row of impacts) {
-    const out = aggregateImpacts.get(row.gate) ?? { ...row, signals: 0, blockedSignals: 0, blockedTrades: 0, blockedNetR: 0, retainedTrades: 0, retainedNetR: 0, unavailableSignals: 0, reasonCounts: {} };
-    for (const key of ["signals", "blockedSignals", "blockedTrades", "unavailableSignals"] as const) out[key] += row[key];
-    out.blockedNetR += row.blockedNetR;
-    out.retainedNetR += row.retainedNetR;
-    for (const [reason, count] of Object.entries(row.reasonCounts)) mergeReasons(out.reasonCounts, `${reason} [${count}]`);
-    aggregateImpacts.set(row.gate, out);
-  }
-  const report = {
+
+  const impactRows = [...impacts.values()].map((row) => ({
+    ...row,
+    blockedNetR: round(row.blockedNetR),
+    blockedGrossR: round(row.blockedGrossR),
+    blockedFeesR: round(row.blockedFeesR),
+    deltaVsRawR: round(-row.blockedNetR),
+    retainedTrades: raw.length - row.blockedTrades,
+    retainedNetR: round(rawNet - row.blockedNetR),
+    blockRate: row.signals ? round(row.blockedSignals / row.signals) : 0,
+    unavailableRate: row.signals ? round(row.unavailableSignals / row.signals) : 0,
+  })).sort((a, b) => b.deltaVsRawR - a.deltaVsRawR);
+
+  return {
     generatedAt: new Date().toISOString(),
     mode: "offline-local-cache",
     source: "data/klines + data/lab/2sided-l1",
-    window: { days: WINDOW_DAYS, from: new Date(startMs).toISOString(), to: new Date(endMs).toISOString() },
-    config: { advisorMode: cfg.advisorMode, advisor1hMode: cfg.advisor1hMode, emaFast: cfg.emaFast, emaSlow: cfg.emaSlow, btcRegimeEnabled: cfg.btcRegimeEnabled, btcRegimeDownBlock: cfg.btcRegimeDownBlock, btcRegimeLongSlopeMin: cfg.btcRegimeLongSlopeMin, ubiGateEnabled: cfg.ubiGateEnabled, chopGateEnabled: cfg.chopGateEnabled },
-    universe: { requested: SEP11_25_SNAPSHOT.length, completed: loaded.length, btc15m: btc.length, btc4h: btcH4.length, btc1h: btcH1.length },
-    dataCoverage: { l1Ticks: [...l1.values()].reduce((n, s) => n + s.ts.length, 0), l1Pairs: l1.size, note: "L1 gates fail open when no snapshot is within 20 minutes of the closed anchor." },
-    variants: Object.fromEntries(Object.entries(results).map(([id, result]) => [id, { ...result.stats, trades: undefined }])),
-    gateImpacts: [...aggregateImpacts.values()].sort((a, b) => b.blockedNetR - a.blockedNetR),
-    perPair: loaded.map((pair) => ({ coin: pair.coin, signals: pair.signals.length, k15: pair.k15.length, h4: pair.h4.length, h1: pair.h1.length })),
+    window: {
+      days: WINDOW_DAYS,
+      from: new Date(meta.startMs).toISOString(),
+      to: new Date(meta.endMs).toISOString(),
+      splitAt: new Date(meta.midMs).toISOString(),
+    },
+    methodology: {
+      signalEngine: "NVCT + FWMS + Confluence on closed 15m bars, with 4H FWMS for HTF context. No Layer 2 involvement in the raw book.",
+      warmUp: "A pair loads only with >=400 closed 15m, >=200 closed 4H, >=120 closed 1H bars. Every gate reads a series prefix bounded by the anchor close time, so no gate can see a future bar.",
+      gateEvaluation: "Each eligible signal is evaluated ONCE with all gates enabled; every variant reuses that evaluation, so single-gate A/B results are exactly comparable.",
+      unavailableInputs: "Gates whose live-only inputs (L1 spread/ATR/flow/funding) are missing return state 'unavailable' and are NOT counted as blocks (requireAvailable=false). unavailableRate is reported per gate so silent data loss stays visible.",
+      execution: "Identical to the raw baseline: planConfluenceTrade + simulateConfluenceTrade, 1.5% stop, 3% target, 0.06% fee per side, one open position per pair at a time.",
+      walkForward: "First half of the window is the tune segment, second half the validation segment. A gate is only credible if it helps in the tune half AND holds in the validation half.",
+      caveat: "Single-gate deltas do not sum to the combined variants: the combined rows measure the interaction, not the sum of parts.",
+    },
+    config: {
+      advisorMode: meta.cfg.advisorMode,
+      advisor1hMode: meta.cfg.advisor1hMode,
+      advisorLongThreshold: meta.cfg.advisorLongThreshold,
+      advisorShortThreshold: meta.cfg.advisorShortThreshold,
+      advisor1hLongThreshold: meta.cfg.advisor1hLongThreshold,
+      advisor1hShortThreshold: meta.cfg.advisor1hShortThreshold,
+      emaFast: meta.cfg.emaFast,
+      emaSlow: meta.cfg.emaSlow,
+      maxEmaStretchPct: meta.cfg.maxEmaStretchPct,
+      maxRsiLong: meta.cfg.maxRsiLong,
+      rsiPullbackMode: meta.cfg.rsiPullbackMode,
+      spreadWide: meta.cfg.spreadWide,
+      atrSpikeMult: meta.cfg.atrSpikeMult,
+      fundingMode: meta.cfg.fundingMode,
+      shortFlowGate: meta.cfg.shortFlowGate,
+      btcRegimeEnabled: meta.cfg.btcRegimeEnabled,
+      btcRegimeDownBlock: meta.cfg.btcRegimeDownBlock,
+      btcRegimeLongSlopeMin: meta.cfg.btcRegimeLongSlopeMin,
+      htfGateLong: meta.cfg.htfGateLong,
+      htfGateShort: meta.cfg.htfGateShort,
+      htfLongEma: meta.cfg.htfLongEma,
+      htfShortEma: meta.cfg.htfShortEma,
+      htfTf: meta.cfg.htfTf,
+      h4VolClimaxBlock: meta.cfg.h4VolClimaxBlock,
+      h4PullbackBigBlock: meta.cfg.h4PullbackBigBlock,
+      h4PullbackDeadBlock: meta.cfg.h4PullbackDeadBlock,
+      rsiHeatMax: meta.cfg.rsiHeatMax,
+      chopGateEnabled: meta.cfg.chopGateEnabled,
+      ubiGateEnabled: meta.cfg.ubiGateEnabled,
+      ubiLongMax: meta.cfg.ubiLongMax,
+      blocklist: meta.cfg.blocklist,
+      longSessions: meta.cfg.longSessions,
+      shortSessions: meta.cfg.shortSessions,
+    },
+    universe: {
+      requested: meta.requested,
+      completed: shards.length,
+      btc15m: meta.btc.length,
+      eligibleSignals,
+      totalSignals: shards.reduce((n, s) => n + s.signals, 0),
+    },
+    dataCoverage: {
+      l1Ticks: [...meta.l1.values()].reduce((n, s) => n + s.ts.length, 0),
+      l1Pairs: meta.l1.size,
+      note: "L1 gates fail open (state 'unavailable', never a block) when no snapshot is within 20 minutes of the closed anchor.",
+    },
+    variants: variantsOut,
+    advisorSplit: {
+      advisorApproved: confluenceGateStats(rawTagged.filter((t) => !t.advisorVeto)),
+      advisorVetoed: confluenceGateStats(rawTagged.filter((t) => t.advisorVeto)),
+      vetoGates: ADVISOR_GATES.map((gate) => {
+        const blocked = rawTagged.filter((t) => t.advisorVetoGates.includes(gate));
+        return { gate, trades: blocked.length, netR: round(blocked.reduce((s, t) => s + t.netR, 0)) };
+      }),
+    },
+    gateImpacts: impactRows,
+    perPair: shards
+      .map((shard) => ({
+        coin: shard.coin,
+        signals: shard.signals,
+        eligibleSignals: shard.eligibleSignals,
+        k15: shard.bars.k15,
+        h4: shard.bars.h4,
+        h1: shard.bars.h1,
+        raw: confluenceGateStats(shard.tradesByVariant.raw ?? []),
+        combined: confluenceGateStats(shard.tradesByVariant.combined ?? []),
+      }))
+      .sort((a, b) => b.raw.netR - a.raw.netR),
   };
-  fs.writeFileSync(OUT_PATH, JSON.stringify(report, null, 2));
-  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const forced = args.filter((a) => !a.startsWith("--")).map((a) => a.toUpperCase());
+  const cfg = loadLayer2Config();
+  const l1 = loadL1Archive();
+  fs.mkdirSync(SHARD_DIR, { recursive: true });
+
+  const existing = readJson<{ endMs: number }>(MANIFEST_PATH);
+  // The window is pinned on the first run so shards produced by separate
+  // invocations (and separate sandbox sessions) stay comparable.
+  const endMs = existing?.endMs ?? Date.now();
+  const startMs = endMs - WINDOW_DAYS * 86_400_000;
+  const midMs = startMs + Math.floor((WINDOW_DAYS / 2) * 86_400_000);
+  if (!existing) writeJson(MANIFEST_PATH, { endMs, windowDays: WINDOW_DAYS, createdAt: new Date().toISOString() });
+
+  const targets = SEP11_25_SNAPSHOT.filter((c) => forced.length === 0 || forced.includes(c));
+  const pending = targets.filter((c) => !fs.existsSync(path.join(SHARD_DIR, `${c}.json`)));
+  if (forced.length > 0) {
+    for (const c of targets) {
+      const f = path.join(SHARD_DIR, `${c}.json`);
+      if (fs.existsSync(f)) fs.rmSync(f);
+    }
+  }
+  process.stderr.write(`window ${new Date(startMs).toISOString()} -> ${new Date(endMs).toISOString()}\n`);
+  process.stderr.write(`targets=${targets.length} pending=${pending.length}\n`);
+
+  const variants = makeVariants();
+  const btcH4 = await getCachedKlines("BTC", "4h", { localOnly: true, readOnly: true, endMs });
+  const btcH1 = await getCachedKlines("BTC", "1h", { localOnly: true, readOnly: true, endMs });
+  const btc15 = await getCachedKlines("BTC", "15m", { localOnly: true, readOnly: true, endMs });
+  // The UBI / lockstep gates read the whole universe, so the 15m EMA50 picture
+  // is built once and shared by every pair instead of rebuilt per pair.
+  const universe: UniverseBarSeries[] = (await Promise.all(
+    SEP11_25_SNAPSHOT.map((c) => getCachedKlines(c, "15m", { localOnly: true, readOnly: true, endMs })),
+  ))
+    .filter((k) => k.length > 0)
+    .map((bars) => ({ closeTimes: bars.map((b) => b.closeTime), ema50: ema50Series(bars), closes: bars.map((b) => b.close) }));
+
+  const budgetEnd = Date.now() + BUDGET_MS;
+  let done = 0;
+
+  for (const coin of pending) {
+    if (done > 0 && Date.now() > budgetEnd) {
+      process.stderr.write(`budget reached; ${pending.length - done} pair(s) still pending\n`);
+      break;
+    }
+    const t0 = Date.now();
+    const pair = await loadPair(coin, endMs);
+    if (!pair) {
+      process.stderr.write(`${coin}: skipped (insufficient cached history)\n`);
+      done++;
+      continue;
+    }
+    const shard = processPair(pair, { cfg, btcH4, btcH1, universe, l1: l1.get(coin) ?? { ts: [], rows: [] } }, variants);
+    writeJson(path.join(SHARD_DIR, `${coin}.json`), shard);
+    done++;
+    process.stderr.write(`${coin} signals=${shard.signals} eligible=${shard.eligibleSignals} raw=${shard.tradesByVariant.raw!.length} in ${Date.now() - t0}ms\n`);
+  }
+
+  const shards = targets
+    .map((c) => readJson<Shard>(path.join(SHARD_DIR, `${c}.json`)))
+    .filter((s): s is Shard => s != null);
+  const report = buildReport(shards, variants, {
+    endMs, startMs, midMs, cfg, l1,
+    btc: btc15,
+    requested: SEP11_25_SNAPSHOT.length,
+  });
+  writeJson(OUT_PATH, report);
+  process.stderr.write(`merged ${shards.length} shard(s) -> ${OUT_PATH}\n`);
 }
 
 main().catch((error) => {
