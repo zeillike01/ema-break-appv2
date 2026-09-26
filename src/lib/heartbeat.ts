@@ -41,7 +41,7 @@
  * between the Convex recorder and the React panel.
  */
 
-export type HeartbeatBook = "layer1" | "advisor" | "live" | "paper" | "proxy";
+export type HeartbeatBook = "layer1" | "advisor" | "live" | "paper";
 
 export type HeartbeatJob = {
   /** The `crons.cron(...)` job name in src/convex/crons.ts — also the DB key. */
@@ -133,22 +133,20 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     consequence: "the 1H veto layer goes quiet — entries pass ungated",
     failOpen: true,
   },
+  // The proxy job entries were removed with the proxy book (2026-09-26). Their
+  // heartbeat rows still sit in the table; left registered they would report as
+  // permanently "stale" and cry wolf forever about a book that no longer exists.
   {
-    job: "proxy-entry-tick",
-    label: "Proxy book entries",
-    book: "proxy",
-    everyMin: 15,
-    staleAfterMin: 25,
-    consequence: "the proxy paper book stops opening positions",
-    failOpen: false,
-  },
-  {
-    job: "proxy-exit-tick",
-    label: "Proxy book exits",
-    book: "proxy",
-    everyMin: 15,
-    staleAfterMin: 25,
-    consequence: "proxy positions stop being settled",
+    job: "aplus-mirror-tick",
+    label: "A+ book entries (mirror)",
+    book: "paper",
+    // Keep in step with the registration in crons.ts or the switch cries wolf.
+    everyMin: 5,
+    staleAfterMin: 12,
+    consequence: "the A+ forward-test book stops recording entries",
+    // It only mirrors an existing layer2 fill, so a stall costs measurement
+    // rather than money — but it fails CLOSED for the record: a silent gap is
+    // exactly the outcome the switch exists to make visible.
     failOpen: false,
   },
   {

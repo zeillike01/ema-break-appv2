@@ -62,7 +62,10 @@ const delayOf = (t: any) => {
 };
 
 export function Layer2TradesView() {
-  const openTradesQuery = useQuery((api as any).paperTrading.getOpenLayer2Trades);
+  // Scoped by book (2026-09-26): getOpenLayer2Trades returns EVERY stats
+  // book's open rows so the exit resolver can close them all, which would have
+  // shown the A+ book's positions in layer2's Open Positions table.
+  const openTradesQuery = useQuery((api as any).paperTrading.getOpenBookTrades, { book: "layer2" });
   const statsQuery = useQuery((api as any).paperTrading.getLayer2Stats);
   const signals = useQuery((api as any).strategyEngine.getRecentSignals, { limit: 20 });
   const strategyStates = useQuery((api as any).strategyEngine.getAllStrategyStates);

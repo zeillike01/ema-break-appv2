@@ -12,7 +12,7 @@
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { toMexcSymbol } from "../lib/tracked-pairs";
@@ -367,13 +367,20 @@ export const getLayer2Trades = query({
 });
 
 /**
- * Open trades for EVERY book with its own stats (used by the 5-min exit cron).
+ * Open trades for EVERY book with its own stats — the exit path's read.
  *
- * The exit resolver is deliberately book-agnostic from here on: it breaches
- * against the trade's own slPrice/tpPrice/r-lock and hands the result to the
- * shared close path, which credits the trade's OWN book. Returning every
- * book's open rows is therefore all a second book needs in order to be exited
- * under exactly the same rules as layer2 — no per-book exit logic to drift.
+ * The exit resolver is deliberately book-agnostic: it breaches against the
+ * trade's own slPrice/tpPrice/r-lock and hands the result to the shared close
+ * path, which credits the trade's OWN book. Returning every book's open rows
+ * is therefore all a second book needs in order to be exited under exactly the
+ * same rules as layer2 — no per-book exit logic to drift.
+ *
+ * WARNING (2026-09-26): the NAME still says layer2, but the RESULT is every
+ * stats book. The exit resolver and the r-lock tick both need that; the UI and
+ * getLayer2OpenPnl do not, and must scope themselves by book (they do — see
+ * the filter in getLayer2OpenPnl and Layer2TradesView's getOpenBookTrades).
+ * Renaming it is not free: strategyEngine.resolveLayer2Exits and rLockExit both
+ * call it by this name.
  */
 export const getOpenLayer2Trades = query({
   args: {},
@@ -612,6 +619,14 @@ export const ensureBookStats = mutation({
 export const mirrorAPlusEntries = mutation({
   args: {},
   handler: async (ctx) => {
+    // Liveness FIRST (src/lib/heartbeat.ts): a tick that starts and then throws
+    // still proves the cron fired, and the crash-diagnosis belongs to whoever
+    // reads the result — not to the clock. Swallowed: observability must never
+    // be able to break the tick. This book shipped once already failing
+    // silently on every run, which is precisely what this switch exists to make
+    // visible.
+    await ctx.runMutation(internal.heartbeat.record, { job: "aplus-mirror-tick" }).catch(() => {});
+
     const aplus = await ensureBookAccountRecord(ctx, A_PLUS_BOOK);
     const layer2 = await ensureBookAccountRecord(ctx, LAYER2_BOOK);
     if (!aplus || !layer2) return { cloned: 0, closed: 0 };
@@ -649,8 +664,14 @@ export const mirrorAPlusEntries = mutation({
         t.sizeCoin > 0 && stopDist > 0 && l2Balance > 0 ? aBalance / l2Balance : 1;
       const sizeCoin = t.sizeCoin * scale;
 
+      // System fields must NOT travel with the clone: Convex assigns the new
+      // row its own _id, and spreading the source's made insert() throw
+      // "Provided document ID ... doesn't match '_id' field" — which silently
+      // failed every mirror run and left the book permanently empty. Strip
+      // them explicitly rather than trusting the spread.
+      const { _id: _srcId, _creationTime: _srcCreatedAt, ...srcFields } = t;
       const cloneId = await ctx.db.insert("paperTrades", {
-        ...t,
+        ...srcFields,
         book: A_PLUS_BOOK,
         sizeCoin,
         status: "open",
@@ -674,7 +695,11 @@ export const mirrorAPlusEntries = mutation({
           exitPrice: t.exitPrice,
           reason: t.reason,
           pnlUsd,
-          pnlPercent: t.pnlPercent == null ? t.pnlPercent : t.pnlPercent * scale,
+          // NOT scaled. pnlPercent is (pnlUsd / marginUsd) * 100, and both terms
+          // carry sizeCoin — so it cancels and the field is a leverage-adjusted
+          // PRICE move, identical for any size. Scaling it would have left the
+          // clone claiming realizedR 6 alongside a pnlPercent implying 0.03R.
+          pnlPercent: t.pnlPercent,
           realizedR: t.realizedR,
           mfeR: t.mfeR,
           maeR: t.maeR,
@@ -716,6 +741,36 @@ export const mirrorAPlusEntries = mutation({
     await ctx.db.patch(aplus._id, { balance: bookSeedBalance(START_BALANCE, closed) });
 
     return { cloned, closed: closed.length };
+  },
+});
+
+/**
+ * Rebuild the cooldowns document from trade history.
+ *
+ * The document is DERIVED state — one entry per symbol the engine has touched,
+ * stamped by noteCooldown on entry and close — so the safe way to change it is
+ * to re-derive, never to filter it. It carries no information that history does
+ * not already hold: cooldownSeedData takes the max of `exitTime ?? entryTime`
+ * per coin over open + 7-day-closed trades, which is exactly what the
+ * incremental stamps would have produced.
+ *
+ * WHY THIS EXISTS (2026-09-26): a prune built on `PAIR_CONFIGS` was run against
+ * this document and was WRONG — the live scan universe is the pair list in the
+ * newest layer1Ticks doc (31 pairs), which is not PAIR_CONFIGS (32, a different
+ * set). It dropped the entry for PUMP, whose last trade was 30 minutes old and
+ * whose 1h cooldown was therefore still active, letting the pair re-enter early.
+ * Re-seeding restores it from the trade record. Prefer this over any future
+ * "remove stale keys" pass: a wrong removal is a silent behaviour change, while
+ * a re-seed can only ever reproduce what the trades already say.
+ */
+export const reseedCooldowns = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const doc = await ctx.db.query("cooldowns").first();
+    const before = doc ? Object.keys(doc.data).length : 0;
+    if (doc) await ctx.db.delete(doc._id);
+    const data = await ensureCooldownData(ctx);
+    return { before, after: Object.keys(data).length, pairs: Object.keys(data).sort() };
   },
 });
 
@@ -1028,7 +1083,13 @@ export const getLayer2OpenPnl = action({
     // all ~148 layer-2 docs (open + closed) on every 2-min UI poll — roughly
     // 5 MB/hour of Database I/O while the app tab is visible. Only open
     // trades are needed for unrealized PnL, and closed docs never change.
-    const open = (await ctx.runQuery(api.paperTrading.getOpenLayer2Trades)) as any[];
+    // Scoped back to layer2 explicitly (2026-09-26): getOpenLayer2Trades now
+    // returns every stats book so the exit resolver can close them all, but
+    // this action is documented as the LAYER 2 book's unrealized PnL — without
+    // this filter the A+ book's open positions would leak into layer2's total.
+    const open = ((await ctx.runQuery(api.paperTrading.getOpenLayer2Trades)) as any[]).filter(
+      (t: any) => t.book === LAYER2_BOOK,
+    );
     if (open.length === 0) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
 
     const positions = await Promise.all(

@@ -25,7 +25,8 @@ describe("HEARTBEAT_JOBS registry", () => {
   });
 
   it("gives every job a label, a book, a positive cadence and a consequence", () => {
-    const books = ["layer1", "advisor", "live", "paper", "proxy"];
+    // "proxy" dropped with the proxy book (2026-09-26).
+    const books = ["layer1", "advisor", "live", "paper"];
     for (const job of HEARTBEAT_JOBS) {
       expect(job.label.length, job.job).toBeGreaterThan(0);
       expect(job.everyMin, job.job).toBeGreaterThan(0);
