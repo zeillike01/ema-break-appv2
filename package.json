@@ -35,6 +35,7 @@
     "lab:gatestate": "bun run src/lib/run-live-gate-state-lab.ts",
     "lab:a-setups": "bun run src/lib/run-a-setups-lab.ts",
     "lab:a-plus": "bun run src/lib/run-a-plus-strategy.ts",
+    "lab:paperquality": "bun run src/lib/run-paper-quality-lab.ts",
     "lab:layer2-diagnosis": "bun run src/lib/run-layer2-loss-diagnosis.ts",
     "lab:confluence-veto": "bun run src/lib/run-confluence-veto-lab.ts",
     "backtest:chopgate": "bun run src/lib/run-4h-chop-gate-lab.ts",
