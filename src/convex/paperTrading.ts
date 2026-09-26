@@ -24,7 +24,7 @@ import { excursionR } from "../lib/trade-analytics";
 import { fetchFundingRateHistory, fundingRateAtEntry } from "../lib/mexc/mexcFetchers";
 // Book identity lives in ONE place — see src/lib/books.ts for why a duplicated
 // literal is a silent-failure hazard rather than a style preference.
-import { PROXY_BOOK } from "../lib/books";
+import { LAYER2_BOOK } from "../lib/books";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
 // Real MEXC futures fees (standard tier):
@@ -226,7 +226,7 @@ export async function buildTradeEnrichment(
 
   await Promise.all([
     // Tier 2 + regime: ONE 4h fetch feeds classifyRegime4h AND the HTF-EMA
-    // confluence block (ema20/50 levels, volume, distance to swing S/R).
+    // HTF block (ema20/50 levels, volume, distance to swing S/R).
     fetchMexcKlines(coin, "4h", 80)
       .then((k4h) => {
         regime = classifyRegime4h(k4h);
@@ -438,7 +438,7 @@ export const getLayer2ClosedSince = query({
  * Full re-scan of ONE book's closed rows into its `bookStats` doc.
  *
  * Generalized from `recomputeLayer2Stats` (2026-09-12) so every book keeps its
- * own summary doc: the proxy book (book="proxy") has the same per-book stats
+ * own summary doc: a second book would have the same per-book stats
  * contract as layer2, and closeTrade's incremental fold needs a per-book
  * fallback. Behaviour for layer2 is unchanged — same query, same payload with
  * `book` now coming from the argument instead of the literal.
@@ -527,7 +527,7 @@ export const ensureLayer2Stats = mutation({
   },
 });
 
-/** Seed/refresh ANY book's stats doc (idempotent). The proxy book's page
+/** Seed/refresh ANY book's stats doc (idempotent). A second book's page
  *  fires this once per open, mirroring ensureLayer2Stats. */
 export const ensureBookStats = mutation({
   args: { book: v.string() },
@@ -1282,10 +1282,10 @@ export const deleteTrade = mutation({
     const trade = await ctx.db.get(args.id);
     await ctx.db.delete(args.id);
     // Deleted closed rows would silently skew the book's summary doc. Guarded
-    // to the books that maintain a stats doc (layer2 = the EMA book, proxy =
-    // the proxy-mechanic book); every other book has no summary to skew.
+    // to the books that maintain a stats doc; every other book has no
+    // summary to skew.
     const deletedBook = trade?.book ?? "main";
-    if ((deletedBook === "layer2" || deletedBook === PROXY_BOOK) && trade?.status === "closed") {
+    if (deletedBook === LAYER2_BOOK && trade?.status === "closed") {
       try {
         await foldBookStats(ctx, deletedBook, trade, -1);
       } catch (e) {
@@ -1401,7 +1401,7 @@ export const closeTrade = mutation({
     // add this close's P&L/fees to the running counters instead of re-scanning
     // the whole closed book. Guarded: a stats failure must never block the
     // close itself — this mutation is on the bot's exit path.
-    if (bookName === "layer2" || bookName === PROXY_BOOK) {
+    if (bookName === LAYER2_BOOK) {
       try {
         await foldBookStats(
           ctx,
@@ -1419,7 +1419,7 @@ export const closeTrade = mutation({
 /**
  * Close ANY book's open trade by rule, reusing the shared close path.
  *
- * The proxy book's exit tick needs the same fee model, slippage and
+ * A second book's exit tick would need the same fee model, slippage and
  * enrichment that layer2 gets from `closePaperTrade` — re-implementing that in
  * the proxy engine would have let the two books' P&L maths drift, and the
  * whole point of an independent book is that its record is comparable. The

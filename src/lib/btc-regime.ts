@@ -11,13 +11,31 @@
  * net/t), OOS ≈ 2× IS on every arm, every threshold/lookback neighborhood
  * held. Wired at ±0.5% over 18 bars (the primary parameters).
  *
- * Shared by the proxy engine (proxy-v5) so the shipped code and the lab can
- * never drift. Fail-open contract: insufficient/invalid data → undefined →
+ * Fail-open contract: insufficient/invalid data -> undefined ->
  * the caller allows the trade (a blackout must not freeze the book).
  */
 
 import type { Kline } from "./types";
-import { emaSeeded } from "./proxy-signal";
+
+/**
+ * SMA-seeded EMA. The first `period` values are averaged to seed, then the
+ * recursion runs. This used to live in proxy-signal.ts; when that book was
+ * removed this became the only construction the BTC regime read needs, and it
+ * is kept here rather than duplicated a third time (mexcFetchers keeps its own
+ * local copy on purpose, to avoid an import edge).
+ */
+export function emaSeeded(values: number[], period: number): number[] {
+  const out = new Array<number>(values.length).fill(NaN);
+  if (period <= 0 || values.length < period) return out;
+  const k = 2 / (period + 1);
+  let acc = 0;
+  for (let i = 0; i < period; i++) acc += values[i];
+  out[period - 1] = acc / period;
+  for (let i = period; i < values.length; i++) {
+    out[i] = values[i]! * k + out[i - 1]! * (1 - k);
+  }
+  return out;
+}
 
 export const BTC_REGIME_EMA = 75;
 export const BTC_REGIME_LOOKBACK = 18;
@@ -128,8 +146,7 @@ export function btcRegimeBlocks(regime: "up" | "down" | "chop", side: "LONG" | "
  * +17.9 → +156.3R with both profitable windows intact (Mar–May +73.5 →
  * +91.8R, Aug–Sep +153.4 → +157.4R), cohort poison (2,303t at −137.2R,
  * −0.060/t), and every threshold/lookback neighborhood era-positive.
- * Layer2-only by measurement: the proxy's SHORT-in-down cohort is its best
- * (+28.5R era), so the proxy engine never reads this rule. */
+ * Layer2-only by measurement. */
 export function btcRegimeDownBlocks(regime: "up" | "down" | "chop"): boolean {
   return regime === "down";
 }
