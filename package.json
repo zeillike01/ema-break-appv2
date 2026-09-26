@@ -73,7 +73,7 @@
     "lab:1hrejection": "bun run src/lib/run-one-hour-rejection-3month.ts",
     "lab:ema200": "bun run src/lib/run-ema200-gate-3month.ts",
     "lab:fullstack": "bun run src/lib/run-fullstack-ema-3month.ts",
-    "lab:setupquality": "bun run src/lib/run-setup-quality-lab.ts",
+    "lab:setupquality": "bun run src/lib/run-setup-quality-lab.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",
