@@ -21,7 +21,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { confluenceGateSignificance } from "./confluence-gates";
+
 
 const LAB_PATH = path.join(process.cwd(), "data", "lab", "2sided-score-lab.json");
 const OUT_PATH = path.join(process.cwd(), "data", "lab", "layer2-loss-diagnosis.json");
@@ -55,9 +55,19 @@ const FEATURES: Record<string, (o: Obs) => number> = {
   atrToRisk: (o) => (o.riskDist > 0 ? (o.atrPct / 100) / o.riskDist : NaN),
 };
 
+/**
+ * One-sample t on the mean R. Was confluenceGateSignificance from the
+ * confluence module; kept inline here when that book was removed, because the
+ * statistic itself is book-agnostic and this lab still needs it.
+ */
 function tstat(rows: readonly Obs[]): { mean: number; t: number; n: number } {
-  const s = confluenceGateSignificance(rows.map((o) => ({ netR: o.r })));
-  return { mean: s.meanR, t: s.tStat, n: s.n };
+  const v = rows.map((o) => o.r).filter(Number.isFinite);
+  const n = v.length;
+  if (n < 2) return { mean: NaN, t: NaN, n };
+  const mean = v.reduce((a, b) => a + b, 0) / n;
+  const varr = v.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1);
+  const sd = Math.sqrt(varr);
+  return { mean, t: sd > 0 ? (mean / sd) * Math.sqrt(n) : NaN, n };
 }
 
 function quantileBins(values: number[], k: number): number[] {

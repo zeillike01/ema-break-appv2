@@ -197,17 +197,6 @@ if (CRONS_ENABLED) {
     { cron: true },
   );
 
-  // ── CONFLUENCE PAPER BOOK (isolated) ────────────────────────
-  // NVCT + FWMS + Confluence run on 15m. The 4H series is read only for
-  // FWMS alignment. This book has its own account, signal, trade, pending,
-  // and journal tables; it never reads or writes the Layer 2/Proxy books.
-  crons.cron(
-    "confluence-paper-tick",
-    "4,19,34,49 * * * *",
-    api.confluenceBook.confluenceTick,
-    { cron: true },
-  );
-
   // Layer 2 Exit Scanner — checks SL/TP for all open Layer 2 trades every 5 min
   // strategyTick enters; this exits. Prices now come from ONE batched universe
   // request (fetchAllTickers) instead of one per-pair ticker per open pair
@@ -258,39 +247,6 @@ if (CRONS_ENABLED) {
     "2 * * * *",
     api.advisor.advisorTick,
     { interval: "1h", cron: true },
-  );
-
-  // ── PROXY BOOK (2026-09-12) ──
-  // An INDEPENDENT paper book (book="proxy", its own paperAccount + config
-  // row) trading the proxy entry mechanic — 15m EMA7/30 + MACD 15/26/11
-  // (flipped from 12/26/10 on 2026-09-14). See convex/proxyEngine.ts for why
-  // it exists and exactly which gates it does/doesn't share with layer2.
-  // Entries share the :03/:18/:33/:48 slot with layer2 so both books evaluate
-  // the SAME closed bar (advisor docs fresh by :03 — see the cluster note).
-  // I/O (corrected 2026-09-12 — the first number here was off by ~30×): one
-  // MEXC kline request per pair per 15m tick = 25 × 96 × 30 ≈ 72K kline calls/
-  // month while the book is enabled. It does its own fetches by design:
-  // folding it into strategyTick would have coupled this book to layer2's
-  // early-return gates, and a book that stops trading when another book's
-  // gates trip is not an independent record.
-  crons.cron(
-    "proxy-entry-tick",
-    "3,18,33,48 * * * *",
-    api.proxyEngine.proxyTick,
-    {},
-  );
-
-  // proxy-exit (2026-09-14): 5 min → 15m bar-aligned :08/:23/:38/:53.
-  // resolveProxyExit walks CLOSED bars (booking exit price/time/MFE/MAE from
-  // the bar data itself), so the check cadence cannot change any outcome —
-  // only when the close is BOOKED. Cutting 8,640 → 2,880 invocations/month
-  // is free. (layer2-exit stays at 5 min because IT polls the live ticker —
-  // its cadence changes the fill price. Different mechanics, different rules.)
-  crons.cron(
-    "proxy-exit-tick",
-    "8,23,38,53 * * * *",
-    api.proxyEngine.proxyExitTick,
-    {},
   );
 
   // ── LIVE MEXC ENGINE (separate page/route, same Layer 2 auto-bot) ──

@@ -1,13 +1,11 @@
 import { useState } from "react";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
-import { ProxyBookPanel } from "@/components/ProxyBookPanel";
-import { ProxySignalMonitor } from "@/components/ProxySignalMonitor";
 import { DisplacementBoard } from "@/components/DisplacementBoard";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { cn } from "@/lib/utils";
-import { Waves, Brain, Radar, Target } from "lucide-react";
+import { Brain, Target } from "lucide-react";
 
 /**
  * Dashboard — the paper workspace ("/dashboard", protected).
@@ -31,18 +29,6 @@ const BOOKS = [
     label: "Layer 2",
     hint: "EMA momentum + flow",
     icon: Brain,
-  },
-  {
-    key: "proxy",
-    label: "Proxy book",
-    hint: "EMA 7/30 + MACD flip",
-    icon: Waves,
-  },
-  {
-    key: "signals",
-    label: "Signals",
-    hint: "Proxy flips & vetoes",
-    icon: Radar,
   },
   {
     key: "displacement",
@@ -101,25 +87,19 @@ export default function Dashboard() {
           })}
         </div>
 
-        {book === "signals" || book === "displacement" ? (
-          /* Diagnostics surfaces get the full stage — the layer2/live config
-             rail would be noise on them, and neither is wired into an engine. */
-          <InlineErrorBoundary label={book === "signals" ? "Signal monitor" : "Displacement board"}>
-            {book === "signals" ? <ProxySignalMonitor /> : <DisplacementBoard />}
+        {book === "displacement" ? (
+          /* The diagnostics surface gets the full stage — the layer2 config
+             rail would be noise on it, and it is not wired into an engine. */
+          <InlineErrorBoundary label="Displacement board">
+            <DisplacementBoard />
           </InlineErrorBoundary>
         ) : (
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
             {/* Trading surface for the selected book */}
             <div className="min-w-0">
-              {book === "layer2" ? (
-                <InlineErrorBoundary label="Layer 2 book">
-                  <PaperTradingPanel />
-                </InlineErrorBoundary>
-              ) : (
-                <InlineErrorBoundary label="Proxy book">
-                  <ProxyBookPanel />
-                </InlineErrorBoundary>
-              )}
+              <InlineErrorBoundary label="Layer 2 book">
+                <PaperTradingPanel />
+              </InlineErrorBoundary>
             </div>
 
             {/* Strategy console (right rail) — the shared layer2/live config */}

@@ -33,14 +33,6 @@ const schema = defineSchema(
     }).index("email", ["email"]), // index for the email. do not remove or modify
 
     // Paper trading account (MEXC live data, simulated funds — single shared record)
-        // CONFLUENCE_TABLES
-    confluenceBookAccount: defineTable({
-      name: v.string(), enabled: v.boolean(), startingBalance: v.number(), balance: v.number(), createdAt: v.number(),
-      lastScanAt: v.optional(v.number()), lastScanBarClose: v.optional(v.number()), lastScanResult: v.optional(v.string()),
-      scanLockUntil: v.optional(v.number()), processedBars: v.optional(v.record(v.string(), v.number())),
-      pairs: v.optional(v.array(v.string())), riskPct: v.optional(v.number()),
-    }).index("by_name", ["name"]),
-
     paperAccount: defineTable({
       name: v.string(),            // "main"
       balance: v.number(),         // realized balance, starts at 300
@@ -75,50 +67,6 @@ const schema = defineSchema(
     // Paper trades (simulated — no orders ever placed)
     // NOTE: the live MEXC tables (liveAccount/liveTrades) and the main book
     // were removed 2026-09; their rows were purged via mining.purgeRemovedBooks.
-        // CONFLUENCE_SIGNALS
-    confluenceBookSignals: defineTable({
-      coin: v.string(), anchorOpenTime: v.number(), anchorCloseTime: v.number(), pattern: v.string(),
-      direction: v.string(), conviction: v.string(), htfBias: v.string(), htfAlignment: v.string(),
-      nvctSignal: v.optional(v.string()), fwmsEvent: v.optional(v.string()), fwmsClassification: v.optional(v.string()),
-      weight: v.number(), tension: v.number(), notes: v.string(), tradeEligible: v.boolean(),
-      advisorLongStatus: v.string(), advisorLongVotes: v.number(), advisorLongReasons: v.array(v.string()),
-      advisorShortStatus: v.string(), advisorShortVotes: v.number(), advisorShortReasons: v.array(v.string()),
-      advisorSignals: v.optional(v.array(v.object({ id: v.string(), side: v.string(), active: v.boolean(), weight: v.number(), reasons: v.array(v.string()) }))),
-      createdAt: v.number(),
-    }).index("by_coin_anchor", ["coin", "anchorOpenTime"]).index("by_anchorClose", ["anchorCloseTime"]),
-
-    // CONFLUENCE_TRADES
-    confluenceBookTrades: defineTable({
-      coin: v.string(), direction: v.string(), pattern: v.string(), anchorOpenTime: v.number(), anchorCloseTime: v.number(),
-      signalId: v.optional(v.id("confluenceBookSignals")), entryTime: v.number(), entryPrice: v.number(),
-      stopPrice: v.number(), targetPrice: v.number(), riskPrice: v.number(), riskUsd: v.number(), riskFraction: v.number(),
-      entryMode: v.string(), status: v.string(), exitTime: v.optional(v.number()), exitPrice: v.optional(v.number()),
-      grossR: v.optional(v.number()), feesR: v.optional(v.number()), netR: v.optional(v.number()), pnlUsd: v.optional(v.number()), reason: v.optional(v.string()),
-      htfBias: v.string(), htfAlignment: v.string(), nvctSignal: v.optional(v.string()), fwmsEvent: v.optional(v.string()),
-      weight: v.number(), tension: v.number(), notes: v.string(),
-      advisorLongStatus: v.string(), advisorLongVotes: v.number(), advisorLongReasons: v.array(v.string()),
-      advisorShortStatus: v.string(), advisorShortVotes: v.number(), advisorShortReasons: v.array(v.string()),
-      advisorSignals: v.optional(v.array(v.object({ id: v.string(), side: v.string(), active: v.boolean(), weight: v.number(), reasons: v.array(v.string()) }))),
-      openedAt: v.number(), closedAt: v.optional(v.number()),
-    }).index("by_status", ["status"]).index("by_coin_anchor", ["coin", "anchorOpenTime"]).index("by_coin_status", ["coin", "status"]).index("by_entryTime", ["entryTime"]),
-
-    // CONFLUENCE_PENDING
-    confluenceBookPending: defineTable({
-      coin: v.string(), anchorOpenTime: v.number(), anchorCloseTime: v.number(), signalId: v.id("confluenceBookSignals"),
-      direction: v.string(), pattern: v.string(), expiresAt: v.number(), createdAt: v.number(),
-    }).index("by_coin_anchor", ["coin", "anchorOpenTime"]).index("by_expiresAt", ["expiresAt"]),
-
-    // CONFLUENCE_JOURNAL
-    confluenceBookJournal: defineTable({
-      kind: v.string(), title: v.string(), body: v.string(), coin: v.optional(v.string()),
-      tradeId: v.optional(v.id("confluenceBookTrades")), tags: v.optional(v.array(v.string())), createdAt: v.number(),
-    }).index("by_createdAt", ["createdAt"]),
-
-    // CONFLUENCE_BACKTEST_REPORTS
-    confluenceBacktestReports: defineTable({
-      label: v.string(), from: v.optional(v.number()), to: v.optional(v.number()), report: v.any(), createdAt: v.number(),
-    }).index("by_createdAt", ["createdAt"]),
-
     paperTrades: defineTable({
       coin: v.string(),
       type: v.string(),            // "LONG" | "SHORT"
@@ -699,38 +647,12 @@ const schema = defineSchema(
       advisorStochRsiKSmooth: v.optional(v.number()),
       advisorStochRsiDSmooth: v.optional(v.number()),
       advisorStochRsiUseD: v.optional(v.boolean()),
-      // PROXY BOOK ONLY (2026-09-13, proxy-v2): tight-ATR entry gate — the
-      // audited INVERSE "Tight Rope" rule. When true (proxy seed), a 15m
-      // flip may only enter while ATR(14) < SMA20(ATR) on the just-closed
-      // signal bar (volatility contracting). Evidence: audit-proxy-atr-flip.ts
-      // — ungated −0.086R/t → gated −0.012R/t under the live fixed-bracket
-      // exit, maxDD 331R → 89R; NOT proven edge (t=0.13), shipped as a risk
-      // overlay. Read raw off the stored row by proxyEngine (!== false), so
-      // legacy rows without the field default ON (the audited state).
-      tightAtrEnabled: v.optional(v.boolean()),
-      // Migration bookkeeping for the same feature: which proxy variant the
-      // row was seeded for. Unset on rows created before proxy-v2.
-      proxyVariant: v.optional(v.string()),
       // LAYER2 books (2026-09-13, layer2-v2-4h-ema75): which HTF-gate era the
       // paper/live rows were stamped for. The one-time migration in
       // strategyTick writes htfShortEma/htfLongEma = 75, htfTf = "4h", and
       // re-arms both gate switches when the variant differs.
       layer2Variant: v.optional(v.string()),
-      // PROXY BOOK ONLY (2026-09-13, proxy-v3): the ORIGINAL SPEC's 4H EMA75
-      // regime gate — long only while the last CLOSED 4h close is above 4H
-      // EMA75, short only while below. The one gate every ablation measured
-      // positive (+0.042R/t marginal, maxDD ~halved). Read raw by proxyEngine
-      // (!== false), so legacy rows default ON (the audited state).
-      htfEma75Enabled: v.optional(v.boolean()),
-      // PROXY BOOK ONLY (2026-09-13, proxy-v4): MACD fast/signal override for
-      // the flip trigger (slow stays 26). The 80-cell sweep's robust sweet spot
-      // 15/26/11 (+0.032R/t, −23R drawdown vs 12/26/10 on identical rails;
-      // advisor ablation validated the new trigger: FIX +0.020/t, both halves
-      // +). Read raw by proxyEngine with proxy-signal defaults as fallback, so
-      // legacy rows run the sweet spot without a migration.
-      proxyMacdFast: v.optional(v.number()),
-      proxyMacdSignal: v.optional(v.number()),
-      // BTC regime side gate (proxy-v5, proxy book only): block LONG while
+      // BTC regime side gate: block LONG while
       // BTC's 4h EMA75 slope is chop, SHORT while it is up (±0.5% over 18
       // closed bars). Raw row flag, `!== false` fail-safe default ON.
       btcRegimeEnabled: v.optional(v.boolean()),

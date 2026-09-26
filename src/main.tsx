@@ -13,7 +13,6 @@ import "./index.css";
 const Landing = lazy(() => import("./pages/Landing.tsx"));
 const AuthPage = lazy(() => import("./pages/Auth.tsx"));
 const Dashboard = lazy(() => import("./pages/Dashboard.tsx"));
-const Confluence = lazy(() => import("./pages/Confluence.tsx"));
 const Live = lazy(() => import("./pages/Live.tsx"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 
@@ -141,14 +140,6 @@ createRoot(document.getElementById("root")!).render(
                 element={
                   <RequireAuth>
                     <Dashboard />
-                  </RequireAuth>
-                }
-              />
-              <Route
-                path="/confluence"
-                element={
-                  <RequireAuth>
-                    <Confluence />
                   </RequireAuth>
                 }
               />
