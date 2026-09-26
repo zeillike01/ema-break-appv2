@@ -70,6 +70,13 @@ const schema = defineSchema(
     paperTrades: defineTable({
       coin: v.string(),
       type: v.string(),            // "LONG" | "SHORT"
+      // Decision-time momentum scores (2026-09-26: declared properly). These
+      // have been written on every entry since the scores existed, but were
+      // never declared here — so they persisted untyped and every read needed
+      // a structural cast. `src/lib/a-plus-filter.ts` selects on shortScore, so
+      // the field this book is built on is now part of the type it lives on.
+      longScore: v.optional(v.number()),
+      shortScore: v.optional(v.number()),
       entryPrice: v.number(),
       slPrice: v.number(),
       tpPrice: v.number(),

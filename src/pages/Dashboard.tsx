@@ -5,23 +5,25 @@ import { DisplacementBoard } from "@/components/DisplacementBoard";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { cn } from "@/lib/utils";
-import { Brain, Target } from "lucide-react";
+import { APlusBookPanel } from "@/components/APlusBookPanel";
+import { Brain, Sparkles, Target } from "lucide-react";
 
 /**
  * Dashboard — the paper workspace ("/dashboard", protected).
  *
- * TWO INDEPENDENT PAPER BOOKS (2026-09-12), switched by the segmented control:
+ * THREE PAPER SURFACES, switched by the segmented control:
  *   - "layer2" — the EMA-momentum + order-flow book (layer2-v1): the shipped
  *     signal, tuned by the shared strategyConfig that the live broker also
  *     reads (right rail);
- *   - "proxy"  — the proxy-mechanic book: 15m EMA 7/30 + MACD 12/26/10 histogram
- *     flip on the just-closed bar, measured in the book-comparison lab as the
- *     better entry trigger and given its own account, cooldowns, ledger and
- *     strategyConfig row ("proxy") so its record can't blend into layer2's.
+ *   - "aplus"  — the A+ forward test: a clone of layer2's entries filtered to
+ *     one setup (src/lib/a-plus-filter.ts). Own account and ledger, identical
+ *     entry/exit mechanics, so the two books are a controlled A/B on the
+ *     filter alone. Paper only until its own sample is deep enough;
+ *   - "displacement" — a structure diagnostic board, not an engine.
  *
- * Both are simulated orders on real MEXC futures prices — nothing touches
- * real funds. Layout: the selected book's surface on the left, the shared
- * strategy console (layer2/live config + kill switches + run-now) on the right.
+ * All simulated orders on real MEXC futures prices — nothing touches real
+ * funds. Layout: the selected book's surface on the left, the shared strategy
+ * console (layer2/live config + kill switches + run-now) on the right.
  */
 const BOOKS = [
   {
@@ -29,6 +31,12 @@ const BOOKS = [
     label: "Layer 2",
     hint: "EMA momentum + flow",
     icon: Brain,
+  },
+  {
+    key: "aplus",
+    label: "A+ Setup",
+    hint: "Filtered layer2",
+    icon: Sparkles,
   },
   {
     key: "displacement",
@@ -87,7 +95,13 @@ export default function Dashboard() {
           })}
         </div>
 
-        {book === "displacement" ? (
+        {book === "aplus" ? (
+          /* The A+ book is a self-contained A/B surface — the shared config
+             rail would be noise on it, since the filter has no knobs. */
+          <InlineErrorBoundary label="A+ book">
+            <APlusBookPanel />
+          </InlineErrorBoundary>
+        ) : book === "displacement" ? (
           /* The diagnostics surface gets the full stage — the layer2 config
              rail would be noise on it, and it is not wired into an engine. */
           <InlineErrorBoundary label="Displacement board">

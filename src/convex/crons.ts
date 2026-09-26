@@ -197,6 +197,21 @@ if (CRONS_ENABLED) {
     { cron: true },
   );
 
+  // ── A+ BOOK (2026-09-26) ──────────────────────────────────────────────
+  // Feeds the A+ paper book by cloning the layer2 entries the A+ filter
+  // selects (src/lib/a-plus-filter.ts). It shares layer2's signal path and
+  // layer2's exit bracket, so this cron only ever has to clone — the existing
+  // layer2-exit tick below closes A+ positions too, under identical rules.
+  // 5-min cadence matches the exit tick so a clone exists before its first exit
+  // check; a trade that opens AND closes between two runs is still cloned
+  // complete with its exit, so the record stays whole either way.
+  crons.cron(
+    "aplus-mirror-tick",
+    "2,7,12,17,22,27,32,37,42,47,52,57 * * * *",
+    api.paperTrading.mirrorAPlusEntries,
+    {},
+  );
+
   // Layer 2 Exit Scanner — checks SL/TP for all open Layer 2 trades every 5 min
   // strategyTick enters; this exits. Prices now come from ONE batched universe
   // request (fetchAllTickers) instead of one per-pair ticker per open pair

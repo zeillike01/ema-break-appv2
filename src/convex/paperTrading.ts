@@ -614,6 +614,7 @@ export const mirrorAPlusEntries = mutation({
   handler: async (ctx) => {
     const aplus = await ensureBookAccountRecord(ctx, A_PLUS_BOOK);
     const layer2 = await ensureBookAccountRecord(ctx, LAYER2_BOOK);
+    if (!aplus || !layer2) return { cloned: 0, closed: 0 };
     // The A+ book trades from the moment it existed, not from the lab window.
     const armedSince = aplus._creationTime;
     const aBalance = aplus.balance > 0 ? aplus.balance : START_BALANCE;
@@ -627,6 +628,9 @@ export const mirrorAPlusEntries = mutation({
     let cloned = 0;
     for (const t of sources) {
       if (t.entryTime < armedSince) continue;
+      // A missing score declines the setup (isAPlusSetup's own rule), so rows
+      // from before the scores were recorded can only ever under-select here,
+      // never over-select.
       if (!isAPlusSetup(t.type as "LONG" | "SHORT", t.shortScore)) continue;
       const already = await ctx.db
         .query("paperTrades")
@@ -682,7 +686,6 @@ export const mirrorAPlusEntries = mutation({
           totalFeesUsd: t.totalFeesUsd == null ? t.totalFeesUsd : t.totalFeesUsd * scale,
           fundingCostUsd:
             t.fundingCostUsd == null ? t.fundingCostUsd : t.fundingCostUsd * scale,
-          closedAt: t.closedAt,
           // Trail state copied so the exit tick sees the lock exactly as layer2
           // left it, rather than re-ratcheting from zero.
           trailPeakR: t.trailPeakR,
