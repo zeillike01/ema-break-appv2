@@ -22,5 +22,23 @@
 /** The EMA-momentum book: convex/strategyEngine.ts. */
 export const LAYER2_BOOK = "layer2";
 
+/**
+ * The A+ book — the SAME signal stack as layer2, filtered to one setup.
+ *
+ * It is deliberately NOT a second strategy: it reuses layer2's scan, gates,
+ * sizing and exit bracket so the only difference between the two books is the
+ * entry filter (src/lib/a-plus-filter.ts). That makes the pair a controlled
+ * A/B — whatever the A+ book does differently is attributable to the filter
+ * and nothing else.
+ *
+ * It exists to FORWARD-TEST one rule that cleared both bars on the 12-day
+ * paper window (bun run lab:paperquality): keep only LONGs whose recorded
+ * shortScore is at or below a frozen threshold — i.e. enter long only when the
+ * bot's own short case is emphatically rejected. That is a PAPER instrument.
+ * It is not armed on the live engine, and the threshold is fitted and frozen,
+ * so the only honest verdict is the forward record this book accumulates.
+ */
+export const A_PLUS_BOOK = "aplus";
+
 /** Every book that maintains its own bookStats doc (see foldBookStats). */
-export const STATS_BOOKS: readonly string[] = [LAYER2_BOOK];
+export const STATS_BOOKS: readonly string[] = [LAYER2_BOOK, A_PLUS_BOOK];

@@ -871,6 +871,13 @@ async function processPair(
   lsiState?: LockstepState | null,
   /** Shared per-tick 3h LSI candidate reading (shadow-only). */
   lsi3hState?: LockstepState | null,
+  /**
+   * The A+ book's own balance (2026-09-26). `undefined` = the A+ book is not
+   * being fed, so no second leg is opened. Sized independently of layer2 so
+   * each book compounds on its own ledger and the A/B stays paired on the
+   * signal but not on the money.
+   */
+  aPlusBalance?: number,
 ): Promise<{ pair: string; result: string }> {
   try {
     // Check cooldown — was there a recent trade on this pair?
