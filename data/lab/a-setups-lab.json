@@ -1,0 +1,445 @@
+{
+  "generatedAt": "2026-09-26T00:17:20.497Z",
+  "core": {
+    "trades": 589,
+    "layer2Closed": 427,
+    "joined": 427,
+    "unmatched": 0
+  },
+  "enrichment": {
+    "signals": 2855,
+    "entered": 549,
+    "rejected": 2306
+  },
+  "warning": "The A+ cut is selected on realized R. Sections 1-6 describe the past and cannot be used as a filter. Section 7 is the detector test.",
+  "entryGate": {
+    "periods": "EMA7 / EMA30 on 15m, verified from the reason strings (2,345 references). emaFast/emaSlow columns hold the EMA PRICE LEVELS at decision.",
+    "stretchGuard": "stretchEMA7, 47 references"
+  },
+  "aPlus": {
+    "n": 160,
+    "baseRate": 0.3747072599531616,
+    "rPerT": 1.8704242126422475,
+    "sideLong": 147
+  },
+  "fields": {
+    "emaScore": [
+      {
+        "key": "dEma7",
+        "aMed": 0.20545921219901533,
+        "bMed": 0.24903099168374657,
+        "aMean": 0.13626974934810443,
+        "bMean": 0.25614534358913965,
+        "effect": -0.1703270623650606,
+        "auc": 0.4511938202247191
+      },
+      {
+        "key": "dEma30",
+        "aMed": 1.0621764780968632,
+        "bMed": 1.0250692590546824,
+        "aMean": 1.1455755938659216,
+        "bMean": 1.3196622425295583,
+        "effect": -0.11639272044556102,
+        "auc": 0.4904962546816479
+      },
+      {
+        "key": "emaGapPct",
+        "aMed": 0.9714274703628595,
+        "bMed": 0.6178630361847937,
+        "aMean": 1.0062717122238807,
+        "bMean": 1.0606932165618845,
+        "effect": -0.043228851174767886,
+        "auc": 0.5213951310861423
+      },
+      {
+        "key": "sideScore",
+        "aMed": 31.176535170004552,
+        "bMed": 29.03023774480089,
+        "aMean": 34.73875504445033,
+        "bMean": 32.336477655270585,
+        "effect": 0.20212878513130023,
+        "auc": 0.5614232209737827
+      },
+      {
+        "key": "scoreEdge",
+        "aMed": 43.673647005708084,
+        "bMed": 39.1540307094105,
+        "aMean": 50.90251008890063,
+        "bMean": 45.89392909331269,
+        "effect": 0.21278757915277774,
+        "auc": 0.5639044943820225
+      }
+    ],
+    "decisionVector": [
+      {
+        "key": "imbalance",
+        "aMed": 0.06598243530301513,
+        "bMed": 0.017308610482748975,
+        "aMean": 0.058658283295942894,
+        "bMean": 0.009076108801762418,
+        "effect": 0.1989183938982654,
+        "auc": 0.5632958801498127
+      },
+      {
+        "key": "flowBias",
+        "aMed": 0,
+        "bMed": 0,
+        "aMean": 0.242870690290582,
+        "bMean": 0.19195272358000132,
+        "effect": 0.0829953475769032,
+        "auc": 0.515308988764045
+      },
+      {
+        "key": "spreadPct",
+        "aMed": 0.016884761502749413,
+        "bMed": 0.013860974426500654,
+        "aMean": 0.020883102411823222,
+        "bMean": 0.01898056030033658,
+        "effect": 0.12046948026723431,
+        "auc": 0.540625
+      },
+      {
+        "key": "atrPct",
+        "aMed": 0.1654958163674576,
+        "bMed": 0.20569735484289764,
+        "aMean": 0.18833842390270233,
+        "bMean": 0.22470676793905597,
+        "effect": -0.31137911363668785,
+        "auc": 0.40847378277153557
+      },
+      {
+        "key": "fundingRate",
+        "aMed": 0.00005,
+        "bMed": 0.000078,
+        "aMean": 0.000059581249999999913,
+        "bMean": 0.00007425468164794005,
+        "effect": -0.1881944571803111,
+        "auc": 0.46024110486891384
+      }
+    ],
+    "advisorState": [
+      {
+        "key": "ubi",
+        "aMed": 0.4838709677419355,
+        "bMed": 0.4838709677419355,
+        "aMean": 0.16774193548387098,
+        "bMean": 0.348221670802316,
+        "effect": -0.344313376518712,
+        "auc": 0.40384615384615385
+      },
+      {
+        "key": "lsi",
+        "aMed": 0.4746487880663894,
+        "bMed": 0.41265667037517106,
+        "aMean": 0.4562447909716222,
+        "bMean": 0.3927015649102123,
+        "effect": 0.5407675263851313,
+        "auc": 0.6564102564102564
+      },
+      {
+        "key": "lsi3h",
+        "aMed": 0.4717641405880836,
+        "bMed": 0.38392679828073456,
+        "aMean": 0.4470420934452662,
+        "bMean": 0.4005522599788298,
+        "effect": 0.3652489550922785,
+        "auc": 0.6025641025641025
+      },
+      {
+        "key": "h4Rsi7",
+        "aMed": 68.41317608680278,
+        "bMed": 61.886472378874274,
+        "aMean": 63.50973377500517,
+        "bMean": 61.756654277644664,
+        "effect": 0.1675642166089831,
+        "auc": 0.5487179487179488
+      },
+      {
+        "key": "h4RangePct",
+        "aMed": 5.23174603174603,
+        "bMed": 4.349675983504621,
+        "aMean": 4.66481200111855,
+        "bMean": 4.567692884840056,
+        "effect": 0.04426133575022507,
+        "auc": 0.5615384615384615
+      },
+      {
+        "key": "h4VolLog2",
+        "aMed": 0.45651157092117023,
+        "bMed": 0.09256373940034653,
+        "aMean": 0.33013569925593844,
+        "bMean": 0.14714592767702706,
+        "effect": 0.24677217576791602,
+        "auc": 0.5948717948717949
+      }
+    ]
+  },
+  "reasons": {
+    "aPlus": [
+      {
+        "tpl": "Book imbalance: #",
+        "n": 160,
+        "rate": 1,
+        "rPerT": 1.8704242126422475
+      },
+      {
+        "tpl": "Flow bias: #",
+        "n": 160,
+        "rate": 1,
+        "rPerT": 1.8704242126422475
+      },
+      {
+        "tpl": "EMA# > EMA# (bullish momentum)",
+        "n": 147,
+        "rate": 0.91875,
+        "rPerT": 1.8884435874564158
+      },
+      {
+        "tpl": "Strong bullish EMA gap (#%)",
+        "n": 142,
+        "rate": 0.8875,
+        "rPerT": 1.8896141126091996
+      },
+      {
+        "tpl": "Tight spread (#%)",
+        "n": 136,
+        "rate": 0.85,
+        "rPerT": 1.879711968197381
+      },
+      {
+        "tpl": "Aligned SHORT funding bonus (#)",
+        "n": 15,
+        "rate": 0.09375,
+        "rPerT": 2.199034462906146
+      },
+      {
+        "tpl": "EMA# < EMA# (bearish momentum)",
+        "n": 13,
+        "rate": 0.08125,
+        "rPerT": 1.666666666666678
+      },
+      {
+        "tpl": "Strong bearish EMA gap (#%)",
+        "n": 12,
+        "rate": 0.075,
+        "rPerT": 1.6666666666666774
+      }
+    ],
+    "rest": [
+      {
+        "tpl": "Book imbalance: #",
+        "n": 267,
+        "rate": 1,
+        "rPerT": -0.4797233884500802
+      },
+      {
+        "tpl": "Flow bias: #",
+        "n": 267,
+        "rate": 1,
+        "rPerT": -0.4797233884500802
+      },
+      {
+        "tpl": "EMA# > EMA# (bullish momentum)",
+        "n": 249,
+        "rate": 0.9325842696629213,
+        "rPerT": -0.4406455611091222
+      },
+      {
+        "tpl": "Strong bullish EMA gap (#%)",
+        "n": 238,
+        "rate": 0.8913857677902621,
+        "rPerT": -0.4738762150092936
+      },
+      {
+        "tpl": "Tight spread (#%)",
+        "n": 236,
+        "rate": 0.8838951310861424,
+        "rPerT": -0.48639116291085116
+      },
+      {
+        "tpl": "Aligned SHORT funding bonus (#)",
+        "n": 39,
+        "rate": 0.14606741573033707,
+        "rPerT": -0.625124278003291
+      },
+      {
+        "tpl": "EMA# < EMA# (bearish momentum)",
+        "n": 18,
+        "rate": 0.06741573033707865,
+        "rPerT": -1.020299999999998
+      },
+      {
+        "tpl": "Strong bearish EMA gap (#%)",
+        "n": 16,
+        "rate": 0.0599250936329588,
+        "rPerT": -1.020299999999998
+      }
+    ]
+  },
+  "shadowTags": {
+    "aPlus": [
+      {
+        "tag": "rsi-heat-70",
+        "n": 3,
+        "rate": 0.01875,
+        "rPerT": 2.1015619458493027
+      },
+      {
+        "tag": "ubi-long-against",
+        "n": 3,
+        "rate": 0.01875,
+        "rPerT": 1.9101639068048784
+      },
+      {
+        "tag": "nvct-none",
+        "n": 2,
+        "rate": 0.0125,
+        "rPerT": 1.8144612005131067
+      }
+    ],
+    "rest": [
+      {
+        "tag": "nvct-none",
+        "n": 13,
+        "rate": 0.04868913857677903,
+        "rPerT": -0.31989047075079213
+      },
+      {
+        "tag": "rsi-heat-70",
+        "n": 10,
+        "rate": 0.03745318352059925,
+        "rPerT": 0.41216829596065063
+      },
+      {
+        "tag": "ubi-long-against",
+        "n": 7,
+        "rate": 0.026217228464419477,
+        "rPerT": 0.34381423956015034
+      }
+    ]
+  },
+  "htfGateRejections": [
+    {
+      "tpl": "HTF advisor veto (#/# signals: Price in thin#volume zone near #H highs",
+      "n": 47
+    },
+    {
+      "tpl": "HTF advisor veto (#/# signals: #H OBV bearish divergence (price HH, OB",
+      "n": 17
+    },
+    {
+      "tpl": "HTF advisor veto (#/# signals: #H StochRSI(#/#/#/#) %D bearish diverge",
+      "n": 19
+    },
+    {
+      "tpl": "HTF advisor veto (#/# signals: #H StochRSI(#/#/#/#) %D bullish diverge",
+      "n": 63
+    },
+    {
+      "tpl": "HTF advisor veto (#/# signals: #H MACD histogram flipped down within #",
+      "n": 25
+    },
+    {
+      "tpl": "HTF advisor veto (#/# signals: #H RSI#Div(#/#) differential flipped up",
+      "n": 49
+    },
+    {
+      "tpl": "HTF advisor veto (#/# signals: Stretched #% below #H VWAP with StochRS",
+      "n": 69
+    },
+    {
+      "tpl": "HTF advisor veto (#/# signals: #H CMF bearish divergence (price HH, CM",
+      "n": 32
+    },
+    {
+      "tpl": "last #H close BELOW #H EMA # (HTF gate, price#vs#EMA)",
+      "n": 40
+    },
+    {
+      "tpl": "HTF advisor veto (#/# signals: #H OBV bullish divergence (price LL, OB",
+      "n": 60
+    },
+    {
+      "tpl": "HTF advisor veto (#/# signals: #H MACD histogram flipped up within # b",
+      "n": 59
+    },
+    {
+      "tpl": "HTF advisor veto (#/# signals: #H RSI#Div(#/#) bullish divergence (pri",
+      "n": 17
+    }
+  ],
+  "transfer": [
+    {
+      "field": "atrPct",
+      "e1": -0.352,
+      "e2": -0.088,
+      "sameSign": true,
+      "carries": false,
+      "verdict": "shrinks to <25% of H1 . weak"
+    },
+    {
+      "field": "emaGapPct",
+      "e1": -0.254,
+      "e2": -0.002,
+      "sameSign": true,
+      "carries": false,
+      "verdict": "shrinks to <25% of H1 . weak"
+    },
+    {
+      "field": "dEma30",
+      "e1": -0.221,
+      "e2": -0.104,
+      "sameSign": true,
+      "carries": true,
+      "verdict": "carries . CANDIDATE"
+    },
+    {
+      "field": "sideScore",
+      "e1": 0.191,
+      "e2": 0.033,
+      "sameSign": true,
+      "carries": false,
+      "verdict": "shrinks to <25% of H1 . weak"
+    },
+    {
+      "field": "scoreEdge",
+      "e1": 0.177,
+      "e2": 0.087,
+      "sameSign": true,
+      "carries": true,
+      "verdict": "carries . CANDIDATE"
+    },
+    {
+      "field": "imbalance",
+      "e1": 0.083,
+      "e2": 0.1,
+      "sameSign": true,
+      "carries": true,
+      "verdict": "carries . CANDIDATE"
+    },
+    {
+      "field": "spreadPct",
+      "e1": 0.082,
+      "e2": 0.142,
+      "sameSign": true,
+      "carries": true,
+      "verdict": "carries . CANDIDATE"
+    },
+    {
+      "field": "flowBias",
+      "e1": 0.074,
+      "e2": 0.054,
+      "sameSign": true,
+      "carries": true,
+      "verdict": "carries . CANDIDATE"
+    },
+    {
+      "field": "dEma7",
+      "e1": 0.02,
+      "e2": -0.185,
+      "sameSign": false,
+      "carries": false,
+      "verdict": "sign flips . NOT REAL"
+    }
+  ]
+}
