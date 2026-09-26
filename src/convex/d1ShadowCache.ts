@@ -25,7 +25,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import { fetchKlines } from "../lib/mexc/mexcFetchers";
-import { d1PanelFromKlines, type D1Panel } from "../lib/d1-shadow";
+import { d1StructFromKlines, type D1Struct } from "../lib/d1-shadow";
 
 const D1_BARS = 60; // EMA-50 warm-up (55) + margin
 const D1_TF_MS = 24 * 60 * 60 * 1000;
@@ -52,14 +52,12 @@ export const putD1Shadow = mutation({
   args: {
     pair: v.string(),
     barOpenTime: v.number(),
-    tide: v.number(),
-    tideWeakening: v.boolean(),
-    obvBearDiv: v.boolean(),
-    obvBullDiv: v.boolean(),
-    cmfBearDiv: v.boolean(),
-    cmfBullDiv: v.boolean(),
-    rangePos: v.optional(v.number()),
-    stretchPct: v.optional(v.number()),
+    ddFromHighPct: v.number(),
+    daysSinceHigh: v.number(),
+    rangeFrac: v.optional(v.number()),
+    atrPct: v.number(),
+    atrPctl: v.number(),
+    volLog2: v.number(),
   },
   handler: async (ctx, args) => {
     await ctx.db.insert("d1ShadowCache", { ...args, fetchedAt: Date.now() });
@@ -67,7 +65,7 @@ export const putD1Shadow = mutation({
 });
 
 /** One call per entry engine: cached reading or one fetch + best-effort store. */
-export async function getD1ShadowCached(ctx: any, pair: string): Promise<D1Panel | null> {
+export async function getD1ShadowCached(ctx: any, pair: string): Promise<D1Struct | null> {
   const now = Date.now();
   const cached: any = await ctx
     .runQuery(api.d1ShadowCache.getD1Shadow, { pair })
@@ -75,38 +73,34 @@ export async function getD1ShadowCached(ctx: any, pair: string): Promise<D1Panel
   if (
     cached &&
     d1CacheValid(cached.barOpenTime, now) &&
-    cached.tide != null &&
-    cached.obvBearDiv != null
+    cached.ddFromHighPct != null &&
+    cached.atrPctl != null
   ) {
     return {
       barOpenTime: cached.barOpenTime,
-      tide: cached.tide,
-      tideWeakening: !!cached.tideWeakening,
-      obvBearDiv: !!cached.obvBearDiv,
-      obvBullDiv: !!cached.obvBullDiv,
-      cmfBearDiv: !!cached.cmfBearDiv,
-      cmfBullDiv: !!cached.cmfBullDiv,
-      rangePos: cached.rangePos ?? null,
-      stretchPct: cached.stretchPct ?? null,
+      ddFromHighPct: cached.ddFromHighPct,
+      daysSinceHigh: cached.daysSinceHigh,
+      rangeFrac: cached.rangeFrac ?? null,
+      atrPct: cached.atrPct,
+      atrPctl: cached.atrPctl,
+      volLog2: cached.volLog2,
     };
   }
   try {
     const klines = await fetchKlines(pair, "1d", D1_BARS);
-    const panel = d1PanelFromKlines(klines, Date.now());
+    const panel = d1StructFromKlines(klines, Date.now());
     if (!panel) return null;
     // Fire-and-forget store; retention handled by the daily prune (8 days).
     void ctx
       .runMutation(api.d1ShadowCache.putD1Shadow, {
         pair,
         barOpenTime: panel.barOpenTime,
-        tide: panel.tide,
-        tideWeakening: panel.tideWeakening,
-        obvBearDiv: panel.obvBearDiv,
-        obvBullDiv: panel.obvBullDiv,
-        cmfBearDiv: panel.cmfBearDiv,
-        cmfBullDiv: panel.cmfBullDiv,
-        ...(panel.rangePos != null ? { rangePos: panel.rangePos } : {}),
-        ...(panel.stretchPct != null ? { stretchPct: panel.stretchPct } : {}),
+        ddFromHighPct: panel.ddFromHighPct,
+        daysSinceHigh: panel.daysSinceHigh,
+        ...(panel.rangeFrac != null ? { rangeFrac: panel.rangeFrac } : {}),
+        atrPct: panel.atrPct,
+        atrPctl: panel.atrPctl,
+        volLog2: panel.volLog2,
       })
       .catch(() => {});
     return panel;

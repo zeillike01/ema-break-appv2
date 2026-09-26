@@ -1,72 +1,79 @@
 /**
- * D1 SHADOW PANEL (2026-09-26) — the per-pair DAILY-tide advisor, record-only.
+ * D1 STRUCTURE ADVISOR v2 (2026-09-26 evening redesign) — record-only.
  *
- * The stack's one empty HTF slot. The 4H advisor is the fast, churny layer —
- * live scans on 2026-09-26 showed TAO flipping SHORT→LONG between 15-min
- * ticks. A 12H layer was evaluated and REJECTED by the redundancy rule: it is
- * 3× the 4H bars and carries no orthogonal information. 1D is the first
- * timeframe where the inputs (20d range, multi-week OBV trend) are ones the
- * 4H panel structurally cannot see.
+ * IDENTITY: the GEOMETRY and VOLATILITY-STATE of a pair's daily bars —
+ * where price sits in its 30-day range, how old the 30-day high is, whether
+ * daily volatility has just expanded, whether daily volume is elevated.
+ * Deliberately ZERO shared inputs with the 4H advisor (indicator
+ * divergences/exhaustion on 4H bars: RSI/StochRSI/MACD/OBV/CMF/VWAP) —
+ * the two layers cannot conflict because they measure different worlds.
  *
- * Three jobs the forward test prices (per-pair, not universe-level):
- *   1. HOT-TAPE CHECK — the weekly journals' two-week finding: UBI ≥ +0.5
- *      longs bled (−0.085 R/t, n=25). "Everybody's buying" is a multi-day
- *      crowding state; the 1D panel expresses it as trend up + stretched far
- *      above the daily EMA50 + OBV NOT confirming (absorption).
- *   2. SHORT-SIDE CONTEXT — 2026-09-26 scans blocked shorts on "BTC 4H regime
- *      up". A 4H bounce INSIDE a daily downtrend is the shortable case; the
- *      tide field carries exactly that distinction.
- *   3. COUNTER-TIDE LONGS — 15m signals firing against a multi-day downtrend
- *      (tide down + fresh negative 1D OBV divergence) are the classic bleed
- *      pattern the 4H panel cannot label.
+ * WHY v2 EXISTS — the v1 retrospective (484 closed paper entries replayed
+ * with no lookahead, artifact data/lab/d1-struct-replay-2026-09-26.json):
+ *   KILLED:  tide-alignment (counter-tide longs WON +0.463 vs +0.394 with-tide);
+ *            OBV/CMF divergences (fired 6/460 — vacuous, and 4H home turf);
+ *            hot-tape ≥8% stretch + OBV div (near-never fires).
+ *   MEASURED (LONG book, baseline +0.404 R/t, 52% WR, n=433):
+ *     days since 30d high:  0d +0.172/43% (104) · 1-2d +0.265/48% (93)
+ *                           6-10d +0.679/62% (42) · >10d +0.588/58% (173)
+ *     30d range frac:       0.2-0.5 +0.808/66% (93) · >=0.9 +0.185/43% (84)
+ *     ATR pctl (own 60d):   >=p85 -0.025/38% (88) · p60-85 +0.503/55% (335)
+ *     daily vol vs 20d med: 1.5-4x +0.084/41% (132) · >=4x -0.192/27% (11)
+ * The v2 tags encode exactly these bands, at the lab's thresholds.
  *
- * SHADOW-ONLY CONTRACT (same as the H4 tags / UBI / LSI): pure functions, no
- * I/O, nothing downstream may gate or score on these values until the forward
- * record clears the pre-committed promotion bar (2–3 consecutive weekly
- * journals agreeing). Computed from CLOSED 1D bars only — the caller filters
- * `closeTime <= now` and this module re-filters defensively.
- *
- * All series arrive oldest→newest. All thresholds are exported constants so
- * the forward test measures exactly what is documented here.
+ * SHADOW-ONLY CONTRACT (unchanged): pure functions, no I/O, nothing gates or
+ * scores on these values until the forward record clears the promotion bar
+ * (2-3 consecutive weekly journals). Closed 1d bars only — the caller
+ * filters `closeTime <= now` and this module re-filters defensively.
+ * SHORT book note: only 27 short rows exist — no short-side tags ship; the
+ * panel still records and the journal can grow a short side later.
  */
 
-/** 1D EMA warm-up + margin. A pair with fewer bars gets no reading (fail-open). */
+/** Warm-up floor: 30d range + ATR percentile + volume median all need ≥55 bars. */
 export const D1_MIN_BARS = 55;
-/** Days of EMA-50 slope summed for the tide classification. */
-export const D1_TIDE_SLOPE_BARS = 3;
-/** |net slope| below this (fraction of price per 3d) = chop. */
-export const D1_TIDE_FLAT_EPS = 0.002;
-/** Stretch (as % of price beyond the 1D EMA50) that marks "extended". */
-export const D1_STRETCH_HOT_PCT = 8;
-/** OBV divergence window: compare OBV now vs N days ago while price made a new N-day high/low. */
-export const D1_OBV_DIV_WINDOW = 10;
-/** CMF(20) distribution line while price makes a new high (and mirror for accumulation). */
-export const D1_CMF_DIV = 0.08;
-/** Trailing range window (days) for the range-position gauge. */
-export const D1_RANGE_LOOKBACK = 20;
-/** Range position (0..1) at/above which the pair is "parked at the top". */
-export const D1_RANGE_HOT = 0.9;
+/** Trailing range window (days) for high/drawdown/range-position geometry. */
+export const D1_RANGE_WINDOW = 30;
+/** Daily ATR period (Wilder-style via true-range mean). */
+export const D1_ATR_PERIOD = 14;
+/** Percentile window for "is volatility expanded vs its own recent self". */
+export const D1_ATR_PCTL_WINDOW = 60;
+/** Volume-median window for the daily attention gauge. */
+export const D1_VOL_MEDIAN_WINDOW = 20;
 
-/** The daily panel for one pair at one decision time. */
-export type D1Panel = {
+// ── Tag thresholds (the lab's measured bands) ──────────────────────────────
+/** "Chasing the high": entered ≤2 days after the 30d high… */
+export const D1_CHASE_DAYS = 2;
+/** …at the top of the 30d range (the bleed cohort's intersection). */
+export const D1_RANGE_TOP = 0.9;
+/** Fresh volatility expansion: daily ATR ≥ p85 of its own last 60d. */
+export const D1_VOL_EXPANDED_PCTL = 0.85;
+/** Elevated daily attention: volume ≥1.5× its 20d median (log2 ≈ 0.585). */
+export const D1_VOL_ELEVATED_LOG2 = 0.585;
+/** Daily volume climax: ≥4× the 20d median (log2 = 2). */
+export const D1_VOL_SPIKE_LOG2 = 2;
+/** "Digestion" positive profile: the high is >5 days old… */
+export const D1_DIGESTION_DAYS = 5;
+/** …price is in the lower-middle of the range… */
+export const D1_DIGESTION_RANGE = 0.5;
+/** …and volatility is not freshly expanded. */
+export const D1_DIGESTION_MAX_PCTL = 0.85;
+
+/** The structural daily panel for one pair at one decision time. */
+export type D1Struct = {
   /** openTime of the newest CLOSED 1d bar used. */
   barOpenTime: number;
-  /** EMA50 trend: 1 up, −1 down, 0 flat — the multi-week tide. */
-  tide: 1 | -1 | 0;
-  /** True when tide = ±1 AND the newest daily EMA move is shrinking (momentum decaying). */
-  tideWeakening: boolean;
-  /** Daily OBV bearish divergence: price new N-day high, OBV below its value N days ago. */
-  obvBearDiv: boolean;
-  /** Daily OBV bullish divergence (mirror): price new N-day low, OBV above its value N days ago. */
-  obvBullDiv: boolean;
-  /** Daily CMF(20) distribution: price new N-day high while CMF(20) < −D1_CMF_DIV. */
-  cmfBearDiv: boolean;
-  /** Daily CMF(20) accumulation: price new N-day low while CMF(20) > +D1_CMF_DIV. */
-  cmfBullDiv: boolean;
-  /** Position of the last close inside the trailing 20d range: 0 = at the low, 1 = at the high. */
-  rangePos: number | null;
-  /** Last close vs the 1D EMA50, % of price (positive = extended above the tide). */
-  stretchPct: number | null;
+  /** Close vs the 30d high, % (0 = at the high, -10 = 10% below it). */
+  ddFromHighPct: number;
+  /** Closed daily bars since the 30d-high bar (0 = the high is today's bar). */
+  daysSinceHigh: number;
+  /** Position in the 30d high-low range: 0 = at the low, 1 = at the high. */
+  rangeFrac: number | null;
+  /** Daily ATR(14) as % of price. */
+  atrPct: number;
+  /** Daily ATR percentile vs its own last 60 true ranges (0..1). */
+  atrPctl: number;
+  /** Last closed daily volume vs the 20d median (log2 ratio). */
+  volLog2: number;
 };
 
 /** Minimal daily bar shape the caller supplies (MEXC kline, oldest→newest). */
@@ -79,158 +86,97 @@ export type D1Bar = {
   volume: number;
 };
 
-/** EMA over a plain series (alpha = 2/(period+1)), seeded on the first value. */
-function emaSeries(values: readonly number[], period: number): number[] {
-  const out: number[] = [];
-  if (values.length === 0) return out;
-  const k = 2 / (period + 1);
-  let e = values[0]!;
-  out.push(e);
-  for (let i = 1; i < values.length; i++) {
-    e = values[i]! * k + e * (1 - k);
-    out.push(e);
-  }
-  return out;
-}
-
-/** Cumulative OBV (close-direction volume sum). */
-function obvSeries(bars: readonly D1Bar[]): number[] {
-  const out: number[] = [0];
-  for (let i = 1; i < bars.length; i++) {
-    const prev = bars[i - 1]!;
-    const b = bars[i]!;
-    const dir = b.close > prev.close ? 1 : b.close < prev.close ? -1 : 0;
-    out.push(out[i - 1]! + dir * b.volume);
-  }
-  return out;
-}
-
-/** Chaikin Money Flow(period) series. */
-function cmfSeries(bars: readonly D1Bar[], period = 20): number[] {
-  const out: number[] = [];
-  for (let i = 0; i < bars.length; i++) {
-    const lo = Math.max(0, i - period + 1);
-    let mfvSum = 0;
-    let volSum = 0;
-    for (let j = lo; j <= i; j++) {
-      const b = bars[j]!;
-      const range = b.high - b.low;
-      const mfv = range > 0 ? ((b.close - b.low - (b.high - b.close)) / range) * b.volume : 0;
-      mfvSum += mfv;
-      volSum += b.volume;
-    }
-    out.push(volSum > 0 ? mfvSum / volSum : 0);
-  }
-  return out;
-}
-
 /**
- * The 1D panel from daily bars (oldest→newest). Re-filters `closeTime <= nowMs`
- * defensively so a forming bar can never leak into a reading. Returns null
- * below D1_MIN_BARS — the caller treats null as "no reading" (fail-open; the
- * tags simply don't fire, nothing blocks).
+ * The structural panel from daily bars (oldest→newest). Re-filters
+ * `closeTime <= nowMs` defensively so a forming bar can never leak in.
+ * Returns null below D1_MIN_BARS — the caller treats null as "no reading"
+ * (fail-open; tags simply don't fire, nothing blocks).
  */
-export function d1PanelFromKlines(bars: readonly D1Bar[], nowMs: number): D1Panel | null {
+export function d1StructFromKlines(bars: readonly D1Bar[], nowMs: number): D1Struct | null {
   const closed = bars.filter((b) => b.closeTime <= nowMs);
   if (closed.length < D1_MIN_BARS) return null;
+  const n = closed.length;
+  const last = closed[n - 1]!;
 
-  const closes = closed.map((b) => b.close);
-  const ema50 = emaSeries(closes, 50);
-  const last = closed.length - 1;
-  const eLast = ema50[last]!;
-  const ePrev = ema50[last - D1_TIDE_SLOPE_BARS]!;
+  // ── 30d geometry ──
+  const win = closed.slice(n - D1_RANGE_WINDOW);
+  const hi30 = Math.max(...win.map((b) => b.high));
+  const lo30 = Math.min(...win.map((b) => b.low));
+  const ddFromHighPct = hi30 > 0 ? ((last.close - hi30) / hi30) * 100 : 0;
+  let daysSinceHigh = 0;
+  for (let i = win.length - 1; i >= 0; i--) {
+    if (win[i]!.high >= hi30 - 1e-12) break;
+    daysSinceHigh++;
+  }
+  const rangeFrac = hi30 > lo30 ? (last.close - lo30) / (hi30 - lo30) : null;
 
-  // Tide: sign of the 3-day net EMA-50 move, with a dead band so a flat
-  // market reads 0 instead of flickering ±1 around noise.
-  const slopeFrac = ePrev > 0 ? (eLast - ePrev) / ePrev : 0;
-  let tide: 1 | -1 | 0 = 0;
-  if (slopeFrac > D1_TIDE_FLAT_EPS) tide = 1;
-  else if (slopeFrac < -D1_TIDE_FLAT_EPS) tide = -1;
+  // ── volatility state ──
+  const trs: number[] = [];
+  for (let i = 1; i < n; i++) {
+    const b = closed[i]!;
+    const pc = closed[i - 1]!.close;
+    trs.push(Math.max(b.high - b.low, Math.abs(b.high - pc), Math.abs(b.low - pc)));
+  }
+  const last14 = trs.slice(-D1_ATR_PERIOD);
+  const atrAbs = last14.reduce((a, b) => a + b, 0) / Math.max(last14.length, 1);
+  const atrPct = last.close > 0 ? (atrAbs / last.close) * 100 : 0;
+  const pctlWin = trs.slice(-D1_ATR_PCTL_WINDOW);
+  const below = pctlWin.filter((t) => t < atrAbs).length;
+  const atrPctl = pctlWin.length > 0 ? below / pctlWin.length : 0.5;
 
-  // Tide decaying: the newest single-day EMA move is smaller than the prior
-  // one AND still same-signed (a real deceleration, not a sign flip).
-  const s1 = ema50[last]! - ema50[last - 1]!;
-  const s2 = ema50[last - 1]! - ema50[last - 2]!;
-  const tideWeakening =
-    tide !== 0 && s1 !== 0 && s2 !== 0 && Math.sign(s1) === Math.sign(s2) && Math.abs(s1) < Math.abs(s2);
+  // ── daily attention ──
+  const volWin = closed.slice(n - (D1_VOL_MEDIAN_WINDOW + 1));
+  const med = [...volWin.slice(0, D1_VOL_MEDIAN_WINDOW).map((b) => b.volume)].sort((a, b) => a - b)[
+    Math.floor(D1_VOL_MEDIAN_WINDOW / 2)
+  ]!;
+  const volLog2 = med > 0 ? Math.log2(Math.max(volWin[D1_VOL_MEDIAN_WINDOW]!.volume / med, 1e-9)) : 0;
 
-  const obv = obvSeries(closed);
-  const cmf = cmfSeries(closed);
-
-  // Divergences: price makes a new W-bar extreme while the flow line sits
-  // below (bear) / above (bull) its value at the bar W days ago.
-  const W = D1_OBV_DIV_WINDOW;
-  const priorIdx = last - W;
-  const recent = closed.slice(last - W + 1, last);
-  const priceNewHigh = closed[last]!.close >= Math.max(...recent.map((b) => b.close));
-  const priceNewLow = closed[last]!.close <= Math.min(...recent.map((b) => b.close));
-  const obvBearDiv = priceNewHigh && obv[last]! < obv[priorIdx]!;
-  const obvBullDiv = priceNewLow && obv[last]! > obv[priorIdx]!;
-  const cmfBearDiv = priceNewHigh && cmf[last]! < -D1_CMF_DIV;
-  const cmfBullDiv = priceNewLow && cmf[last]! > D1_CMF_DIV;
-
-  // Trailing 20-day range position of the last close.
-  const win = closed.slice(last + 1 - D1_RANGE_LOOKBACK, last + 1);
-  const hi = Math.max(...win.map((b) => b.high));
-  const lo = Math.min(...win.map((b) => b.low));
-  const rangePos = hi > lo ? (closed[last]!.close - lo) / (hi - lo) : null;
-
-  const stretchPct = eLast > 0 ? ((closes[last]! - eLast) / eLast) * 100 : null;
-
-  return {
-    barOpenTime: closed[last]!.openTime,
-    tide,
-    tideWeakening,
-    obvBearDiv,
-    obvBullDiv,
-    cmfBearDiv,
-    cmfBullDiv,
-    rangePos,
-    stretchPct,
-  };
+  return { barOpenTime: last.openTime, ddFromHighPct, daysSinceHigh, rangeFrac, atrPct, atrPctl, volLog2 };
 }
 
 // ── Shadow tags (record-only; the forward test prices them) ────────────────
 
-export const SHADOW_TAG_D1_LONG_AGAINST = "d1-long-against"; // LONG into tide −1
-export const SHADOW_TAG_D1_SHORT_AGAINST = "d1-short-against"; // SHORT into tide +1
-export const SHADOW_TAG_D1_HOT = "d1-hot-tape"; // the UBI≥0.5 finding, per pair
-export const SHADOW_TAG_D1_EXTREME = "d1-range-extreme"; // long parked at the 20d top
-export const SHADOW_TAG_D1_OBV_DIV = "d1-obv-bear-div"; // long into daily OBV distribution
+export const SHADOW_TAG_D1_CHASE_HIGH = "d1-chase-high"; // long at/just after the 30d high
+export const SHADOW_TAG_D1_VOL_EXPANDED = "d1-vol-expanded"; // ATR fresh into its own p85+
+export const SHADOW_TAG_D1_VOL_ELEVATED = "d1-vol-elevated"; // daily volume ≥1.5× median
+export const SHADOW_TAG_D1_VOL_SPIKE = "d1-vol-spike"; // daily volume ≥4× median (subset of elevated)
+export const SHADOW_TAG_D1_DIGESTION = "d1-digestion"; // the lab's WINNING profile
 
 export type D1Tags = {
   tags: string[];
-  d1Tide: number | null;
-  d1StretchPct: number | null;
-  d1RangePos: number | null;
+  d1DaysSinceHigh: number | null;
+  d1RangeFrac: number | null;
+  d1AtrPctl: number | null;
 };
 
 /**
- * The decision-time tags for a candidate side. Pure, null-safe: a missing
- * panel produces no tags and null fields — never a block, never a score.
+ * Decision-time tags for a candidate side. Pure, null-safe: a missing panel
+ * produces no tags and null fields — never a block, never a score. Tags are
+ * LONG-only by design (the short book is too thin to have earned thresholds);
+ * a SHORT candidate records the panel numbers but no tags.
  */
-export function d1ShadowTags(panel: D1Panel | null, side: "LONG" | "SHORT"): D1Tags {
-  if (!panel) return { tags: [], d1Tide: null, d1StretchPct: null, d1RangePos: null };
+export function d1ShadowTags(panel: D1Struct | null, side: "LONG" | "SHORT"): D1Tags {
+  if (!panel) return { tags: [], d1DaysSinceHigh: null, d1RangeFrac: null, d1AtrPctl: null };
   const tags: string[] = [];
-  if (side === "LONG" && panel.tide === -1) tags.push(SHADOW_TAG_D1_LONG_AGAINST);
-  if (side === "SHORT" && panel.tide === 1) tags.push(SHADOW_TAG_D1_SHORT_AGAINST);
-  if (
-    side === "LONG" &&
-    panel.tide === 1 &&
-    panel.stretchPct != null &&
-    panel.stretchPct >= D1_STRETCH_HOT_PCT &&
-    panel.obvBearDiv
-  ) {
-    tags.push(SHADOW_TAG_D1_HOT);
-  }
-  if (side === "LONG" && panel.rangePos != null && panel.rangePos >= D1_RANGE_HOT) {
-    tags.push(SHADOW_TAG_D1_EXTREME);
-  }
-  if (side === "LONG" && panel.obvBearDiv) tags.push(SHADOW_TAG_D1_OBV_DIV);
-  return {
+  const nums = {
     tags,
-    d1Tide: panel.tide,
-    d1StretchPct: panel.stretchPct,
-    d1RangePos: panel.rangePos,
+    d1DaysSinceHigh: panel.daysSinceHigh as number | null,
+    d1RangeFrac: panel.rangeFrac as number | null,
+    d1AtrPctl: panel.atrPctl as number | null,
   };
+  if (side !== "LONG") return nums;
+  const inTop = panel.rangeFrac != null && panel.rangeFrac >= D1_RANGE_TOP;
+  if (panel.daysSinceHigh <= D1_CHASE_DAYS && inTop) tags.push(SHADOW_TAG_D1_CHASE_HIGH);
+  if (panel.atrPctl >= D1_VOL_EXPANDED_PCTL) tags.push(SHADOW_TAG_D1_VOL_EXPANDED);
+  if (panel.volLog2 >= D1_VOL_ELEVATED_LOG2) tags.push(SHADOW_TAG_D1_VOL_ELEVATED);
+  if (panel.volLog2 >= D1_VOL_SPIKE_LOG2) tags.push(SHADOW_TAG_D1_VOL_SPIKE);
+  if (
+    panel.daysSinceHigh > D1_DIGESTION_DAYS &&
+    panel.rangeFrac != null &&
+    panel.rangeFrac < D1_DIGESTION_RANGE &&
+    panel.atrPctl < D1_DIGESTION_MAX_PCTL
+  ) {
+    tags.push(SHADOW_TAG_D1_DIGESTION);
+  }
+  return nums;
 }

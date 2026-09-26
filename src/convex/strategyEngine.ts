@@ -732,6 +732,8 @@ export const logRejections = mutation({
         shadowH4RangePct: v.optional(v.number()),
         shadowH4VolLog2: v.optional(v.number()),
         shadowRsi7: v.optional(v.number()),
+        // D1 structure advisor (2026-09-26 v2): days since the pair's 30d high.
+        d1DaysSinceHigh: v.optional(v.number()),
         // UBI at decision time (2026-09-23, audit fix): was silently dropped
         // before this field was declared — decisions stored no UBI reading.
         ubiAtDecision: v.optional(v.number()),
@@ -818,6 +820,8 @@ export interface RejectionRow {
   shadowH4RangePct?: number;
   shadowH4VolLog2?: number;
   shadowRsi7?: number;
+  // D1 structure advisor (2026-09-26 v2): days since the pair's 30d high.
+  d1DaysSinceHigh?: number;
   // UBI at decision time (2026-09-23, audit fix): was silently stripped by
   // the logRejections validator (undclared arg) — same bug class as the
   // paper insertTrade gap. Recorded on rows only when a reading existed.
@@ -1025,6 +1029,7 @@ async function processPair(
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
       ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
+      ...(d1 ? { d1DaysSinceHigh: d1.daysSinceHigh } : {}),
       ...(ubiState?.value != null ? { ubiAtDecision: ubiState.value } : {}),
       ...(lsi ? { lockstepAtDecision: lsi.value } : {}),
       ...(lsi3h ? { lockstep3hAtDecision: lsi3h.value, lockstep3hComputedAt: lsi3h.computedAt } : {}),
