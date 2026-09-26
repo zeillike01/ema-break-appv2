@@ -72,7 +72,8 @@
     "lab:lsi3m": "bun run src/lib/run-lockstep-lookback-3month.ts",
     "lab:1hrejection": "bun run src/lib/run-one-hour-rejection-3month.ts",
     "lab:ema200": "bun run src/lib/run-ema200-gate-3month.ts",
-    "lab:fullstack": "bun run src/lib/run-fullstack-ema-3month.ts"
+    "lab:fullstack": "bun run src/lib/run-fullstack-ema-3month.ts",
+    "lab:ema730": "bun run src/lib/run-ema730-lab.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",
