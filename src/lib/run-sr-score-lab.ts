@@ -263,6 +263,41 @@ async function main() {
       `  tuned down by the threshold alone — the mass at the floor is structural.`,
   );
 
+  // ── How selective is the primary term, really? ──────────────────────────
+  // Every weight table above is built on top of "is price at a level". If that
+  // question is true almost always, the weights are decorating a constant.
+  const zoneRows = rows.filter((r) => r.row.zone != null);
+  const pctOf = (n: number) => ((n / total) * 100).toFixed(1) + "%";
+  const zTf = (tf: string) => zoneRows.filter((r) => r.row.zone!.tf === tf).length;
+  const zStrength = (pred: (s: number) => boolean) => zoneRows.filter((r) => pred(r.row.zone!.strength)).length;
+  const zTouch = (pred: (t: number) => boolean) => zoneRows.filter((r) => pred(r.row.zone!.touchCount)).length;
+  const locationSelectivity = {
+    matchedAZone: zoneRows.length,
+    matched4h: zTf("4H"),
+    matched1hOnly: zTf("1H"),
+    strengthGe4: zStrength((s) => s >= 4),
+    strengthEq3: zStrength((s) => s === 3),
+    strengthLe2: zStrength((s) => s <= 2),
+    touchedTwiceOrMore: zTouch((t) => t >= 2),
+    touchedOnce: zTouch((t) => t === 1),
+  };
+
+  console.log(`\n═══ HOW SELECTIVE IS "LOCATION"? ═══`);
+  console.log(`  ${zoneRows.length} of ${total} candles (${pctOf(zoneRows.length)}) matched a zone at all.`);
+  console.log(`    matched on 4H ${String(zTf("4H")).padStart(6)} (${pctOf(zTf("4H"))})   1H only ${String(zTf("1H")).padStart(6)} (${pctOf(zTf("1H"))})`);
+  console.log(
+    `    strength >= 4 ${String(zStrength((s) => s >= 4)).padStart(6)} (${pctOf(zStrength((s) => s >= 4))})   ` +
+      `== 3 ${String(zStrength((s) => s === 3)).padStart(6)}   <= 2 ${String(zStrength((s) => s <= 2)).padStart(6)}`,
+  );
+  console.log(
+    `    touched 2+ times ${String(zTouch((t) => t >= 2)).padStart(6)} (${pctOf(zTouch((t) => t >= 2))})   ` +
+      `once only ${String(zTouch((t) => t === 1)).padStart(6)}`,
+  );
+  console.log(
+    `  Read it as coverage, not skill: a rule demanding strength >= 4 would still have fired on\n` +
+      `  ${pctOf(zStrength((s) => s >= 4))} of all candles, and demanding two touches on ${pctOf(zTouch((t) => t >= 2))}.`,
+  );
+
   // ── Phase 3's actual question: where DOES the tail start? ────────────────
   // Invert the frequency curve: for each target A+ rate, the LOOSEST threshold
   // that still holds it. This answers the spec's question; it does not decide
@@ -442,6 +477,8 @@ async function main() {
       }),
     ),
     locations: Object.fromEntries(["AT_ZONE", "NEAR_ZONE", "AT_FVG", "NOWHERE"].map((l) => [l, locCount(l)])),
+    locationSelectivity,
+    geometryFloor: { floor, aplusRowsWithNoMomentumHelp: geometryOnly, candlesAtExactlyTheThreshold: exactlyAtThreshold },
     aplusSample: aplus.slice(0, 40).map((r) => ({ pair: r.pair, openTime: r.openTime, ...r.row })),
   };
   fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });
