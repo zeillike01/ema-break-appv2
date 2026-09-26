@@ -1,0 +1,328 @@
+{
+  "generatedAt": "2026-09-26T05:36:48.857Z",
+  "params": {
+    "swingLookback4H": 3,
+    "swingLookback1H": 2,
+    "zoneWidthATRMult": 0.5,
+    "zoneMergeATRMult": 0.25,
+    "zoneStrengthMin": 3,
+    "fvgStrengthMin": 0.5,
+    "rsiPeriod": 14,
+    "volumeHigh": 1.5,
+    "volumeLow": 0.8,
+    "fireThresholdAplus": 75,
+    "fireThresholdB": 60,
+    "counterTrendCap": 50,
+    "volumeSmaPeriod": 20,
+    "recencyBars": 50,
+    "atrPeriod": 14
+  },
+  "weights": {
+    "base": 25,
+    "location": {
+      "dualTf": 35,
+      "atZoneSingleTf": 21,
+      "nearZone": 14,
+      "fvgStrong": 28,
+      "fvgWeak": 11
+    },
+    "zoneStrength": {
+      "ge4": 15,
+      "eq3": 8
+    },
+    "htf": {
+      "withTrend": 10,
+      "neutral": 0,
+      "counterTrend": -10
+    },
+    "rsi": {
+      "best": 10,
+      "good": 5,
+      "mild": 0,
+      "extended": -5,
+      "exhausted": -10,
+      "divergenceBonus": 5
+    },
+    "volume": {
+      "high": 10,
+      "low": -10
+    },
+    "candle": {
+      "with": 5,
+      "against": -10
+    }
+  },
+  "request": {
+    "pairs": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "XRP",
+      "DOGE"
+    ],
+    "days": 120,
+    "since": "2026-05-29T05:36:42.980Z",
+    "perms": 500,
+    "minRr": 2,
+    "timeStopBars": 12
+  },
+  "multiplicityBar": 1.1774100225154747,
+  "results": [
+    {
+      "config": "spec defaults",
+      "tier": "A+",
+      "weeks": 16.982142857142858,
+      "arm": {
+        "n": 301,
+        "netR": 1.6198772694076473,
+        "rPerTrade": 0.005381652057832715,
+        "winRate": 0.46179401993355484,
+        "profitFactor": 1.0157707181191182,
+        "maxDrawdownR": 21.856175296745107,
+        "medianBars": 12,
+        "stops": 85,
+        "targets": 11,
+        "timeStops": 205,
+        "medianRrPlanned": 2.6180943363475877
+      },
+      "counts": {
+        "signals": 13191,
+        "refusedUnder2R": 12452,
+        "skippedInPosition": 376,
+        "refusedNoTarget": 62,
+        "skippedGap": 0
+      },
+      "halves": {
+        "full": {
+          "realNetR": 1.6198772694076473,
+          "trades": 301,
+          "mean": 5.127623910947379,
+          "sd": 15.568372054318525,
+          "degenerateSd": false,
+          "p05": -19.71222772977815,
+          "p50": 5.238844323800754,
+          "p95": 32.57565916017568,
+          "realPercentile": 0.408,
+          "z": -0.22531235952616605
+        },
+        "first half": {
+          "realNetR": 10.14874320138212,
+          "trades": 201,
+          "mean": 6.681403178447241,
+          "sd": 11.312087890072485,
+          "degenerateSd": false,
+          "p05": -11.898716498698521,
+          "p50": 6.28574162766328,
+          "p95": 26.91591233505446,
+          "realPercentile": 0.644,
+          "z": 0.3065163616681076
+        },
+        "second half": {
+          "realNetR": -8.528865931974472,
+          "trades": 100,
+          "mean": -0.8025685638089464,
+          "sd": 9.029152133091419,
+          "degenerateSd": false,
+          "p05": -14.723447209576012,
+          "p50": -0.5201788030820109,
+          "p95": 14.775785629913909,
+          "realPercentile": 0.196,
+          "z": -0.8557057467056081
+        }
+      },
+      "firstSignal": 1780032600000
+    },
+    {
+      "config": "spec defaults",
+      "tier": "B",
+      "weeks": 16.982142857142858,
+      "arm": {
+        "n": 533,
+        "netR": 5.977865315091209,
+        "rPerTrade": 0.011215507157769622,
+        "winRate": 0.4596622889305816,
+        "profitFactor": 1.0308266167880666,
+        "maxDrawdownR": 25.045177696945167,
+        "medianBars": 12,
+        "stops": 159,
+        "targets": 23,
+        "timeStops": 351,
+        "medianRrPlanned": 2.7538388707049357
+      },
+      "counts": {
+        "signals": 17746,
+        "refusedUnder2R": 16046,
+        "skippedInPosition": 1021,
+        "refusedNoTarget": 146,
+        "skippedGap": 0
+      },
+      "halves": {
+        "full": {
+          "realNetR": 5.977865315091209,
+          "trades": 533,
+          "mean": -1.8008790343814303,
+          "sd": 20.321820577126555,
+          "degenerateSd": false,
+          "p05": -35.33622755253109,
+          "p50": -1.512064319631747,
+          "p95": 33.0885939741635,
+          "realPercentile": 0.668,
+          "z": 0.38277792680780226
+        },
+        "first half": {
+          "realNetR": 10.750606519001565,
+          "trades": 324,
+          "mean": 0.4537199457691885,
+          "sd": 14.5568319015827,
+          "degenerateSd": false,
+          "p05": -23.4755168124162,
+          "p50": 0.00733518121149368,
+          "p95": 25.470965783040135,
+          "realPercentile": 0.756,
+          "z": 0.7073576615329906
+        },
+        "second half": {
+          "realNetR": -4.772741203910361,
+          "trades": 209,
+          "mean": -4.122205929045964,
+          "sd": 12.68358944143075,
+          "degenerateSd": false,
+          "p05": -23.90271576809459,
+          "p50": -4.0454374830023365,
+          "p95": 18.55641867088911,
+          "realPercentile": 0.482,
+          "z": -0.05128952477280872
+        }
+      },
+      "firstSignal": 1780032600000
+    },
+    {
+      "config": "thinned (width 0.15 + 4H lookback 5)",
+      "tier": "A+",
+      "weeks": 16.982142857142858,
+      "arm": {
+        "n": 760,
+        "netR": 29.51164079810708,
+        "rPerTrade": 0.038831106313298794,
+        "winRate": 0.39210526315789473,
+        "profitFactor": 1.0744731981280562,
+        "maxDrawdownR": 29.560739199501196,
+        "medianBars": 9,
+        "stops": 372,
+        "targets": 52,
+        "timeStops": 336,
+        "medianRrPlanned": 3.783682978517545
+      },
+      "counts": {
+        "signals": 3093,
+        "refusedUnder2R": 1886,
+        "skippedInPosition": 436,
+        "refusedNoTarget": 10,
+        "skippedGap": 1
+      },
+      "halves": {
+        "full": {
+          "realNetR": 29.51164079810708,
+          "trades": 760,
+          "mean": -5.410986723959824,
+          "sd": 36.9761392857547,
+          "degenerateSd": false,
+          "p05": -63.16205792786441,
+          "p50": -7.027847351639934,
+          "p95": 57.47152364955187,
+          "realPercentile": 0.814,
+          "z": 0.9444638676899694
+        },
+        "first half": {
+          "realNetR": 13.220800737225558,
+          "trades": 348,
+          "mean": 4.157184707265728,
+          "sd": 27.074518004345425,
+          "degenerateSd": false,
+          "p05": -41.33499913040753,
+          "p50": 5.262003163434742,
+          "p95": 48.499813485131696,
+          "realPercentile": 0.642,
+          "z": 0.3347655544045191
+        },
+        "second half": {
+          "realNetR": 17.290840060881518,
+          "trades": 411,
+          "mean": -8.632949595233802,
+          "sd": 24.80316186194941,
+          "degenerateSd": false,
+          "p05": -46.537877779218974,
+          "p50": -9.76525452928817,
+          "p95": 33.22276065427057,
+          "realPercentile": 0.858,
+          "z": 1.0451808442973178
+        }
+      },
+      "firstSignal": 1780032600000
+    },
+    {
+      "config": "thinned (width 0.15 + 4H lookback 5)",
+      "tier": "B",
+      "weeks": 16.982142857142858,
+      "arm": {
+        "n": 1953,
+        "netR": 162.47814700644022,
+        "rPerTrade": 0.08319413569198168,
+        "winRate": 0.39528929851510497,
+        "profitFactor": 1.1580162099344307,
+        "maxDrawdownR": 44.43115291524241,
+        "medianBars": 9,
+        "stops": 971,
+        "targets": 143,
+        "timeStops": 839,
+        "medianRrPlanned": 4.031820692953411
+      },
+      "counts": {
+        "signals": 12516,
+        "refusedUnder2R": 7984,
+        "skippedInPosition": 2529,
+        "refusedNoTarget": 50,
+        "skippedGap": 0
+      },
+      "halves": {
+        "full": {
+          "realNetR": 162.47814700644022,
+          "trades": 1953,
+          "mean": 11.607870587719848,
+          "sd": 59.82141071485878,
+          "degenerateSd": false,
+          "p05": -83.16349397257531,
+          "p50": 9.711482140593175,
+          "p95": 110.35194292150297,
+          "realPercentile": 0.99,
+          "z": 2.5220113436951492
+        },
+        "first half": {
+          "realNetR": 89.03603494007031,
+          "trades": 1016,
+          "mean": 18.564478615228243,
+          "sd": 42.51092506257598,
+          "degenerateSd": false,
+          "p05": -51.93052674734748,
+          "p50": 19.908823426284716,
+          "p95": 87.18009012920646,
+          "realPercentile": 0.956,
+          "z": 1.6577281303831453
+        },
+        "second half": {
+          "realNetR": 69.00195667209925,
+          "trades": 935,
+          "mean": -5.234474592595084,
+          "sd": 41.04125570618973,
+          "degenerateSd": false,
+          "p05": -71.77157474530323,
+          "p50": -7.8146244746217555,
+          "p95": 70.66895573670185,
+          "realPercentile": 0.948,
+          "z": 1.808824559271421
+        }
+      },
+      "firstSignal": 1780032600000
+    }
+  ]
+}
