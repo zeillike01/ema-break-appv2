@@ -91,8 +91,7 @@ type Row = {
   dEma7: number; dEma30: number; emaGapPct: number;
   sideScore: number; scoreEdge: number;
   imbalance: number; flowBias: number; spreadPct: number; atrPct: number; fundingRate: number;
-  ubi: number; lsi: number; lsi3h: number; h4Rsi7: number; h4RangePct: number; h4VolLog2: number;
-  reasons: string[]; tags: string[]; signalId: string;
+  reasons: string[]; signalId: string;
 };
 
 function main(): void {
@@ -132,9 +131,7 @@ function main(): void {
       scoreEdge: Math.abs(sig.longScore - sig.shortScore),
       imbalance: sig.imbalance, flowBias: sig.flowBias, spreadPct: sig.spreadPct,
       atrPct: sig.atrPct, fundingRate: sig.fundingRate,
-      ubi: sig.ubiAtDecision ?? NaN, lsi: sig.lockstepAtDecision ?? NaN, lsi3h: sig.lockstep3hAtDecision ?? NaN,
-      h4Rsi7: sig.shadowRsi7 ?? NaN, h4RangePct: sig.shadowH4RangePct ?? NaN, h4VolLog2: sig.shadowH4VolLog2 ?? NaN,
-      reasons: sig.reasons ?? [], tags: sig.shadowTags ?? [], signalId: sig.timestamp.toFixed(0),
+      reasons: sig.reasons ?? [], signalId: sig.timestamp.toFixed(0),
     });
   }
   console.log(`joined ${rows.length}/${closed.length} trades to a decision row (${unmatched.length} unmatched)\n`);
@@ -165,7 +162,6 @@ function main(): void {
 
   show(["dEma7", "dEma30", "emaGapPct", "sideScore", "scoreEdge"], "1. EMA7/30 DISTANCE AND SCORE (from the decision record's own EMA levels)");
   show(["imbalance", "flowBias", "spreadPct", "atrPct", "fundingRate"], "2. THE REST OF THE DECISION VECTOR");
-  show(["ubi", "lsi", "lsi3h", "h4Rsi7", "h4RangePct", "h4VolLog2"], "3. ADVISOR STATE AT DECISION (enrichment fields, from strategySignals)");
 
   // ── Why did the advisors allow it: the reasons, ranked ─────────────────────
   const rankReasons = (rs: Row[]) => {
@@ -183,25 +179,6 @@ function main(): void {
     const other = rR.find((y) => y.tpl === x.tpl);
     const lift = other ? x.rate / (other.rate || 1e-9) : NaN;
     console.log(`    ${x.tpl.slice(0, 46).padEnd(46)} ${(f2(x.rate * 100) + "%").padStart(8)} ${((other ? f2(other.rate * 100) : "-") + "%").padStart(10)} ${(f2(lift) + "x").padStart(7)}  ${f3(x.rPerT)}`);
-  }
-
-  const rankTags = (rs: Row[]) => {
-    const m = new Map<string, { n: number; r: number }>();
-    for (const x of rs) for (const tag of x.tags) {
-      const e = m.get(tag) ?? { n: 0, r: 0 }; e.n++; e.r += x.r; m.set(tag, e);
-    }
-    return [...m.entries()].map(([tag, v]) => ({ tag, n: v.n, rate: v.n / rs.length, rPerT: v.r / v.n })).sort((a, b) => b.n - a.n);
-  };
-  const tT = rankTags(top), rT = rankTags(rest);
-  if (tT.length || rT.length) {
-    console.log(`\n--- 5. SHADOW TAGS (record-only candidate filters) ---`);
-    console.log(`    ${"tag".padEnd(30)} ${"A+ rate".padStart(8)} ${"rest rate".padStart(10)} ${"lift".padStart(7)}  A+ R/t`);
-    const allTags = [...new Set([...tT.map((x) => x.tag), ...rT.map((x) => x.tag)])];
-    for (const tag of allTags) {
-      const a = tT.find((x) => x.tag === tag), b = rT.find((x) => x.tag === tag);
-      const ra = a?.rate ?? 0, rb = b?.rate ?? 0;
-      console.log(`    ${tag.slice(0, 30).padEnd(30)} ${(f2(ra * 100) + "%").padStart(8)} ${(f2(rb * 100) + "%").padStart(10)} ${(f2(rb > 0 ? ra / rb : NaN) + "x").padStart(7)}  ${f3(a?.rPerT ?? NaN)}`);
-    }
   }
 
   // ── 4H EMA75 behaviour ─────────────────────────────────────────────────────
@@ -242,7 +219,7 @@ function main(): void {
     return effect(s.slice(0, n).map((x) => x[k] as unknown as number), s.slice(n).map((x) => x[k] as unknown as number));
   };
   console.log(`\n--- 7. TRANSFER . rank on H1 (${H1.length}), measure on H2 (${H2.length}) it never saw ---`);
-  const ranked = (["dEma7", "dEma30", "emaGapPct", "sideScore", "scoreEdge", "imbalance", "flowBias", "atrPct", "spreadPct", "ubi", "lsi", "h4Rsi7", "h4VolLog2", "h4RangePct"] as (keyof Row)[])
+  const ranked = (["dEma7", "dEma30", "emaGapPct", "sideScore", "scoreEdge", "imbalance", "flowBias", "atrPct", "spreadPct", "fundingRate"] as (keyof Row)[])
     .map((k) => ({ k, e1: effIn(H1, k) })).filter((x) => Number.isFinite(x.e1)).sort((a, b) => Math.abs(b.e1) - Math.abs(a.e1));
   console.log(`    ${"field".padEnd(13)} ${"eff H1".padStart(9)} ${"eff H2".padStart(9)} ${"kept".padStart(6)}  verdict`);
   const transfer = ranked.map((x) => {
@@ -268,9 +245,8 @@ function main(): void {
     fields: {
       emaScore: (["dEma7", "dEma30", "emaGapPct", "sideScore", "scoreEdge"] as (keyof Row)[]).map(prof),
       decisionVector: (["imbalance", "flowBias", "spreadPct", "atrPct", "fundingRate"] as (keyof Row)[]).map(prof),
-      advisorState: (["ubi", "lsi", "lsi3h", "h4Rsi7", "h4RangePct", "h4VolLog2"] as (keyof Row)[]).map(prof),
     },
-    reasons: { aPlus: tR, rest: rR }, shadowTags: { aPlus: tT, rest: rT },
+    reasons: { aPlus: tR, rest: rR },
     htfGateRejections: [...htfVeto.entries()].map(([tpl, v]) => ({ tpl, n: v.n })),
     transfer,
   }, null, 2));
