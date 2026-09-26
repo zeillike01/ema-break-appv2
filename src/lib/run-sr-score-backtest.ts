@@ -24,6 +24,12 @@
  * on the same symbol, drawn from candles the score REJECTED. It therefore prices
  * the score's selection and not the bracket, which the null shares by design.
  *
+ * Excursions: every trade also carries MAE and MFE — how far price went against
+ * and for the position while it was open — in R (1R = that trade's own stop
+ * distance) and in ATR, split by exit reason. A bracket whose target is never
+ * reached and a score that never produces movement look identical in the P&L
+ * column; only the excursion tells them apart.
+ *
  *   bun run lab:srbacktest                     # full sample, 120 days
  *   bun run lab:srbacktest -- --holdout        # rule + threshold on half 1 only
  */
@@ -107,9 +113,45 @@ type Trade = {
   reason: "stop" | "target" | "time";
   r: number;
   bars: number;
+  /** Worst excursion against the position while it was open (negative R). */
+  maeR: number;
+  maeAtr: number;
+  /** Best excursion in favour; `mfeOffset` is how many bars in it happened. */
+  mfeR: number;
+  mfeAtr: number;
+  mfeOffset: number;
 };
 
 type Geometry = { direction: Side; stopDistance: number; targetDistance: number; plannedRr: number };
+
+/**
+ * Mean true range over the 14 15m bars ending AT THE SIGNAL CANDLE. A scale
+ * reference only, so one excursion can be read across BTC and DOGE — it is not
+ * the scorer's smoothed ATR and no score depends on it.
+ */
+function atrAt(m15: readonly Kline[], index: number, period = 14): number {
+  if (index < 1) return 0;
+  let total = 0;
+  let n = 0;
+  for (let i = Math.max(1, index - period + 1); i <= index; i++) {
+    const b = m15[i]!;
+    const prev = m15[i - 1]!;
+    total += Math.max(b.high - b.low, Math.abs(b.high - prev.close), Math.abs(b.low - prev.close));
+    n++;
+  }
+  return n > 0 ? total / n : 0;
+}
+
+/** `mae`/`mfe` are raw price distances, adverse and favourable, both >= 0. */
+type SimExit = {
+  exitIndex: number;
+  exitPrice: number;
+  reason: Trade["reason"];
+  r: number;
+  mae: number;
+  mfe: number;
+  mfeOffset: number;
+};
 
 /**
  * Walk forward from the entry candle with a fixed bracket. `stopDistance` and
@@ -117,11 +159,7 @@ type Geometry = { direction: Side; stopDistance: number; targetDistance: number;
  * serves the real arm (distances read off the zone levels) and the null
  * (distances copied from a real trade, applied at a random time).
  */
-function simulateAt(
-  m15: readonly Kline[],
-  entryIndex: number,
-  g: Geometry,
-): { exitIndex: number; exitPrice: number; reason: Trade["reason"]; r: number } | null {
+function simulateAt(m15: readonly Kline[], entryIndex: number, g: Geometry): SimExit | null {
   const entryBar = m15[entryIndex];
   if (!entryBar) return null;
   const entry = entryBar.open;
@@ -132,19 +170,41 @@ function simulateAt(
   const target = long ? entry + g.targetDistance : entry - g.targetDistance;
   const lastIndex = Math.min(m15.length - 1, entryIndex + TIME_STOP_BARS - 1);
 
+  // Excursions are read off every bar walked, INCLUDING the exit bar: the order
+  // of the two levels inside one 15m candle is unknowable, so each extreme the
+  // bar printed is a price the position genuinely saw. The entry is the bar's
+  // open, so that bar's high and low are both after the fill.
+  let mae = 0;
+  let mfe = 0;
+  let mfeOffset = 0;
   for (let j = entryIndex; j <= lastIndex; j++) {
     const b = m15[j]!;
+    const adverse = long ? entry - b.low : b.high - entry;
+    const favourable = long ? b.high - entry : entry - b.low;
+    if (adverse > mae) mae = adverse;
+    if (favourable > mfe) {
+      mfe = favourable;
+      mfeOffset = j - entryIndex;
+    }
     // Pessimistic: both levels touched in one bar counts as the stop.
     if (long ? b.low <= stop : b.high >= stop) {
-      return { exitIndex: j, exitPrice: stop, reason: "stop", r: -1 };
+      return { exitIndex: j, exitPrice: stop, reason: "stop", r: -1, mae, mfe, mfeOffset };
     }
     if (long ? b.high >= target : b.low <= target) {
-      return { exitIndex: j, exitPrice: target, reason: "target", r: g.targetDistance / g.stopDistance };
+      return {
+        exitIndex: j,
+        exitPrice: target,
+        reason: "target",
+        r: g.targetDistance / g.stopDistance,
+        mae,
+        mfe,
+        mfeOffset,
+      };
     }
   }
   const b = m15[lastIndex]!;
   const r = (long ? b.close - entry : entry - b.close) / g.stopDistance;
-  return { exitIndex: lastIndex, exitPrice: b.close, reason: "time", r };
+  return { exitIndex: lastIndex, exitPrice: b.close, reason: "time", r, mae, mfe, mfeOffset };
 }
 
 type Arm = {
@@ -219,6 +279,7 @@ function runArm(rows: readonly Row[], bars: Map<string, Kline[]>, eligible: (r: 
         skippedGap++;
         continue;
       }
+      const atr = atrAt(m15, r.barIndex);
       trades.push({
         pair,
         direction,
@@ -233,6 +294,11 @@ function runArm(rows: readonly Row[], bars: Map<string, Kline[]>, eligible: (r: 
         reason: out.reason,
         r: out.r,
         bars: out.exitIndex - r.barIndex,
+        maeR: out.mae / g.stopDistance,
+        maeAtr: atr > 0 ? out.mae / atr : 0,
+        mfeR: out.mfe / g.stopDistance,
+        mfeAtr: atr > 0 ? out.mfe / atr : 0,
+        mfeOffset: out.mfeOffset,
       });
       openUntilIndex = out.exitIndex;
     }
@@ -245,6 +311,81 @@ function median(nums: number[]): number {
   if (nums.length === 0) return NaN;
   const s = nums.slice().sort((a, b) => a - b);
   return s[Math.floor(s.length / 2)]!;
+}
+
+function pct(nums: readonly number[], p: number): number {
+  if (nums.length === 0) return NaN;
+  const s = nums.slice().sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(p * s.length))]!;
+}
+
+/**
+ * MAE and MFE per trade, as distributions and as what the bracket did with them.
+ * Signed: MAE is negative R, MFE positive, so `mfeR - r` reads as the R a trade
+ * reached and then handed back.
+ */
+function excursions(trades: readonly Trade[]) {
+  if (trades.length === 0) return null;
+  const mae = trades.map((t) => -t.maeR);
+  const mfe = trades.map((t) => t.mfeR);
+  const shareAtLeast = (nums: readonly number[], r: number) => nums.filter((v) => v >= r).length / nums.length;
+  const byReason = (reason: Trade["reason"]) => {
+    const g = trades.filter((t) => t.reason === reason);
+    if (g.length === 0) return null;
+    return {
+      n: g.length,
+      medianMaeR: -median(g.map((t) => t.maeR)),
+      medianMfeR: median(g.map((t) => t.mfeR)),
+      medianBookedR: median(g.map((t) => t.r)),
+      medianMfeAtr: median(g.map((t) => t.mfeAtr)),
+    };
+  };
+  return {
+    n: trades.length,
+    maeR: { p25: pct(mae, 0.25), median: pct(mae, 0.5), p75: pct(mae, 0.75), p90: pct(mae, 0.9), worst: Math.min(...mae) },
+    mfeR: { p25: pct(mfe, 0.25), median: pct(mfe, 0.5), p75: pct(mfe, 0.75), p90: pct(mfe, 0.9), best: Math.max(...mfe) },
+    maeAtrMedian: -median(trades.map((t) => t.maeAtr)),
+    mfeAtrMedian: median(trades.map((t) => t.mfeAtr)),
+    shareMfeAtLeast: {
+      "0.5R": shareAtLeast(mfe, 0.5),
+      "1R": shareAtLeast(mfe, 1),
+      "1.5R": shareAtLeast(mfe, 1.5),
+      "2R": shareAtLeast(mfe, 2),
+      plannedTarget: shareAtLeast(trades.map((t) => t.mfeR / t.plannedRr), 1),
+    },
+    medianMfeOffset: median(trades.map((t) => t.mfeOffset)),
+    byReason: { stop: byReason("stop"), target: byReason("target"), time: byReason("time") },
+  };
+}
+
+function f2(v: number): string {
+  return Number.isFinite(v) ? v.toFixed(2) : "n/a";
+}
+
+function printExcursions(trades: readonly Trade[]) {
+  const e = excursions(trades);
+  if (!e) return;
+  console.log(
+    `    MAE (R)  p25 ${f2(e.maeR.p25)}  med ${f2(e.maeR.median)}  p75 ${f2(e.maeR.p75)}  p90 ${f2(e.maeR.p90)}  worst ${f2(e.maeR.worst)}` +
+      `   |  med ${f2(e.maeAtrMedian)} ATR`,
+  );
+  console.log(
+    `    MFE (R)  p25 ${f2(e.mfeR.p25)}  med ${f2(e.mfeR.median)}  p75 ${f2(e.mfeR.p75)}  p90 ${f2(e.mfeR.p90)}  best ${f2(e.mfeR.best)}` +
+      `   |  med ${f2(e.mfeAtrMedian)} ATR   |  best excursion at bar ${f2(e.medianMfeOffset)} of ${TIME_STOP_BARS - 1}`,
+  );
+  const s = e.shareMfeAtLeast;
+  console.log(
+    `    MFE reached: ${(s["0.5R"] * 100).toFixed(0)}% ≥0.5R · ${(s["1R"] * 100).toFixed(0)}% ≥1R · ${(s["1.5R"] * 100).toFixed(0)}% ≥1.5R · ` +
+      `${(s["2R"] * 100).toFixed(0)}% ≥2R · ${(s.plannedTarget * 100).toFixed(0)}% ≥ their own planned target`,
+  );
+  for (const reason of ["stop", "target", "time"] as const) {
+    const g = e.byReason[reason];
+    if (!g) continue;
+    console.log(
+      `      ${reason.padEnd(6)} n=${String(g.n).padStart(4)}   MAE med ${f2(g.medianMaeR)}R   MFE med ${f2(g.medianMfeR)}R   ` +
+        `booked med ${f2(g.medianBookedR)}R   (MFE − booked ${f2(g.medianMfeR - g.medianBookedR)}R)`,
+    );
+  }
 }
 
 function metrics(trades: readonly Trade[]) {
@@ -360,7 +501,14 @@ function describeNull(netR: readonly number[], realNet: number) {
   };
 }
 
-function line(label: string, m: ReturnType<typeof metrics>, d: ReturnType<typeof describeNull>, weeks: number, bar: number) {
+function line(
+  label: string,
+  m: ReturnType<typeof metrics>,
+  d: ReturnType<typeof describeNull>,
+  weeks: number,
+  bar: number,
+  trades: readonly Trade[],
+) {
   console.log(
     `    trades ${String(m.n).padStart(4)}  (${(m.n / weeks).toFixed(1)}/wk)   WR ${(m.winRate * 100).toFixed(1)}%   R/trade ${m.rPerTrade.toFixed(3)}   ` +
       `PF ${m.profitFactor == null ? "n/a" : m.profitFactor.toFixed(2)}   net ${m.netR.toFixed(1)}R   maxDD ${m.maxDrawdownR.toFixed(1)}R`,
@@ -371,6 +519,7 @@ function line(label: string, m: ReturnType<typeof metrics>, d: ReturnType<typeof
       `z ${d.z == null ? "degenerate sd" : d.z.toFixed(2)}${d.z != null && Math.abs(d.z) > bar ? "  clears the screen" : ""}`,
   );
   console.log(`    ${label}`);
+  printExcursions(trades);
 }
 
 function weeksBetween(times: readonly number[]): number {
@@ -483,8 +632,32 @@ async function main() {
       const m = metrics(kept);
       const d = describeNull(runNull(buildNullInputs(rows, arm, bars), perms, pass), realNet);
       const weeks = weeksBetween(rows.map((r) => r.openTime));
-      line(label, m, d, weeks, multiplicityBar);
-      return { trades: m.n, netR: realNet, metrics: m, null: d, weeks };
+      line(label, m, d, weeks, multiplicityBar, kept);
+      return {
+        trades: m.n,
+        netR: realNet,
+        metrics: m,
+        null: d,
+        weeks,
+        excursions: excursions(kept),
+        // Small enough to read trade by trade — this is the arm that decided the
+        // result, so its excursions belong in the artifact and not only in a
+        // summary line.
+        ledger: kept.map((t) => ({
+          pair: t.pair,
+          side: t.direction,
+          entryTime: new Date(t.entryTime).toISOString(),
+          heldBars: t.bars,
+          plannedRr: t.plannedRr,
+          r: t.r,
+          reason: t.reason,
+          maeR: t.maeR,
+          mfeR: t.mfeR,
+          maeAtr: t.maeAtr,
+          mfeAtr: t.mfeAtr,
+          mfeBar: t.mfeOffset,
+        })),
+      };
     };
 
     console.log(`\n═══ SELECTION HALF at score >= ${threshold} (the half that chose all of this) ═══`);
@@ -545,6 +718,7 @@ async function main() {
         console.log(
           `    exits: ${m.stops} stops / ${m.targets} targets / ${m.timeStops} time stops   median hold ${m.medianBars} bars   median planned rr ${m.medianRrPlanned.toFixed(2)}`,
         );
+        printExcursions(arm.trades);
 
         const halves: Record<string, unknown> = {};
         const nulls = new Map<string, number[]>();
@@ -571,6 +745,7 @@ async function main() {
           tier,
           weeks,
           metrics: m,
+          excursions: excursions(arm.trades),
           halves,
           counts: {
             signals: arm.signals,
