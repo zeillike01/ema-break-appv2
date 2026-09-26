@@ -43,6 +43,9 @@
  * Liquidity caveat while the listings mature (TESLA flagged "Low Liquidity
  * Period" in-app): tune slippage overrides only from measured spreadPct,
  * not preemptively.
+ * ↳ 2026-09-26: ALL SIX non-crypto pairs removed (user request). See the
+ *   LAYER1_PAIRS note below and PAPER_WEEKLY_2026_W39.md §7 for the measured
+ *   UBI shift (median 0.076/bucket, gate flips 3.5%) that motivated it.
  *
  * On 2026-09-16 SPCX + NVDA + XAG added (31 total) — user request: MEXC's
  * tokenized STOCK/SILVER perpetuals (SpaceX, NVIDIA, silver). ⚠ NAMING: MEXC
@@ -64,18 +67,23 @@
  * Expect wide spreads while these listings mature.
  */
 export const LAYER1_PAIRS: string[] = [
+  "BTC", "ETH",
   "SOL", "ADA", "INJ", "JASMY", "PYTH", "WIF", "PENDLE",
   "AVAX", "DOT", "DOGE", "LINK", "HYPE", "XRP",
   "RENDER", "TIA", "APT", "SEI", "WLD",
   "ONDO", "ZEC",
   "ARB", "TAO", "SUI",
   "PONS", "PUMP",
-  // Non-crypto MEXC futures (2026-09-15, user request): WTI oil, gold, Tesla.
-  // API base symbols — see the header note for verification and caveats.
-  "USOIL", "XAU", "TESLA",
-  // Tokenized stocks / metals (2026-09-16, user request): SpaceX, NVIDIA, silver.
-  // Short tickers as ids; the API base differs — see MEXC_SYMBOL_ALIASES.
-  "SPCX", "NVDA", "XAG",
+  // SUI-twin trio (2026-09-26, user request): the three untracked perps that
+  // best matched SUI — the week's top performer (+15.97R / +0.614 R/t) — on
+  // 30d return-correlation (≥0.62), trend persistence (ER10 in SUI's band)
+  // and ATR% in SUI's band, each with ≥$6M 24h flow. Measured from the live
+  // MEXC ticker list; see the probe note in the header.
+  "VIRTUAL", "SHIB", "FARTCOIN",
+  // 2026-09-26: the non-crypto bloc (USOIL/XAU/TESLA added 09-15; SPCX/NVDA/XAG
+  // added 09-16) was REMOVED at the user's request. It measurably shifted UBI
+  // (median 0.076/bucket, gate-state flips in 3.5% of buckets) and SPCX bled
+  // in the book (−2.64R); see PAPER_WEEKLY_2026_W39.md §7.
 ];
 
 /**
@@ -97,10 +105,8 @@ export const SEP11_25_SNAPSHOT: readonly string[] = [
 /** Coin -> MEXC futures symbol when it differs from `${coin}_USDT`. */
 export const MEXC_SYMBOL_ALIASES: Record<string, string> = {
   PUMP: "PUMPFUN_USDT",
-  // Tokenized stock/metal perps (2026-09-16): the API base is not `${id}_USDT`.
-  SPCX: "SPCXSTOCK_USDT",
-  NVDA: "NVIDIA_USDT",
-  XAG: "SILVER_USDT",
+  // Tokenized stock/metal perps REMOVED 2026-09-26 (their aliases stayed
+  // accurate while listed; the pairs are no longer tracked).
 };
 
 /** Coin -> MEXC futures symbol (alias-aware). */
