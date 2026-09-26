@@ -1,32 +1,31 @@
 /**
  * SR SCORE BACKTEST — does the A+ signal pay, under the spec's own exit rules?
  *
- * This is the first measurement in this series that prices anything. Everything
- * before it (the score lab) measured whether the scorer is a valid, selective
- * instrument; this measures outcomes. It therefore carries the discipline this
- * repo applies to every selection result:
+ * Two modes:
  *
- *   · ONE ENTRY RULE, exactly the spec's (Step 9): enter at the next candle's
- *     open after an A+ close, stop beyond the far zone edge + 0.3 ATR, target
- *     the next opposing zone, and REQUIRE the planned 2R minimum — signals whose
- *     next zone is closer than 2R are refused, not re-targeted.
- *   · PESSIMISTIC WITHIN-BAR RESOLUTION: if a bar touches both stop and target,
- *     the stop is assumed first.
- *   · ONE POSITION PER SYMBOL: a signal arriving while that symbol is in a trade
- *     is skipped, not queued. This is the arm, and the null is built the same way.
- *   · A SIZE-MATCHED PERMUTATION NULL: for each real trade, a random entry time
- *     on the same symbol, with the SAME direction and the SAME stop distance and
- *     target distance. Only the timing changes, so the null prices the score's
- *     selection, not the bracket.
- *   · BOTH HALVES REPORTED, each against its own null, because a full-sample
- *     number has never been the test here.
+ *   full sample (default)  every configuration priced, with a size-matched
+ *                          permutation null and both halves reported.
+ *   holdout (--holdout)    the rule and the threshold are chosen on the FIRST
+ *                          half, then the second half is reported untouched.
+ *                          This is the only version of the test that can
+ *                          produce evidence: in the full-sample mode the sweep
+ *                          and the threshold both saw the whole window, so its
+ *                          halves are not out of sample no matter how they are
+ *                          labelled.
  *
- * WHAT THIS CANNOT TELL YOU: whether the bracket itself (zone stop, zone target)
- * is any good — the null shares it by construction. That is a different question
- * with a different lab.
+ * Rules, exactly the spec's (Step 9): enter at the next candle's open after an
+ * A+ close (entering at the signal close would be free hindsight), stop beyond
+ * the far zone edge + 0.3 ATR, target the next opposing zone, REQUIRE the 2R
+ * minimum rather than re-targeting, 12-candle time stop, one position per
+ * symbol. Pessimistic within-bar resolution: a bar touching both levels counts
+ * as the stop.
  *
- *   bun run lab:srbacktest                        # 5 symbols, 120 days
- *   bun run lab:srbacktest -- --days=90 --perms=500
+ * Null: each real trade's exact bracket distances, moved to a random entry time
+ * on the same symbol, drawn from candles the score REJECTED. It therefore prices
+ * the score's selection and not the bracket, which the null shares by design.
+ *
+ *   bun run lab:srbacktest                     # full sample, 120 days
+ *   bun run lab:srbacktest -- --holdout        # rule + threshold on half 1 only
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -41,10 +40,30 @@ const DEFAULT_DAYS = 120;
 const DEFAULT_PERMS = 500;
 /** Step 9's time stop: exit at market if nothing has happened in 12 candles. */
 const TIME_STOP_BARS = 12;
-/** Step 9's minimum reward:risk for the next opposing zone to count as a target. */
+/** Step 9's minimum reward:risk before the next opposing zone counts as a target. */
 const MIN_RR = 2;
+/** Step 10's ceiling: A+ should fire 2-5 times a week, so aim under 5. */
+const MAX_TRADES_PER_WEEK = 5;
+/** A candidate must beat this on the selection half before it can be chosen. */
+const SELECTION_Z_FLOOR = 1.0;
 const DAY_MS = 86_400_000;
-const OUT_PATH = path.join(process.cwd(), "data", "lab", "sr-backtest.json");
+const WEEK_MS = 7 * DAY_MS;
+const SEED = 20260926;
+/** Two artifacts: a holdout result must not overwrite the full-sample one. */
+const outPath = (holdout: boolean) =>
+  path.join(process.cwd(), "data", "lab", holdout ? "sr-backtest-holdout.json" : "sr-backtest.json");
+
+const CANDIDATES: { label: string; params: SrParams }[] = [
+  { label: "spec defaults", params: SR_PARAMS },
+  { label: "width 0.5 -> 0.15", params: { ...SR_PARAMS, zoneWidthATRMult: 0.15 } },
+  { label: "merge 0.25 -> 0.10", params: { ...SR_PARAMS, zoneMergeATRMult: 0.1 } },
+  { label: "4H lookback 3 -> 5", params: { ...SR_PARAMS, swingLookback4H: 5 } },
+  { label: "width 0.15 + lookback 5", params: { ...SR_PARAMS, zoneWidthATRMult: 0.15, swingLookback4H: 5 } },
+  {
+    label: "all three thinned",
+    params: { ...SR_PARAMS, zoneWidthATRMult: 0.15, zoneMergeATRMult: 0.1, swingLookback4H: 5 },
+  },
+];
 
 function parseArgs() {
   const argv = process.argv.slice(2);
@@ -59,6 +78,7 @@ function parseArgs() {
     pairs,
     days: Number.isFinite(days) && days > 0 ? days : DEFAULT_DAYS,
     perms: Number.isFinite(perms) && perms > 0 ? Math.floor(perms) : DEFAULT_PERMS,
+    holdout: argv.includes("--holdout"),
   };
 }
 
@@ -73,7 +93,7 @@ function rng(seed: number): () => number {
   };
 }
 
-export type Trade = {
+type Trade = {
   pair: string;
   direction: Side;
   barIndex: number;
@@ -94,7 +114,7 @@ type Geometry = { direction: Side; stopDistance: number; targetDistance: number;
 /**
  * Walk forward from the entry candle with a fixed bracket. `stopDistance` and
  * `targetDistance` are price distances from the entry, so the same function
- * serves both the real arm (distances read off the zone levels) and the null
+ * serves the real arm (distances read off the zone levels) and the null
  * (distances copied from a real trade, applied at a random time).
  */
 function simulateAt(
@@ -136,11 +156,15 @@ type Arm = {
   skippedGap: number;
 };
 
-/** Run one tier's arm across all symbols, in time order, one position per symbol. */
-function runArm(rows: readonly Row[], bars: Map<string, Kline[]>, tier: Tier): Arm {
+/**
+ * Run one arm across all symbols in time order, one position per symbol.
+ * `eligible` decides which rows may signal — a tier, or a bare score cutoff
+ * once the threshold itself is being chosen.
+ */
+function runArm(rows: readonly Row[], bars: Map<string, Kline[]>, eligible: (r: Row) => boolean): Arm {
   const bySymbol = new Map<string, Row[]>();
   for (const r of rows) {
-    if (r.row.tier !== tier) continue;
+    if (!eligible(r)) continue;
     const list = bySymbol.get(r.pair);
     if (list) list.push(r);
     else bySymbol.set(r.pair, [r]);
@@ -176,8 +200,6 @@ function runArm(rows: readonly Row[], bars: Map<string, Kline[]>, tier: Tier): A
         skippedGap++;
         continue;
       }
-      // Entry at the NEXT candle's open: the signal is only known once the A+
-      // candle has closed, so entering at that close would be free hindsight.
       const entry = entryBar.open;
       const long = direction === "long";
       // A gap past either level at the open means the setup the score priced is
@@ -254,18 +276,38 @@ function metrics(trades: readonly Trade[]) {
   };
 }
 
-type SymbolNullInput = {
-  pair: string;
-  m15: Kline[];
-  pool: number[];
-  geometry: Geometry[];
-};
+type SymbolNullInput = { pair: string; m15: Kline[]; pool: number[]; geometry: Geometry[] };
 
 /**
- * One permutation of the arm: every real trade's bracket, moved to a random
- * entry time on the same symbol, then run through the same one-position rule.
+ * The null's inputs: per symbol, the control pool of candles this window's score
+ * REJECTED, and the real trades' bracket distances in time order. Drawing from
+ * every candle would put a flagged candle under a third of the null's entries,
+ * comparing the arm against a diluted copy of itself.
  */
-function permutationNetR(inputs: readonly SymbolNullInput[], rand: () => number, window: (t: number) => boolean): number {
+function buildNullInputs(rows: readonly Row[], arm: Arm, bars: Map<string, Kline[]>): SymbolNullInput[] {
+  const inputs: SymbolNullInput[] = [];
+  for (const [pair, m15] of bars) {
+    inputs.push({
+      pair,
+      m15,
+      pool: rows.filter((r) => r.pair === pair && r.row.tier === "skip").map((r) => r.barIndex),
+      geometry: arm.trades
+        .filter((t) => t.pair === pair)
+        .slice()
+        .sort((a, b) => a.entryTime - b.entryTime)
+        .map((t) => ({
+          direction: t.direction,
+          stopDistance: Math.abs(t.entry - t.stop),
+          targetDistance: Math.abs(t.target - t.entry),
+          plannedRr: t.plannedRr,
+        })),
+    });
+  }
+  return inputs;
+}
+
+/** One permutation: every real bracket moved to a random rejected-candle time. */
+function permutationNetR(inputs: readonly SymbolNullInput[], rand: () => number, pass: (t: number) => boolean): number {
   let net = 0;
   for (const s of inputs) {
     const k = s.geometry.length;
@@ -276,19 +318,24 @@ function permutationNetR(inputs: readonly SymbolNullInput[], rand: () => number,
     let openUntil = -1;
     for (let i = 0; i < k; i++) {
       const barIndex = picks[i]!;
-      const g = s.geometry[i]!;
       if (barIndex <= openUntil) continue;
       const bar = s.m15[barIndex];
-      if (!bar || !window(bar.openTime)) continue;
-      const out = simulateAt(s.m15, barIndex + 1, g);
+      if (!bar || !pass(bar.openTime)) continue;
+      const out = simulateAt(s.m15, barIndex + 1, s.geometry[i]!);
       if (!out) continue;
-      const exitBar = s.m15[out.exitIndex]!;
-      if (!window(exitBar.openTime)) continue;
+      if (!pass(s.m15[out.exitIndex]!.openTime)) continue;
       net += out.r;
       openUntil = out.exitIndex;
     }
   }
   return net;
+}
+
+function runNull(inputs: readonly SymbolNullInput[], perms: number, pass: (t: number) => boolean): number[] {
+  const rand = rng(SEED);
+  const draws: number[] = [];
+  for (let p = 0; p < perms; p++) draws.push(permutationNetR(inputs, rand, pass));
+  return draws;
 }
 
 function sum(values: readonly number[]): number {
@@ -308,35 +355,43 @@ function describeNull(netR: readonly number[], realNet: number) {
     p05: pct(0.05),
     p50: pct(0.5),
     p95: pct(0.95),
-    /** Fraction of null draws at or below the real result. */
     realPercentile: netR.filter((v) => v <= realNet).length / netR.length,
     z: sd < 1e-9 ? null : (realNet - mean) / sd,
   };
 }
 
+function line(label: string, m: ReturnType<typeof metrics>, d: ReturnType<typeof describeNull>, weeks: number, bar: number) {
+  console.log(
+    `    trades ${String(m.n).padStart(4)}  (${(m.n / weeks).toFixed(1)}/wk)   WR ${(m.winRate * 100).toFixed(1)}%   R/trade ${m.rPerTrade.toFixed(3)}   ` +
+      `PF ${m.profitFactor == null ? "n/a" : m.profitFactor.toFixed(2)}   net ${m.netR.toFixed(1)}R   maxDD ${m.maxDrawdownR.toFixed(1)}R`,
+  );
+  console.log(
+    `    exits: ${m.stops} stops / ${m.targets} targets / ${m.timeStops} time stops   median hold ${m.medianBars} bars   ` +
+      `null mean ${d.mean.toFixed(1)}R  sd ${d.sd.toFixed(1)}   real percentile ${(d.realPercentile * 100).toFixed(1)}%   ` +
+      `z ${d.z == null ? "degenerate sd" : d.z.toFixed(2)}${d.z != null && Math.abs(d.z) > bar ? "  clears the screen" : ""}`,
+  );
+  console.log(`    ${label}`);
+}
+
+function weeksBetween(times: readonly number[]): number {
+  return Math.max(1, (Math.max(...times) - Math.min(...times)) / WEEK_MS);
+}
+
 async function main() {
-  const { pairs, days, perms } = parseArgs();
+  const { pairs, days, perms, holdout } = parseArgs();
   const since = Date.now() - days * DAY_MS;
+  const multiplicityBar = Math.sqrt(2 * Math.log(CANDIDATES.length));
 
-  const configs: { label: string; params: SrParams }[] = [
-    { label: "spec defaults", params: SR_PARAMS },
-    {
-      label: "thinned (width 0.15 + 4H lookback 5)",
-      params: { ...SR_PARAMS, zoneWidthATRMult: 0.15, swingLookback4H: 5 },
-    },
-  ];
-  // Two configurations compared on one dataset: the screening bar that applies
-  // is |z| > sqrt(2 ln k) for k = 2.
-  const multiplicityBar = Math.sqrt(2 * Math.log(configs.length));
-
-  console.log(`\nSR SCORE BACKTEST — the spec's Step 9 exit rules, priced`);
+  console.log(
+    `\nSR SCORE BACKTEST — ${holdout ? "HOLDOUT (rule + threshold chosen on half 1 only)" : "full sample (every configuration priced)"}`,
+  );
   console.log(`symbols  : ${pairs.join(" ")}`);
   console.log(`window   : last ${days} days of 15m candles (cache-only) | seeds per null: ${perms}`);
-  console.log(`rules    : A+ trigger, entry next open, stop = zone far edge + 0.3 ATR, target = next opposing zone`);
+  console.log(`rules    : entry next open, stop = zone far edge + 0.3 ATR, target = next opposing zone,`);
   console.log(`           refusing anything under ${MIN_RR}R, ${TIME_STOP_BARS}-candle time stop, one position per symbol`);
   console.log(`null     : size-matched permutation — same bracket distances, entry times drawn at`);
-  console.log(`           random from candles the score REJECTED, so the arm faces its own non-picks`);
-  console.log(`screen   : |z| > ${multiplicityBar.toFixed(2)} for ${configs.length} configs on one dataset\n`);
+  console.log(`           random from candles the score REJECTED`);
+  console.log(`screen   : |z| > ${multiplicityBar.toFixed(2)} for ${CANDIDATES.length} candidates on one dataset\n`);
 
   const loaded = await loadAll(pairs);
   if (loaded.length === 0) {
@@ -345,132 +400,199 @@ async function main() {
   }
   const bars = new Map<string, Kline[]>(loaded.map((l) => [l.pair, l.m15]));
 
-  const report: unknown[] = [];
+  const scans = new Map<string, Row[]>();
+  for (const c of CANDIDATES) scans.set(c.label, scanLoaded(loaded, since, c.params).rows);
+  const allTimes = scans.get(CANDIDATES[0]!.label)!.map((r) => r.openTime);
+  const cutoff = median(allTimes);
+  const iso = (t: number) => new Date(t).toISOString().slice(0, 16);
 
-  for (const config of configs) {
-    const scan = scanLoaded(loaded, since, config.params);
-    const allTimes = scan.rows.map((r) => r.openTime);
-    const mid = median(allTimes);
-    const weeks = Math.max(1, (Math.max(...allTimes) - Math.min(...allTimes)) / (7 * DAY_MS));
-
-    console.log(`\n════════════════════════════════════════════════════════════`);
-    console.log(`  ${config.label}`);
-    console.log(`════════════════════════════════════════════════════════════`);
-
-    for (const tier of ["A+", "B"] as const) {
-      const arm = runArm(scan.rows, bars, tier);
-      const m = metrics(arm.trades);
-      const refused = arm.refusedNoTarget + arm.refusedUnder2R + arm.skippedInPosition + arm.skippedGap;
-
-      console.log(`\n  ${tier} — ${arm.signals} signals → ${refused} not taken (${arm.refusedUnder2R} under 2R, ${arm.skippedInPosition} already in a position, ${arm.refusedNoTarget} no zone target, ${arm.skippedGap} gapped past a level)`);
-      console.log(
-        `    trades ${String(m.n).padStart(4)}  (${(m.n / weeks).toFixed(1)}/week)   WR ${(m.winRate * 100).toFixed(1)}%   R/trade ${m.rPerTrade.toFixed(3)}   ` +
-          `PF ${m.profitFactor == null ? "n/a" : m.profitFactor.toFixed(2)}   net ${m.netR.toFixed(1)}R   maxDD ${m.maxDrawdownR.toFixed(1)}R`,
-      );
-      console.log(
-        `    exits: ${m.stops} stops / ${m.targets} targets / ${m.timeStops} time stops   median hold ${m.medianBars} bars   median planned rr ${m.medianRrPlanned.toFixed(2)}`,
-      );
-
-      if (tier === "A+" && m.n === 0) {
-        console.log(`    No trades taken at all — that is the 2R minimum binding, and it is a result.`);
-        report.push({ config: config.label, tier, arm: m, refused: arm });
-        continue;
-      }
-
-      // ── The null, full sample and both halves ────────────────────────────
-      const inputs: SymbolNullInput[] = [];
-      for (const [pair, m15] of bars) {
-        const realTrades = arm.trades.filter((t) => t.pair === pair);
-        // Control pool: candles the score REJECTED (tier "skip"). Drawing from
-        // every candle would put a flagged candle under ~a third of the null's
-        // entries, comparing the arm against a diluted copy of itself instead of
-        // against what the score turns down.
-        const pool = scan.rows.filter((r) => r.pair === pair && r.row.tier === "skip").map((r) => r.barIndex);
-        // Distances per real trade, in the order the permutation will assign them.
-        inputs.push({
-          pair,
-          m15,
-          pool,
-          geometry: realTrades
-            .slice()
-            .sort((a, b) => a.entryTime - b.entryTime)
-            .map((t) => ({
-              direction: t.direction,
-              stopDistance: Math.abs(t.entry - t.stop),
-              targetDistance: Math.abs(t.target - t.entry),
-              plannedRr: t.plannedRr,
-            })),
-        });
-      }
-
-      const first = Math.min(...allTimes);
-      const windows: { label: string; pass: (t: number) => boolean }[] = [
-        { label: "full", pass: () => true },
-        { label: "first half", pass: (t) => t < mid },
-        { label: "second half", pass: (t) => t >= mid },
-      ];
-
-      const rand = rng(20260926);
-      const nulls = windows.map(() => [] as number[]);
-      for (let p = 0; p < perms; p++) {
-        for (let w = 0; w < windows.length; w++) {
-          nulls[w]!.push(permutationNetR(inputs, rand, windows[w]!.pass));
-        }
-      }
-
-      const halfResults: Record<string, unknown> = {};
-      for (let w = 0; w < windows.length; w++) {
-        const win = windows[w]!;
-        const realTrades = arm.trades.filter((t) => win.pass(t.entryTime) && win.pass(t.exitTime));
-        const realNet = sum(realTrades.map((t) => t.r));
-        const d = describeNull(nulls[w]!, realNet);
-        halfResults[win.label] = { realNetR: realNet, trades: realTrades.length, ...d };
-        console.log(
-          `    ${win.label.padEnd(11)} real ${realNet.toFixed(1).padStart(7)}R (n=${String(realTrades.length).padStart(4)})   ` +
-            `null mean ${d.mean.toFixed(1).padStart(7)}R  sd ${d.sd.toFixed(1).padStart(6)}   ` +
-            `p95 ${d.p95.toFixed(1).padStart(7)}R   real percentile ${(d.realPercentile * 100).toFixed(1)}%   ` +
-            `z ${d.z == null ? "degenerate sd" : d.z.toFixed(2)}${d.z != null && Math.abs(d.z) > multiplicityBar ? "  clears the screen" : ""}`,
-        );
-      }
-
-      report.push({
-        config: config.label,
-        tier,
-        weeks,
-        arm: m,
-        counts: {
-          signals: arm.signals,
-          refusedUnder2R: arm.refusedUnder2R,
-          skippedInPosition: arm.skippedInPosition,
-          refusedNoTarget: arm.refusedNoTarget,
-          skippedGap: arm.skippedGap,
-        },
-        halves: halfResults,
-        firstSignal: first,
-      });
-    }
-  }
-
-  console.log(
-    `\n  Read the halves as the test, not the full sample: a full-sample number has never been\n` +
-      `  the bar here, and the screen above is ${configs.length} configuration${configs.length === 1 ? "" : "s"} measured on one dataset.`,
-  );
-  console.log(
-    `  The null shares the bracket, so what is being tested is whether the SCORE picked better\n` +
-      `  moments than random ones with the same stops and targets — not whether the bracket works.`,
-  );
-
-  const out = {
+  const out: Record<string, unknown> = {
     generatedAt: new Date().toISOString(),
+    mode: holdout ? "holdout" : "full-sample",
     params: SR_PARAMS,
     weights: SR_WEIGHTS,
     request: { pairs, days, since: new Date(since).toISOString(), perms, minRr: MIN_RR, timeStopBars: TIME_STOP_BARS },
     multiplicityBar,
-    results: report,
   };
-  fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });
-  fs.writeFileSync(OUT_PATH, JSON.stringify(out, null, 2));
-  console.log(`\nWrote ${path.relative(process.cwd(), OUT_PATH)}\n`);
+
+  if (holdout) {
+    const inHalf1 = (t: number) => t < cutoff;
+    const inHalf2 = (t: number) => t >= cutoff;
+    const half1 = (r: Row) => inHalf1(r.openTime);
+    const half2 = (r: Row) => inHalf2(r.openTime);
+    console.log(`  selection half : ${iso(Math.min(...allTimes))} → ${iso(cutoff)}`);
+    console.log(`  holdout half   : ${iso(cutoff)} → ${iso(Math.max(...allTimes))}`);
+    console.log(`  the holdout half is not looked at until the rule and threshold are fixed below\n`);
+
+    // ── 1. Choose the rule, on the selection half only ─────────────────────
+    console.log(`═══ SELECTION HALF — A+ at the spec's threshold, one row per candidate ═══`);
+    console.log(`  rule                          signals   trades    net R       z`);
+    const candidateRows: { label: string; trades: number; netR: number; z: number | null }[] = [];
+    const selWeeks = weeksBetween(scans.get(CANDIDATES[0]!.label)!.filter(half1).map((r) => r.openTime));
+    for (const c of CANDIDATES) {
+      const rows = scans.get(c.label)!.filter(half1);
+      const arm = runArm(rows, bars, (r) => r.row.tier === "A+");
+      const kept = arm.trades.filter((t) => inHalf1(t.entryTime) && inHalf1(t.exitTime));
+      const realNet = sum(kept.map((t) => t.r));
+      const d = describeNull(runNull(buildNullInputs(rows, arm, bars), perms, (t) => t < cutoff), realNet);
+      candidateRows.push({ label: c.label, trades: arm.trades.length, netR: realNet, z: d.z });
+      console.log(
+        `  ${c.label.padEnd(28)} ${String(arm.signals).padStart(7)} ${String(arm.trades.length).padStart(8)} ${realNet.toFixed(1).padStart(9)} ` +
+          `${(d.z == null ? "degenerate" : d.z.toFixed(2)).padStart(7)}${d.z != null && d.z > SELECTION_Z_FLOOR ? "  ←" : ""}`,
+      );
+    }
+    const selected = candidateRows
+      .filter((c) => c.z != null && c.z > SELECTION_Z_FLOOR)
+      .sort((a, b) => (b.z as number) - (a.z as number))[0];
+    if (selected) {
+      console.log(`\n  selected: ${selected.label} (highest z above the ${SELECTION_Z_FLOOR} floor on the selection half)`);
+    } else {
+      const best = candidateRows.filter((c) => c.z != null).sort((a, b) => (b.z as number) - (a.z as number))[0];
+      console.log(
+        `\n  NOTHING SELECTED: no candidate beat z > ${SELECTION_Z_FLOOR} on the selection half. The holdout below is\n` +
+          `  reported for the best of them (${best?.label ?? "n/a"}) as a single draw, not as a confirmation.`,
+      );
+    }
+    const chosen = selected ?? candidateRows.filter((c) => c.z != null).sort((a, b) => (b.z as number) - (a.z as number))[0]!;
+    const chosenConfig = CANDIDATES.find((c) => c.label === chosen.label)!;
+    const chosenRows = scans.get(chosen.label)!;
+
+    // ── 2. Choose the threshold, on the selection half only ────────────────
+    const selRows = chosenRows.filter(half1);
+    let threshold = 100;
+    let selTrades = 0;
+    for (let t = 0; t <= 100; t++) {
+      const arm = runArm(selRows, bars, (r) => r.row.score >= t);
+      if (arm.trades.length / selWeeks <= MAX_TRADES_PER_WEEK) {
+        threshold = t;
+        selTrades = arm.trades.length;
+        break;
+      }
+    }
+    console.log(
+      `\n═══ THRESHOLD (Step 14 Phase 3, on the selection half only) ═══\n` +
+        `  loosest score that keeps the traded rate at or under ${MAX_TRADES_PER_WEEK}/week: ` +
+        `score >= ${threshold} → ${selTrades} trades in half 1 (${(selTrades / selWeeks).toFixed(1)}/wk)`,
+    );
+
+    // ── 3. Report both halves at that rule and threshold ───────────────────
+    const evaluate = (label: string, rows: Row[], pass: (t: number) => boolean) => {
+      const arm = runArm(rows, bars, (r) => r.row.score >= threshold && r.row.direction !== "none");
+      const kept = arm.trades.filter((t) => pass(t.entryTime) && pass(t.exitTime));
+      const realNet = sum(kept.map((t) => t.r));
+      const m = metrics(kept);
+      const d = describeNull(runNull(buildNullInputs(rows, arm, bars), perms, pass), realNet);
+      const weeks = weeksBetween(rows.map((r) => r.openTime));
+      line(label, m, d, weeks, multiplicityBar);
+      return { trades: m.n, netR: realNet, metrics: m, null: d, weeks };
+    };
+
+    console.log(`\n═══ SELECTION HALF at score >= ${threshold} (the half that chose all of this) ═══`);
+    const selEval = evaluate(`in-sample by construction`, selRows, (t) => t < cutoff);
+
+    console.log(`\n═══ HOLDOUT HALF at score >= ${threshold} (untouched until now) ═══`);
+    const holdEval = evaluate(`out of sample`, chosenRows.filter(half2), (t) => t >= cutoff);
+
+    const verdict =
+      holdEval.null.z == null
+        ? "degenerate null sd — unreadable"
+        : Math.abs(holdEval.null.z) > multiplicityBar
+          ? "clears the screen out of sample"
+          : "does not clear the screen out of sample";
+    console.log(
+      `\n  VERDICT: ${verdict}.\n` +
+        `  Selection-half net ${selEval.netR.toFixed(1)}R → holdout net ${holdEval.netR.toFixed(1)}R (z ${holdEval.null.z == null ? "n/a" : holdEval.null.z.toFixed(2)}).\n` +
+        `  A holdout is one draw: even a positive one needs the bracket and the frequency re-checked\n` +
+        `  before anything trades, and this arm already fails ${MIN_RR}R on the majority of its signals.`,
+    );
+
+    out.selection = {
+      cutoff: new Date(cutoff).toISOString(),
+      candidates: candidateRows,
+      selectedRule: chosen.label,
+      selectedByFloor: Boolean(selected),
+      threshold,
+      maxTradesPerWeek: MAX_TRADES_PER_WEEK,
+      selectionHalf: selEval,
+      holdoutHalf: holdEval,
+      verdict,
+    };
+  } else {
+    const fullResults: unknown[] = [];
+    for (const config of CANDIDATES.slice(0, 2)) {
+      const times = scans.get(config.label)!.map((r) => r.openTime);
+      const weeks = weeksBetween(times);
+      const mid = median(times);
+      console.log(`\n════════════════════════════════════════════════════════════\n  ${config.label}\n════════════════════════════════════════════════════════════`);
+
+      const scanRows = scans.get(config.label)!;
+      for (const tier of ["A+", "B"] as const) {
+        const arm = runArm(scanRows, bars, (r) => r.row.tier === tier);
+        const m = metrics(arm.trades);
+        const refused = arm.refusedNoTarget + arm.refusedUnder2R + arm.skippedInPosition + arm.skippedGap;
+        console.log(
+          `\n  ${tier} — ${arm.signals} signals → ${refused} not taken (${arm.refusedUnder2R} under ${MIN_RR}R, ` +
+            `${arm.skippedInPosition} already in a position, ${arm.refusedNoTarget} no zone target, ${arm.skippedGap} gapped past a level)`,
+        );
+        if (m.n === 0) {
+          console.log(`    No trades taken at all — that is the ${MIN_RR}R minimum binding, and it is a result.`);
+          continue;
+        }
+        console.log(
+          `    trades ${String(m.n).padStart(4)}  (${(m.n / weeks).toFixed(1)}/week)   WR ${(m.winRate * 100).toFixed(1)}%   R/trade ${m.rPerTrade.toFixed(3)}   ` +
+            `PF ${m.profitFactor == null ? "n/a" : m.profitFactor.toFixed(2)}   net ${m.netR.toFixed(1)}R   maxDD ${m.maxDrawdownR.toFixed(1)}R`,
+        );
+        console.log(
+          `    exits: ${m.stops} stops / ${m.targets} targets / ${m.timeStops} time stops   median hold ${m.medianBars} bars   median planned rr ${m.medianRrPlanned.toFixed(2)}`,
+        );
+
+        const halves: Record<string, unknown> = {};
+        const nulls = new Map<string, number[]>();
+        for (const w of ["full", "first half", "second half"]) {
+          const pass =
+            w === "full" ? () => true : w === "first half" ? (t: number) => t < mid : (t: number) => t >= mid;
+          nulls.set(w, runNull(buildNullInputs(scanRows, arm, bars), perms, pass));
+        }
+        for (const w of ["full", "first half", "second half"]) {
+          const pass =
+            w === "full" ? () => true : w === "first half" ? (t: number) => t < mid : (t: number) => t >= mid;
+          const kept = arm.trades.filter((t) => pass(t.entryTime) && pass(t.exitTime));
+          const realNet = sum(kept.map((t) => t.r));
+          const d = describeNull(nulls.get(w)!, realNet);
+          console.log(
+            `    ${w.padEnd(11)} real ${realNet.toFixed(1).padStart(7)}R (n=${String(kept.length).padStart(4)})   ` +
+              `null mean ${d.mean.toFixed(1).padStart(7)}R  sd ${d.sd.toFixed(1).padStart(6)}   p95 ${d.p95.toFixed(1).padStart(7)}R   ` +
+              `percentile ${(d.realPercentile * 100).toFixed(1)}%   z ${d.z == null ? "degenerate" : d.z.toFixed(2)}`,
+          );
+          halves[w] = { realNetR: realNet, trades: kept.length, ...d };
+        }
+        fullResults.push({
+          config: config.label,
+          tier,
+          weeks,
+          metrics: m,
+          halves,
+          counts: {
+            signals: arm.signals,
+            refusedUnder2R: arm.refusedUnder2R,
+            skippedInPosition: arm.skippedInPosition,
+            refusedNoTarget: arm.refusedNoTarget,
+            skippedGap: arm.skippedGap,
+          },
+        });
+      }
+    }
+    out.results = fullResults;
+    console.log(
+      `\n  Read the halves as a hint, not a test: in this mode the candidates AND their halves all saw the\n` +
+        `  whole window. Run --holdout for the version that can actually confirm anything.`,
+    );
+  }
+
+  const outFile = outPath(holdout);
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  fs.writeFileSync(outFile, JSON.stringify(out, null, 2));
+  console.log(`\nWrote ${path.relative(process.cwd(), outFile)}\n`);
 }
 
 main().catch((err) => {

@@ -1,0 +1,173 @@
+{
+  "generatedAt": "2026-09-26T05:45:38.560Z",
+  "mode": "holdout",
+  "params": {
+    "swingLookback4H": 3,
+    "swingLookback1H": 2,
+    "zoneWidthATRMult": 0.5,
+    "zoneMergeATRMult": 0.25,
+    "zoneStrengthMin": 3,
+    "fvgStrengthMin": 0.5,
+    "rsiPeriod": 14,
+    "volumeHigh": 1.5,
+    "volumeLow": 0.8,
+    "fireThresholdAplus": 75,
+    "fireThresholdB": 60,
+    "counterTrendCap": 50,
+    "volumeSmaPeriod": 20,
+    "recencyBars": 50,
+    "atrPeriod": 14
+  },
+  "weights": {
+    "base": 25,
+    "location": {
+      "dualTf": 35,
+      "atZoneSingleTf": 21,
+      "nearZone": 14,
+      "fvgStrong": 28,
+      "fvgWeak": 11
+    },
+    "zoneStrength": {
+      "ge4": 15,
+      "eq3": 8
+    },
+    "htf": {
+      "withTrend": 10,
+      "neutral": 0,
+      "counterTrend": -10
+    },
+    "rsi": {
+      "best": 10,
+      "good": 5,
+      "mild": 0,
+      "extended": -5,
+      "exhausted": -10,
+      "divergenceBonus": 5
+    },
+    "volume": {
+      "high": 10,
+      "low": -10
+    },
+    "candle": {
+      "with": 5,
+      "against": -10
+    }
+  },
+  "request": {
+    "pairs": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "XRP",
+      "DOGE"
+    ],
+    "days": 120,
+    "since": "2026-05-29T05:45:22.631Z",
+    "perms": 500,
+    "minRr": 2,
+    "timeStopBars": 12
+  },
+  "multiplicityBar": 1.8930184728248454,
+  "selection": {
+    "cutoff": "2026-07-25T13:15:00.000Z",
+    "candidates": [
+      {
+        "label": "spec defaults",
+        "trades": 201,
+        "netR": 10.14874320138212,
+        "z": 0.38543033035605123
+      },
+      {
+        "label": "width 0.5 -> 0.15",
+        "trades": 367,
+        "netR": 38.67900648644176,
+        "z": 1.1278631474178447
+      },
+      {
+        "label": "merge 0.25 -> 0.10",
+        "trades": 225,
+        "netR": 5.3678425231202205,
+        "z": -0.09963648669601535
+      },
+      {
+        "label": "4H lookback 3 -> 5",
+        "trades": 256,
+        "netR": 24.62468119494556,
+        "z": 1.6144947837734827
+      },
+      {
+        "label": "width 0.15 + lookback 5",
+        "trades": 349,
+        "netR": 13.220800737225558,
+        "z": 0.20947879863581012
+      },
+      {
+        "label": "all three thinned",
+        "trades": 360,
+        "netR": 18.372085958185224,
+        "z": 0.21437783251142323
+      }
+    ],
+    "selectedRule": "4H lookback 3 -> 5",
+    "selectedByFloor": true,
+    "threshold": 89,
+    "maxTradesPerWeek": 5,
+    "selectionHalf": {
+      "trades": 38,
+      "netR": -1.181667059910525,
+      "metrics": {
+        "n": 38,
+        "netR": -1.181667059910525,
+        "rPerTrade": -0.03109650157659276,
+        "winRate": 0.5,
+        "profitFactor": 0.8926236146245867,
+        "maxDrawdownR": 3.983030033291026,
+        "medianBars": 12,
+        "stops": 10,
+        "targets": 0,
+        "timeStops": 28,
+        "medianRrPlanned": 3.23597949293921
+      },
+      "null": {
+        "mean": 0.42096024426801915,
+        "sd": 4.548428429144187,
+        "degenerateSd": false,
+        "p05": -6.5315733562288445,
+        "p50": -0.07460137636231179,
+        "p95": 8.415358728671139,
+        "realPercentile": 0.386,
+        "z": -0.35234748202470617
+      },
+      "weeks": 8.186011904761905
+    },
+    "holdoutHalf": {
+      "trades": 39,
+      "netR": -2.383628090882903,
+      "metrics": {
+        "n": 39,
+        "netR": -2.383628090882903,
+        "rPerTrade": -0.061118668996997506,
+        "winRate": 0.5897435897435898,
+        "profitFactor": 0.7578345117970375,
+        "maxDrawdownR": 8.489489384877325,
+        "medianBars": 12,
+        "stops": 8,
+        "targets": 0,
+        "timeStops": 31,
+        "medianRrPlanned": 2.9149156762949793
+      },
+      "null": {
+        "mean": 0.5162883186533833,
+        "sd": 5.011022028568159,
+        "degenerateSd": false,
+        "p05": -7.296969163166238,
+        "p50": 0.20699949776247653,
+        "p95": 8.828403031068465,
+        "realPercentile": 0.284,
+        "z": -0.5787075756210361
+      },
+      "weeks": 8.793154761904763
+    },
+    "verdict": "does not clear the screen out of sample"
+  }
+}
