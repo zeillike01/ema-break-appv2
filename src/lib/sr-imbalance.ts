@@ -50,6 +50,58 @@ export const SR_PARAMS = {
   atrPeriod: 14,
 } as const;
 
+/**
+ * SCORE WEIGHTS — the 2026-09-26 rebalance. Separate from SR_PARAMS on purpose:
+ * SR_PARAMS holds the spec's tunable numeric defaults (Step 11), while this is
+ * the model's shape. Both are pinned by test and dumped into the lab artifact,
+ * so neither can drift silently.
+ *
+ * Old → new: base 30→25, location max 25→35, strength max 10→15, HTF ±20→±10,
+ * RSI ±20→±10. Location + strength now carry 50 of the 110 available points, so
+ * a weak zone can no longer be carried by a strong RSI. Bands INSIDE each factor
+ * are the old ones scaled by the new max, which preserves the spec's ordering: a
+ * dual-TF zone still beats a strong FVG, and a strong FVG still beats a
+ * single-TF zone.
+ *
+ * WHY THE MEASUREMENT MATTERS: the lab scored 40,654 candles with the previous
+ * table and found A+ firing on 21.2% of them (678/week against a spec
+ * expectation of 2-5). Rebalancing the terms changes where the mass sits but NOT
+ * automatically the fire rate — the sum of maxima grew 100 → 110, so a fixed
+ * threshold of 75 sits lower in the distribution than it used to. The lab
+ * re-measures rather than assuming the tail moved where the intent pointed.
+ */
+export const SR_WEIGHTS = {
+  base: 25,
+  location: {
+    /** AT_ZONE with a 1H zone also holding the price (the spec's +25). */
+    dualTf: 35,
+    /** AT_ZONE matched on one timeframe only (the spec's +15). */
+    atZoneSingleTf: 21,
+    /** NEAR_ZONE (the spec's +10). */
+    nearZone: 14,
+    /** AT_FVG at >= fvgStrengthMin (the spec's +20). */
+    fvgStrong: 28,
+    /** AT_FVG weaker than fvgStrengthMin (the spec's +8). */
+    fvgWeak: 11,
+  },
+  zoneStrength: {
+    /** strength >= 4 (the spec's +10, scaled 1.5x). */
+    ge4: 15,
+    /** strength == 3 (the spec's +5 → 7.5, rounded to 8). */
+    eq3: 8,
+  },
+  htf: { withTrend: 10, neutral: 0, counterTrend: -10 },
+  /**
+   * Bands are the spec's, halved. The mild band (RSI 50-65 for a long) lands on
+   * 0 rather than a rounded 2.5 — the table stays integral and symmetric, and a
+   * reading that is merely not-extended should not add points at all.
+   */
+  rsi: { best: 10, good: 5, mild: 0, extended: -5, exhausted: -10, divergenceBonus: 5 },
+  volume: { high: 10, low: -10 },
+  candle: { with: 5, against: -10 },
+} as const;
+
+export type SrWeights = typeof SR_WEIGHTS;
 export type SrParams = typeof SR_PARAMS;
 export type Tf = "4H" | "1H";
 export type Side = "long" | "short";
@@ -297,20 +349,21 @@ export function htfBias4h(bars: readonly Kline[], params: SrParams = SR_PARAMS):
 
 // ── Step 5: RSI confluence ────────────────────────────────────────────────
 
-/** +20..-20 from the RSI band. Direction-aware: the SAME reading scores oppositely. */
+/** -10..+10 from the RSI band. Direction-aware: the SAME reading scores oppositely. */
 export function rsiContribution(rsi: number, side: Side): number {
+  const w = SR_WEIGHTS.rsi;
   if (side === "long") {
-    if (rsi < 40) return 20;
-    if (rsi < 50) return 10;
-    if (rsi <= 65) return 5;
-    if (rsi <= 75) return -10;
-    return -20;
+    if (rsi < 40) return w.best; // oversold, momentum turning
+    if (rsi < 50) return w.good;
+    if (rsi <= 65) return w.mild;
+    if (rsi <= 75) return w.extended; // extended into the move
+    return w.exhausted;
   }
-  if (rsi > 60) return 20;
-  if (rsi > 50) return 10;
-  if (rsi >= 35) return 5;
-  if (rsi >= 25) return -10;
-  return -20;
+  if (rsi > 60) return w.best;
+  if (rsi > 50) return w.good;
+  if (rsi >= 35) return w.mild;
+  if (rsi >= 25) return w.extended;
+  return w.exhausted;
 }
 
 /** Optional +10: price makes a new extreme while RSI refuses to confirm it. */
@@ -498,7 +551,7 @@ export function scoreLatestCandle(input: ScoreInput): ScoreRow | null {
   const loc = classifyLocation(close, zones4h, zones1h, atr15, fvgs, params);
 
   const reasons: string[] = [];
-  const components: Record<string, number> = { base: 30 };
+  const components: Record<string, number> = { base: SR_WEIGHTS.base };
 
   // Hard gate 1: nowhere to trade is a skip regardless of anything else.
   if (loc.location === "NOWHERE") {
@@ -517,7 +570,7 @@ export function scoreLatestCandle(input: ScoreInput): ScoreRow | null {
       stopPrice: null,
       targetPrice: null,
       rr: null,
-      components: { base: 30 },
+      components: { base: SR_WEIGHTS.base },
       reasons: ["NOWHERE — no zone and no strong unfilled FVG in range (hard gate)"],
     };
   }
@@ -530,15 +583,16 @@ export function scoreLatestCandle(input: ScoreInput): ScoreRow | null {
 
   // Location points.
   let locationPts = 0;
+  const w = SR_WEIGHTS;
   if (loc.location === "AT_ZONE") {
-    locationPts = loc.dualTf ? 25 : 15;
+    locationPts = loc.dualTf ? w.location.dualTf : w.location.atZoneSingleTf;
     reasons.push(`AT_ZONE ${loc.zone?.tf}${loc.dualTf ? " + 1H confirmed" : " (single TF)"} +${locationPts}`);
   } else if (loc.location === "NEAR_ZONE") {
-    locationPts = 10;
+    locationPts = w.location.nearZone;
     reasons.push(`NEAR_ZONE ${loc.zone?.tf} +${locationPts}`);
   } else {
     const f = fvgs.find((x) => !x.filled && close >= x.low && close <= x.high);
-    locationPts = f && f.strength >= params.fvgStrengthMin ? 20 : 8;
+    locationPts = f && f.strength >= params.fvgStrengthMin ? w.location.fvgStrong : w.location.fvgWeak;
     reasons.push(`AT_FVG strength ${f ? f.strength.toFixed(2) : "?"} +${locationPts}`);
   }
   components.location = locationPts;
@@ -546,8 +600,8 @@ export function scoreLatestCandle(input: ScoreInput): ScoreRow | null {
   // Zone strength.
   let strengthPts = 0;
   if (loc.zone) {
-    if (loc.zone.strength >= 4) strengthPts = 10;
-    else if (loc.zone.strength === 3) strengthPts = 5;
+    if (loc.zone.strength >= 4) strengthPts = w.zoneStrength.ge4;
+    else if (loc.zone.strength === 3) strengthPts = w.zoneStrength.eq3;
     if (strengthPts) reasons.push(`zone strength ${loc.zone.strength} +${strengthPts}`);
   }
   components.zoneStrength = strengthPts;
@@ -556,7 +610,7 @@ export function scoreLatestCandle(input: ScoreInput): ScoreRow | null {
   const bias = htfBias4h(bars4h, params);
   const alignment: ScoreRow["htfAlignment"] =
     bias === "none" ? "neutral" : (side === "long" && bias === "up") || (side === "short" && bias === "down") ? "with_trend" : "counter_trend";
-  const htfPts = alignment === "with_trend" ? 20 : alignment === "counter_trend" ? -20 : 0;
+  const htfPts = alignment === "with_trend" ? w.htf.withTrend : alignment === "counter_trend" ? w.htf.counterTrend : w.htf.neutral;
   components.htfAlignment = htfPts;
   if (htfPts !== 0) reasons.push(`HTF ${alignment} ${htfPts > 0 ? "+" : ""}${htfPts}`);
 
@@ -565,8 +619,8 @@ export function scoreLatestCandle(input: ScoreInput): ScoreRow | null {
   const rsi = rsiSeries[i];
   let rsiPts = rsi == null ? 0 : rsiContribution(rsi, side);
   if (rsi != null && rsiDivergence(bars15, rsiSeries, side)) {
-    rsiPts += 10;
-    reasons.push("RSI divergence +10");
+    rsiPts += w.rsi.divergenceBonus;
+    reasons.push(`RSI divergence +${w.rsi.divergenceBonus}`);
   }
   components.rsi = rsiPts;
   if (rsi != null) reasons.push(`RSI ${rsi.toFixed(1)} ${rsiPts >= 0 ? "+" : ""}${rsiPts}`);
@@ -576,8 +630,8 @@ export function scoreLatestCandle(input: ScoreInput): ScoreRow | null {
   const volumeRatio = volSma && volSma > 0 ? bar.volume / volSma : NaN;
   let volPts = 0;
   if (Number.isFinite(volumeRatio)) {
-    if (volumeRatio > params.volumeHigh) volPts = 10;
-    else if (volumeRatio < params.volumeLow) volPts = -10;
+    if (volumeRatio > params.volumeHigh) volPts = w.volume.high;
+    else if (volumeRatio < params.volumeLow) volPts = w.volume.low;
     if (volPts) reasons.push(`volume ${volumeRatio.toFixed(2)}x ${volPts > 0 ? "+" : ""}${volPts}`);
   }
   components.volume = volPts;
@@ -588,8 +642,8 @@ export function scoreLatestCandle(input: ScoreInput): ScoreRow | null {
   let candlePts = 0;
   const closingWith = side === "long" ? posInRange >= 0.75 : posInRange <= 0.25;
   const closingAgainst = side === "long" ? bar.close < bar.open : bar.close > bar.open;
-  if (closingWith) candlePts = 5;
-  if (closingAgainst) candlePts = -15;
+  if (closingWith) candlePts = w.candle.with;
+  if (closingAgainst) candlePts = w.candle.against;
   components.candle = candlePts;
   if (candlePts) reasons.push(`candle ${candlePts > 0 ? "+" : ""}${candlePts}`);
 

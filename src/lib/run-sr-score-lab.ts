@@ -30,7 +30,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { getCachedKlines, type CachedKline } from "./kline-cache";
-import { scoreLatestCandle, SR_PARAMS, type ScoreRow } from "./sr-imbalance";
+import { scoreLatestCandle, SR_PARAMS, SR_WEIGHTS, type ScoreRow } from "./sr-imbalance";
 import type { Kline } from "./types";
 
 const DEFAULT_PAIRS = ["BTC", "ETH", "SOL", "XRP", "DOGE"];
@@ -51,7 +51,12 @@ function parseArgs() {
     .map((s) => s.trim().toUpperCase())
     .filter(Boolean);
   const days = Number(get("days") ?? DEFAULT_DAYS);
-  return { pairs, days: Number.isFinite(days) && days > 0 ? days : DEFAULT_DAYS };
+  return {
+    pairs,
+    days: Number.isFinite(days) && days > 0 ? days : DEFAULT_DAYS,
+    /** Path to a previous artifact, so a reweighting can be measured. */
+    compare: argv.find((a) => a.startsWith("--compare="))?.split("=")[1],
+  };
 }
 
 const asKlines = (bars: readonly CachedKline[]): Kline[] =>
@@ -85,7 +90,7 @@ function bar(value: number, max: number, width = 40): string {
 }
 
 async function main() {
-  const { pairs, days } = parseArgs();
+  const { pairs, days, compare } = parseArgs();
   const since = Date.now() - days * DAY_MS;
 
   console.log(`\nSR SCORE LAB — Phase 2 (log every candle) + Phase 3 (histogram)`);
@@ -233,6 +238,31 @@ async function main() {
       `p90 ${rawSums.slice().sort((a, b) => a - b)[Math.floor(rawSums.length * 0.9)]}  max ${Math.max(...rawSums)}`,
   );
 
+  // ── Why the fire rate is not a threshold problem ────────────────────────
+  const momentumNet = (r: Row) =>
+    (r.row.components.htfAlignment ?? 0) +
+    (r.row.components.rsi ?? 0) +
+    (r.row.components.volume ?? 0) +
+    (r.row.components.candle ?? 0);
+  const floor = SR_WEIGHTS.base + SR_WEIGHTS.location.dualTf + SR_WEIGHTS.zoneStrength.ge4;
+  const geometryOnly = aplus.filter((r) => momentumNet(r) <= 0).length;
+  const exactlyAtThreshold = rows.filter((r) => r.row.score === SR_PARAMS.fireThresholdAplus).length;
+
+  console.log(`\n═══ THE GEOMETRY FLOOR ═══`);
+  console.log(
+    `  base ${SR_WEIGHTS.base} + dual-TF AT_ZONE ${SR_WEIGHTS.location.dualTf} + strength >= 4 ${SR_WEIGHTS.zoneStrength.ge4} = ${floor},` +
+      ` and the A+ threshold is ${SR_PARAMS.fireThresholdAplus}.`,
+  );
+  console.log(
+    `  So a candle in a 4H zone that a 1H zone also holds, with strength >= 4, is A+ BEFORE RSI, volume,\n` +
+      `  candle shape or HTF alignment contribute ANYTHING.`,
+  );
+  console.log(
+    `  ${geometryOnly} of ${aplus.length} A+ rows (${((geometryOnly / Math.max(1, aplus.length)) * 100).toFixed(1)}%) had those four momentum terms net to zero or less;\n` +
+      `  ${exactlyAtThreshold} candles scored exactly ${SR_PARAMS.fireThresholdAplus}. That is why the rate cannot be\n` +
+      `  tuned down by the threshold alone — the mass at the floor is structural.`,
+  );
+
   // ── Phase 3's actual question: where DOES the tail start? ────────────────
   // Invert the frequency curve: for each target A+ rate, the LOOSEST threshold
   // that still holds it. This answers the spec's question; it does not decide
@@ -338,9 +368,48 @@ async function main() {
     console.log(`  Phase 3's question is where this distribution's upper tail actually starts.`);
   }
 
+  // ── Optional: measure a reweighting instead of asserting it ────────────
+  let delta: Record<string, { before: number; after: number }> | null = null;
+  if (compare) {
+    const prev = JSON.parse(fs.readFileSync(compare, "utf8")) as {
+      totals: Record<string, number>;
+      locations: Record<string, number>;
+    };
+    const share2R = rrAll.length ? (rrAll.filter((r) => r >= 2).length / rrAll.length) * 100 : 0;
+    const comparisons: [string, number, number][] = [
+      ["A+ per week", prev.totals.aplusPerWeek ?? NaN, aplus.length / weeks],
+      ["B per week", prev.totals.bPerWeek ?? NaN, bRows.length / weeks],
+      ["skip %", ((prev.totals.skip ?? NaN) / (prev.totals.candles ?? NaN)) * 100, (skipRows.length / total) * 100],
+      ["AT_FVG candles", prev.locations.AT_FVG ?? 0, rows.filter((r) => r.row.location === "AT_FVG").length],
+      ["mean raw sum", prev.totals.meanRawSum ?? NaN, mean(rawSums) ?? NaN],
+      ["share clearing 2R %", prev.totals.shareClearing2R ?? NaN, share2R],
+      ["median rr", prev.totals.medianRr ?? NaN, median(rrAll)],
+    ];
+    delta = {};
+    console.log(`\n═══ DELTA vs the previous artifact ═══`);
+    console.log(`  ${compare}`);
+    for (const [label, before, after] of comparisons) {
+      if (!Number.isFinite(before)) {
+        console.log(`  ${label.padEnd(20)} ${after.toFixed(2).padStart(9)}   (not recorded in the previous run)`);
+        continue;
+      }
+      delta[label] = { before, after };
+      const change = after - before;
+      console.log(
+        `  ${label.padEnd(20)} ${before.toFixed(2).padStart(9)} → ${after.toFixed(2).padStart(9)}  (${change >= 0 ? "+" : ""}${change.toFixed(2)})`,
+      );
+    }
+    const at = prev.locations.AT_ZONE ?? NaN;
+    if (Number.isFinite(at)) {
+      console.log(`  AT_ZONE candles     ${at.toFixed(0).padStart(9)} → ${String(locCount("AT_ZONE")).padStart(9)}`);
+    }
+  }
+
   const out = {
     generatedAt: new Date().toISOString(),
     params: SR_PARAMS,
+    weights: SR_WEIGHTS,
+    delta,
     windows: { WINDOW_15M, WINDOW_HTF },
     request: { pairs, days, since: new Date(since).toISOString() },
     totals: {
@@ -353,6 +422,11 @@ async function main() {
       weeks,
       aplusPerWeek: aplus.length / weeks,
       bPerWeek: bRows.length / weeks,
+      /** So the next run can measure a reweighting rather than assume one. */
+      shareClearing2R: rrAll.length ? (rrAll.filter((r) => r >= 2).length / rrAll.length) * 100 : null,
+      meanRawSum: mean(rawSums),
+      medianRr: median(rrAll),
+      meanAplusRr: mean(aplus.filter((r) => r.row.rr != null).map((r) => r.row.rr as number)),
     },
     perPair: stats,
     thresholdScan,

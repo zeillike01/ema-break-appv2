@@ -12,6 +12,7 @@ import {
   scoreLatestCandle,
   sma,
   SR_PARAMS,
+  SR_WEIGHTS,
   wilderRsiSeries,
   type Zone,
 } from "./sr-imbalance";
@@ -88,6 +89,29 @@ describe("SR_PARAMS", () => {
     expect(SR_PARAMS.fireThresholdAplus).toBe(75);
     expect(SR_PARAMS.fireThresholdB).toBe(60);
     expect(SR_PARAMS.counterTrendCap).toBe(50);
+  });
+});
+
+describe("SR_WEIGHTS (the 2026-09-26 rebalance)", () => {
+  it("pins the table — the model's shape must not drift without the lab noticing", () => {
+    expect(SR_WEIGHTS).toEqual({
+      base: 25,
+      location: { dualTf: 35, atZoneSingleTf: 21, nearZone: 14, fvgStrong: 28, fvgWeak: 11 },
+      zoneStrength: { ge4: 15, eq3: 8 },
+      htf: { withTrend: 10, neutral: 0, counterTrend: -10 },
+      rsi: { best: 10, good: 5, mild: 0, extended: -5, exhausted: -10, divergenceBonus: 5 },
+      volume: { high: 10, low: -10 },
+      candle: { with: 5, against: -10 },
+    });
+  });
+
+  it("makes location + zone strength a bigger block than both momentum factors together", () => {
+    const locationBlock = SR_WEIGHTS.location.dualTf + SR_WEIGHTS.zoneStrength.ge4;
+    const htfSwing = SR_WEIGHTS.htf.withTrend - SR_WEIGHTS.htf.counterTrend;
+    const rsiSwing = SR_WEIGHTS.rsi.best - SR_WEIGHTS.rsi.exhausted;
+    expect(locationBlock).toBe(50);
+    expect(htfSwing + rsiSwing).toBe(40);
+    expect(locationBlock).toBeGreaterThan(htfSwing + rsiSwing);
   });
 });
 
@@ -246,14 +270,19 @@ describe("htfBias4h", () => {
 describe("rsiContribution", () => {
   it("pays a LONG for weakness and docks it for strength", () => {
     expect([39.9, 40, 49.9, 50, 65, 65.1, 75, 75.1].map((r) => rsiContribution(r, "long"))).toEqual([
-      20, 10, 10, 5, 5, -10, -10, -20,
+      10, 5, 5, 0, 0, -5, -5, -10,
     ]);
   });
 
   it("mirrors every band for a SHORT", () => {
     expect([60.1, 60, 50.1, 50, 35, 34.9, 25, 24.9].map((r) => rsiContribution(r, "short"))).toEqual([
-      20, 10, 10, 5, 5, -10, -10, -20,
+      10, 5, 5, 0, 0, -5, -5, -10,
     ]);
+  });
+
+  it("never lets a merely un-extended reading add points", () => {
+    expect(rsiContribution(55, "long")).toBe(0);
+    expect(rsiContribution(45, "short")).toBe(0);
   });
 });
 
@@ -349,15 +378,15 @@ describe("scoreLatestCandle — the two hard gates", () => {
     expect(row!.htfBias).toBe("down");
     expect(row!.htfAlignment).toBe("counter_trend");
     expect(row!.components).toEqual({
-      base: 30,
-      location: 15, // AT_ZONE, but no 1H zone holds this price
-      zoneStrength: 0, // touched once — the spec pays nothing below strength 3
-      htfAlignment: -20,
-      rsi: 20, // RSI ~0, the oversold band
+      base: 25,
+      location: 21, // AT_ZONE, but no 1H zone holds this price
+      zoneStrength: 0, // touched once — nothing is paid below strength 3
+      htfAlignment: -10,
+      rsi: 10, // RSI ~0, the best band
       volume: 10,
       candle: 5,
     });
-    expect(Object.values(row!.components).reduce((a, b) => a + b, 0)).toBe(60);
+    expect(Object.values(row!.components).reduce((a, b) => a + b, 0)).toBe(61);
     expect(row!.score).toBe(50);
     expect(row!.tier).toBe("skip"); // at the cap a counter-trend signal can never fire
   });
@@ -383,17 +412,17 @@ describe("scoreLatestCandle — a full A+ setup", () => {
     expect(row!.htfBias).toBe("up");
     expect(row!.htfAlignment).toBe("with_trend");
     expect(row!.components).toEqual({
-      base: 30,
-      location: 25, // AT_ZONE on 4H, held by 1H too
-      zoneStrength: 5, // strength 3
-      htfAlignment: 20,
-      rsi: 20, // RSI ~0, the oversold band; no divergence on a flat final close
+      base: 25,
+      location: 35, // AT_ZONE on 4H, held by 1H too
+      zoneStrength: 8, // strength 3
+      htfAlignment: 10,
+      rsi: 10, // RSI ~0, the best band; no divergence on a flat final close
       volume: 10,
       candle: 5,
     });
-    expect(row!.rsiContribution).toBe(20);
+    expect(row!.rsiContribution).toBe(10);
     expect(row!.volumeRatio).toBeGreaterThan(SR_PARAMS.volumeHigh);
-    expect(row!.score).toBe(100); // parts sum to 115, then clamp
+    expect(row!.score).toBe(100); // parts sum to 103, then clamp
     expect(row!.tier).toBe("A+");
     expect(row!.reasons.some((r) => r.startsWith("AT_ZONE"))).toBe(true);
 
