@@ -35,7 +35,7 @@ export function sessionVwap(bars: readonly Kline[], sessionOffsetMs = 0): number
   let cumVol = 0;
   let currentDay = Number.NaN;
   for (let i = 0; i < bars.length; i++) {
-    const day = Math.floor((bars[i]!.time - sessionOffsetMs) / 86_400_000);
+    const day = Math.floor((bars[i]!.openTime - sessionOffsetMs) / 86_400_000);
     if (day !== currentDay) {
       cumTPV = 0;
       cumVol = 0;
