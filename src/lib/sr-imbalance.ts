@@ -102,7 +102,13 @@ export const SR_WEIGHTS = {
 } as const;
 
 export type SrWeights = typeof SR_WEIGHTS;
-export type SrParams = typeof SR_PARAMS;
+/**
+ * SR_PARAMS' shape with plain number fields. `typeof SR_PARAMS` would make every
+ * field a LITERAL type (it is `as const`), so no caller could ever override one —
+ * which is exactly what a coverage comparison needs to do. The defaults stay
+ * pinned to the spec by SR_PARAMS itself and by test.
+ */
+export type SrParams = { [K in keyof typeof SR_PARAMS]: number };
 export type Tf = "4H" | "1H";
 export type Side = "long" | "short";
 export type Location = "AT_ZONE" | "NEAR_ZONE" | "AT_FVG" | "NOWHERE";

@@ -30,7 +30,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { getCachedKlines, type CachedKline } from "./kline-cache";
-import { scoreLatestCandle, SR_PARAMS, SR_WEIGHTS, type ScoreRow } from "./sr-imbalance";
+import { scoreLatestCandle, SR_PARAMS, SR_WEIGHTS, type ScoreRow, type SrParams } from "./sr-imbalance";
 import type { Kline } from "./types";
 
 const DEFAULT_PAIRS = ["BTC", "ETH", "SOL", "XRP", "DOGE"];
@@ -89,22 +89,12 @@ function bar(value: number, max: number, width = 40): string {
   return "█".repeat(n);
 }
 
-async function main() {
-  const { pairs, days, compare } = parseArgs();
-  const since = Date.now() - days * DAY_MS;
+type Loaded = { pair: string; m15: Kline[]; h1: Kline[]; h4: Kline[] };
+type ScanResult = { rows: Row[]; stats: PairStat[]; nullRows: number };
 
-  console.log(`\nSR SCORE LAB — Phase 2 (log every candle) + Phase 3 (histogram)`);
-  console.log(`symbols : ${pairs.join(" ")}`);
-  console.log(`window  : last ${days} days of 15m candles, closed bars only`);
-  console.log(`windows : 15m ${WINDOW_15M} bars, 4H/1H ${WINDOW_HTF} bars per candle (speed only)`);
-  console.log(`params  : A+ >= ${SR_PARAMS.fireThresholdAplus}, B >= ${SR_PARAMS.fireThresholdB}, counter-trend cap ${SR_PARAMS.counterTrendCap}`);
-  console.log(`          (all at the spec's defaults — NOTHING here tunes them)\n`);
-
-  const rows: Row[] = [];
-  const stats: PairStat[] = [];
-  let nullRows = 0;
-  let missing = 0;
-
+/** Read every series once — the sweep re-scores the same bars under other rules. */
+async function loadAll(pairs: string[]): Promise<Loaded[]> {
+  const out: Loaded[] = [];
   for (const pair of pairs) {
     const [m15raw, h1raw, h4raw] = await Promise.all([
       getCachedKlines(pair, "15m", { localOnly: true, readOnly: true }),
@@ -113,18 +103,22 @@ async function main() {
     ]);
     if (m15raw.length === 0 || h1raw.length === 0 || h4raw.length === 0) {
       console.log(`  ${pair.padEnd(9)} no local cache for all three intervals — skipped`);
-      missing++;
       continue;
     }
+    out.push({ pair, m15: asKlines(m15raw), h1: asKlines(h1raw), h4: asKlines(h4raw) });
+  }
+  return out;
+}
 
-    const m15 = asKlines(m15raw);
-    const h1 = asKlines(h1raw);
-    const h4 = asKlines(h4raw);
+/** Score every 15m candle in the loaded set under ONE parameter set. */
+function scanLoaded(loaded: Loaded[], since: number, params: SrParams): ScanResult {
+  const rows: Row[] = [];
+  const stats: PairStat[] = [];
+  let nullRows = 0;
+
+  for (const { pair, m15, h1, h4 } of loaded) {
     const firstScored = m15.findIndex((b) => b.closeTime > since);
-    if (firstScored < 0) {
-      missing++;
-      continue;
-    }
+    if (firstScored < 0) continue;
     const start = Math.max(firstScored, WINDOW_15M - 1);
 
     let p1 = 0;
@@ -150,6 +144,7 @@ async function main() {
         bars4h: h4.slice(Math.max(0, p4 - WINDOW_HTF), p4),
         bars1h: h1.slice(Math.max(0, p1 - WINDOW_HTF), p1),
         bars15: m15.slice(Math.max(0, i - WINDOW_15M + 1), i + 1),
+        params,
       });
       if (!row) {
         nullRows++;
@@ -161,14 +156,76 @@ async function main() {
       else stat.skip++;
       if (row.location === "NOWHERE") stat.nowhere++;
       if (rawSum(row) > 100 && row.score === 100) stat.clampedHigh++;
-      if (row.htfAlignment === "counter_trend" && row.score === SR_PARAMS.counterTrendCap && rawSum(row) > SR_PARAMS.counterTrendCap) {
+      if (row.htfAlignment === "counter_trend" && row.score === params.counterTrendCap && rawSum(row) > params.counterTrendCap) {
         stat.cappedCounterTrend++;
       }
       rows.push({ pair, openTime: m15[i]!.openTime, row });
     }
     stats.push(stat);
+  }
+  return { rows, stats, nullRows };
+}
+
+/**
+ * The loosest threshold that holds a target rate, plus the floor rate no
+ * threshold can beat (the score-100 bin alone). Both in A+ rows per week.
+ */
+function rateInfo(rows: Row[], weeks: number, target: number) {
+  const counts = new Array<number>(101).fill(0);
+  for (const r of rows) counts[Math.max(0, Math.min(100, Math.round(r.row.score)))]!++;
+  const atLeast = new Array<number>(102).fill(0);
+  for (let t = 100; t >= 0; t--) atLeast[t] = atLeast[t + 1]! + counts[t]!;
+  let threshold: number | null = null;
+  for (let i = 0; i <= 100; i++) {
+    if (atLeast[i]! / weeks <= target) {
+      threshold = i;
+      break;
+    }
+  }
+  return { minPerWeek: atLeast[100]! / weeks, threshold };
+}
+
+const momentumNetOf = (r: Row) =>
+  (r.row.components.htfAlignment ?? 0) +
+  (r.row.components.rsi ?? 0) +
+  (r.row.components.volume ?? 0) +
+  (r.row.components.candle ?? 0);
+
+/** How often does "price is at a level" come back yes under one rule? */
+function coverageOf(rows: Row[]) {
+  const total = Math.max(1, rows.length);
+  const zoned = rows.filter((r) => r.row.zone != null);
+  const share = (n: number) => (n / total) * 100;
+  const aplus = rows.filter((r) => r.row.tier === "A+");
+  return {
+    total: rows.length,
+    zonedPct: share(zoned.length),
+    fourHPct: share(zoned.filter((r) => r.row.zone!.tf === "4H").length),
+    oneHOnlyPct: share(zoned.filter((r) => r.row.zone!.tf === "1H").length),
+    strengthGe4Pct: share(zoned.filter((r) => r.row.zone!.strength >= 4).length),
+    aplusPct: share(aplus.length),
+    skipPct: share(rows.filter((r) => r.row.tier === "skip").length),
+    geometryOnlyAplusPct: aplus.length ? (aplus.filter((r) => momentumNetOf(r) <= 0).length / aplus.length) * 100 : 0,
+  };
+}
+
+async function main() {
+  const { pairs, days, compare } = parseArgs();
+  const since = Date.now() - days * DAY_MS;
+
+  console.log(`\nSR SCORE LAB — Phase 2 (log every candle) + Phase 3 (histogram)`);
+  console.log(`symbols : ${pairs.join(" ")}`);
+  console.log(`window  : last ${days} days of 15m candles, closed bars only`);
+  console.log(`windows : 15m ${WINDOW_15M} bars, 4H/1H ${WINDOW_HTF} bars per candle (speed only)`);
+  console.log(`params  : A+ >= ${SR_PARAMS.fireThresholdAplus}, B >= ${SR_PARAMS.fireThresholdB}, counter-trend cap ${SR_PARAMS.counterTrendCap}`);
+  console.log(`          (all at the spec's defaults — NOTHING here tunes them)\n`);
+
+  const loaded = await loadAll(pairs);
+  const missing = pairs.length - loaded.length;
+  const { rows, stats, nullRows } = scanLoaded(loaded, since, SR_PARAMS);
+  for (const s of stats) {
     console.log(
-      `  ${pair.padEnd(9)} ${String(stat.candles).padStart(6)} candles  A+ ${String(stat.aplus).padStart(4)}  B ${String(stat.b).padStart(4)}`,
+      `  ${s.pair.padEnd(9)} ${String(s.candles).padStart(6)} candles  A+ ${String(s.aplus).padStart(4)}  B ${String(s.b).padStart(4)}`,
     );
   }
 
@@ -296,6 +353,46 @@ async function main() {
   console.log(
     `  Read it as coverage, not skill: a rule demanding strength >= 4 would still have fired on\n` +
       `  ${pctOf(zStrength((s) => s >= 4))} of all candles, and demanding two touches on ${pctOf(zTouch((t) => t >= 2))}.`,
+  );
+
+  // ── The same question under alternative zone rules ───────────────────────
+  const candidates: { label: string; params: SrParams }[] = [
+    { label: "spec defaults", params: SR_PARAMS },
+    { label: "width 0.5 -> 0.15 ATR", params: { ...SR_PARAMS, zoneWidthATRMult: 0.15 } },
+    { label: "merge 0.25 -> 0.10 ATR", params: { ...SR_PARAMS, zoneMergeATRMult: 0.1 } },
+    { label: "4H swing lookback 3 -> 5", params: { ...SR_PARAMS, swingLookback4H: 5 } },
+    { label: "width 0.15 + lookback 5", params: { ...SR_PARAMS, zoneWidthATRMult: 0.15, swingLookback4H: 5 } },
+    {
+      label: "all three thinned",
+      params: { ...SR_PARAMS, zoneWidthATRMult: 0.15, zoneMergeATRMult: 0.1, swingLookback4H: 5 },
+    },
+  ];
+  const sweep: {
+    rule: string;
+    coverage: ReturnType<typeof coverageOf>;
+    minAplusPerWeek: number;
+    thresholdFor5PerWeek: number | null;
+  }[] = [];
+  console.log(`\n═══ ZONE-RULE COVERAGE — does the primary term filter anything? ═══`);
+  console.log(
+    `  rule                        at a zone    on 4H   1H only   str>=4    A+ %   skip %   geom-only A+ %   min A+/wk   T for <=5/wk`,
+  );
+  for (const c of candidates) {
+    const res = c.label === "spec defaults" ? { rows, stats, nullRows } : scanLoaded(loaded, since, c.params);
+    const cov = coverageOf(res.rows);
+    const rate = rateInfo(res.rows, weeks, 5);
+    sweep.push({ rule: c.label, coverage: cov, minAplusPerWeek: rate.minPerWeek, thresholdFor5PerWeek: rate.threshold });
+    console.log(
+      `  ${c.label.padEnd(26)} ${(cov.zonedPct.toFixed(1) + "%").padStart(9)} ${(cov.fourHPct.toFixed(1) + "%").padStart(7)} ` +
+        `${(cov.oneHOnlyPct.toFixed(1) + "%").padStart(8)} ${(cov.strengthGe4Pct.toFixed(1) + "%").padStart(8)} ` +
+        `${(cov.aplusPct.toFixed(1) + "%").padStart(7)} ${(cov.skipPct.toFixed(1) + "%").padStart(8)} ${cov.geometryOnlyAplusPct.toFixed(1).padStart(14)}% ` +
+        `${rate.minPerWeek.toFixed(1).padStart(11)} ${(rate.threshold == null ? "none" : String(rate.threshold)).padStart(13)}`,
+    );
+  }
+  console.log(
+    `  Every row is measured on the SAME ${rows.length} candles. Coverage is a NECESSARY condition, not an\n` +
+      `  edge: a rule that is true on ~94% of candles cannot filter. This table eliminates rules that cannot\n` +
+      `  filter; it cannot tell you which one is profitable. Nothing above changed SR_PARAMS.`,
   );
 
   // ── Phase 3's actual question: where DOES the tail start? ────────────────
@@ -478,6 +575,7 @@ async function main() {
     ),
     locations: Object.fromEntries(["AT_ZONE", "NEAR_ZONE", "AT_FVG", "NOWHERE"].map((l) => [l, locCount(l)])),
     locationSelectivity,
+    zoneRuleSweep: sweep,
     geometryFloor: { floor, aplusRowsWithNoMomentumHelp: geometryOnly, candlesAtExactlyTheThreshold: exactlyAtThreshold },
     aplusSample: aplus.slice(0, 40).map((r) => ({ pair: r.pair, openTime: r.openTime, ...r.row })),
   };

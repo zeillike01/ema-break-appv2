@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-26T04:56:19.495Z",
+  "generatedAt": "2026-09-26T05:08:08.111Z",
   "params": {
     "swingLookback4H": 3,
     "swingLookback1H": 2,
@@ -66,82 +66,82 @@
       "DOGE"
     ],
     "days": 90,
-    "since": "2026-06-28T04:56:16.839Z"
+    "since": "2026-06-28T05:07:56.668Z"
   },
   "totals": {
-    "candles": 40649,
-    "aplus": 11077,
-    "b": 13655,
-    "skip": 15917,
+    "candles": 40644,
+    "aplus": 11076,
+    "b": 13654,
+    "skip": 15914,
     "nullRows": 0,
     "missingSymbols": 0,
-    "weeks": 12.700892857142858,
-    "aplusPerWeek": 872.1434094903339,
-    "bPerWeek": 1075.121265377856,
-    "shareClearing2R": 6.857641182844006,
-    "meanRawSum": 62.760092499200475,
-    "medianRr": 0.5544029731833702,
-    "meanAplusRr": 0.7051445937774101
+    "weeks": 12.699404761904763,
+    "aplusPerWeek": 872.166861963909,
+    "bPerWeek": 1075.1685024607452,
+    "shareClearing2R": 6.850618458610846,
+    "meanRawSum": 62.76070268674343,
+    "medianRr": 0.5543467375037195,
+    "meanAplusRr": 0.7049726385868024
   },
   "perPair": [
     {
       "pair": "BTC",
-      "candles": 7665,
+      "candles": 7664,
       "aplus": 2376,
       "b": 2588,
-      "skip": 2701,
+      "skip": 2700,
       "clampedHigh": 19,
       "cappedCounterTrend": 533,
       "nowhere": 345,
-      "first": 1782621900000,
+      "first": 1782622800000,
       "last": 1789519500000
     },
     {
       "pair": "ETH",
-      "candles": 7376,
+      "candles": 7375,
       "aplus": 1997,
-      "b": 2579,
+      "b": 2578,
       "skip": 2800,
       "clampedHigh": 16,
       "cappedCounterTrend": 386,
       "nowhere": 356,
-      "first": 1782621900000,
+      "first": 1782622800000,
       "last": 1789259400000
     },
     {
       "pair": "SOL",
-      "candles": 8536,
+      "candles": 8535,
       "aplus": 1975,
       "b": 2589,
-      "skip": 3972,
+      "skip": 3971,
       "clampedHigh": 14,
       "cappedCounterTrend": 547,
       "nowhere": 777,
-      "first": 1782621900000,
+      "first": 1782622800000,
       "last": 1790303400000
     },
     {
       "pair": "XRP",
-      "candles": 8536,
-      "aplus": 2346,
+      "candles": 8535,
+      "aplus": 2345,
       "b": 2850,
       "skip": 3340,
       "clampedHigh": 21,
       "cappedCounterTrend": 500,
       "nowhere": 634,
-      "first": 1782621900000,
+      "first": 1782622800000,
       "last": 1790303400000
     },
     {
       "pair": "DOGE",
-      "candles": 8536,
+      "candles": 8535,
       "aplus": 2383,
       "b": 3049,
-      "skip": 3104,
+      "skip": 3103,
       "clampedHigh": 14,
       "cappedCounterTrend": 424,
       "nowhere": 396,
-      "first": 1782621900000,
+      "first": 1782622800000,
       "last": 1790303400000
     }
   ],
@@ -149,22 +149,22 @@
     {
       "target": 50,
       "threshold": 96,
-      "perWeek": 23.85659050966608,
-      "pct": 0.7454057910403701,
+      "perWeek": 23.859385985469885,
+      "pct": 0.7454974904044878,
       "rr2Share": 2.6402640264026402
     },
     {
       "target": 100,
       "threshold": 91,
-      "perWeek": 62.121616871704745,
-      "pct": 1.9410071588476963,
+      "perWeek": 62.12889617998594,
+      "pct": 1.9412459403602007,
       "rr2Share": 2.027883396704689
     },
     {
       "target": 200,
       "threshold": 86,
-      "perWeek": 147.31247803163444,
-      "pct": 4.602819257546311,
+      "perWeek": 147.3297398640731,
+      "pct": 4.603385493553784,
       "rr2Share": 2.7822364901016585
     }
   ],
@@ -177,14 +177,14 @@
     "25": 171,
     "30": 357,
     "35": 558,
-    "40": 1512,
-    "45": 1849,
+    "40": 1511,
+    "45": 1848,
     "50": 4945,
-    "55": 3850,
+    "55": 3849,
     "60": 4206,
     "65": 4805,
-    "70": 4644,
-    "75": 4024,
+    "70": 4643,
+    "75": 4023,
     "80": 2852,
     "85": 2448,
     "90": 1015,
@@ -200,14 +200,14 @@
     "25": 2679,
     "30": 357,
     "35": 558,
-    "40": 1512,
-    "45": 1849,
+    "40": 1511,
+    "45": 1848,
     "50": 2767,
-    "55": 4375,
+    "55": 4374,
     "60": 4685,
     "65": 5271,
-    "70": 4951,
-    "75": 4265,
+    "70": 4950,
+    "75": 4264,
     "80": 2966,
     "85": 2469,
     "90": 1029,
@@ -220,52 +220,144 @@
   "componentMeans": {
     "A+": {
       "base": 25,
-      "location": 33.83280671662002,
-      "zoneStrength": 14.760675273088381,
-      "htfAlignment": 2.4221359573891847,
-      "rsi": 4.2064638440010835,
-      "volume": 2.0041527489392434,
-      "candle": -0.6901688182720953
+      "location": 33.83270133622246,
+      "zoneStrength": 14.760653665583243,
+      "htfAlignment": 2.4223546406645,
+      "rsi": 4.206392199349946,
+      "volume": 2.0052365474900684,
+      "candle": -0.69068255687974
     },
     "B": {
       "base": 25,
-      "location": 29.979787623581107,
-      "zoneStrength": 14.21303551812523,
-      "htfAlignment": 1.652874404979861,
-      "rsi": 2.5807396558037348,
-      "volume": -3.70926400585866,
-      "candle": -4.0003661662394725
+      "location": 29.980445290757288,
+      "zoneStrength": 14.21297788193936,
+      "htfAlignment": 1.6529954592060934,
+      "rsi": 2.5805624725355205,
+      "volume": -3.70953566720375,
+      "candle": -4.001025340559543
     },
     "skip": {
       "base": 25,
-      "location": 21.165797574919896,
-      "zoneStrength": 10.686121756612428,
-      "htfAlignment": -1.7245712131683106,
-      "rsi": 1.873468618458252,
-      "volume": -4.880944901677452,
-      "candle": -4.9629327134510275
+      "location": 21.16582882996104,
+      "zoneStrength": 10.686251099660677,
+      "htfAlignment": -1.7248963177076788,
+      "rsi": 1.8735076033681035,
+      "volume": -4.879979891919065,
+      "candle": -4.963868292069876
     }
   },
   "locations": {
-    "AT_ZONE": 36278,
+    "AT_ZONE": 36273,
     "NEAR_ZONE": 1861,
     "AT_FVG": 2,
     "NOWHERE": 2508
   },
   "locationSelectivity": {
-    "matchedAZone": 38139,
-    "matched4h": 28535,
-    "matched1hOnly": 9604,
-    "strengthGe4": 33926,
+    "matchedAZone": 38134,
+    "matched4h": 28533,
+    "matched1hOnly": 9601,
+    "strengthGe4": 33922,
     "strengthEq3": 2348,
-    "strengthLe2": 1865,
-    "touchedTwiceOrMore": 36455,
-    "touchedOnce": 1684
+    "strengthLe2": 1864,
+    "touchedTwiceOrMore": 36451,
+    "touchedOnce": 1683
   },
+  "zoneRuleSweep": [
+    {
+      "rule": "spec defaults",
+      "coverage": {
+        "total": 40644,
+        "zonedPct": 93.82442672965259,
+        "fourHPct": 70.20224387363449,
+        "oneHOnlyPct": 23.62218285601811,
+        "strengthGe4Pct": 83.46127349670309,
+        "aplusPct": 27.251254797756125,
+        "skipPct": 39.15461076665683,
+        "geometryOnlyAplusPct": 29.983748645720475
+      },
+      "minAplusPerWeek": 22.52074056714319,
+      "thresholdFor5PerWeek": null
+    },
+    {
+      "rule": "width 0.5 -> 0.15 ATR",
+      "coverage": {
+        "total": 40644,
+        "zonedPct": 87.56520027556343,
+        "fourHPct": 44.825804546796576,
+        "oneHOnlyPct": 42.73939572876685,
+        "strengthGe4Pct": 62.5578191122921,
+        "aplusPct": 11.800019683102057,
+        "skipPct": 61.5515205196339,
+        "geometryOnlyAplusPct": 21.9557964970809
+      },
+      "minAplusPerWeek": 8.268104054370752,
+      "thresholdFor5PerWeek": null
+    },
+    {
+      "rule": "merge 0.25 -> 0.10 ATR",
+      "coverage": {
+        "total": 40644,
+        "zonedPct": 93.81458517862416,
+        "fourHPct": 67.83043007577994,
+        "oneHOnlyPct": 25.98415510284421,
+        "strengthGe4Pct": 76.22035232752683,
+        "aplusPct": 24.00846373388446,
+        "skipPct": 43.68910540301151,
+        "geometryOnlyAplusPct": 28.253740520598488
+      },
+      "minAplusPerWeek": 20.15842512303726,
+      "thresholdFor5PerWeek": null
+    },
+    {
+      "rule": "4H swing lookback 3 -> 5",
+      "coverage": {
+        "total": 40644,
+        "zonedPct": 92.81074697372306,
+        "fourHPct": 47.51254797756126,
+        "oneHOnlyPct": 45.298198996161794,
+        "strengthGe4Pct": 74.2052947544533,
+        "aplusPct": 17.8205885247515,
+        "skipPct": 50.14762326542663,
+        "geometryOnlyAplusPct": 25.735192599751482
+      },
+      "minAplusPerWeek": 14.64635575345676,
+      "thresholdFor5PerWeek": null
+    },
+    {
+      "rule": "width 0.15 + lookback 5",
+      "coverage": {
+        "total": 40644,
+        "zonedPct": 85.41236098809172,
+        "fourHPct": 25.964472000787325,
+        "oneHOnlyPct": 59.447888987304395,
+        "strengthGe4Pct": 56.93829347505167,
+        "aplusPct": 6.276449168388938,
+        "skipPct": 69.69294360791261,
+        "geometryOnlyAplusPct": 10.780086240689926
+      },
+      "minAplusPerWeek": 2.9922662292008435,
+      "thresholdFor5PerWeek": 96
+    },
+    {
+      "rule": "all three thinned",
+      "coverage": {
+        "total": 40644,
+        "zonedPct": 85.40005904930618,
+        "fourHPct": 26.331069776596795,
+        "oneHOnlyPct": 59.06898927270938,
+        "strengthGe4Pct": 38.52229111307942,
+        "aplusPct": 3.670898533608897,
+        "skipPct": 77.87373290030509,
+        "geometryOnlyAplusPct": 4.624664879356569
+      },
+      "minAplusPerWeek": 1.1024138739161002,
+      "thresholdFor5PerWeek": 92
+    }
+  ],
   "geometryFloor": {
     "floor": 75,
-    "aplusRowsWithNoMomentumHelp": 3322,
-    "candlesAtExactlyTheThreshold": 3352
+    "aplusRowsWithNoMomentumHelp": 3321,
+    "candlesAtExactlyTheThreshold": 3351
   },
   "aplusSample": [
     {
