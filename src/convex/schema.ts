@@ -236,6 +236,10 @@ const schema = defineSchema(
       shadowH4RangePct: v.optional(v.number()), // null = no 4h reading (fail-open)
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
+      // D1 shadow advisor (2026-09-26, record-only — src/lib/d1-shadow.ts):
+      // close vs the pair's 1D EMA50 in % — the daily-tide stretch gauge.
+      // Tags carry the categorical half (tide/divergences); missing = no read.
+      d1StretchAtDecision: v.optional(v.number()),
     })
       .index("by_status", ["status"])
       .index("by_book", ["book"])
@@ -463,6 +467,28 @@ const schema = defineSchema(
     })
       .index("by_pair", ["pair"])
       .index("by_pair_config", ["pair", "configKey"])
+      .index("by_fetched", ["fetchedAt"]),
+
+    // ── D1 SHADOW CACHE (2026-09-26) ──
+    // Per-pair DAILY-tide advisor reading (src/lib/d1-shadow.ts) of the
+    // newest CLOSED 1d bar: EMA50 tide, OBV/CMF divergences, 20d range
+    // position, EMA50 stretch. Bar-guarded like h4ShadowCache: at most one
+    // 1d fetch per pair per UTC day (~30 rows/day), shared by BOTH books.
+    // Record-only — nothing gates on these values. Pruned at 8 days.
+    d1ShadowCache: defineTable({
+      pair: v.string(),
+      barOpenTime: v.number(), // newest CLOSED 1d bar at fetch time (validity key)
+      tide: v.number(),        // 1 up / -1 down / 0 chop (EMA50 3d net slope)
+      tideWeakening: v.boolean(),
+      obvBearDiv: v.boolean(),
+      obvBullDiv: v.boolean(),
+      cmfBearDiv: v.boolean(),
+      cmfBullDiv: v.boolean(),
+      rangePos: v.optional(v.number()),  // 0..1 inside the trailing 20d range
+      stretchPct: v.optional(v.number()),// close vs 1D EMA50, % of price
+      fetchedAt: v.number(),
+    })
+      .index("by_pair", ["pair"])
       .index("by_fetched", ["fetchedAt"]),
 
     // ── UBI SHADOW CACHE (2026-09-23) ──

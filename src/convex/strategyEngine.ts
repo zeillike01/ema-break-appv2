@@ -57,6 +57,7 @@ import {
 } from "../lib/btc-beta";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiGateBlocks, ubiShadowTags } from "../lib/h4-shadow";
+import { d1ShadowTags } from "../lib/d1-shadow";
 import { nvctConfigFromSettings, nvctTag } from "../lib/nvct";
 import {
   lockstep3hShadowTags,
@@ -65,6 +66,7 @@ import {
   type LockstepState,
 } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
+import { getD1ShadowCached } from "./d1ShadowCache";
 import { getNvctShadowCached } from "./nvctShadowCache";
 import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 
@@ -1011,8 +1013,14 @@ async function processPair(
     const lsi3h: LockstepState | null = universeLsi3h(lsi3hState, ubiState);
     const lsiTags = shadowSideForLsi != null ? lockstepShadowTags(lsi, shadowSideForLsi) : [];
     const lsi3hTags = shadowSideForLsi != null ? lockstep3hShadowTags(lsi3h, shadowSideForLsi) : [];
+    // D1 SHADOW PANEL (2026-09-26, record-only — src/lib/d1-shadow.ts): the
+    // pair's DAILY tide/flow/range reading. Bar-guarded cache (~1 fetch per
+    // pair per UTC day, shared with live). Tags only — nothing here blocks
+    // or scores; the forward test prices the daily-tide axis at journal time.
+    const d1 = await getD1ShadowCached(ctx, pair);
+    const d1Tags = d1ShadowTags(d1, shadowSideForLsi ?? "LONG");
     const shadowFields = {
-      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags, ...nvctTags],
+      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags, ...nvctTags, ...d1Tags.tags],
       // null readings stay null — a missing reading is never rendered as zero.
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
