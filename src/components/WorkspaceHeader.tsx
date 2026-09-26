@@ -3,7 +3,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { GitMerge, LogOut, Radio, TrendingUp } from "lucide-react";
+import { LogOut, Radio, TrendingUp } from "lucide-react";
 
 /** Shared header for the authenticated workspace pages (paper + live). */
 export function WorkspaceHeader({
@@ -33,7 +33,6 @@ export function WorkspaceHeader({
 
   const nav = [
     { to: "/dashboard", label: "Paper", icon: TrendingUp },
-    { to: "/confluence", label: "Confluence", icon: GitMerge },
     { to: "/live", label: "Live", icon: Radio },
   ];
 

@@ -797,7 +797,7 @@ const schema = defineSchema(
     // FRESH liveAccount row (leverage / riskPct / maxOpenPositions) whenever
     // one is created (account reset, brand-new deployment). Edited from the
     // /live Risk settings card ("Also save as defaults"). When no doc exists,
-    // creation falls back to the built-in constants in liveEngine
+      // creation falls back to the built-in constants in liveEngine
     // (LIVE_DEFAULT_*: risk 1% / 50x / max 3 open).
     liveDefaults: defineTable({
       name: v.string(),                 // "live"

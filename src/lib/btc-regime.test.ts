@@ -7,6 +7,7 @@ import {
   btcRegimeCacheValid,
   btcRegimeDownBlocks,
   btcRegimeFromKlines,
+  emaSeeded,
   padFormingBar,
 } from "./btc-regime";
 
@@ -184,5 +185,51 @@ describe("btcRegimeDownBlocks (layer2-only DOWN-BLOCK)", () => {
     expect(btcRegimeDownBlocks("down")).toBe(true);
     expect(btcRegimeDownBlocks("up")).toBe(false);
     expect(btcRegimeDownBlocks("chop")).toBe(false);
+  });
+});
+
+// Ported from the deleted proxy-signal.test.ts when emaSeeded moved into this
+// module. The BTC regime slope read is only as correct as this constructor, so
+// its seeding convention gets pinned directly rather than inferred through
+// btcRegimeFromKlines.
+describe("emaSeeded (SMA-seeded EMA)", () => {
+  it("leaves the first period-1 slots NaN and seeds at index period-1 with the SMA", () => {
+    const out = emaSeeded([1, 2, 3, 4, 5], 3);
+    expect(out).toHaveLength(5);
+    expect(Number.isNaN(out[0]!)).toBe(true);
+    expect(Number.isNaN(out[1]!)).toBe(true);
+    expect(out[2]).toBeCloseTo(2, 12); // (1 + 2 + 3) / 3
+  });
+
+  it("recurses with k = 2 / (period + 1)", () => {
+    const out = emaSeeded([1, 2, 3, 4], 3);
+    expect(out[2]).toBeCloseTo(2, 12);
+    expect(out[3]).toBeCloseTo(3, 12); // 4*0.5 + 2*0.5
+  });
+
+  it("returns all-NaN when the series is shorter than the period", () => {
+    const out = emaSeeded([1, 2], 3);
+    expect(out).toHaveLength(2);
+    expect(out.every((v) => Number.isNaN(v))).toBe(true);
+  });
+
+  it("returns all-NaN for a non-positive period", () => {
+    expect(emaSeeded([1, 2, 3], 0).every((v) => Number.isNaN(v))).toBe(true);
+    expect(emaSeeded([1, 2, 3], -1).every((v) => Number.isNaN(v))).toBe(true);
+  });
+
+  it("a constant series stays constant from the seed onward", () => {
+    const out = emaSeeded([7, 7, 7, 7, 7], 2);
+    for (let i = 1; i < out.length; i++) expect(out[i]).toBeCloseTo(7, 12);
+  });
+
+  it("returns an empty array for empty input without throwing", () => {
+    expect(emaSeeded([], 3)).toEqual([]);
+  });
+
+  it("output length always equals input length", () => {
+    for (const n of [5, 20, 75, 200]) {
+      expect(emaSeeded(new Array<number>(n).fill(1), 5)).toHaveLength(n);
+    }
   });
 });
