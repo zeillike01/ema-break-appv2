@@ -886,6 +886,14 @@ const schema = defineSchema(
       bracketStaleAt: v.optional(v.number()),
       bracketLastError: v.optional(v.string()),
       bracketAttachedAt: v.optional(v.number()),
+      // R-LOCK STOP AMEND (2026-09-26): the exchange SL is MOVED to each
+      // ratcheted rung (cancel + replace, tighten-only). exchangeSlPrice is
+      // the level the ledger believes is resting at the exchange right now —
+      // slPrice keeps the ORIGINAL frozen ruler (riskPx is measured from it).
+      // stopAmendAttempts/stopAmends track the amend lifecycle for audit.
+      exchangeSlPrice: v.optional(v.number()),
+      stopAmendedAt: v.optional(v.number()),
+      stopAmendAttempts: v.optional(v.number()),
       // Close side (filled server-side by liveExitTick / manual close)
       exitPrice: v.optional(v.number()),
       exitTime: v.optional(v.number()),

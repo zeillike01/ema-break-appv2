@@ -83,12 +83,15 @@ import {
   rLockStep,
   rLockReplayBars,
   validateReplayCoverage,
+  stopAmendDecision,
   type RLockBar,
 } from "../lib/r-lock";
 import {
   privateRequest,
   fetchOpenPositions,
   ensureLiveBracket,
+  replaceStopOrder,
+  contractMeta,
   BRACKET_BACKSTOP_MS,
   submitLiveMarketClose,
 } from "./liveBroker";
@@ -607,13 +610,71 @@ export const liveRLockTick = internalAction({
         ),
         prev: { peakR: trade.trailPeakR ?? 0, lockPrice: trade.trailLockPrice ?? 0 },
       });
-      if (step.changed || step.replayCursor !== (trade.trailReplayCursor ?? 0)) {
+      // ── STOP-AMEND (2026-09-26 live exit fix) ──────────────────────────
+      // The ledger ratchet alone does not protect a retracing winner: the
+      // exchange bracket stayed at the ORIGINAL −1R stop, so rungs banked in
+      // the ledger were lost to the exchange's older trigger (paper's Trail
+      // Lock wins became live Stop-Loss losses on identical signals). When
+      // the rung sits past the resting exchange SL, MOVE the exchange stop to
+      // it — cancel + replace, tighten-only via stopAmendDecision. Checked
+      // EVERY pass (not only when the step changed): a completed amend is a
+      // no-op (no favourable gap left), and a FAILED amend retries next pass
+      // until the rung and the resting stop agree. The frozen ruler is
+      // untouched: slPrice/riskPx keep their original meaning and
+      // exchangeSlPrice records where the protective stop now rests.
+      let needStateWrite = step.changed || step.replayCursor !== (trade.trailReplayCursor ?? 0);
+      let amendTried = false;
+      let exchangeSlForLedger: number | undefined;
+      if (trade.exchangeStop === true && lockArmed) {
+        const decision = stopAmendDecision({
+          side: isLong ? "LONG" : "SHORT",
+          lockPrice: step.lockPrice,
+          exchangeSlPrice: trade.exchangeSlPrice ?? trade.slPrice,
+          entryPrice: trade.entryPrice,
+          riskPx: trade.riskPx,
+        });
+        if (decision.amend) {
+          amendTried = true;
+          needStateWrite = true;
+          try {
+            const meta = await contractMeta(trade.coin);
+            const closeVol = pos.vol > 0 ? Math.min(trade.volContracts, pos.vol) : trade.volContracts;
+            const replaced = await replaceStopOrder({
+              pair: trade.coin,
+              positionId: pos.positionId,
+              vol: closeVol,
+              oldSlPrice: trade.exchangeSlPrice ?? trade.slPrice,
+              newSlPrice: decision.amendPrice,
+              newTpPrice: null, // keep the exchange's TP as-is; only the SL moves
+              priceUnit: meta.priceUnit,
+            });
+            if (replaced.ok) {
+              const resting = replaced.slPrice ?? decision.amendPrice;
+              exchangeSlForLedger = resting;
+              results.push(
+                replaced.skipped
+                  ? `${trade.coin}: stop amend ${replaced.skipped} (resting ${resting.toFixed(6)})`
+                  : `${trade.coin}: exchange SL moved to rung ${decision.lockR.toFixed(2)}R @ ${resting.toFixed(6)}`,
+              );
+            } else {
+              errors++;
+              results.push(`${trade.coin}: stop amend failed — ${replaced.error ?? "unknown"} (retries next pass)`);
+            }
+          } catch (e: any) {
+            errors++;
+            results.push(`${trade.coin}: stop amend error — ${e?.message ?? e} (retries next pass)`);
+          }
+        }
+      }
+      if (needStateWrite) {
         await ctx
           .runMutation(internal.liveEngine.setLiveTrailState, {
             id: trade._id,
             peakR: step.peakR,
             lockPrice: step.lockPrice,
             replayCursor: step.replayCursor || undefined,
+            ...(exchangeSlForLedger != null ? { exchangeSlPrice: exchangeSlForLedger, stopAmendedAt: Date.now() } : {}),
+            ...(amendTried ? { amendAttempted: true } : {}),
           })
           .then((ok: boolean) => {
             if (ok) peakAdvanced++;
@@ -626,6 +687,7 @@ export const liveRLockTick = internalAction({
             errors++;
             results.push(`${trade.coin}: trail state write FAILED — ${e?.message ?? e}`);
           });
+        if (amendNote) results.push(amendNote);
       }
       if (!step.exit && !step.stopBreach) {
         // The stop/lock decision is authoritative for this pass. Only when it

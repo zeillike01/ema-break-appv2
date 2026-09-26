@@ -21,6 +21,8 @@ export {
   reconcilePendingLiveEntries,
   reconstructClosedPnl,
   submitLiveMarketClose,
+  replaceStopOrder,
+  contractMeta,
 } from "./liveBrokerRuntime";
 
 /** Authenticated account-level connectivity check; never places an order. */

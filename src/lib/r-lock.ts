@@ -546,3 +546,72 @@ export function lockRFromPrice(args: {
   const sideSign = args.side === "LONG" ? 1 : -1;
   return (sideSign * (args.lockPrice - args.entryPrice)) / risk;
 }
+
+// ── EXCHANGE-STOP AMEND (2026-09-26 live exit fix) ──────────────────────────
+/**
+ * Decide whether the exchange's protective SL should be MOVED to the current
+ * locked rung, and in which direction.
+ *
+ * THE BUG THIS FIXES: the live ledger ratchets `trailLockPrice` every 5-minute
+ * pass, but the exchange bracket stayed at the ORIGINAL −1R stop forever. A
+ * trade that ran and retraced got stopped at the exchange's original level for
+ * −1R while the ledger held a banked rung (+1.5R…): paper's Trail-Lock wins
+ * became live Stop-Loss losses on identical signals (measured 2026-09-26: 3
+ * win→loss flips, SL rate 62% live vs 50% paper on the same signals). With the
+ * stop amended to the rung, the exchange — a sub-second resting trigger — owns
+ * every banked rung instead of the 5-minute poll.
+ *
+ * PURE AND SIDE-AWARE. Movement is ONE-WAY only (tighten): a LONG stop may only
+ * rise, a SHORT stop may only fall. A stale sample, an overlapping cron, or a
+ * replayed close can therefore never walk a protective stop back toward the
+ * entry and resurface a loss the lock had already banked. Price rounding is
+ * the caller's job (the exchange has per-contract price units).
+ */
+export type StopAmendDecision = {
+  /** True when the exchange SL must be replaced at `amendPrice`. */
+  amend: boolean;
+  /** The new stop level (the locked rung). NaN/0 when amend is false. */
+  amendPrice: number;
+  /** "tighten" when moving the stop closer to entry (favourable); "replace" when setting the first rung on a stop at the original level. */
+  kind: "tighten" | "replace";
+  /** Locked R multiple the new stop represents (for logging/audit). */
+  lockR: number;
+};
+
+export function stopAmendDecision(args: {
+  side: "LONG" | "SHORT";
+  /** Current locked rung in price (trade.trailLockPrice). 0 = not locked. */
+  lockPrice: number;
+  /** The stop level the exchange is currently resting at (trade.exchangeSlPrice ?? trade.slPrice). */
+  exchangeSlPrice: number | null | undefined;
+  entryPrice: number;
+  /** Frozen 1R in price (trade.riskPx) — for the audit-only lockR figure. */
+  riskPx?: number | null;
+  /** Relative movement below which the exchange is not disturbed (default 0.02%). */
+  epsPct?: number;
+}): StopAmendDecision {
+  const idle: StopAmendDecision = { amend: false, amendPrice: NaN, kind: "tighten", lockR: 0 };
+  const lock = Number(args.lockPrice);
+  if (!(lock > 0)) return idle; // nothing banked — nothing to move
+  const sideSign = args.side === "LONG" ? 1 : -1;
+  const cur = Number(args.exchangeSlPrice);
+  if (!(cur > 0)) return idle; // no known resting level — never blind-amend
+  const entry = Number(args.entryPrice);
+  if (!(entry > 0)) return idle;
+  const eps = (Number(args.epsPct) > 0 ? Number(args.epsPct) : 0.0002) * entry;
+  // The rung must sit on the FAVOURABLE side of the current exchange stop.
+  // Anything else (a stale lock, a crossing pair) is refused, not clamped.
+  const favourable = sideSign > 0 ? lock > cur + eps : lock < cur - eps;
+  if (!favourable) return idle;
+  const riskPx = Number(args.riskPx);
+  const risk = Number.isFinite(riskPx) && riskPx > 0 ? riskPx : Math.abs(entry - cur);
+  // "replace" = the exchange stop is still at/beyond the ORIGINAL adverse
+  // level (never been in profit); "tighten" = it already sits in profit.
+  const curAdverse = sideSign > 0 ? cur <= entry : cur >= entry;
+  return {
+    amend: true,
+    amendPrice: lock,
+    kind: curAdverse ? "replace" : "tighten",
+    lockR: risk > 0 ? (sideSign * (lock - entry)) / risk : 0,
+  };
+}

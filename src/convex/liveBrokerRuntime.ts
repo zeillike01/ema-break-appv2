@@ -964,6 +964,140 @@ export async function attachBracket(args: {
   }
 }
 
+/**
+ * MOVE the exchange stop to a new level — R-LOCK STOP AMEND (2026-09-26).
+ *
+ * The ledger ratcheted `trailLockPrice`, but the exchange bracket stayed at the
+ * ORIGINAL −1R stop, so a retracing winner was stopped at −1R with a banked rung
+ * sitting unused in the ledger. This replaces the resting stop so the exchange
+ * (sub-second trigger) owns each banked rung.
+ *
+ * MEXC has no amend endpoint for stop orders, so the operation is
+ * CANCEL-THEN-PLACE at the new (TIGHTER) level, with a re-inspection between
+ * the two steps:
+ *   1. re-read the stop book; if the previous orderId is gone, the stop is
+ *      ALREADY at/above our target or was consumed — re-adopt, no placement;
+ *   2. cancel the old stop (idempotent: an already-filled/canceled order
+ *      errors definitively and the re-inspection in step 3 decides);
+ *   3. re-inspect; place the new stop ONLY when the book is verifiably empty
+ *      for this position, so a half-executed amend can never leave TWO stops.
+ * If the place fails ambiguously, the function reports it and the caller
+ * retries on the next 5-minute pass — the worst case is the OLD stop staying
+ * live one more cycle (the pre-fix behaviour), never a naked position.
+ */
+export async function replaceStopOrder(args: {
+  pair: string;
+  positionId: string | number | null;
+  vol: number;
+  oldSlPrice: number;
+  newSlPrice: number;
+  newTpPrice: number | null;
+  priceUnit: number;
+  intentId?: string;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  ambiguous?: boolean;
+  slPrice?: number;
+  tpPrice?: number;
+  skipped?: "already-moved" | "no-old-stop";
+}> {
+  if (args.positionId == null) {
+    return { ok: false, error: "no positionId on position row" };
+  }
+  if (!(args.newSlPrice > 0)) {
+    return { ok: false, error: "amend requires a positive new stop level" };
+  }
+
+  // 1. What is actually resting right now?
+  const before = await inspectOpenStopOrders(args.pair, args.positionId);
+  if (before.ambiguous) {
+    return { ok: false, error: before.error ?? "stop-order query unresolved", ambiguous: true };
+  }
+  const current = before.rows[0];
+  const currentOrderId = current?.orderId ?? current?.id;
+  const currentSl = Number(current?.stopLossPrice ?? current?.stopLoss ?? current?.slPrice);
+  if (!current || !(currentOrderId != null) || !(currentSl > 0)) {
+    // Nothing verifiable rests for this position: report honestly. The caller
+    // (ensureLiveBracket on a later pass) re-attaches at the ledger's current
+    // levels, which include the amended rung.
+    return { ok: false, skipped: "no-old-stop", error: "no readable resting stop to replace" };
+  }
+  // Already at/through the target? (another pass won the race, or the amend
+  // landed earlier) — adopt, do not disturb the exchange again.
+  const sideSign = args.newSlPrice >= args.oldSlPrice ? 1 : -1;
+  const alreadyFavourable =
+    sideSign > 0 ? currentSl >= args.newSlPrice : currentSl <= args.newSlPrice;
+  if (alreadyFavourable) {
+    return {
+      ok: true,
+      skipped: "already-moved",
+      slPrice: currentSl,
+      tpPrice: Number(current?.takeProfitPrice ?? current?.takeProfit ?? current?.tpPrice) || args.newTpPrice || undefined,
+    };
+  }
+
+  const newSl = roundPrice(args.newSlPrice, args.priceUnit);
+
+  // 2. Cancel the old stop.
+  try {
+    await privateRequest("POST", "/api/v1/private/stoporder/cancel", {
+      orderId: currentOrderId,
+    });
+  } catch (e: any) {
+    // Definitive "already filled/canceled" errors are FINE — re-inspect below
+    // decides what actually rests. Ambiguous network failures stop here: we
+    // do not know whether the stop is gone, so we must not place a second one.
+    if (isDefinitiveMexcError(e)) {
+      const recheck = await inspectOpenStopOrders(args.pair, args.positionId);
+      if (recheck.ambiguous) return { ok: false, error: recheck.error, ambiguous: true };
+      if (recheck.rows.length > 0) {
+        return { ok: false, error: `cancel rejected: ${e?.message ?? e}` };
+      }
+    } else {
+      return { ok: false, error: e?.message ?? String(e), ambiguous: true };
+    }
+  }
+
+  // 3. Re-inspect: the book must be verifiably EMPTY for this position before
+  //    a new stop is placed — the anti-double-stop guarantee.
+  const after = await inspectOpenStopOrders(args.pair, args.positionId);
+  if (after.ambiguous) {
+    return { ok: false, error: after.error ?? "post-cancel stop-order query unresolved", ambiguous: true };
+  }
+  if (after.rows.length > 0) {
+    // A stop still rests (cancel lost the race with a fill, or another order
+    // appeared). Do NOT stack a second stop; report the resting level.
+    const resting = after.rows[0];
+    return {
+      ok: true,
+      skipped: "already-moved",
+      slPrice: Number(resting?.stopLossPrice ?? resting?.stopLoss ?? resting?.slPrice),
+      tpPrice: Number(resting?.takeProfitPrice ?? resting?.takeProfit ?? resting?.tpPrice) || undefined,
+    };
+  }
+  try {
+    await privateRequest("POST", "/api/v1/private/stoporder/place", {
+      positionId: args.positionId,
+      vol: args.vol,
+      lossTrend: 1,
+      profitTrend: 1,
+      priceProtect: 0,
+      stopLossPrice: newSl,
+      ...(args.newTpPrice != null && args.newTpPrice > 0
+        ? { takeProfitPrice: roundPrice(args.newTpPrice, args.priceUnit) }
+        : {}),
+    });
+    return { ok: true, slPrice: newSl, tpPrice: args.newTpPrice ?? undefined };
+  } catch (e: any) {
+    return {
+      ok: false,
+      error: e?.message ?? String(e),
+      ambiguous: !isDefinitiveMexcError(e),
+    };
+  }
+}
+
 async function findNewPosition(
   pair: string,
   sideNum: 1 | 2,

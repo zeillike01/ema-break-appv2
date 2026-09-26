@@ -1326,6 +1326,9 @@ export const setLiveTrailState = internalMutation({
     peakR: v.number(),
     lockPrice: v.number(),
     replayCursor: v.optional(v.number()),
+    exchangeSlPrice: v.optional(v.number()),
+    stopAmendedAt: v.optional(v.number()),
+    amendAttempted: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const trade: any = await ctx.db.get(args.id);
@@ -1349,6 +1352,13 @@ export const setLiveTrailState = internalMutation({
       trailPeakR: nextPeak,
       trailLockPrice: nextLock,
       ...(nextCursor != null ? { trailReplayCursor: nextCursor } : {}),
+      // STOP-AMEND AUDIT (2026-09-26): when the caller has (tried to) move the
+      // exchange SL to the new rung, record the resting level it aimed for and
+      // when. Amend is one-way, so exchangeSlPrice only ever moves favourable.
+      ...(args.exchangeSlPrice != null && args.exchangeSlPrice > 0
+        ? { exchangeSlPrice: args.exchangeSlPrice, stopAmendedAt: args.stopAmendedAt }
+        : {}),
+      ...(args.amendAttempted ? { stopAmendAttempts: (trade.stopAmendAttempts ?? 0) + 1 } : {}),
     });
     return true;
   },
