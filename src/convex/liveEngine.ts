@@ -1017,6 +1017,11 @@ export const markLiveBracketAttached = internalMutation({
     positionId: v.optional(v.union(v.string(), v.number())),
     riskPx: v.optional(v.number()),
     rLockAnchorPrice: v.optional(v.number()),
+    // STOP-AMEND (2026-09-26): the level the exchange stop actually rests at.
+    // With a frozen ruler (riskPx > 0) the ledger's slPrice must NEVER be
+    // rewritten by an adopt — slPrice + riskPx define the R units every rung
+    // is measured in — so the resting level is recorded beside it instead.
+    exchangeSlPrice: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const trade: any = await ctx.db.get(args.id);
@@ -1026,15 +1031,18 @@ export const markLiveBracketAttached = internalMutation({
     if (trade.exchangeStop === true) return { ok: true, alreadyAttached: true };
     if (trade.bracketIntentId !== args.intentId) return { ok: false, reason: "intent-mismatch" };
     const sideSign = trade.type === "LONG" ? 1 : -1;
+    const rulerFrozen = typeof trade.riskPx === "number" && trade.riskPx > 0;
     const anchor =
       args.rLockAnchorPrice ??
       trade.rLockAnchorPrice ??
-      (typeof trade.riskPx === "number" && trade.riskPx > 0
-        ? args.slPrice + sideSign * trade.riskPx
-        : trade.entryPrice);
+      (rulerFrozen ? trade.slPrice + sideSign * trade.riskPx : args.slPrice);
     await ctx.db.patch(args.id, {
       exchangeStop: true,
-      slPrice: args.slPrice,
+      // FROZEN RULER: with riskPx present, slPrice stays as stamped at entry
+      // (the exchange-confirmed level goes to exchangeSlPrice). Without it,
+      // keep the pre-amend behaviour of adopting the exchange's level.
+      slPrice: rulerFrozen ? trade.slPrice : args.slPrice,
+      exchangeSlPrice: args.exchangeSlPrice ?? args.slPrice,
       tpPrice: args.tpPrice,
       ...(trade.positionId == null && args.positionId != null ? { positionId: args.positionId } : {}),
       bracketIntentStatus: "attached",

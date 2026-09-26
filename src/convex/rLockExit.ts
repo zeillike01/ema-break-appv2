@@ -622,10 +622,14 @@ export const liveRLockTick = internalAction({
       // until the rung and the resting stop agree. The frozen ruler is
       // untouched: slPrice/riskPx keep their original meaning and
       // exchangeSlPrice records where the protective stop now rests.
+      // GATED ON HOLD: a sample that is about to close (rung breach, stop
+      // breach, max) skips the amend — the market close below must never race
+      // a just-submitted stop replacement.
+      const holdingThisPass = !step.exit && !step.stopBreach;
       let needStateWrite = step.changed || step.replayCursor !== (trade.trailReplayCursor ?? 0);
       let amendTried = false;
       let exchangeSlForLedger: number | undefined;
-      if (trade.exchangeStop === true && lockArmed) {
+      if (trade.exchangeStop === true && lockArmed && holdingThisPass) {
         const decision = stopAmendDecision({
           side: isLong ? "LONG" : "SHORT",
           lockPrice: step.lockPrice,
@@ -687,7 +691,6 @@ export const liveRLockTick = internalAction({
             errors++;
             results.push(`${trade.coin}: trail state write FAILED — ${e?.message ?? e}`);
           });
-        if (amendNote) results.push(amendNote);
       }
       if (!step.exit && !step.stopBreach) {
         // The stop/lock decision is authoritative for this pass. Only when it

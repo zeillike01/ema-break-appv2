@@ -1000,7 +1000,7 @@ export async function replaceStopOrder(args: {
   ambiguous?: boolean;
   slPrice?: number;
   tpPrice?: number;
-  skipped?: "already-moved" | "no-old-stop";
+  skipped?: "already-moved";
 }> {
   if (args.positionId == null) {
     return { ok: false, error: "no positionId on position row" };
@@ -1017,11 +1017,34 @@ export async function replaceStopOrder(args: {
   const current = before.rows[0];
   const currentOrderId = current?.orderId ?? current?.id;
   const currentSl = Number(current?.stopLossPrice ?? current?.stopLoss ?? current?.slPrice);
-  if (!current || !(currentOrderId != null) || !(currentSl > 0)) {
-    // Nothing verifiable rests for this position: report honestly. The caller
-    // (ensureLiveBracket on a later pass) re-attaches at the ledger's current
-    // levels, which include the amended rung.
-    return { ok: false, skipped: "no-old-stop", error: "no readable resting stop to replace" };
+  if (!current || currentOrderId == null || !(currentSl > 0)) {
+    // Nothing verifiable rests for this position. The caller only reaches the
+    // amend on a HOLD sample (no breach, no exit), so an empty book here means
+    // a previous amend died between cancel and place — the position may be
+    // naked. The book is verifiably empty (not ambiguous), so placing the new
+    // stop directly is the safe repair: at most it fails definitively and the
+    // next pass retries. NEVER reached while a stop might still exist.
+    try {
+      const newSl = roundPrice(args.newSlPrice, args.priceUnit);
+      await privateRequest("POST", "/api/v1/private/stoporder/place", {
+        positionId: args.positionId,
+        vol: args.vol,
+        lossTrend: 1,
+        profitTrend: 1,
+        priceProtect: 0,
+        stopLossPrice: newSl,
+        ...(args.newTpPrice != null && args.newTpPrice > 0
+          ? { takeProfitPrice: roundPrice(args.newTpPrice, args.priceUnit) }
+          : {}),
+      });
+      return { ok: true, slPrice: newSl, tpPrice: args.newTpPrice ?? undefined };
+    } catch (e: any) {
+      return {
+        ok: false,
+        error: e?.message ?? String(e),
+        ambiguous: !isDefinitiveMexcError(e),
+      };
+    }
   }
   // Already at/through the target? (another pass won the race, or the amend
   // landed earlier) — adopt, do not disturb the exchange again.
@@ -1190,6 +1213,9 @@ export async function ensureLiveBracket(args: {
       slPrice,
       tpPrice,
       positionId: position.positionId,
+      // STOP-AMEND: record the adopted resting level; the mutation keeps the
+      // frozen ruler (slPrice + riskPx) intact when riskPx is present.
+      exchangeSlPrice: slPrice,
     });
     return ack?.ok
       ? { state: "attached", detail: "adopted existing exchange bracket", slPrice, tpPrice }
@@ -1247,6 +1273,7 @@ export async function ensureLiveBracket(args: {
       slPrice: attach.slPrice,
       tpPrice: attach.tpPrice,
       positionId: position.positionId,
+      exchangeSlPrice: attach.slPrice,
     });
     return ack?.ok
       ? { state: "attached", slPrice: attach.slPrice, tpPrice: attach.tpPrice }
