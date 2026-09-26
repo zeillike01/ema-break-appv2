@@ -1,0 +1,202 @@
+{
+  "generatedAt": "2026-09-26T09:45:05.322Z",
+  "window": {
+    "start": "2026-06-19T00:00:00.000Z",
+    "end": "2026-09-19T00:00:00.000Z"
+  },
+  "fdrBar": 1.7941225779941015,
+  "spec": {
+    "n": 1618,
+    "wr": 41.10012360939431,
+    "net": 49.100070648479154,
+    "netPerT": 0.030346149968157696,
+    "maxDDr": 94.38499999999885,
+    "pf": 1.046201652966402
+  },
+  "fullStack": {
+    "n": 708,
+    "wr": 39.68926553672316,
+    "net": -10.654564990033851,
+    "netPerT": -0.015048820607392445,
+    "maxDDr": 82.12516666666515,
+    "pf": 0.977611640865144
+  },
+  "cells": [
+    {
+      "key": "both@11",
+      "terms": "both",
+      "cutoff": 11,
+      "blocked": {
+        "n": 93,
+        "wr": 37.634408602150536,
+        "net": -4.136291666666375,
+        "netPerT": -0.044476254480283604,
+        "maxDDr": 15.61079166666656,
+        "pf": 0.9361627560023295
+      },
+      "kept": {
+        "n": 615,
+        "wr": 40,
+        "net": -6.518273323367512,
+        "netPerT": -0.010598818411979695,
+        "maxDDr": 71.26474999999867,
+        "pf": 0.984144435628657
+      },
+      "blockedVsKept": {
+        "days": 50,
+        "diff": -0.029280427464797608,
+        "t": -0.16161796735533915,
+        "better": 21
+      },
+      "half1t": -0.24695446603196544,
+      "half2t": 0.004056828223379401,
+      "clearsFdrBar": false
+    },
+    {
+      "key": "both@6",
+      "terms": "both",
+      "cutoff": 6,
+      "blocked": {
+        "n": 0,
+        "wr": null,
+        "net": 0,
+        "netPerT": null,
+        "maxDDr": 0,
+        "pf": null
+      },
+      "kept": {
+        "n": 708,
+        "wr": 39.68926553672316,
+        "net": -10.654564990033851,
+        "netPerT": -0.015048820607392445,
+        "maxDDr": 82.12516666666515,
+        "pf": 0.977611640865144
+      },
+      "blockedVsKept": {
+        "days": 0,
+        "diff": null,
+        "t": 0,
+        "better": 0
+      },
+      "half1t": 0,
+      "half2t": 0,
+      "clearsFdrBar": false
+    },
+    {
+      "key": "drift@14",
+      "terms": "drift",
+      "cutoff": 14,
+      "blocked": {
+        "n": 0,
+        "wr": null,
+        "net": 0,
+        "netPerT": null,
+        "maxDDr": 0,
+        "pf": null
+      },
+      "kept": {
+        "n": 708,
+        "wr": 39.68926553672316,
+        "net": -10.654564990033851,
+        "netPerT": -0.015048820607392445,
+        "maxDDr": 82.12516666666515,
+        "pf": 0.977611640865144
+      },
+      "blockedVsKept": {
+        "days": 0,
+        "diff": null,
+        "t": 0,
+        "better": 0
+      },
+      "half1t": 0,
+      "half2t": 0,
+      "clearsFdrBar": false
+    },
+    {
+      "key": "chase@2",
+      "terms": "chase",
+      "cutoff": 2,
+      "blocked": {
+        "n": 0,
+        "wr": null,
+        "net": 0,
+        "netPerT": null,
+        "maxDDr": 0,
+        "pf": null
+      },
+      "kept": {
+        "n": 708,
+        "wr": 39.68926553672316,
+        "net": -10.654564990033851,
+        "netPerT": -0.015048820607392445,
+        "maxDDr": 82.12516666666515,
+        "pf": 0.977611640865144
+      },
+      "blockedVsKept": {
+        "days": 0,
+        "diff": null,
+        "t": 0,
+        "better": 0
+      },
+      "half1t": 0,
+      "half2t": 0,
+      "clearsFdrBar": false
+    },
+    {
+      "key": "chase@-1",
+      "terms": "chase",
+      "cutoff": -1,
+      "blocked": {
+        "n": 0,
+        "wr": null,
+        "net": 0,
+        "netPerT": null,
+        "maxDDr": 0,
+        "pf": null
+      },
+      "kept": {
+        "n": 708,
+        "wr": 39.68926553672316,
+        "net": -10.654564990033851,
+        "netPerT": -0.015048820607392445,
+        "maxDDr": 82.12516666666515,
+        "pf": 0.977611640865144
+      },
+      "blockedVsKept": {
+        "days": 0,
+        "diff": null,
+        "t": 0,
+        "better": 0
+      },
+      "half1t": 0,
+      "half2t": 0,
+      "clearsFdrBar": false
+    }
+  ],
+  "reSim": {
+    "cell": "both@11",
+    "stats": {
+      "n": 729,
+      "wr": 39.78052126200274,
+      "net": -14.68214832336717,
+      "netPerT": -0.02014012115688226,
+      "maxDDr": 76.02512499999789,
+      "pf": 0.9700174963842488
+    },
+    "baseline": {
+      "n": 812,
+      "wr": 39.6551724137931,
+      "net": -15.386814990033688,
+      "netPerT": -0.018949279544376463,
+      "maxDDr": 78.38087499999835,
+      "pf": 0.9718528227889599
+    }
+  },
+  "randomControl": {
+    "cell": "both@11",
+    "nDeleted": 93,
+    "netBeatPct": 41.199999999999996,
+    "rtBeatPct": 41.199999999999996,
+    "ddMatchPct": 46.400000000000006
+  }
+}
