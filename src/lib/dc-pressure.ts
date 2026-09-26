@@ -31,7 +31,22 @@
  *
  * House conventions: warmup values are NaN (not null), matching
  * wilderRsiSeries / atrSeries / volume-centroid across this repo's labs.
- * VERDICT: pending — ported with fixes, not yet measured against the stack.
+ *
+ * VERDICT (2026-09-26, raw-stream probe, 654,569 trend-context entries, 360d,
+ * pair-pinned θ from H1 leg-duration targeting, PnL never consulted at pin):
+ *  RETIRED AT THE PROBE GATE — nothing carried to a full-stack lab.
+ *  - Pre-registered VETO (raw ≤ −0.3 against the position): WRONG SIGN in both
+ *    halves (vetoed +0.111 R/t vs kept +0.055; H1 +0.114/+0.071, H2 +0.108/+0.039).
+ *  - Pre-registered GREEN (raw ≥ +0.5 with): n=69 total, ALL in half 2 —
+ *    one-half tail, regime artifact, untestable.
+ *  - Blended deciles: monotone INVERTED in H1 (dec3 +0.116 → dec7 −0.208:
+ *    with-trend swing pressure loses — the known chase/extension inversion),
+ *    non-monotone mush in H2. Half-unstable.
+ *  - spdBias (the novel axis): OPPOSITE gradients across halves. Dead.
+ *  - magBias ≈ signed ER: same inversion shape as the ER-family findings;
+ *    cross-tab vs ER(10) shows near-zero added information (within-band
+ *    splits differ by ≤ 0.035 R/t in LO/MID).
+ *  Do not re-test without a fundamentally different exit regime.
  */
 
 export interface DCPOptions {
