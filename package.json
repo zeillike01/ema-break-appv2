@@ -53,6 +53,7 @@
     "lab:betacap": "bun convex data paperTrades --limit 3000 --format jsonLines | bun run src/lib/run-beta-cap-lab.ts --book=paper",
     "lab:betacap:live": "bun convex data liveTrades --limit 1000 --format jsonLines | bun run src/lib/run-beta-cap-lab.ts --book=live",
     "lab:armcheck": "bun run src/lib/check-arm-readiness.ts",
+    "lab:srscore": "bun run src/lib/run-sr-score-lab.ts",
     "lab:candidatescore": "bun run src/lib/run-candidate-score-lab.ts",
     "lab:armscore": "bun run src/lib/run-arm-score-lab.ts",
     "lab:exit": "bun run src/lib/run-exit-sweep-lab.ts",
