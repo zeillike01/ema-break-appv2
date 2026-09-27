@@ -1923,6 +1923,10 @@ export const logSignal = mutation({
     shadowH4RangePct: v.optional(v.number()),
     shadowH4VolLog2: v.optional(v.number()),
     shadowRsi7: v.optional(v.number()),
+    // D1 shadow tags v3 (2026-09-26): declared so the shadowFields spread
+    // is not silently stripped (same bug class the insertTrade fix documents).
+    d1UpWickPct: v.optional(v.number()),
+    d1R5Pct: v.optional(v.number()),
     ubiAtDecision: v.optional(v.number()),
     lockstepAtDecision: v.optional(v.number()),
     lockstep3hAtDecision: v.optional(v.number()),
