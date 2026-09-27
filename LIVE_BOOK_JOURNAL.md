@@ -891,3 +891,34 @@ changed; 25 pairs, 2026-03-20 -> 09-19, 3,212 trades per arm):
   on MEXC) and the exchange FAQ's +15% example; the first 8R bracket is the field check.
 - Cosmetic: the backtest engine labels the max exit "Max Target 8R" regardless of the cap
   (backtest.ts:594) — pre-existing label, not touched.
+
+---
+
+# ADDENDUM 2026-09-27 (later still) — TP parity paper↔live: one latent divergence fixed + re-audit
+
+User call: "Both paper and live in take profit strategy. They should be identical."
+
+Config readback (both books): stopLossPct 1.5 · takeProfitPct 3 (2R) · shortTakeProfitPct null ·
+trailLockStartR 1.5 · trailLockStepR 0.25 · trailLockMaxR 8 — identical.
+
+Code audit found ONE real divergence, now fixed: `liveBrokerRuntime.processPairLive`'s inline
+post-fill bracket recompute derived the fixed (lock-OFF) target from `cfg.takeProfitPct` for BOTH
+sides, while the paper engine (strategyEngine ~1523), live's own `computeOrderSize` (intent) and
+`entryGeometry` (recovery) all use the side-aware rule — SHORT uses `shortTakeProfitPct` when set.
+Dormant while the lock is ON (the max-target branch is what gets used), but a live SHORT with the
+lock off would have carried a different target from its paper twin. Fixed at ~line 1801 with a TP
+PARITY comment. Deployed 15:12 UTC; tsc clean; 947/947 tests.
+
+Parity matrix audited (identical unless noted):
+- Fixed TP (lock off): paper engine = computeOrderSize = inline recompute — side-aware in all three.
+- Max-target TP (lock on): entry ± stop% × maxR in both books; live rounds the bracket to the
+  exchange price unit (MEXC requirement), paper is exact.
+- Exit trigger: `price >= tpPrice` / `price <= tpPrice` — same comparisons in both monitors.
+- R-lock mechanics: both books resolve through the single `resolveLock` (rLockExit.ts).
+- Config validation: both books resolve via the same `resolveConfig` (same defaults, same
+  lock-invalid auto-disable).
+- Sizing/leverage/real-fill differences are inherent (live fills vs paper signal price) — outside
+  the TP target strategy.
+
+Open rows: live flat (PUMP closed +4.48R this morning). Paper's 6 open rows carry trailMaxR 6 —
+their entry-time policy (the documented entry-scoped rule in BOTH books); new entries stamp 8.

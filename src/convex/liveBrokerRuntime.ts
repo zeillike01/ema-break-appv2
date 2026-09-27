@@ -1798,7 +1798,9 @@ async function processPairLive(
       if (pos) {
         if (pos.avgPrice > 0) {
           entryPx = pos.avgPrice;
-          const slPct=cfg.stopLossPct/100,tpPct=cfg.takeProfitPct/100; bracketSl=signal.side==="LONG"?entryPx*(1-slPct):entryPx*(1+slPct); bracketTp=lockOn?(signal.side==="LONG"?entryPx*(1+slPct*lockMaxR):entryPx*(1-slPct*lockMaxR)):(signal.side==="LONG"?entryPx*(1+tpPct):entryPx*(1-tpPct));
+          // TP PARITY (2026-09-27): fixed target is side-aware like the paper book
+          // and computeOrderSize — SHORT uses shortTakeProfitPct when set.
+          const slPct=cfg.stopLossPct/100,tpPct=(signal.side==="SHORT"&&cfg.shortTakeProfitPct!=null?cfg.shortTakeProfitPct:cfg.takeProfitPct)/100; bracketSl=signal.side==="LONG"?entryPx*(1-slPct):entryPx*(1+slPct); bracketTp=lockOn?(signal.side==="LONG"?entryPx*(1+slPct*lockMaxR):entryPx*(1-slPct*lockMaxR)):(signal.side==="LONG"?entryPx*(1+tpPct):entryPx*(1-tpPct));
         }
         bracketSl = roundPrice(bracketSl, meta.priceUnit);
         bracketTp = roundPrice(bracketTp, meta.priceUnit);
