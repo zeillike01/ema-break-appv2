@@ -67,6 +67,7 @@ import {
 } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
 import { getD1ShadowCached } from "./d1ShadowCache";
+import { ltf5mGateBlocks, ltf5mShadowTag } from "../lib/ltf5m";
 import { getNvctShadowCached } from "./nvctShadowCache";
 import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 
@@ -564,6 +565,11 @@ export const updateConfig = mutation({
     // untouched — the lab measured shorts into broad downtrends as winners.
     ubiGateEnabled: v.optional(v.boolean()),
     ubiLongMax: v.optional(v.number()),
+    // LTF 5M CONFLUENCE GATE (2026-09-26, both books): ltf5mGateEnabled
+    // blocks LONG entries when the last CLOSED 5m bar closed below its 5m
+    // EMA20 (src/lib/ltf5m.ts). Default resolves ON in resolveConfig; the
+    // gate fails OPEN on missing/short 5m series.
+    ltf5mGateEnabled: v.optional(v.boolean()),
     // NVCT (2026-09-25): record-only 4h tags. These settings affect the
     // shadow read and its tag ONLY — there is intentionally no NVCT veto.
     nvctShadowEnabled: v.optional(v.boolean()),
@@ -1026,8 +1032,19 @@ async function processPair(
     // between artifact and regime-dependent edge (phase-3 lab verdict).
     const d1 = await getD1ShadowCached(ctx, pair);
     const d1Tags = d1ShadowTags(d1, shadowSideForLsi ?? "LONG");
+    // LTF 5M CONFLUENCE GATE (2026-09-26, both books — src/lib/ltf5m.ts):
+    // fetch ~40 closed 5m bars for candidates that reach this point, tag the
+    // decision either way, and block LONGs whose minute-scale structure has
+    // already rolled over (lab: 92d, t=3.63, split-half 2.42/2.69). Fails
+    // open on fetch failure or short history.
+    let closes5m: number[] = [];
+    try {
+      const k5 = await fetchKlines(pair, "5m", 40);
+      closes5m = k5.map((b: any) => b.close);
+    } catch { closes5m = []; }
+    const ltf5mTag = ltf5mShadowTag(closes5m);
     const shadowFields = {
-      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags, ...nvctTags, ...d1Tags.tags],
+      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags, ...nvctTags, ...d1Tags.tags, ...(ltf5mTag ? [ltf5mTag] : [])],
       ...(d1 ? { d1UpWickPct: d1.upWickPct, d1R5Pct: d1.r5Pct } : {}),
       // null readings stay null — a missing reading is never rendered as zero.
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
@@ -1145,6 +1162,18 @@ async function processPair(
     });
     if (ubiBlock) {
       return { pair, result: `${pair}: ${signal.side} blocked — ${ubiBlock}` };
+    }
+
+    // LTF 5M CONFLUENCE GATE (2026-09-26, both books — src/lib/ltf5m.ts):
+    // block LONGs whose last closed 5m bar closed below its EMA20. Uses the
+    // closes5m fetched above for the tag; fails open when missing/short.
+    const ltf5mBlock = ltf5mGateBlocks({
+      closes5m,
+      side: signal.side,
+      cfg: { ltf5mGateEnabled: cfg.ltf5mGateEnabled },
+    });
+    if (ltf5mBlock) {
+      return { pair, result: `${pair}: ${signal.side} blocked — ${ltf5mBlock}` };
     }
 
     // Side kill switch (manual, from the front-end panel). Checked BEFORE any

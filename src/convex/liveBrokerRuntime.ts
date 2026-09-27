@@ -49,6 +49,7 @@ import { getBtcRegimeCached } from "./btcRegimeCache";
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiGateBlocks, ubiShadowTags } from "../lib/h4-shadow";
 import { d1ShadowTags } from "../lib/d1-shadow";
 import { nvctConfigFromSettings, nvctTag } from "../lib/nvct";
+import { ltf5mGateBlocks, ltf5mShadowTag } from "../lib/ltf5m";
 import { lockstep3hShadowTags, lockstepShadowTags, universeLsi3h, type LockstepState } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
 import { getD1ShadowCached } from "./d1ShadowCache";
@@ -1589,6 +1590,22 @@ async function processPairLive(
     // D1 SHADOW TAGS v3 (2026-09-26, record-only - src/lib/d1-shadow.ts):
     // the two family-sweep survivors, merged into shadowFields before any
     // row write. Tags only - never blocks.
+    // LTF 5M CONFLUENCE (2026-09-26, both books - src/lib/ltf5m.ts): fetch
+    // ~40 closed 5m bars for the shadow tag and the LONG gate below.
+    // Fails open on fetch failure or short history.
+    let closes5m: number[] = [];
+    try {
+      const k5 = await fetchKlines(pair, "5m", 40);
+      closes5m = k5.map((b: any) => b.close);
+    } catch { closes5m = []; }
+    const ltf5mTag = ltf5mShadowTag(closes5m);
+    if (ltf5mTag) shadowFields.shadowTags.push(ltf5mTag);
+    const ltf5mBlock = ltf5mGateBlocks({
+      closes5m,
+      side: signal.side,
+      cfg: { ltf5mGateEnabled: cfg.ltf5mGateEnabled },
+    });
+    if (ltf5mBlock) return { pair, result: `${pair}: ${signal.side} blocked - ${ltf5mBlock}`, entered: false };
     const d1Shadow = await getD1ShadowCached(ctx, pair);
     const d1Tags = d1ShadowTags(d1Shadow, signal.side);
     shadowFields.shadowTags.push(...d1Tags.tags);

@@ -310,6 +310,16 @@ export interface StrategyConfig {
   /** Block LONGs when UBI < this. −0.2 = lab default; −1 = effectively off. */
   ubiLongMax: number;
   /**
+   * LTF 5M CONFLUENCE GATE (2026-09-26, both books): block LONG entries when
+   * the last CLOSED 5m bar closed below its 5m EMA20 (minute-scale structure
+   * rolled over before the 15m break). Lab evidence: run-ltf5m-92d-lab.ts —
+   * 92-day window, n=762 longs, against-cohort −0.161 R/t; deletion lifts the
+   * book +0.063 → +0.197 R/t at paired-day t=3.63 with split-half 2.42/2.69 —
+   * the session's only candidate to clear every bar. Fails OPEN when the 5m
+   * series is missing/short (ltf5mGateBlocks); LONG-only by design.
+   */
+  ltf5mGateEnabled: boolean;
+  /**
    * NVCT — Net Volume Candle Tension (2026-09-25), SHADOW-ONLY instrumentation.
    * Both books stamp the newest CLOSED 4h NVCT tag on candidates and entries;
    * no NVCT setting is a veto. The six-month 4h sweep cleared no arm at the
@@ -543,6 +553,10 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // → 0.222 R/t, maxDD 1,284R → 960R, removed trades were ~flat (0.001 R/t).
   ubiGateEnabled: true,
   ubiLongMax: UBI_GATE_LONG_MAX,
+  // LTF 5m confluence gate (2026-09-26): wired ON for both books per the
+  // user's call after the 92-day lab cleared every promotion bar. The gate
+  // itself still fails open on missing 5m data.
+  ltf5mGateEnabled: true,
   // NVCT is measured as a 4h shadow tag, never as a gate. Defaults follow the
   // user's 1h+ guidance (normPeriod 50); 4h was the only interval with full
   // six-month cache coverage for the validation sweep.
@@ -732,6 +746,9 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       typeof c.ubiLongMax === "number" && Number.isFinite(c.ubiLongMax)
         ? c.ubiLongMax
         : DEFAULT_CONFIG.ubiLongMax,
+    // LTF 5m gate: default-ON (only an explicit stored false turns it off),
+    // same convention as ubiGateEnabled.
+    ltf5mGateEnabled: c.ltf5mGateEnabled !== false,
     // NVCT shadow recorder. The enabled flag is deliberately independent of
     // any live gate: true records a tag, false omits the extra 4h cache read.
     nvctShadowEnabled: c.nvctShadowEnabled !== false,
