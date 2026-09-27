@@ -17,6 +17,13 @@ UBI (Universe Breadth Index) prices the universe's **direction**; LSI (Lockstep 
 **structure**. Both are **record-only**: nothing gates on either, and no config was changed to produce
 this file.
 
+> **SUPERSEDED IN PART — 2026-09-27 (see §7).** UBI has **not** been record-only since 2026-09-25: it
+> is an armed long-side gate on both books (`ubiGateEnabled`, default ON, blocks LONGs below
+> `ubiLongMax = −0.2`). That arming was recorded in code comments only, nowhere in this tree's
+> journals — §7 both fixes that gap and refreshes every number below. LSI is still record-only. This
+> file's scope note (live book only) is also widened in §7 to include paper, because paper is now the
+> only book where tagged rows accumulate at any rate.
+
 ---
 
 ## 0. Verdict
@@ -29,6 +36,9 @@ this file.
 | Live record supports the thesis? | **cannot say** — too thin, and its one apparent signal is a single cluster (§3) | **untestable** — no data |
 | Replay direction | real, wrong sign for a blanket veto | **unanimous negative**, all six lookbacks |
 | Clears the promotion bar? | **no** (n=9 < 30) | **no** (single-day population, no paired t) |
+
+> **Refreshed 2026-09-27 in §7** — the live band, the tagged rows, the LSI fire line and the sign of
+the UBI cut have all moved since this table was written. Read §7 before citing any row above.
 
 **One sentence each.** **LSI has no forward performance at all** — its fire line has never been
 crossed on the live book, so the shadow tag is accumulating nothing and its entire case rests on
@@ -212,4 +222,128 @@ against +0.119 R/t and 66.7% in the band below. The ordering is right and the sa
   alignment read. That makes the live-only UBI case **weaker, not stronger** — it is now one
   9-row tagged sample and one 4-row bucket. The gap is sample size, and only more live entries close it.
 - Live entries only began carrying these fields on 09-23, so nothing before row ~99 has a reading.
-- **Read-only. No gate, threshold, score, or config was changed.**
+- **Read-only. No gate, threshold, score, or config was changed.** *(True of the tooling that produced
+  this file; no longer true of the system — UBI became an armed gate on 2026-09-25. See §7.)*
+
+---
+
+## 7. 2026-09-27 refresh — UBI is an armed gate now, and its sign is inverted
+
+### 7a. UBI stopped being record-only on 2026-09-25, and that arming has no journal
+
+`ubiGateEnabled` defaults **ON** (`c.ubiGateEnabled !== false`) on **both** books; it blocks **LONGs**
+while the reading is below `ubiLongMax = −0.2`; SHORTs are never blocked; it fails **open** on a missing
+reading. The code dates it 2026-09-25 ("wired into the live book on the user's call" —
+`h4-shadow.ts` / `layer2-signal.ts`). **No journal recorded it**: no config snapshot, no rollback line,
+no pre-registered bar. Every other arming in this tree has one, so §7g writes the missing three.
+
+Its replay is `DD_REDUCTION_JOURNAL.md` ARM A — long-side veto UBI < −0.2 kept 27,861 of 30,168
+entries, deleted population **0.00 R/t**, paired **t 0.96**, maxDD **959.52 vs 1,284.02** base.
+**Below the bar when it was written, and still below it.**
+
+### 7b. It has fired 57 times — and those 57 have no outcomes
+
+From the decision record (`strategySignals`, 4,314 rows, 09-13 → 09-27):
+
+| | |
+|---|---|
+| blocks | **57 LONG decision rows** — 0 before 09-26 · 9 on 09-26 · **48 on 09-27** |
+| on 09-27 | two windows: 00–04 UTC (27) and 16–18 UTC (21) |
+| pairs | 12 — SUI 16, AVAX 12, PUMP 9, INJ 7, TIA 4, TAO 2, FARTCOIN 2, SOL/SHIB/DOGE/VIRTUAL/APT 1 each |
+| UBI at block | min −0.667 · p50 −0.467 · max −0.226 |
+| coverage | **100%** of LONG decision rows carry a reading since 09-25 → no silent fail-open |
+
+A block is a *rejection*, not a trade — so **the gate has deleted its own evidence**. Unlike a shadow
+tag, which prices the population it would have removed, an armed gate never lets that population reach
+a ledger. The pre-committed bar (≥30 deleted rows **and** day-paired t ≥ 2.5) is therefore
+*structurally unreachable* for an armed gate. Its entire priced record is what leaked out before it
+armed: **17 paper + 9 live rows, all of them on 09-24, one day.**
+
+### 7c. That priced record does not agree with itself
+
+| book | gate-deleted LONGs (UBI < −0.2) | gate-allowed LONGs | read |
+|---|---|---|---|
+| paper | n=17 · +4.49R · **+0.264 R/t** | n=80 · +13.32R · +0.167 R/t | deletion would have **hurt** |
+| live | n=9 · −2.34R · −0.260 R/t | n=29 · −10.15R · −0.350 R/t | deletion **marginally helped** |
+
+One day, opposite signs, day-paired t incomputable (1 block each). This is not evidence in either
+direction, and it is the only priced thing the armed gate has.
+
+### 7d. The tag's record has flipped sign since §3c
+
+§3c called `ubi-long-against` underperforming by 0.31 R/t (n=9) "the most encouraging line in this
+document". On the same cut now:
+
+| book | tagged (LONG while UBI < 0) | kept | day-paired t (kept − tagged) |
+|---|---|---|---|
+| paper | n=26 · **+0.427 R/t** · 46% stops | n=71 · +0.094 R/t · 58% stops | −0.54 (4 blocks) |
+| live | n=13 · **+0.323 R/t** · 62% stops | n=25 · −0.668 R/t · 60% stops | **−3.10 (2 blocks)** |
+
+Both books now say the cohort UBI flags is the **better** one, and live nominally clears the 2.5 bar in
+the **wrong direction**. It is still one burst — paper 17 of 26 tagged rows on 09-24, live 9 of 13 — so
+this is not a refutation. But the line §3c found encouraging is now the line that argues against the
+indicator, on both books, and the promotion bar's own statistic is what says so.
+
+### 7e. What the forward record does point at — the opposite end
+
+Closed rows carrying a reading, on the DD lab's edges:
+
+| UBI band | paper | live |
+|---|---|---|
+| ≤ −0.5 (broad down) | n=13 · +0.057 · 62% stops | n=8 · −0.165 · 75% stops |
+| −0.5..−0.2 | n=4 · +0.936 · 25% stops | n=1 · −1.020 · 100% stops |
+| **−0.2..+0.2 (chop)** | n=30 · **+0.688** · 33% stops | n=9 · **+0.675** · 22% stops |
+| +0.2..+0.5 | n=13 · +0.175 · 54% stops | n=3 · −0.817 · 67% stops |
+| **≥ +0.5 (broad up)** | n=37 · **−0.259** · 73% stops | n=17 · **−0.811** · 71% stops |
+
+Not a one-day artifact on paper: the broad-up band lost on 09-25 (−6.2R), 09-26 (−2.5R) and 09-27
+(−4.7R), winning only on 09-24 (+3.8R) — negative on 3 of 4 days, and it is the *largest* paper band.
+Live's broad-up band lost on every day it appears. The row-level mechanism is visible: 09-27 held UBI at **0.933** for four hours straight (08:48 → 12:48),
+six paper longs were entered into it, **all six stopped out at −1.02R** — and the reading then fell
+0.933 → 0.200 in two and a half hours and to **−0.133 by 15:48**. Those six were bought at the top of
+the window.
+
+This is the **opposite** of the replay that justified the gate (ARM A: LONG with UBI ≥ +0.2 → **+0.44**
+R/t; LONG < −0.2 → **0.00**). Two cautions, stated before the number is used: a four-day window that
+contains exactly one top and one sustained rollover will make *any* buy-strength rule look bad, and a
+breadth **ceiling** has never been replay-tested here (the vol-floor work already refuted a vol
+ceiling). So **this is a hypothesis, not a finding.**
+
+It does, however, say the gate's *line* is the less wrong of the two: the floor at −0.2 deletes only
+the ≤−0.2 populations and passes both of the best bands through, whereas the tag's line at 0 cuts into
+the −0.2..0 half of the chop band, which is the best band on **both** books.
+
+### 7f. Correction to what I reported from §2a/§2c earlier today
+
+I reported that the LSI fire line "has never been crossed", reading the max recorded on *entered rows*
+(0.596). That was the wrong quantity. The `ubiCache` series itself (195 readings, 09-24 → 09-27):
+
+| | |
+|---|---|
+| max reading | 4h **0.796** · 3h **0.828** |
+| readings ≥ 0.65 | **22 of 195** |
+| decision rows ≥ 0.65 | **285** — 09-26 ×137, 09-27 ×148 (09-24 max 0.599, 09-25 max 0.568) |
+| tagged *entered* rows | paper `lsi-lockstep-long` n=2 · +0.37R (both tags) · live **0** |
+
+The line is not unreachable — it was genuinely below on 09-24/25 and has been crossed continuously
+since 09-26. What was missing was an **entry** coinciding with it: 285 decision rows cleared the line,
+4 became trades. The first tagged entries are now banked (PUMP +1.39R, AVAX −1.02R) and this is the day
+the LSI forward record actually started.
+
+### 7g. State, bar, rollback
+
+- **Armed:** UBI long-side floor, `ubiLongMax = −0.2`, both books, since 2026-09-25. Reading at
+  2026-09-27T23:38Z: **−0.133** (30 pairs) — not blocking, 0.07 above the line.
+- **Pre-registered bar (written here, retroactively):** ≥30 day-paired blocks with t ≥ 2.5 in the
+  *correct* direction, **or** a deliberate on/off A/B window. Until then UBI stands where its replay
+  put it — a **drawdown** tool (maxDD 959 vs 1,284), not a return edge.
+- **Rollback:** `strategyEngine:updateConfig { book, ubiGateEnabled: false }` — one call per book.
+- **The structural limit to remember:** an armed gate cannot accumulate its own forward evidence, so
+  "wait for n ≥ 30 priced deletions" waits forever. Judge UBI forward only via an on/off A/B, or
+  revert it to tag-only and price the tag.
+
+**Caveats.** Paper carries a reading on 19% of closed rows, live 28% (both wired 09-23). Both books'
+tagged rows are dominated by 09-24. The live book is still stalled below minimum notional, so its
+tagged forward record is effectively frozen — paper is now the only book where these samples grow.
+The replay-vs-forward conflict in §7e is unresolved and is the single most important open question
+about this indicator.

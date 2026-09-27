@@ -67,6 +67,7 @@
     "lab:dd": "bun run src/lib/run-dd-reduction-lab.ts",
     "lab:lsi": "bun run src/lib/run-lockstep-lab.ts",
     "lab:ubilsi": "bun run src/lib/run-ubi-lsi-forward-lab.ts",
+    "lab:ubi": "bun run src/lib/run-ubi-forward-report.ts",
     "lab:ubisweep": "bun run src/lib/run-ubi-ema-sweep-6month.ts",
     "lab:nvctsweep": "bun run src/lib/run-nvct-sweep-6month.ts",
     "lab:lsi3m": "bun run src/lib/run-lockstep-lookback-3month.ts",
