@@ -46,11 +46,22 @@ export const D1_REJECTION_WICK_PCT = 45;
 /** Dead-zone edges: 5-day return between −8% and −3%. */
 export const D1_DEAD_ZONE_LO_PCT = -8;
 export const D1_DEAD_ZONE_HI_PCT = -3;
+/** Swing window for sweep detection (days before the signal day). */
+export const D1_SWING_LOOKBACK = 20;
 /** Minimum closed daily bars for any reading (warm-up margin). */
 export const D1_MIN_BARS = 55;
 
 export const SHADOW_TAG_D1_REJECTION_WICK = "d1-rejection-wick";
 export const SHADOW_TAG_D1_DEAD_ZONE = "d1-dead-zone";
+/**
+ * Sweep-context tags (2026-09-26 sweep lab, run-d1-sweep-lab.ts): a wick
+ * >=45% AT a prior 20d swing high (+0.119, n=32) is a DIFFERENT animal from
+ * the same wick mid-range (-0.229, n=124) - the journal splits the wick
+ * cohort by this tag. Spring (sweep of the 20d low then reclaim) is n=7:
+ * recorded so the forward record accumulates, never read.
+ */
+export const SHADOW_TAG_D1_SWEEP_HIGH = "d1-sweep-high";
+export const SHADOW_TAG_D1_SPRING_LOW = "d1-spring-low";
 
 /** Minimal daily bar shape the caller supplies (MEXC kline, oldest→newest). */
 export type D1Bar = {
@@ -62,13 +73,17 @@ export type D1Bar = {
   volume: number;
 };
 
-/** The two daily numbers the tags read, as of the newest CLOSED bar. */
+/** The daily numbers the tags read, as of the newest CLOSED bar. */
 export type D1Reading = {
   barOpenTime: number;
   /** Upper wick of the last closed daily bar as % of its range (0..100). */
   upWickPct: number;
   /** 5-day return of the daily closes, % (negative = drifting down). */
   r5Pct: number;
+  /** True when the day exceeded the prior 20d high but closed back below it. */
+  highSweep: boolean;
+  /** True when the day pierced the prior 20d low but closed back above it. */
+  lowReclaim: boolean;
 };
 
 /**
@@ -84,10 +99,16 @@ export function d1ReadingFromKlines(bars: readonly D1Bar[], nowMs: number): D1Re
   const range = last.high - last.low;
   const c = (k: number) => closed[n - 1 - k]!.close;
   const r5Ref = c(5);
+  // Prior-window swing extremes (the signal day's own bar is excluded).
+  const prior = closed.slice(n - 1 - D1_SWING_LOOKBACK, n - 1);
+  const priorHigh = prior.length ? Math.max(...prior.map((b) => b.high)) : Infinity;
+  const priorLow = prior.length ? Math.min(...prior.map((b) => b.low)) : -Infinity;
   return {
     barOpenTime: last.openTime,
     upWickPct: range > 0 ? ((last.high - Math.max(last.close, prevClose)) / range) * 100 : 0,
     r5Pct: r5Ref > 0 ? ((last.close - r5Ref) / r5Ref) * 100 : 0,
+    highSweep: last.high > priorHigh && last.close < priorHigh,
+    lowReclaim: last.low < priorLow && last.close > priorLow,
   };
 }
 
@@ -107,6 +128,11 @@ export function d1ShadowTags(
     if (reading.r5Pct >= D1_DEAD_ZONE_LO_PCT && reading.r5Pct <= D1_DEAD_ZONE_HI_PCT) {
       tags.push(SHADOW_TAG_D1_DEAD_ZONE);
     }
+    // Sweep-context tags are LONG-only like the rest (spring is n=7 in the
+    // lab - record-only); a sweep fires alongside, never instead of, the wick
+    // tag so the journal can split the wick cohort without re-deriving it.
+    if (reading.highSweep) tags.push(SHADOW_TAG_D1_SWEEP_HIGH);
+    if (reading.lowReclaim) tags.push(SHADOW_TAG_D1_SPRING_LOW);
   }
   return { tags, d1UpWickPct: reading.upWickPct, d1R5Pct: reading.r5Pct };
 }

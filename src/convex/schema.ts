@@ -479,6 +479,8 @@ const schema = defineSchema(
       barOpenTime: v.number(), // newest CLOSED 1d bar (validity key)
       upWickPct: v.number(),   // upper wick as % of the bar's range
       r5Pct: v.number(),       // 5-day return of the daily closes
+      highSweep: v.boolean(),  // day exceeded prior 20d high, closed back below
+      lowReclaim: v.boolean(), // day pierced prior 20d low, closed back above
       fetchedAt: v.number(),
     })
       .index("by_pair", ["pair"])

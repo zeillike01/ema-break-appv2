@@ -49,7 +49,6 @@ describe("d1ReadingFromKlines", () => {
   });
 
   test("rejection candle: upper wick dominates the range", () => {
-    // Prior close 100; last bar low 99, high 104, close 100.5 → wick = 3.5 of 5 = 70%.
     const b = flat(D1_MIN_BARS);
     b[b.length - 1] = { ...b[b.length - 1]!, high: 104, low: 99, close: 100.5 };
     const r = d1ReadingFromKlines(b, Date.now())!;
@@ -68,9 +67,33 @@ describe("d1ReadingFromKlines", () => {
     expect(r.r5Pct).toBeGreaterThan(D1_DEAD_ZONE_LO_PCT);
     expect(r.upWickPct).toBeLessThan(20);
   });
+
+  test("highSweep: day pokes the prior 20d high and closes back below", () => {
+    const b = flat(D1_MIN_BARS + 1);
+    b[b.length - 1] = { ...b[b.length - 1]!, high: 101.2, low: 99.5, close: 100.4 };
+    const r = d1ReadingFromKlines(b, Date.now())!;
+    expect(r.highSweep).toBe(true);
+    expect(r.lowReclaim).toBe(false);
+  });
+
+  test("lowReclaim (spring): day pierces the prior 20d low and closes back above", () => {
+    const b = flat(D1_MIN_BARS + 1);
+    b[b.length - 1] = { ...b[b.length - 1]!, high: 100.2, low: 98.8, close: 100.1 };
+    const r = d1ReadingFromKlines(b, Date.now())!;
+    expect(r.lowReclaim).toBe(true);
+    expect(r.highSweep).toBe(false);
+  });
+
+  test("inside-range day: neither sweep fires", () => {
+    const r = d1ReadingFromKlines(flat(D1_MIN_BARS + 1), Date.now())!;
+    expect(r.highSweep).toBe(false);
+    expect(r.lowReclaim).toBe(false);
+  });
 });
 
 describe("d1ShadowTags", () => {
+  const base = { barOpenTime: T0, upWickPct: 0, r5Pct: 0, highSweep: false, lowReclaim: false };
+
   test("null reading: no tags, null numbers (fail-open)", () => {
     const t = d1ShadowTags(null, "LONG");
     expect(t.tags).toEqual([]);
@@ -79,28 +102,40 @@ describe("d1ShadowTags", () => {
   });
 
   test("rejection-wick fires at/above 45% on LONG only", () => {
-    const at = d1ShadowTags({ barOpenTime: T0, upWickPct: D1_REJECTION_WICK_PCT, r5Pct: 0 }, "LONG");
+    const at = d1ShadowTags({ ...base, upWickPct: D1_REJECTION_WICK_PCT }, "LONG");
     expect(at.tags).toContain("d1-rejection-wick");
-    const below = d1ShadowTags({ barOpenTime: T0, upWickPct: 44.9, r5Pct: 0 }, "LONG");
+    const below = d1ShadowTags({ ...base, upWickPct: 44.9 }, "LONG");
     expect(below.tags).not.toContain("d1-rejection-wick");
-    const short = d1ShadowTags({ barOpenTime: T0, upWickPct: 80, r5Pct: -5 }, "SHORT");
+    const short = d1ShadowTags({ ...base, upWickPct: 80, r5Pct: -5 }, "SHORT");
     expect(short.tags).toEqual([]);
   });
 
   test("dead-zone fires inside [-8, -3] on LONG only", () => {
-    const in1 = d1ShadowTags({ barOpenTime: T0, upWickPct: 0, r5Pct: -3 }, "LONG");
-    const in2 = d1ShadowTags({ barOpenTime: T0, upWickPct: 0, r5Pct: D1_DEAD_ZONE_LO_PCT }, "LONG");
+    const in1 = d1ShadowTags({ ...base, r5Pct: -3 }, "LONG");
+    const in2 = d1ShadowTags({ ...base, r5Pct: D1_DEAD_ZONE_LO_PCT }, "LONG");
     expect(in1.tags).toContain("d1-dead-zone");
     expect(in2.tags).toContain("d1-dead-zone");
-    const crash = d1ShadowTags({ barOpenTime: T0, upWickPct: 0, r5Pct: -12 }, "LONG");
-    const flatCase = d1ShadowTags({ barOpenTime: T0, upWickPct: 0, r5Pct: -1 }, "LONG");
+    const crash = d1ShadowTags({ ...base, r5Pct: -12 }, "LONG");
+    const flatCase = d1ShadowTags({ ...base, r5Pct: -1 }, "LONG");
     expect(crash.tags).not.toContain("d1-dead-zone");
     expect(flatCase.tags).not.toContain("d1-dead-zone");
   });
 
-  test("both tags can fire together; numbers always returned", () => {
-    const t = d1ShadowTags({ barOpenTime: T0, upWickPct: 60, r5Pct: -5 }, "LONG");
-    expect(t.tags).toEqual(["d1-rejection-wick", "d1-dead-zone"]);
+  test("sweep-context tags fire LONG-only and alongside the wick tag", () => {
+    const sweep = d1ShadowTags({ ...base, upWickPct: 50, highSweep: true }, "LONG");
+    expect(sweep.tags).toContain("d1-sweep-high");
+    expect(sweep.tags).toContain("d1-rejection-wick");
+    const spring = d1ShadowTags({ ...base, lowReclaim: true }, "LONG");
+    expect(spring.tags).toEqual(["d1-spring-low"]);
+    const shortSweep = d1ShadowTags({ ...base, upWickPct: 50, highSweep: true, lowReclaim: true }, "SHORT");
+    expect(shortSweep.tags).toEqual([]);
+  });
+
+  test("all tags together; numbers always returned", () => {
+    const t = d1ShadowTags({ ...base, upWickPct: 60, r5Pct: -5, highSweep: true }, "LONG");
+    expect(t.tags).toContain("d1-rejection-wick");
+    expect(t.tags).toContain("d1-dead-zone");
+    expect(t.tags).toContain("d1-sweep-high");
     expect(t.d1UpWickPct).toBe(60);
     expect(t.d1R5Pct).toBe(-5);
   });

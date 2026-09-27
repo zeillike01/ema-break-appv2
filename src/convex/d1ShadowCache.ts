@@ -41,6 +41,8 @@ export const putD1Shadow = mutation({
     barOpenTime: v.number(),
     upWickPct: v.number(),
     r5Pct: v.number(),
+    highSweep: v.boolean(),
+    lowReclaim: v.boolean(),
   },
   handler: async (ctx, args) => {
     await ctx.db.insert("d1ShadowCache", { ...args, fetchedAt: Date.now() });
@@ -54,7 +56,13 @@ export async function getD1ShadowCached(ctx: any, pair: string): Promise<D1Readi
     .runQuery(api.d1ShadowCache.getD1Shadow, { pair })
     .catch(() => null);
   if (cached && d1CacheValid(cached.barOpenTime, now) && cached.upWickPct != null) {
-    return { barOpenTime: cached.barOpenTime, upWickPct: cached.upWickPct, r5Pct: cached.r5Pct };
+    return {
+      barOpenTime: cached.barOpenTime,
+      upWickPct: cached.upWickPct,
+      r5Pct: cached.r5Pct,
+      highSweep: !!cached.highSweep,
+      lowReclaim: !!cached.lowReclaim,
+    };
   }
   try {
     const klines = await fetchKlines(pair, "1d", D1_BARS);
@@ -67,6 +75,8 @@ export async function getD1ShadowCached(ctx: any, pair: string): Promise<D1Readi
         barOpenTime: reading.barOpenTime,
         upWickPct: reading.upWickPct,
         r5Pct: reading.r5Pct,
+        highSweep: reading.highSweep,
+        lowReclaim: reading.lowReclaim,
       })
       .catch(() => {});
     return reading;
