@@ -1701,7 +1701,7 @@ async function processPairLive(
     if(betaCap>0){entryBeta=estimateBtcBeta(klines,btcCloses??[]);if(betaCapBlocks({net:netBeta,side:signal.side,beta:entryBeta,cap:betaCap})){const next=netBeta+signedBeta(signal.side,entryBeta);return{pair,result:`${pair}: ${signal.side} skipped — beta cap ${netBeta.toFixed(2)}→${next.toFixed(2)} > ${betaCap}`,entered:false};}}
     if(cfg.chaseGuardEnabled){const anchor=pendingSignals.get(pair),guard=evaluateChaseGuard(anchor,signal.side,entryPrice,now,cfg);if(!guard.allow){if(guard.reason==="stale")pendingSignals.delete(pair);const why=guard.reason==="stale"?`first ${signal.side} signal stale`:`price ${guard.driftPct?.toFixed(2)}% away (max ${cfg.maxSignalDriftPct}%)`;return{pair,result:`${pair}: ${signal.side} skipped — chase guard: ${why}`,entered:false};}}
     const intentLockOn = rLockEnabled({ startR: cfg.trailLockStartR });
-    const intentLockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 6;
+    const intentLockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 8;
     cap.used++;
     if (entryBeta != null) cap.netBeta = (cap.netBeta ?? 0) + signedBeta(signal.side, entryBeta);
 
@@ -1792,7 +1792,7 @@ async function processPairLive(
 
 
     const lockOn = rLockEnabled({ startR: cfg.trailLockStartR });
-    const lockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 6;
+    const lockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 8;
     try {
       const pos = await findNewPosition(pair, signal.side === "LONG" ? 1 : 2);
       if (pos) {

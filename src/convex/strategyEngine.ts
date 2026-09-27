@@ -1538,7 +1538,7 @@ async function processPair(
     // the policy it was opened with (config changes stay entry-scoped, same
     // rule as takeProfitPct). See src/lib/r-lock.ts for the measurement.
     const lockOn = rLockEnabled({ startR: cfg.trailLockStartR });
-    const lockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 6;
+    const lockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 8;
     const tpPrice = lockOn
       ? signal.side === "LONG"
         ? entryPrice + stopDistPrice * lockMaxR

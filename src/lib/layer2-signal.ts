@@ -528,15 +528,17 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   longTrendGate: true,
   shortTrendGate: true,
   shortTakeProfitPct: null, // null = shorts use takeProfitPct (2R); live set to 2.25 (1.5R) 2026-09-09
-  // R-lock trailing exit (2026-09-20): start 1.5R, 0.25R ratchet, 6R full
-  // exit. Measured on the project's backtest engine over the full kline cache
+  // R-lock trailing exit (2026-09-20): start 1.5R, 0.25R ratchet, 8R full
+  // exit (max target raised 6R → 8R on 2026-09-27 — the measured plateau
+  // spans maxR 3-12R, so 8R stays inside the validated surface). Measured on
+  // the project's backtest engine over the full kline cache
   // and positive in-sample, in all five out-of-sample months, on both sides,
   // and across the whole startR 1.0-2.0 / maxR 3-12 plateau — the flat
   // parameter surface is what separates this from the EMA30 entry gates,
   // which peaked at a single tuned threshold and died out-of-sample.
   trailLockStartR: 1.5,
   trailLockStepR: 0.25,
-  trailLockMaxR: 6,
+  trailLockMaxR: 8,
   riskPct: 1, // 1% of balance per trade (was the hardcoded RISK_PCT constant, 2026-09-09)
   // Factor-exposure cap (2026-09-23): SHIPS OFF. The mechanism is the only
   // entry-side candidate this project has found that removes NO trades by

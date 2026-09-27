@@ -863,3 +863,31 @@ blockers were our own request shapes, all in the paths the R-lock needs to bank 
   limit-order band, not a TP/SL trigger constraint.
 
 No config changes. Temp MEXC probe action used for the audit was deleted after the fix deployed.
+
+---
+
+# ADDENDUM 2026-09-27 (later) — R-lock max target raised 6R -> 8R (user call) + audit
+
+Change: `trailLockMaxR` 6 -> 8 in `DEFAULT_CONFIG` (layer2-signal.ts) and the three runtime
+fallback literals (liveBrokerRuntime x2, strategyEngine x1); the stored config rows for BOTH
+books set to 8 via `strategyEngine.updateConfig` (live + paper), so paper/live stay in parity.
+The entry TP, the monitor TP and the r-lock max exit all anchor to this one value
+(entry +/- stop% x maxR = +/-12% at the 1.5% stop).
+
+Audit (new `src/lib/run-rlock-max-audit.ts`: same harness as the 6-month backtest, one variable
+changed; 25 pairs, 2026-03-20 -> 09-19, 3,212 trades per arm):
+
+| max | net R | R/t | PF | maxDD(R) | best trade | exits > 6R |
+|---|---|---|---|---|---|---|
+| 4R | +76.6 | +0.024 | 1.036 | 213.2 | 3.89R | 0 |
+| 6R (shipped) | +82.9 | +0.026 | 1.039 | 213.2 | 5.88R | 0 |
+| 8R (new) | +84.9 | +0.026 | 1.040 | 213.2 | 7.88R | 1 |
+| 12R | +87.4 | +0.027 | 1.041 | 213.2 | 10.38R | 1 |
+
+- The 6R arm reproduces the documented +82.9R exactly — the harness copy is faithful.
+- 8R vs 6R: +2.0R net, same trade set, identical drawdown; paired-day +0.001 R/t, t = 1.00
+  (positive, inside noise) — the gain is one tail trade, which is the point of the raise.
+- The +12% exchange TP distance extrapolates from today's live evidence (PUMP's +9% TP rested
+  on MEXC) and the exchange FAQ's +15% example; the first 8R bracket is the field check.
+- Cosmetic: the backtest engine labels the max exit "Max Target 8R" regardless of the cap
+  (backtest.ts:594) — pre-existing label, not touched.
