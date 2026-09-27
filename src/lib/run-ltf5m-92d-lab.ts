@@ -35,7 +35,7 @@ const BASE: Partial<BacktestConfig> = {
 };
 
 type B5 = { t: number; c: number; h: number; l: number; v: number };
-type F = { above: boolean; slope: number; rsi: number; volLog2: number; drift: number; sinceLow: number };
+type F = { above: boolean; slopeFrac: number; rsi: number; volLog2: number; drift: number; sinceLow: number };
 
 async function fetch5m(pair: string): Promise<B5[]> {
   const file = `data/klines/${pair}-5m-92d.json`;
