@@ -289,3 +289,130 @@ files passing** — exactly the pre-feature baseline, i.e. the removal left no r
   are the retained record.
 - **checks:** `bun convex dev --once` clean · `bun tsc -b --noEmit` clean · **560 tests / 38 files
   passing** after the removal — the pre-feature baseline exactly (it was 579/39 while the gate existed).
+
+---
+
+## 10. THE SAME IDEA AT DAILY SCALE — the D1 extension veto FAILS its own A/B (2026-09-27)
+
+Asked 2026-09-27, from two screenshots rather than a lab. The operator attached a MEXC **INJ 1D** chart
+(close 7.805, EMA7 7.751, EMA20 6.993, ATR14 0.649 → **+1.28 normal daily moves** above its EMA20) and
+then an **AVAX 1D** chart (close 10.950, EMA20 9.442, ATR14 0.686 → **+2.25**) and asked the same thing
+both times: *"is it a good entry?"* then *"how can we avoid this entry in the future?"*
+
+Those reads are the staircase §2 measured at 15m scale, one timeframe up: the engine's only anti-chase
+rule (`maxEmaStretchPct` 1.5%) is a **close-vs-fast-EMA ceiling measured on 15m**, where "too far" is a
+fraction of a percent. It is structurally incapable of seeing an 8%-ATR daily chart. So the proposed rule
+was the same idea at the scale the two charts live on:
+
+```
+ext(D) = (last CLOSED 1D close − EMA20(1D)) / ATR14(1D)      [normal daily moves]
+block LONG when ext > k          block SHORT when ext < −k
+```
+
+### 10.1 The lab and one genuine methodology upgrade
+
+`src/lib/run-d1-extension-veto-lab.ts` — same harness as `run-rlock-max-audit.ts` (25 era-frozen pairs,
+2026-03-20 → 2026-09-19, EMA50 break + HL/LH, 4H EMA75, confirmLag ON, shipped R-lock
+1.5R/0.25R/**8R**, all costs charged, 1R = 1.5%, r = leveraged pnl% / 75). 1D klines fetched fresh from
+MEXC per pair (400 bars, read-only — no cache file written).
+
+**It uses `runBacktest`'s `entryVeto` hook, so the book is genuinely re-simulated.** The confirmed-entry
+path evaluates vol-gate → rsi-gate → `entryVeto` → cooldown → enter, and a veto `continue`s past the
+signal without resurrecting it later — so a blocked entry lets the engine take the NEXT signal on that
+pair sooner. §7 and every earlier gate lab had to caveat that their "kept" stats were an upper bound
+because a static deletion cannot back-fill the freed slot. Here they are not a bound: the veto is *inside*
+the simulation.
+
+**Anchor parity:** the `base` arm reproduces the `run-rlock-max-audit` 8R arm **exactly** — 3,212 trades ·
++84.892R · PF 1.040 · bestR 7.88. Any arm read below is a difference from a book this repo has already
+shipped.
+
+**Causality:** the veto reads the newest daily bar with `closeTime <=` the **signal** bar's closeTime, so
+the day forming at entry is never used, and the engine's own 5-bar confirm-lag means the fill is up to
+75 min *after* that read. Zero no-reads in-window (25/25 pairs had ≥208 daily bars of warm-up before
+2026-03-20). The rule's identity was checked against the motivating charts at the newest bar: INJ
+**+1.281**, AVAX **+2.247** — the same numbers the verdicts were argued from, recomputed independently.
+
+### 10.2 A statistic that had to be fixed before a verdict could be read
+
+Every prior lab in this tree quotes a paired-day **mean R per trade per day**. That statistic is nearly
+blind to a *veto*, whose entire effect is that fewer trades happen. The contradiction is explicit in the
+k1 arm: **+0.031 R/t (t = 0.98)** on the per-trade stat, while the book actually lost **−0.386 R/day
+(t = −1.06)** and 71R of net. So the lab reports both, and the **money stat — paired-day net R/day, with a
+non-trading day scored 0 — is what a veto has to clear.**
+
+### 10.3 Verdict: FAILS. 18 arms, none clears the bar.
+
+| family | arms | result |
+|---|---|---|
+| **A — blunt** `ext > k`, k ∈ 0.75…3.0 | 7 | all ΔnetR/day **negative** (−0.07 … −0.40); best \|t\| 1.85 |
+| **B — duration-aware** `ext > k` for n ∈ 2,3 consecutive daily closes | 7 | 1 of 7 nominally positive (k1d3 **+0.070 R/day, t = 0.29**); rest negative |
+| **L — LONG-only** k ∈ 1.25, 1.5, 2.0 | 4 | all negative (−0.12 … −0.23); best \|t\| 1.85 |
+
+Not one arm reaches \|t\| ≥ 2. **17 of 18 are negative, none is positive-significant**, and the two
+sharpest are k1.5L (−0.233, t = −1.30) and k2d3L (−0.151, t = −1.85). The nominal best (k1d3, +97.7R vs
++84.9R baseline) is **+25.2R on the short side and −12.4R on the long** — the long book got *worse*
+(+32.9R → +20.6R) and the headline only rose because freed slots on the short side paid. Noise with a t of
+0.29, and the same shape as §7's PRIMARY arm: the highest headline number in the set is the one that fails.
+
+Per-side net R says the same thing more bluntly. The blunt veto **destroys the long book**: baseline LONG
++32.95R → k1 **−17.07R** (n 1513→1021), k1.25 −8.99R, k1.5 −9.98R, k2 −11.41R. It never recovers: even at
+k3 only +12.60R of the original +32.95R survives.
+
+### 10.4 WHY it fails — the same reason §7 failed, and it is now a pattern
+
+The bin table is the whole answer, and it is **inverted from the hypothesis**:
+
+| LONG cohort by ext at entry | n | net R | R/t | PF |
+|---|---|---|---|---|
+| **< −1.0** (short-stretched) | 21 | +12.51 | +0.596 | 2.40 |
+| −1.0 … −0.5 | 99 | −16.42 | −0.166 | 0.77 |
+| **−0.5 … 0** (at/under the mean) | 279 | **−21.29** | **−0.076** | **0.89** |
+| **0 … 0.5** | 335 | **+30.40** | +0.091 | 1.14 |
+| 0.5 … 1.0 | 284 | −21.39 | −0.075 | 0.89 |
+| 1.0 … 1.5 (**INJ's zone**) | 197 | +4.83 | +0.024 | 1.04 |
+| 1.5 … 2.0 | 104 | −0.04 | −0.000 | 1.00 |
+| **2.0 … 3.0 (AVAX's zone)** | **120** | **+24.01** | **+0.200** | **1.32** |
+| **> 3.0** | **74** | **+20.34** | **+0.275** | **1.46** |
+| *cumulative* ext > 2.0 | 194 | **+44.35** | **+0.229** | **1.37** |
+
+The cohort the rule deletes is **the most profitable cohort in the long book** (+0.229 R/t vs the book's
++0.022 — a 10× read), and it is **13% of the longs carrying 135% of the long book's entire net R**. The
+bleeding half is everything from −1.0 up to ~1.0 — i.e. the longs that had *not* run: −37.7R pooled below
+the mean (n=378) plus −21.4R in the 0.5–1.0 band (n=284). Both of the operator's two charts are drawn
+from the population that pays; that is why the rule cannot work.
+
+Robustness of that cohort — run because §6 is the precedent for how this family dies:
+
+- **leave-one-month-out R/t: +0.172 … +0.267** — removing any single month leaves it 8–12× the book.
+- **25 of 25 pairs** contribute; top pair ZEC is 30% of the cohort's net. Not one pair's story.
+- Monthly: 2026-05 +19.6R (n=50), 2026-08 +25.3R (n=85), 09 +2.8R (n=35); only 04 (−5.0, n=9) and 07
+  (−0.07, n=5) are negative.
+- **INJ itself, inside the cohort: n=9, +5.97R (+0.663 R/t)** — the pair quoted as proof that stretched
+  entries are bad is, in this book, a winner precisely when stretched.
+
+So the honest read is *not* "the veto is harmless and untested". It is: **the feature is real at this
+scale and points the other way.** At 15m (§2) the stretch was the only EMA feature with order (ρ = +0.132)
+and the shipped ceiling bounds it from above; at 1D, "further above the mean" is again where the tail
+lives — and a rule that cuts it cuts the payoff.
+
+### 10.5 What this does and does not say
+
+- **It tests the 15m engine, not the operator's manual 1D trade.** The engine's entries are 15m structure
+  with a 5-bar confirm-lag; the two screenshots were discretionary daily longs. This lab says the engine
+  must not adopt the rule. It does not retroactively make either screenshot a good trade — §10.4 of the
+  analysis given with those charts stands: those were stop-distance and *location* problems (INJ's 1.5%
+  stop = 0.18 daily ATR; AVAX entering mid-range at 48%, risking 13% to make 8%), and the extension veto
+  only ever addressed the one row that was not the cause.
+- **One window, and a trending one.** A 6-month up-trend is exactly the regime where buying strength
+  pays, so the +0.229 R/t cohort may be regime rather than edge. That is an argument for not *inverting*
+  the rule either — nothing here licenses arming the opposite bet.
+- **NOT INSTALLED, and nothing to remove.** The gate never reached `StrategyConfig`, so unlike §9 there is
+  no config surface, no spec and no panel section — the falsification record is the whole deliverable.
+
+**Kept, deliberately:** `src/lib/run-d1-extension-veto-lab.ts` + `data/lab/d1-extension-veto-lab.json`,
+and this section. Per §9's terms: *any future version of this idea has to clear this before it is believed.*
+This is the second member of the stretch family to fail its A/B, at a scale 100× larger, for the same
+structural reason — the deleted population is where the tail is.
+
+**Checks:** `bun tsc -b --noEmit` clean (new file only; no module, config or engine file touched).
