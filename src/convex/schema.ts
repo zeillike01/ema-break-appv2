@@ -236,9 +236,6 @@ const schema = defineSchema(
       shadowH4RangePct: v.optional(v.number()), // null = no 4h reading (fail-open)
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
-      // D1 structure advisor (2026-09-26 v2, record-only): days since the
-      // pair's 30d high — the chase/digestion geometry gauge.
-      d1DaysSinceHigh: v.optional(v.number()),
     })
       .index("by_status", ["status"])
       .index("by_book", ["book"])
@@ -466,27 +463,6 @@ const schema = defineSchema(
     })
       .index("by_pair", ["pair"])
       .index("by_pair_config", ["pair", "configKey"])
-      .index("by_fetched", ["fetchedAt"]),
-
-    // ── D1 STRUCTURE CACHE (2026-09-26, v2 redesign) ──
-    // Per-pair STRUCTURAL daily reading (src/lib/d1-shadow.ts) of the newest
-    // CLOSED 1d bar: 30d geometry (drawdown from high, days since high,
-    // range fraction) + volatility state (ATR percentile of own 60d) + daily
-    // attention (volume vs 20d median). Deliberately ZERO shared inputs with
-    // the 4H advisor. Bar-guarded: at most one 1d fetch per pair per UTC day
-    // (~30 rows/day), shared by BOTH books. Record-only. Pruned at 8 days.
-    d1ShadowCache: defineTable({
-      pair: v.string(),
-      barOpenTime: v.number(),   // newest CLOSED 1d bar (validity key)
-      ddFromHighPct: v.number(), // close vs 30d high, % (0 = at the high)
-      daysSinceHigh: v.number(), // closed daily bars since the 30d-high bar
-      rangeFrac: v.optional(v.number()), // 0..1 position in the 30d range
-      atrPct: v.number(),        // daily ATR(14) as % of price
-      atrPctl: v.number(),       // ATR percentile vs own last 60 ranges
-      volLog2: v.number(),       // last daily volume vs 20d median (log2)
-      fetchedAt: v.number(),
-    })
-      .index("by_pair", ["pair"])
       .index("by_fetched", ["fetchedAt"]),
 
     // ── UBI SHADOW CACHE (2026-09-23) ──
