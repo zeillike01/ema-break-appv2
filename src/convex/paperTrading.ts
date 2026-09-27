@@ -1328,6 +1328,11 @@ export const insertTrade = mutation({
     shadowH4RangePct: v.optional(v.number()),
     shadowH4VolLog2: v.optional(v.number()),
     shadowRsi7: v.optional(v.number()),
+    // D1 shadow tags v3 (2026-09-26, record-only): daily wick % + 5d return.
+    // MUST be declared here — an undeclared field is silently stripped by the
+    // validator (the exact bug class the comment above documents).
+    d1UpWickPct: v.optional(v.number()),
+    d1R5Pct: v.optional(v.number()),
     ubiAtDecision: v.optional(v.number()),
     // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
     // mean pairwise 15m-return correlation (4h window). Inserted via ...args.

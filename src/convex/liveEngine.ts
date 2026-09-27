@@ -672,6 +672,9 @@ export const recordLiveEntry = internalMutation({
     shadowH4RangePct: v.optional(v.number()),
     shadowH4VolLog2: v.optional(v.number()),
     shadowRsi7: v.optional(v.number()),
+    // D1 shadow tags v3 (2026-09-26, record-only): daily wick % + 5d return.
+    d1UpWickPct: v.optional(v.number()),
+    d1R5Pct: v.optional(v.number()),
     ubiAtDecision: v.optional(v.number()),
     // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
     // mean pairwise 15m-return correlation (4h window) — see paperTrades.
@@ -772,6 +775,8 @@ export const recordLiveEntry = internalMutation({
       shadowH4RangePct: args.shadowH4RangePct,
       shadowH4VolLog2: args.shadowH4VolLog2,
       shadowRsi7: args.shadowRsi7,
+      d1UpWickPct: args.d1UpWickPct,
+      d1R5Pct: args.d1R5Pct,
       ...(args.ubiAtDecision != null ? { ubiAtDecision: args.ubiAtDecision } : {}),
       ...(args.lockstepAtDecision != null ? { lockstepAtDecision: args.lockstepAtDecision } : {}),
       ...(args.lockstep3hAtDecision != null ? { lockstep3hAtDecision: args.lockstep3hAtDecision } : {}),
