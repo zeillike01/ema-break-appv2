@@ -224,9 +224,15 @@ if (CRONS_ENABLED) {
   // a fixed TP would otherwise close a winner the lock wants to keep alive.
   // Cadence unchanged at 5 min, which matters here (the ticker poll IS fill
   // fidelity for a market close on a breached rung).
-  crons.interval(
+  // PHASE (2026-09-27, user-requested book parity): moved from a deploy-anchored
+  // interval to the SAME minute grid as live's r-lock pass (:02/:07/…) so both
+  // books sample their locks in the same market minute. Removes the up-to-5-min
+  // poll phase offset that made paper vs live exit times diverge on identical
+  // trades (AVAX 09-27: paper 07:47 vs live 08:03). :02/:07 sits clear of the
+  // :03/:18/:33/:48 entry slots and of live-rlock's own slot separation rules.
+  crons.cron(
     "layer2-exit-tick",
-    { minutes: 5 },
+    "2,7,12,17,22,27,32,37,42,47,52,57 * * * *",
     api.rLockExit.layer2ExitTick,
     {},
   );
