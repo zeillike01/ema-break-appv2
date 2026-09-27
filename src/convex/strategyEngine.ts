@@ -766,6 +766,44 @@ export const logRejections = mutation({
   },
 });
 
+// LIVE ENTRY-ERROR JOURNAL (2026-09-27): processPairLive's catch counts
+// transient failures (MEXC price/enrichment/order hiccups) in the tick
+// summary — but that summary is overwritten every 15 minutes, so a candidate
+// whose live entry died left NO durable trace and book-divergence audits
+// ("why did paper take DOGE and live not?") had nothing to read. These rows
+// use side="ERROR" so every LONG/SHORT filter (labs, dashboards, veto stats)
+// ignores them, while the failure stays countable by query. The numeric
+// vector is zeros by construction: an error row records THAT an attempt
+// died and WHY, never an EV measurement.
+export const logEntryError = mutation({
+  args: {
+    pair: v.string(),
+    message: v.string(),
+    timestamp: v.number(),
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.insert("strategySignals", {
+      pair: args.pair,
+      side: "ERROR",
+      entryPrice: 0,
+      longScore: 0,
+      shortScore: 0,
+      reasons: [],
+      blockers: [],
+      emaFast: 0,
+      emaSlow: 0,
+      imbalance: 0,
+      flowBias: 0,
+      fundingRate: 0,
+      spreadPct: 0,
+      atrPct: 0,
+      entered: false,
+      timestamp: args.timestamp,
+      veto: `entry-error: ${args.message.slice(0, 180)}`,
+    });
+  },
+});
+
 // Signal Logging Query
 
 export const getRecentSignals = query({

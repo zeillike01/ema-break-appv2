@@ -1971,6 +1971,12 @@ async function processPairLive(
     const msg = e?.message ?? String(e);
     if (errors.messages.length < 3) errors.messages.push(msg);
     errors.log.push({ time: now, pair, message: msg });
+    // Durable trace (2026-09-27): the tick summary is overwritten every 15 min,
+    // so a died-before-entry candidate previously left no record and book-
+    // divergence audits had nothing to query. side="ERROR" keeps it out of
+    // every LONG/SHORT filter. Fire-and-forget: a journal failure must not
+    // mask the original error path.
+    await ctx.runMutation(api.strategyEngine.logEntryError, { pair, message: msg, timestamp: now }).catch(() => {});
     return { pair, result: `${pair}: ERROR ${msg}`, entered: false };
   }
 }
