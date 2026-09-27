@@ -147,10 +147,8 @@ Ruled out as primary causes, with the numbers that acquit them:
 - [ ] PONS / ARB / DOT / WLD stop rates after any pair gate
 - [ ] Stop-cohort entry ATR after any vol gate
 - [ ] Short-side stop rate (58%) after any short-side decision
-- [ ] Book net R (baseline +95.33R at this writing)
-
-*Mistake 1's remedy is shipped; 2–4 are proposals pending measurement. Nothing in this
-journal changes live behavior on its own.*
+- [ ] Book net R (baseline +95.33R at this writing)*Mistake 1's remedy is shipped; 2–4 are proposals pending measurement. Nothing in
+this journal changes live behavior on its own.*
 
 ---
 
@@ -809,3 +807,107 @@ portfolio, so the corrected paper book is *more comparable*, not *equal*.
   disabled still fall back to the ticker sample (documented at the `armed` gate in `rLockExit.ts`)
 - checks: `bun convex dev --once` clean · `bun tsc -b --noEmit` clean ·
   `bun run test` **36 files / 545 tests passing** (was 36 / 536 — +9 new pins)
+
+---
+
+## ADDENDUM 2026-09-27 — Mistake 3 RE-JUDGED: the floor lost to a statistic, not to its P&L
+(`bun run src/lib/run-vol-floor-rejudge.ts`)
+
+Triggered by the operator's read of the last 60 paper closes — *"almost the SL of the last trades comes
+from that data"* — which sent this session down two threads: (a) is the **stop** the cause, and (b) is
+there a lever here that was already measured and mis-filed. (a) is answered negative in
+`run-stop-width-sweep.ts`; this addendum is (b).
+
+### What was wrong with the 09-21 verdict
+
+The floor was rejected on the project's paired-day bar, and its own note records the score:
+*"best arm t ≈ 0"*. **t ≈ 0 was read off a statistic a gate cannot move.** Every paired-day test in this
+tree compares mean R **per trade** per day, so a rule whose defining effect is that 49% fewer trades
+happen is scored on the *quality of the trades it left behind*, not on what the book earned. The
+2026-09-27 D1-extension lab made the distortion explicit: an arm reading **+0.031 R/t (t = 0.98)** had
+actually **lost 71R** of net (−0.386 R/day, t = −1.06).
+
+Re-run on the identical harness (anchor reproduced exactly: **3,212t · +84.892R · PF 1.040**), the 09-21
+arm comes back with its numbers **unchanged** — floor 0.60%: **+117.08R net, +32.19R over the anchor,
+maxDD 216.0 → 85.8R, compounded ×1.71 → ×2.74**, on 1,569 of 3,212 trades. The old note's `+32.2R` and
+its `0.75 kills absolute returns` clause both reproduce to the decimal.
+
+**And the statistic that killed it reads `−0.000`.** The gate does something real; that statistic simply
+cannot see what a gate does.
+
+### The cut the grid implied and never ran: the floor is a LONG-side tool
+
+The global arms hid the mechanism — they lift LONGs hard while degrading SHORTs (+32.9R → +78.3R long,
++51.9R → +38.8R short at 0.60), which is the 09-21 autopsy's "65% of removals were SHORTS" seen from the
+other side. The engine has no per-side floor, so the per-side arms were run through `runBacktest`'s
+`entryVeto` hook against the same `atrPctSeries` the engine's own gate reads, with its fail-CLOSED
+warm-up convention. **Restricting the floor to longs is worth more than the whole global gate:**
+
+| arm | n | net R | R/t | PF | maxDD(R) | LONG | SHORT | compounded | removed cohort |
+|---|---|---|---|---|---|---|---|---|---|
+| anchor (no gate) | 3212 | +84.9 | +0.026 | 1.040 | 216.0 | +32.9 | +51.9 | ×1.71 | — |
+| both 0.60 *(09-21 arm)* | 1569 | +117.1 | +0.075 | 1.116 | 85.8 | +78.3 | +38.8 | ×2.74 | −36.4R (1649t) |
+| **LONG 0.60** | 2636 | +126.0 | +0.048 | 1.074 | 195.3 | +78.3 | **+47.7** | ×2.71 | −48.2R (589t) |
+| **LONG 0.65** | 2530 | **+136.2** | +0.054 | 1.083 | 185.2 | **+88.5** | **+47.7** | **×3.03** | **−56.2R (693t)** |
+| LONG 0.75 | 2330 | +100.4 | +0.043 | 1.066 | 176.4 | +52.7 | +47.7 | ×2.16 | −20.4R (893t) |
+| SHORT 0.60 | 2161 | +67.1 | +0.031 | 1.047 | 111.5 | +28.3 | +38.8 | ×1.58 | **+16.2R** (1067t) |
+
+Two things follow. **The floor removes a genuinely losing cohort on the long side** — 693 trades worth
+**−56.2R (−0.081 R/t, 58% of them stops)** — while every short-side floor removes trades that were
+*making* money (+16.2R at 0.60). That asymmetry is why the global gate plateaued at 0.60 and collapsed at
+0.75: it was subtracting profitable shorts the whole way. **And the shorts are not the problem to fix
+here** — the short book is +51.9R ungated and every attempt to gate it costs money.
+
+### Verdict — promising on both statistics, NOT certified (bar still not met)
+
+The honest promotion reading, both statistics quoted:
+
+| arm | per-trade/day | net R/day |
+|---|---|---|
+| both 0.60 *(the 09-21 arm)* | −0.000, t = −0.00 | +0.175, t = 0.32 |
+| LONG 0.65 | +0.012, t = 0.47 | +0.279, t = 0.82 |
+
+**No arm reaches \|t\| ≥ 2 on either statistic**, so the gate does not earn an armed state on this
+evidence — same conclusion as 09-21, reached by the right route this time. What changes is the reason:
+the floor is not a null, it is an **uncertified positive** whose mechanism is visible, whose removed
+cohort is unambiguously negative, and whose drawdown behaviour is unchanged-to-better. Day-level variance
+(SE ≈ 0.34 R/day on ~184 days) simply swamps a +0.28 R/day effect.
+
+**Two cautions against arming it on this alone.** The optimum sits at the last point before collapse
+(long peak 0.65, −36R at 0.75), which is the classic fragile-plateau shape this journal has already been
+burned by. And `atrPct` is correlated with trend, so in a 6-month trending window a floor is partly a
+regime bet. If it is ever armed, **0.60 on LONGs only** is the defensible point — inside the plateau, one
+step back from the edge — and it needs a config change that does not exist yet (`minAtrPct` is global;
+a per-side floor would be a new field, plus panel wiring).
+
+**Kept:** `src/lib/run-vol-floor-rejudge.ts`, `src/lib/run-stop-width-sweep.ts`, and this addendum.
+**Not armed. No engine, config or book behaviour changed.**
+
+### Side finding — the stop is NOT the problem (`run-stop-width-sweep.ts`)
+
+Same harness, flat stop swept 0.75% → 3.0%, everything else in R-space and therefore stop-invariant:
+
+| stop | 0.75% | 1.00% | 1.25% | **1.50%** | 2.00% | 2.50% | 3.00% |
+|---|---|---|---|---|---|---|---|
+| net R | −297.8 | −131.5 | +32.2 | **+84.9** | +6.7 | −2.7 | −3.1 |
+| stop-out share | 61.2% | 60.3% | 59.2% | **58.8%** | 59.3% | 59.6% | 59.5% |
+| paired t vs 1.50% netR/day | **−3.50** | **−2.90** | −1.04 | — | −1.23 | −1.00 | −0.82 |
+
+**The shipped 1.5% is the optimum of its own sweep**, and tight is *significantly* worse (0.75% t = −3.50,
+1.0% t = −2.90) while wider is within noise but negative everywhere. Decisively for the operator's
+reading: **the stop-out SHARE does not move at all** — 58.8% at 1.5%, 59.5% at 3.0%. Widening the stop
+does not convert stop-outs into winners; those trades simply stop out later at a wider level. The ~59%
+stop rate is a property of the entries, not of the stop's width, which is this journal's Class A
+("structural — the entry's honest miss rate") restated at 6-month scale.
+
+That also kills **volatility-scaled stops** as a rescue: ATR-scaling only redistributes width per trade.
+The sweep was re-run split by each arm's own entry-ATR cohort to check, and the cohorts want the *same*
+width (calm best at 1.25%, volatile best at 1.50%) — so there is no redistribution to harvest. The split
+did surface the floor's thesis independently, though: the calm half (median entry ATR 0.45%) is
+**net-negative at every stop width from 0.75% to 3.0%** (−242R … −43R) while the volatile half carries the
+entire edge (+127.5R at 1.5%). Different method, same conclusion as the grid above.
+
+**Checks:** `bun tsc -b --noEmit` clean · both lab files are new and touch no module.
+*(0.45–0.65% floors and 0.75–3.0% stops are the same shapes this journal has refuted four times before —
+chop gate, stretch floor, vol ceiling, D1 extension veto. This one differs in that its removed cohort is
+provably unprofitable rather than merely present.)*
