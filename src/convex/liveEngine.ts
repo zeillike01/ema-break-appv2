@@ -1103,7 +1103,12 @@ export const claimLiveClose = internalMutation({
         status: trade.closeIntentStatus,
       };
     }
-    const intentId = `close-${trade._id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    // MEXC caps externalOid at 32 chars (error 2030) — the previous 59-char
+    // id (close- + 32-char trade id + ms + rand) made EVERY close order fail
+    // request validation (live audit 2026-09-27: PUMP stuck open, 13 failed
+    // close attempts while the R-lock wanted to bank +1.95R).
+    // "close-" + 12-char trade tail + base36 ms + 3 rand = 31 chars.
+    const intentId = `close-${trade._id.slice(-12)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
     await ctx.db.patch(args.id, {
       closeIntentStatus: "pending",
       closeIntentId: intentId,

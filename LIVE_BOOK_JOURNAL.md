@@ -827,3 +827,39 @@ Sorted by entry time. **All 75 rows are LONG** — the book has never taken a sh
 | 09-21 10:18 | DOGE | **+2.99** | 5.0h | 3.54 | Trail @3.50R | up | down | — |
 | 09-21 13:03 | SUI | -1.11 | 0.5h | 0.36 | Stop | up | down | 0.010% |
 | 09-21 15:03 | INJ | -1.02 | 0.3h | 0.18 | Stop | up | down | 0.013% |
+
+---
+
+# ADDENDUM 2026-09-27 — the live TP/R-lock path could not CLOSE (double-check request)
+
+User double-check of the live take-profit strategy ("does MEXC allow that?"). MEXC does — the
+blockers were our own request shapes, all in the paths the R-lock needs to bank a rung.
+
+## 1. Close orders rejected: `externalOid` over MEXC's 32-char cap (error 2030)
+- `claimLiveClose` minted `close-<32-char tradeId>-<ms>-<rand>` = 59 chars and
+  `submitLiveMarketClose` sent it as `externalOid`; MEXC rejects >32 (2030, "External order ID too long").
+- Evidence: PUMP needed 13 close attempts to bank a rung, each dying 2030; the last engine-placed close
+  before today was **09-24 (APT +2.08R)** — closes on 09-25/26 came only from the exchange or manual
+  fills. Every close path (r-lock, live-exit fallback, UI manual close) funnels into this one call, so
+  all were blocked.
+- Fix: intentId → `close-<12-char tail>-<base36 ms>-<3 rand>` (31 chars). **Verified live the same day:**
+  PUMP closed 14:22 UTC, reason Trail Lock, **+4.48R / +$0.47**, exitOrderId 859197048772512384,
+  exchange open-position list empty afterwards.
+
+## 2. Stop-amend cancel rejected every pass (error 600 Parameter error)
+- MEXC's TP/SL list returns `id` = stop-order id and `orderId` = **"0"** for orders placed by
+  position; the amend picked `orderId` first → cancel `{orderId:"0"}` → 600. PUMP: `stopAmendAttempts` 9,
+  `exchangeSlPrice` never moved from the original stop.
+- The cancel body must be the RAW ARRAY `[{"stopPlanOrderId": id}]` (pymexc SDK form); the documented
+  `{"orders":[...]}` wrapper also returns 600 — proven against the live endpoint with bogus ids.
+- Fix: prefer `id`, send the array body. To be exercised by the first lock trade that raises a rung while holding (PUMP's close pre-empted its amend).
+
+## 3. Amend now carries the TP (matches the original intent)
+- A position TP/SL is ONE MEXC order; cancel+replace with `newTpPrice: null` would have dropped the
+  exchange TP backstop on the first amend. `replaceStopOrder` now falls back to the resting TP and
+  `rLockExit` passes the row's tpPrice explicitly.
+- Confirmed resting on MEXC before the fix: PUMP bracket id 568200180, SL 0.004369 (−1R),
+  TP 0.004835 (+6R) — so MEXC holds the max-target TP fine; its 5% "price distance" rule is a
+  limit-order band, not a TP/SL trigger constraint.
+
+No config changes. Temp MEXC probe action used for the audit was deleted after the fix deployed.

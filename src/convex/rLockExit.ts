@@ -649,7 +649,10 @@ export const liveRLockTick = internalAction({
               vol: closeVol,
               oldSlPrice: trade.exchangeSlPrice ?? trade.slPrice,
               newSlPrice: decision.amendPrice,
-              newTpPrice: null, // keep the exchange's TP as-is; only the SL moves
+              // Carry the row's max-target TP explicitly — one MEXC order holds
+              // SL+TP together, so a replace without it would drop the TP
+              // backstop (replaceStopOrder also falls back to the resting TP).
+              newTpPrice: Number(trade.tpPrice) > 0 ? Number(trade.tpPrice) : null,
               priceUnit: meta.priceUnit,
             });
             if (replaced.ok) {

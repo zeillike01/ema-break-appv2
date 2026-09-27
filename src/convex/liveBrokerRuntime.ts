@@ -1018,7 +1018,13 @@ export async function replaceStopOrder(args: {
     return { ok: false, error: before.error ?? "stop-order query unresolved", ambiguous: true };
   }
   const current = before.rows[0];
-  const currentOrderId = current?.orderId ?? current?.id;
+  // MEXC's TP/SL order id lives in `id`; `orderId` is the LIMIT-order id and
+  // is literally "0" on orders placed by position (all this path ever sees) —
+  // preferring it made every cancel reject with 600 Parameter error
+  // (live audit 2026-09-27: PUMP stop id 568200180, orderId "0").
+  const currentOrderId = current?.id ?? current?.orderId;
+  const currentTp =
+    Number(current?.takeProfitPrice ?? current?.takeProfit ?? current?.tpPrice) || null;
   const currentSl = Number(current?.stopLossPrice ?? current?.stopLoss ?? current?.slPrice);
   if (!current || currentOrderId == null || !(currentSl > 0)) {
     // Nothing verifiable rests for this position. The caller only reaches the
@@ -1065,11 +1071,14 @@ export async function replaceStopOrder(args: {
 
   const newSl = roundPrice(args.newSlPrice, args.priceUnit);
 
-  // 2. Cancel the old stop.
+  // 2. Cancel the old stop. MEXC's stop-order cancel takes the RAW ARRAY
+  // [{"stopPlanOrderId": id}] — verified against the live endpoint
+  // 2026-09-27; the documented object wrapper {"orders": [...]} rejects
+  // with 600 Parameter error, as does passing a wrong/zero id.
   try {
-    await privateRequest("POST", "/api/v1/private/stoporder/cancel", {
-      orderId: currentOrderId,
-    });
+    await privateRequest("POST", "/api/v1/private/stoporder/cancel", [
+      { stopPlanOrderId: currentOrderId },
+    ] as any);
   } catch (e: any) {
     // Definitive "already filled/canceled" errors are FINE — re-inspect below
     // decides what actually rests. Ambiguous network failures stop here: we
@@ -1102,6 +1111,12 @@ export async function replaceStopOrder(args: {
       tpPrice: Number(resting?.takeProfitPrice ?? resting?.takeProfit ?? resting?.tpPrice) || undefined,
     };
   }
+  // Carry the resting TP through the replace: a position TP/SL is ONE order on
+  // MEXC, so re-placing the stop without its TP silently strips the model's
+  // max-R backstop (the r-lock caller passes newTpPrice: null precisely to
+  // KEEP the exchange TP).
+  const tpToSend =
+    args.newTpPrice != null && args.newTpPrice > 0 ? args.newTpPrice : currentTp;
   try {
     await privateRequest("POST", "/api/v1/private/stoporder/place", {
       positionId: args.positionId,
@@ -1110,11 +1125,11 @@ export async function replaceStopOrder(args: {
       profitTrend: 1,
       priceProtect: 0,
       stopLossPrice: newSl,
-      ...(args.newTpPrice != null && args.newTpPrice > 0
-        ? { takeProfitPrice: roundPrice(args.newTpPrice, args.priceUnit) }
+      ...(tpToSend != null && tpToSend > 0
+        ? { takeProfitPrice: roundPrice(tpToSend, args.priceUnit) }
         : {}),
     });
-    return { ok: true, slPrice: newSl, tpPrice: args.newTpPrice ?? undefined };
+    return { ok: true, slPrice: newSl, tpPrice: tpToSend ?? undefined };
   } catch (e: any) {
     return {
       ok: false,
