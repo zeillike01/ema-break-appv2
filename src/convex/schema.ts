@@ -236,6 +236,9 @@ const schema = defineSchema(
       shadowH4RangePct: v.optional(v.number()), // null = no 4h reading (fail-open)
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
+      // D1 shadow tags v3 (2026-09-26, record-only): daily wick % + 5d return.
+      d1UpWickPct: v.optional(v.number()),
+      d1R5Pct: v.optional(v.number()),
     })
       .index("by_status", ["status"])
       .index("by_book", ["book"])
@@ -463,6 +466,22 @@ const schema = defineSchema(
     })
       .index("by_pair", ["pair"])
       .index("by_pair_config", ["pair", "configKey"])
+      .index("by_fetched", ["fetchedAt"]),
+
+    // ── D1 SHADOW CACHE v3 (2026-09-26) ──
+    // Per-pair daily readings for the two surviving family-sweep tags
+    // (src/lib/d1-shadow.ts): the last closed daily bar's upper-wick % and
+    // the 5-day return. Bar-guarded: ≤1 fetch per pair per UTC day (~30
+    // rows/day), shared by BOTH books. Record-only — nothing gates on these.
+    // Pruned at 8 days.
+    d1ShadowCache: defineTable({
+      pair: v.string(),
+      barOpenTime: v.number(), // newest CLOSED 1d bar (validity key)
+      upWickPct: v.number(),   // upper wick as % of the bar's range
+      r5Pct: v.number(),       // 5-day return of the daily closes
+      fetchedAt: v.number(),
+    })
+      .index("by_pair", ["pair"])
       .index("by_fetched", ["fetchedAt"]),
 
     // ── UBI SHADOW CACHE (2026-09-23) ──
@@ -1016,6 +1035,9 @@ const schema = defineSchema(
       shadowH4RangePct: v.optional(v.number()),
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
+      // D1 shadow tags v3 (2026-09-26, record-only): daily wick % + 5d return.
+      d1UpWickPct: v.optional(v.number()),
+      d1R5Pct: v.optional(v.number()),
     })
       .index("by_status", ["status"])
       .index("by_status_entryTime", ["status", "entryTime"]) // closed list (desc)
@@ -1060,6 +1082,9 @@ const schema = defineSchema(
       shadowH4RangePct: v.optional(v.number()),
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
+      // D1 shadow tags v3 (2026-09-26, record-only): daily wick % + 5d return.
+      d1UpWickPct: v.optional(v.number()),
+      d1R5Pct: v.optional(v.number()),
       ubiAtDecision: v.optional(v.number()),
       // LSI at decision time (2026-09-24, shadow-only - src/lib/lockstep.ts):
       // Lockstep Index in [-1, +1], the mean pairwise 15m-return correlation of

@@ -57,6 +57,7 @@ import {
 } from "../lib/btc-beta";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiGateBlocks, ubiShadowTags } from "../lib/h4-shadow";
+import { d1ShadowTags } from "../lib/d1-shadow";
 import { nvctConfigFromSettings, nvctTag } from "../lib/nvct";
 import {
   lockstep3hShadowTags,
@@ -65,6 +66,7 @@ import {
   type LockstepState,
 } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
+import { getD1ShadowCached } from "./d1ShadowCache";
 import { getNvctShadowCached } from "./nvctShadowCache";
 import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 
@@ -730,6 +732,9 @@ export const logRejections = mutation({
         shadowH4RangePct: v.optional(v.number()),
         shadowH4VolLog2: v.optional(v.number()),
         shadowRsi7: v.optional(v.number()),
+        // D1 shadow tags v3 (2026-09-26): daily wick % + 5d return at decision.
+        d1UpWickPct: v.optional(v.number()),
+        d1R5Pct: v.optional(v.number()),
         // UBI at decision time (2026-09-23, audit fix): was silently dropped
         // before this field was declared — decisions stored no UBI reading.
         ubiAtDecision: v.optional(v.number()),
@@ -816,6 +821,9 @@ export interface RejectionRow {
   shadowH4RangePct?: number;
   shadowH4VolLog2?: number;
   shadowRsi7?: number;
+  // D1 shadow tags v3 (2026-09-26): daily wick % + 5d return at decision.
+  d1UpWickPct?: number;
+  d1R5Pct?: number;
   // UBI at decision time (2026-09-23, audit fix): was silently stripped by
   // the logRejections validator (undclared arg) — same bug class as the
   // paper insertTrade gap. Recorded on rows only when a reading existed.
@@ -1011,8 +1019,16 @@ async function processPair(
     const lsi3h: LockstepState | null = universeLsi3h(lsi3hState, ubiState);
     const lsiTags = shadowSideForLsi != null ? lockstepShadowTags(lsi, shadowSideForLsi) : [];
     const lsi3hTags = shadowSideForLsi != null ? lockstep3hShadowTags(lsi3h, shadowSideForLsi) : [];
+    // D1 SHADOW TAGS v3 (2026-09-26, record-only — src/lib/d1-shadow.ts):
+    // the two family-sweep survivors (rejection-wick, dead-zone), bar-guarded
+    // cached (~1 fetch per pair per UTC day, shared with live). Tags only —
+    // nothing here blocks or scores; the forward record is the tiebreaker
+    // between artifact and regime-dependent edge (phase-3 lab verdict).
+    const d1 = await getD1ShadowCached(ctx, pair);
+    const d1Tags = d1ShadowTags(d1, shadowSideForLsi ?? "LONG");
     const shadowFields = {
-      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags, ...nvctTags],
+      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags, ...nvctTags, ...d1Tags.tags],
+      ...(d1 ? { d1UpWickPct: d1.upWickPct, d1R5Pct: d1.r5Pct } : {}),
       // null readings stay null — a missing reading is never rendered as zero.
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),

@@ -120,13 +120,9 @@ function featsFrom(bars: D1Bar[], now: number): Feats | null {
   const n = closed.length;
   const last = closed[n - 1]!;
   const rng = last.high - last.low;
-  const body = Math.abs(last.close - last.open ?? last.close) ;
-  const bodyPct = rng > 0 ? (Math.abs(last.close - (last.close - (last.close - (last.open ?? last.close)))) / rng) * 100 : 0;
-  // body % of range (open is not in our bar type; approximate with prior close)
+  // body % of range (bars carry no open; the prior close is the body anchor)
   const prevClose = closed[n - 2]!.close;
-  const bodyAbs = Math.abs(last.close - prevClose);
-  const bodyP = rng > 0 ? (bodyAbs / rng) * 100 : 0;
-  void body; void bodyPct;
+  const bodyPct = rng > 0 ? (Math.abs(last.close - prevClose) / rng) * 100 : 0;
   const upWick = last.high - Math.max(last.close, prevClose);
   const dnWick = Math.min(last.close, prevClose) - last.low;
   const upWickPct = rng > 0 ? (upWick / rng) * 100 : 0;
@@ -154,7 +150,7 @@ function featsFrom(bars: D1Bar[], now: number): Feats | null {
   const distSma20Atr = atr > 0 ? (last.close - sma20) / atr : 0;
 
   return {
-    bodyPct: bodyP, upWickPct, dnWickPct,
+    bodyPct: bodyPct, upWickPct, dnWickPct,
     r5: pc(5), r10: pc(10), r20: pc(20),
     z20, rsi2: rsi2(closes),
     upDays10: upCount, upVolShare10: upVolShare(closed),

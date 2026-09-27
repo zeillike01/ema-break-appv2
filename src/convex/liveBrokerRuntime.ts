@@ -47,9 +47,11 @@ import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiGateBlocks, ubiShadowTags } from "../lib/h4-shadow";
+import { d1ShadowTags } from "../lib/d1-shadow";
 import { nvctConfigFromSettings, nvctTag } from "../lib/nvct";
 import { lockstep3hShadowTags, lockstepShadowTags, universeLsi3h, type LockstepState } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
+import { getD1ShadowCached } from "./d1ShadowCache";
 import { getNvctShadowCached } from "./nvctShadowCache";
 import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 import { buildTradeEnrichment } from "./paperTrading";
@@ -1584,6 +1586,16 @@ async function processPairLive(
     if (ubiBlock) return { pair, result: `${pair}: ${signal.side} blocked — ${ubiBlock}`, entered: false };
     if (signal.side === "LONG" && !cfg.allowLong) return { pair, result: `${pair}: LONG disabled`, entered: false };
     if (signal.side === "SHORT" && !cfg.allowShort) return { pair, result: `${pair}: SHORT disabled`, entered: false };
+    // D1 SHADOW TAGS v3 (2026-09-26, record-only - src/lib/d1-shadow.ts):
+    // the two family-sweep survivors, merged into shadowFields before any
+    // row write. Tags only - never blocks.
+    const d1Shadow = await getD1ShadowCached(ctx, pair);
+    const d1Tags = d1ShadowTags(d1Shadow, signal.side);
+    shadowFields.shadowTags.push(...d1Tags.tags);
+    if (d1Shadow) {
+      shadowFields.d1UpWickPct = d1Shadow.upWickPct;
+      shadowFields.d1R5Pct = d1Shadow.r5Pct;
+    }
     const allowedSessions = signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
     if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) return { pair, result: `${pair}: ${entrySession} session blocked`, entered: false };
     if(cfg.advisorEnabled){const threshold=signal.side==="LONG"?cfg.advisorLongThreshold:cfg.advisorShortThreshold,veto=advisorVetoForMode(advisorMap?.[pair],advisorMap?.BTC,signal.side,threshold,(cfg as any).advisorMode??"both");if(veto.status==="veto")return{pair,result:`${pair}: ${signal.side} blocked — HTF advisor veto (${veto.votes}/${threshold})`,entered:false};}
