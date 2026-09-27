@@ -26,6 +26,7 @@ import {
   fetchTickerPrice,
   fetchAllTickers,
 } from "../lib/mexc/mexcFetchers";
+import { computeAtrPct } from "../lib/mexc/indicators";
 import { newestClosedBarOpen } from "./htfCache";
 import { CHOP_GATE_DEFAULTS, chopGateVerdict } from "../lib/chop-gate";
 import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
@@ -1008,6 +1009,9 @@ async function processPair(
       metrics.flowBias,
       resolveFundingRate(metrics.fundingRate, metrics.fundingValid),
       metrics.atrPct,
+      // 15m ATR% for the volatility floor — NOT metrics.atrPct, which is the
+      // Layer-1 tick's 1m read (see the parameter's note in layer2-signal.ts).
+      computeAtrPct(klines, 14),
       metrics.candleRangePct,
       metrics.spreadPct,
       metrics.vol24h,

@@ -23,6 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { getCachedKlines, type CachedKline } from "./kline-cache";
+import { computeAtrPct } from "./mexc/indicators";
 import { candFeatures } from "./candidate-score";
 import { loadL1Ticks, type L1PairRow, type L1Tick } from "./l1-archive";
 import {
@@ -366,7 +367,7 @@ export async function buildBaseBars(verbose = false): Promise<BuildReport> {
       }
       const funding = resolveFundingRate(m[7], m[8] === 1);
 
-      const sig = computeLayer2Signal(closes, imb, flow, funding, atr, range, spread, vol, cfgNoGuards);
+      const sig = computeLayer2Signal(closes, imb, flow, funding, atr, computeAtrPct(slice, 14), range, spread, vol, cfgNoGuards);
 
       const riskDist = bar.close * (cfg.stopLossPct / 100);
       const fwd = pairBars.slice(i + 1);

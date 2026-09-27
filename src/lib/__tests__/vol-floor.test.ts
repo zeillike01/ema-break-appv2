@@ -125,13 +125,28 @@ const isolated = (over: Record<string, unknown> = {}) =>
     ...over,
   });
 
-const fire = (atrPct: number, cfgOverride: Record<string, unknown> = {}) =>
+/**
+ * `atrPct15m` is the FLOOR's basis. `atrPct1m` defaults to a deliberately
+ * 1m-scale value (~0.20, the live median across all 30 pairs) so every case
+ * here would FAIL if the gate ever went back to reading the tick's 1m read.
+ */
+const fire = (
+  atrPct15m: number,
+  cfgOverride: Record<string, unknown> = {},
+  // Mirrors the 15m value by default, so every case reads as if the tick and the
+  // decision timeframe agreed — which is exactly how the pre-fix code behaved.
+  // ⚠ Keep explicit overrides inside ~0.25–1.0: `atrPct` also feeds the scoring
+  // term, and an extreme value trips an unrelated candle-range/ATR ratio gate
+  // that would null the side before this floor is ever consulted.
+  atrPct1m = atrPct15m,
+) =>
   computeLayer2Signal(
     longCloses(),
     0,
     0,
     null,
-    atrPct,
+    atrPct1m,
+    atrPct15m,
     0.5,
     0.01,
     5_000_000,
@@ -148,6 +163,33 @@ describe("volatility floor — wiring inside computeLayer2Signal", () => {
       expect(s.side).toBe("LONG");
       expect(s.atrFloorBlocked).toBe(false);
     }
+  });
+
+  it("REGRESSION: the floor reads the 15m basis, and the 1m tick ATR can never move it", () => {
+    // The defect this pins: the gate's first version read `atrPct` — the Layer-1
+    // tick's 1m ATR (live: 0.057–0.391, median 0.205 across all 30 pairs) — so an
+    // armed 0.60 floor sat ABOVE every pair's reading and would have blocked
+    // every long. The 15m value for the same pairs is ~0.5–1.6.
+    //
+    // 1m BELOW the floor, 15m above it → must NOT block.
+    const ok = fire(0.90, { atrFloorPctLong: 0.6 }, 0.30);
+    expect(ok.side).toBe("LONG");
+    expect(ok.atrFloorBlocked).toBe(false);
+    // 1m ABOVE the floor, 15m below it → MUST block (the 1m read is not evidence).
+    const s = fire(0.30, { atrFloorPctLong: 0.6 }, 0.90);
+    expect(s.side).toBe(null);
+    expect(s.atrFloorBlocked).toBe(true);
+    // Differential invariant: moving the 1m input cannot change the floor's own
+    // verdict, whichever way the tick happens to read.
+    for (const m1 of [0.30, 0.50, 0.90]) {
+      expect(fire(0.30, { atrFloorPctLong: 0.6 }, m1).atrFloorBlocked).toBe(true);
+      expect(fire(0.90, { atrFloorPctLong: 0.6 }, m1).atrFloorBlocked).toBe(false);
+    }
+  });
+
+  it("the block reason names the 15m basis so a misfire is diagnosable", () => {
+    const s = fire(0.30, { atrFloorPctLong: 0.6 });
+    expect(s.reasons.some((r) => r.includes("15m ATR"))).toBe(true);
   });
 
   it("a dead-tape long is blocked and reports the floor, and only that gate", () => {

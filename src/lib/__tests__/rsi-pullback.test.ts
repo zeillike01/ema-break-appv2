@@ -30,7 +30,7 @@ const BASE_CFG: StrategyConfig = resolveConfig({
 });
 
 const call = (closes: number[], cfg: StrategyConfig) =>
-  computeLayer2Signal(closes, 0.5, 0, null, 0.5, 1, 0.01, 1e8, cfg);
+  computeLayer2Signal(closes, 0.5, 0, null, 0.5, 0.5, 1, 0.01, 1e8, cfg);
 
 describe("wilderRsi", () => {
   it("returns null when there is not enough history to carry a reading", () => {

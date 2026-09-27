@@ -38,7 +38,7 @@ describe("RSI(7) long wick-guard", () => {
   it("blocks LONG when the entry bar's RSI(7) is above the threshold", () => {
     const hot = overextended(longCloses(), 10, 1.5);
     const cfg = { ...BASE_CFG, maxEmaStretchPct: 0, maxRsiLong: 78, rsiLongGuard: true };
-    const hotSignal = computeLayer2Signal(hot, 0.5, 0, null, 0.5, 1, 0.01, 1e8, cfg);
+    const hotSignal = computeLayer2Signal(hot, 0.5, 0, null, 0.5, 0.5, 1, 0.01, 1e8, cfg);
     if (hotSignal.side === "LONG") {
       // if this setup still reads LONG, the guard must have vetoed it
       expect(hotSignal.stretchBlocked).toBe(false);
@@ -55,7 +55,7 @@ describe("RSI(7) long wick-guard", () => {
     // trend stays down — SHORT must NOT be blocked by a hot RSI
     falling[falling.length - 1] = falling[falling.length - 1] + 12;
     const cfg = { ...BASE_CFG, maxEmaStretchPct: 0, maxRsiLong: 78, rsiLongGuard: true };
-    const s = computeLayer2Signal(falling, 0.5, 0, null, 0.5, 1, 0.01, 1e8, cfg);
+    const s = computeLayer2Signal(falling, 0.5, 0, null, 0.5, 0.5, 1, 0.01, 1e8, cfg);
     if (s.side === "SHORT") {
       expect(s.rsiLongBlocked).toBe(false);
     }
@@ -64,7 +64,7 @@ describe("RSI(7) long wick-guard", () => {
   it("guard disabled (rsiLongGuard=false) leaves signals untouched", () => {
     const hot = overextended(longCloses(), 10, 1.5);
     const cfg = { ...BASE_CFG, maxRsiLong: 78, rsiLongGuard: false };
-    const s = computeLayer2Signal(hot, 0.5, 0, null, 0.5, 1, 0.01, 1e8, cfg);
+    const s = computeLayer2Signal(hot, 0.5, 0, null, 0.5, 0.5, 1, 0.01, 1e8, cfg);
     expect(s.rsiLongBlocked).toBe(false);
   });
 });

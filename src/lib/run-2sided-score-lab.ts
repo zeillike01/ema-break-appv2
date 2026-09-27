@@ -86,6 +86,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { execSync } from "node:child_process";
 import { getCachedKlines, type CachedKline } from "./kline-cache";
+import { computeAtrPct } from "./mexc/indicators";
 import { loadL1Ticks, type L1PairRow, type L1Tick } from "./l1-archive";
 import {
   computeLayer2Signal,
@@ -441,6 +442,7 @@ async function main(): Promise<void> {
         flow,
         funding,
         atr,
+        computeAtrPct(bars.slice(from, i + 1), 14),
         range,
         spread,
         vol,

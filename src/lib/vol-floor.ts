@@ -37,9 +37,21 @@
  *   · `atrFloorPctLong` / `atrFloorPctShort`  per-side override, wins when > 0
  *   · an override of 0 does NOT mean "off" — it means "fall back to shared",
  *     which is what makes the shared knob usable as the global setting.
- *   · the quantity is the engine's own `metrics.atrPct` (Wilder-ish ATR(14) as
- *     % of close at the decision bar), the SAME number both books already
- *     pass into computeLayer2Signal and already persist as `atrPctAtEntry`.
+ *   · the quantity is the **15m** ATR% at the decision bar — `atrPct15m` in
+ *     computeLayer2Signal, computed by each engine as
+ *     `computeAtrPct(klines15m, 14)` (EMA-smoothed TR, seed TR[0]=high−low).
+ *     That is exactly the series the `rtL` calibration arms of
+ *     run-vol-floor-rejudge.ts measure.
+ *
+ *     ⚠⚠ DO NOT FEED THIS GATE `metrics.atrPct`. That parameter is a DIFFERENT
+ *     quantity: the Layer-1 tick's **1-minute** read (marketData fetches 1m
+ *     klines). Live, the two are an order of magnitude apart — the tick's
+ *     reading across all 30 tracked pairs is 0.057–0.391 (median 0.205) while
+ *     the 15m value for the same pairs is 0.24–1.60 (median 0.918). The first
+ *     version of this gate read the tick value, which put the armed 0.60 floor
+ *     ABOVE every pair's reading and blocked every long until the audit caught
+ *     it (see VOL_FLOOR_JOURNAL.md §7). `atrPct15m` is a REQUIRED parameter so
+ *     TypeScript forces every caller to state which ATR it means.
  *
  * FAIL-CLOSED, deliberately, and it is the one place this module diverges from
  * the chop gate's fail-open: when the floor is ARMED for a side and the ATR

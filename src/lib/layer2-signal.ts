@@ -939,6 +939,15 @@ export function computeLayer2Signal(
   flowBias: number,
   fundingRate: number | null | undefined,
   atrPct: number,
+  // ATR% of the DECISION TIMEFRAME (15m) — a DIFFERENT quantity from `atrPct`,
+  // which is the Layer-1 tick's 1m read (marketData fetches 1m klines; the
+  // stored value across all 30 pairs is 0.057–0.391, median 0.205, vs ~0.5–1.6
+  // for the same pairs on 15m). Required on purpose: the volatility floor is
+  // calibrated on 15m ATR% (src/lib/vol-floor.ts), and an earlier version of
+  // this gate read `atrPct` — which silently placed a 0.60 floor ABOVE every
+  // pair's reading and would have blacked out all longs. TypeScript now forces
+  // every caller to state which ATR it means.
+  atrPct15m: number,
   candleRangePct: number,
   spreadPct: number,
   vol24h: number,
@@ -1178,12 +1187,12 @@ export function computeLayer2Signal(
   // that cause and this gate is only ever responsible for blocks nothing else
   // caught. Same placement rationale as the RSI pullback band above.
   if (side) {
-    const vf = volFloorBlocks(atrPct, cfg, side);
+    const vf = volFloorBlocks(atrPct15m, cfg, side);
     if (vf.blocked) {
       reasons.push(
-        Number.isFinite(atrPct) && atrPct > 0
-          ? `ATR ${atrPct.toFixed(2)}% below the ${vf.floor}% volatility floor — dead tape, ${side} blocked`
-          : `ATR unreadable (${String(atrPct)}) with a ${vf.floor}% volatility floor armed — ${side} blocked (fail-closed)`,
+        Number.isFinite(atrPct15m) && atrPct15m > 0
+          ? `15m ATR ${atrPct15m.toFixed(2)}% below the ${vf.floor}% volatility floor — dead tape, ${side} blocked`
+          : `15m ATR unreadable (${String(atrPct15m)}) with a ${vf.floor}% volatility floor armed — ${side} blocked (fail-closed)`,
       );
       side = null;
       atrFloorBlocked = true;

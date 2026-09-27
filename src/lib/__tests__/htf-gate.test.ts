@@ -123,9 +123,9 @@ describe("funding policy scoring", () => {
   const closes = Array.from({ length: 60 }, () => 100);
 
   it("adds the aligned bonus without making funding mandatory", () => {
-    const neutral = computeLayer2Signal(closes, 0, 0, 0, 0, 0, 0.1, 1, DEFAULT_CONFIG);
-    const longAligned = computeLayer2Signal(closes, 0, 0, -0.0001, 0, 0, 0.1, 1, DEFAULT_CONFIG);
-    const shortAligned = computeLayer2Signal(closes, 0, 0, 0.0001, 0, 0, 0.1, 1, DEFAULT_CONFIG);
+    const neutral = computeLayer2Signal(closes, 0, 0, 0, 0, 0, 0, 0.1, 1, DEFAULT_CONFIG);
+    const longAligned = computeLayer2Signal(closes, 0, 0, -0.0001, 0, 0, 0, 0.1, 1, DEFAULT_CONFIG);
+    const shortAligned = computeLayer2Signal(closes, 0, 0, 0.0001, 0, 0, 0, 0.1, 1, DEFAULT_CONFIG);
 
     expect(longAligned.longScore).toBe(neutral.longScore + DEFAULT_CONFIG.fundingWeight);
     expect(longAligned.shortScore).toBe(neutral.shortScore);
@@ -136,17 +136,18 @@ describe("funding policy scoring", () => {
   });
 
   it("does not add a bonus for neutral or sub-threshold funding", () => {
-    const neutral = computeLayer2Signal(closes, 0, 0, 0, 0, 0, 0.1, 1, DEFAULT_CONFIG);
+    const neutral = computeLayer2Signal(closes, 0, 0, 0, 0, 0, 0, 0.1, 1, DEFAULT_CONFIG);
     const smallRate = computeLayer2Signal(
       closes,
       0,
       0,
       DEFAULT_CONFIG.fundingBonusThreshold / 2,
       0,
+0,
       0,
       0.1,
       1,
-      DEFAULT_CONFIG,
+      DEFAULT_CONFIG
     );
 
     expect(smallRate.longScore).toBe(neutral.longScore);
@@ -165,10 +166,11 @@ describe("funding policy scoring", () => {
       0,
       0.0001,
       0,
+0,
       0,
       0.1,
       1,
-      paper,
+      paper
     );
     const negativeFunding = computeLayer2Signal(
       bullishCloses,
@@ -176,10 +178,11 @@ describe("funding policy scoring", () => {
       0,
       -0.0001,
       0,
+0,
       0,
       0.1,
       1,
-      paper,
+      paper
     );
     const neutral = computeLayer2Signal(
       bullishCloses,
@@ -187,10 +190,11 @@ describe("funding policy scoring", () => {
       0,
       0,
       0,
+0,
       0,
       0.1,
       1,
-      resolvePaperConfig(null),
+      resolvePaperConfig(null)
     );
 
     expect(paper.fundingMode).toBe("off");
@@ -210,10 +214,11 @@ describe("funding policy scoring", () => {
       0,
       undefined,
       0,
+0,
       0,
       0.1,
       1,
-      resolvePaperConfig({ rsiLongGuard: false, maxEmaStretchPct: 0 }),
+      resolvePaperConfig({ rsiLongGuard: false, maxEmaStretchPct: 0 })
     );
 
     expect(result.side).toBe("LONG");
@@ -244,10 +249,11 @@ describe("funding policy scoring", () => {
       0,
       0.0001,
       0,
+0,
       0,
       0.1,
       1,
-      strict,
+      strict
     );
     const negativeFunding = computeLayer2Signal(
       bullishCloses,
@@ -255,10 +261,11 @@ describe("funding policy scoring", () => {
       0,
       -0.0001,
       0,
+0,
       0,
       0.1,
       1,
-      strict,
+      strict
     );
 
     expect(positiveFunding.longFundingBlocked).toBe(true);

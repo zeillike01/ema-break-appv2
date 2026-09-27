@@ -38,7 +38,7 @@ describe("LONG hard trend gate (longTrendGate, 2026-09-10)", () => {
     // Downtrend EMAs + heavy positive book/flow: longScore = -10 (EMA down)
     // + 0.9*22 (book) + 0.9*22 (flow) + 4 (tight spread) = 33.6 >= 8 and >=
     // shortScore + 2 — the OLD compensating model would enter this LONG.
-    const s = computeLayer2Signal(downCloses(), 0.9, 0.9, null, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    const s = computeLayer2Signal(downCloses(), 0.9, 0.9, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
     expect(s.longScore).toBeGreaterThanOrEqual(8);
     expect(s.side).toBeNull();
     expect(s.trendBlocked).toBe(true);
@@ -50,13 +50,13 @@ describe("LONG hard trend gate (longTrendGate, 2026-09-10)", () => {
     // to LONG; the tie must veto. The trend gate runs FIRST (before stretch/
     // RSI), so trendBlocked reports even though RSI would also be extreme.
     const flat = Array.from({ length: 60 }, () => 100);
-    const s = computeLayer2Signal(flat, 0.9, 0.9, null, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    const s = computeLayer2Signal(flat, 0.9, 0.9, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
     expect(s.side).toBeNull();
     expect(s.trendBlocked).toBe(true);
   });
 
   it("does not block LONG when EMA fast > EMA slow", () => {
-    const s = computeLayer2Signal(upCloses(), 0.5, 0.5, null, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    const s = computeLayer2Signal(upCloses(), 0.5, 0.5, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
     expect(s.side).toBe("LONG");
     expect(s.trendBlocked).toBe(false);
   });
@@ -65,14 +65,14 @@ describe("LONG hard trend gate (longTrendGate, 2026-09-10)", () => {
     // Uptrend EMAs + heavy seller flow → SHORT; with shortTrendGate disabled
     // the LONG gate alone must never block it.
     const cfg = resolveConfig({ ...BASE_CFG, shortTrendGate: false });
-    const s = computeLayer2Signal(upCloses(), -0.9, -0.9, null, 0.5, 0.4, 0.02, 1e8, cfg);
+    const s = computeLayer2Signal(upCloses(), -0.9, -0.9, null, 0.5, 0.5, 0.4, 0.02, 1e8, cfg);
     expect(s.side).toBe("SHORT");
     expect(s.trendBlocked).toBe(false);
   });
 
   it("gate disabled (longTrendGate=false) restores the old compensating behavior", () => {
     const cfg = resolveConfig({ ...BASE_CFG, longTrendGate: false });
-    const s = computeLayer2Signal(downCloses(), 0.9, 0.9, null, 0.5, 0.4, 0.02, 1e8, cfg);
+    const s = computeLayer2Signal(downCloses(), 0.9, 0.9, null, 0.5, 0.5, 0.4, 0.02, 1e8, cfg);
     expect(s.side).toBe("LONG");
     expect(s.trendBlocked).toBe(false);
   });
@@ -84,7 +84,7 @@ describe("SHORT hard trend gate mirror (shortTrendGate, 2026-09-10)", () => {
     // + 0.9*22 (book) + 0.9*22 (flow) + 4 (tight spread) = 33.6 >= 8 and
     // >= longScore + 2 — the old compensating model would short into a
     // rising EMA structure.
-    const s = computeLayer2Signal(upCloses(), -0.9, -0.9, null, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    const s = computeLayer2Signal(upCloses(), -0.9, -0.9, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
     expect(s.shortScore).toBeGreaterThanOrEqual(8);
     expect(s.side).toBeNull();
     expect(s.trendBlocked).toBe(true);
@@ -93,26 +93,26 @@ describe("SHORT hard trend gate mirror (shortTrendGate, 2026-09-10)", () => {
 
   it("blocks SHORT on an exact EMA tie (gate is emaFast < emaSlow, strict)", () => {
     const flat = Array.from({ length: 60 }, () => 100);
-    const s = computeLayer2Signal(flat, -0.9, -0.9, null, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    const s = computeLayer2Signal(flat, -0.9, -0.9, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
     expect(s.side).toBeNull();
     expect(s.trendBlocked).toBe(true);
   });
 
   it("does not block SHORT when EMA fast < EMA slow", () => {
-    const s = computeLayer2Signal(downCloses(), -0.5, -0.5, null, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    const s = computeLayer2Signal(downCloses(), -0.5, -0.5, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
     expect(s.side).toBe("SHORT");
     expect(s.trendBlocked).toBe(false);
   });
 
   it("does not touch LONG (mirror is side-specific)", () => {
-    const s = computeLayer2Signal(upCloses(), 0.9, 0.9, null, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    const s = computeLayer2Signal(upCloses(), 0.9, 0.9, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
     expect(s.side).toBe("LONG");
     expect(s.trendBlocked).toBe(false);
   });
 
   it("gate disabled (shortTrendGate=false) restores the old compensating behavior", () => {
     const cfg = resolveConfig({ ...BASE_CFG, shortTrendGate: false });
-    const s = computeLayer2Signal(upCloses(), -0.9, -0.9, null, 0.5, 0.4, 0.02, 1e8, cfg);
+    const s = computeLayer2Signal(upCloses(), -0.9, -0.9, null, 0.5, 0.5, 0.4, 0.02, 1e8, cfg);
     expect(s.side).toBe("SHORT");
     expect(s.trendBlocked).toBe(false);
   });

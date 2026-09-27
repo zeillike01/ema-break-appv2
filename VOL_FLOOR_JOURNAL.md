@@ -110,12 +110,13 @@ Two cautions stand against it, both recorded before the week rather than after:
 - **Config shape mirrors the chop gate**: shared floor + nullable per-side overrides, where an override of
   `0`/`null` means *inherit the shared floor*, **never** "off for this side". Getting that backwards would
   silently disarm a side; a dedicated spec pins it.
-- **THE CALIBRATION SUBTLETY — read before changing the number.** The engine's `metrics.atrPct` is
-  `computeAtrPct` = `atr(candles,14)` = **ema(TR,14)**, seed `tr[0] = high−low`. The backtest's `minAtrPct`
-  gate reads `atrPctSeries` = **Wilder**-smoothed (seed = mean of TR[1..14], then (13·prev+TR)/14). These
-  are *different series*, so a floor measured on one does not automatically mean the same thing on the
-  other. `run-vol-floor-rejudge.ts` therefore carries a `runtime` arm family calibrated on the exact
-  series the engines read:
+- **THE CALIBRATION SUBTLETY — read before changing the number.** The shipped gate reads the **15m** ATR%
+  computed as `computeAtrPct(klines15m, 14)` = `atr(candles,14)` = **ema(TR,14)**, seed `tr[0] = high−low`.
+  The backtest's `minAtrPct` gate reads `atrPctSeries` = **Wilder**-smoothed (seed = mean of TR[1..14],
+  then (13·prev+TR)/14). These are *different smoothing*, so a floor measured on one does not
+automatically mean the same thing on the other. `run-vol-floor-rejudge.ts` therefore carries a `runtime`
+  arm family calibrated on exactly that construction (and per §7 the first version of the wiring got the
+  **interval** wrong too — that was the more dangerous of the two traps):
 
   | runtime ATR% floor (longs) | n | net R | maxDD(R) | LONG | compounded |
   |---|---|---|---|---|---|
@@ -187,8 +188,72 @@ bun convex run strategyEngine:updateConfig '{"book":"live","atrFloorPctLong":nul
 - **promotion bar:** **NOT met and not claimed** (best |t| = 0.82 vs the required 2). Armed deliberately as
   an uncertified positive for a forward test — see §3, and the operator's explicit decision.
 - **checks at arming:** `bun convex dev --once` → functions ready 23:12:26 · `bun tsc -b --noEmit` clean ·
-  `bun test` **962 passing / 64 files** (947 + the 15 new vol-floor specs) · both config rows read back
+  `bun test` **964 passing / 64 files** (947 + the 17 new vol-floor specs) · both config rows read back
   `atrFloorPct 0 / atrFloorPctLong 0.6 / atrFloorPctShort null`.
-- **shipped state:** **ARMED on paper AND live** (2026-09-27). Code: `src/lib/vol-floor.ts` +
-  `volFloorBlocks` inside `computeLayer2Signal` + `atrFloorPct*` in `StrategyConfig`/schema/`updateConfig`/
-  the config panel. Nothing else about either engine changed.
+- **shipped state:** **ARMED on paper AND live** (2026-09-27), re-armed on the CORRECTED basis at 23:26 —
+  see §7, which supersedes the first arming. Code: `src/lib/vol-floor.ts` + `volFloorBlocks` inside
+  `computeLayer2Signal` + `atrFloorPct*` in `StrategyConfig`/schema/`updateConfig`/the config panel.
+
+---
+
+## 7. SELF-AUDIT — the gate was armed against the WRONG ATR (found and fixed 2026-09-27)
+
+**The defect.** The gate's first version read `metrics.atrPct` — which is the **Layer-1 tick's 1-minute
+ATR%**, not the 15m quantity the floor was measured on. `marketData.ts` fetches `1m` klines and writes
+`atrPct: computeAtrPct(klines, 14)`, and that is the only writer of the tick the engines read.
+
+**Measured, live, after the fact** (the numbers that made the mistake undeniable):
+
+| quantity | range across the 30 tracked pairs | median |
+|---|---|---|
+| stored tick `atrPct` (1m) — **what the gate read** | 0.057 – 0.391 | **0.205** |
+| `computeAtrPct(klines15m, 14)` — **what the floor was measured on** | 0.24 – 1.60 | **0.918** |
+
+So an armed floor of **0.60 sat above every pair's reading**. The intended filter ("drop the calm third of
+longs") became "block every long".
+
+**It fired in production.** One block was recorded in the ~13-minute window it was armed, on the 23:18 entry
+tick — and the stored reason string is the proof: `ATR 0.25% below the 0.6% volatility floor — dead tape,
+LONG blocked`. VIRTUAL's **15m** ATR is above 0.60, so the corrected gate would have **allowed** that entry.
+Net cost of the bug: one skipped VIRTUAL long. It was caught before a full cluster ran.
+
+**Root cause of my error:** I read the ledger's persisted `atrPctAtEntry` (≈0.8, 15m-scale) and *assumed*
+`metrics.atrPct` was the same number on 15m bars. I never checked which interval fed the tick. The ledger
+field and the gate's input are different quantities.
+
+**The fix — structural, not a patch.** `atrPct15m` is now a **required** parameter of
+`computeLayer2Signal`, sitting directly after `atrPct`, so TypeScript refuses to compile any caller that has
+not stated which ATR it means. Both engines pass `computeAtrPct(klines15m, 14)` — the exact construction
+the `rtL` calibration arms measure — and both lab call sites (`lab-replay`, `run-2sided-score-lab`) pass a
+real 15m ATR from the same window they already slice. 18 older test call sites were updated too (mirroring
+each call's own ATR value, so their semantics are unchanged), and a **regression test** pins the invariant:
+sweeping the 1m input across its whole live range cannot change the floor's verdict, while divergent 1m/15m
+readings make the gate follow the 15m one in both directions.
+
+**Two more things the audit caught:**
+- the §4 claim that the calibration was "the exact series the engines read" was **false when written** and
+  is only true as of the fix — the `rtL` arms were right; the wiring was wrong;
+- `lab-replay.ts` builds its "no guards" replay from the LIVE paper config, so an armed floor leaked into
+  the lab that exists to strip guards. It is now explicitly stripped there (the same class of silent drift
+  this repo's journals keep flagging).
+
+**Pre-re-arm verification (the check that should have run before the FIRST arming):**
+
+```
+median 15m ATR% across 30 pairs = 0.918
+blocked at the 0.60 floor (6/30): BTC 0.24 · ETH 0.32 · HYPE 0.38 · SOL 0.53 · LINK 0.57 · XRP 0.58
+allowed (24/30)
+```
+
+That is a selective filter, not a blackout — and it matches the 6-month cohort split (the floor removes
+roughly a third of longs).
+
+**⚠ NEW BEHAVIOURAL CONSEQUENCE FOR THE WEEK — please confirm this is intended.** The blocked set is
+dominated by **majors**: BTC, ETH, SOL, XRP, LINK, HYPE. On the long side the floor is effectively
+*"trade alts, not majors"*. That follows directly from the measurement (majors genuinely run a lower 15m
+ATR), but it is a real portfolio consequence the operator should sanction rather than discover at week's
+end. If it is not wanted, the lever is the per-side override on a different basis (e.g. a per-pair ATR
+floor) rather than a single global number.
+
+**Audit corpus:** `bun tsc -b --noEmit` clean · `bun test` **964 passing / 64 files** ·
+`bun convex dev --once` functions ready 23:25:44 (the corrected call sites).

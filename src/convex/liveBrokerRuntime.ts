@@ -42,6 +42,7 @@ Object.assign(api.liveEngine, {
 });
 import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEngine";
 import { fetchKlines, fetchHtfTrend1hRaw, fetchHtfTrend4hRaw, htfVerdictOf, fetchTickerPrice, fetchAllTickers } from "../lib/mexc/mexcFetchers";
+import { computeAtrPct } from "../lib/mexc/indicators";
 import { newestClosedBarOpen } from "./htfCache";
 import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
@@ -1568,7 +1569,7 @@ async function processPairLive(
       return { pair, result: `${pair}: skip (no closed bar)`, entered: false };
     }
     const entrySession = sessionOf(signalBarTime);
-    const signal = computeLayer2Signal(closes, metrics.imbalance, metrics.flowBias, resolveFundingRate(metrics.fundingRate, metrics.fundingValid), metrics.atrPct, metrics.candleRangePct, metrics.spreadPct, metrics.vol24h, cfg);
+    const signal = computeLayer2Signal(closes, metrics.imbalance, metrics.flowBias, resolveFundingRate(metrics.fundingRate, metrics.fundingValid), metrics.atrPct, computeAtrPct(klines, 14), metrics.candleRangePct, metrics.spreadPct, metrics.vol24h, cfg);
     if (!signal.side) {
       return {
         pair,
@@ -2041,6 +2042,7 @@ async function recordPendingAnchor(
     metrics.flowBias,
     resolveFundingRate(metrics.fundingRate, metrics.fundingValid),
     metrics.atrPct,
+    computeAtrPct(klines, 14),
     metrics.candleRangePct,
     metrics.spreadPct,
     metrics.vol24h,
