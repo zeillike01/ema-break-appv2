@@ -38,7 +38,13 @@ import { Activity, ArrowUpRight, Brain, ListOrdered, Loader2, Square, Zap } from
 
 const START_BALANCE = 150;
 const PAGE_SIZE = 20;
-const FRESH_METRICS_MAX_AGE_MS = 8 * 60_000;
+// Freshness bar must clear the L1 tick's ACTUAL cadence (2026-09-27): the
+// layer1 tick fires every 15 min (bar-aligned, measured 192 rows/48h), so an
+// 8-minute threshold flagged "data stale" for ~half of every cycle on a
+// healthy engine. 17 min = cadence + 2 min processing margin — still catches
+// a genuinely stalled cron (flags by ~two missed ticks) without crying wolf
+// between normal fires.
+const FRESH_METRICS_MAX_AGE_MS = 17 * 60_000;
 
 const ageLabel = (at: number | undefined, now: number) => {
   if (!at) return "not seen";
