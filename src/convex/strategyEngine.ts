@@ -345,6 +345,12 @@ export const updateConfig = mutation({
     chopGateFloor: v.optional(v.number()),
     chopGateFloorLong: v.optional(v.union(v.null(), v.number())),
     chopGateFloorShort: v.optional(v.union(v.null(), v.number())),
+    // Volatility floor (2026-09-27, armed paper + live): block a side when the
+    // decision bar's ATR% is below the floor. Shared + per-side overrides
+    // (nullable = inherit the shared value, NOT "off"). See src/lib/vol-floor.ts.
+    atrFloorPct: v.optional(v.number()),
+    atrFloorPctLong: v.optional(v.union(v.null(), v.number())),
+    atrFloorPctShort: v.optional(v.union(v.null(), v.number())),
     // Short flow gate (2026-09-09, paper + live): SHORT needs flowBias < 0.
     shortFlowGate: v.optional(v.boolean()),
     // Hard EMA trend gates (2026-09-10, paper + live): LONG requires

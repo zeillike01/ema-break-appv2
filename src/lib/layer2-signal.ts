@@ -18,6 +18,7 @@
  */
 
 import { UBI_GATE_LONG_MAX } from "./h4-shadow";
+import { volFloorBlocks } from "./vol-floor";
 import { wilderRsi } from "./wilder-rsi";
 
 // Re-exported so every existing importer keeps resolving it from here.
@@ -114,6 +115,20 @@ export interface StrategyConfig {
   chopGateFloor: number;               // shared ER floor, both sides (0.25)
   chopGateFloorLong: number | null;    // per-side override; null = shared
   chopGateFloorShort: number | null;   // per-side override; null = shared
+  // ── 15m VOLATILITY FLOOR (2026-09-27, user decision) ──────────────────
+  // Block a side when the decision bar's own ATR% is below the floor — the
+  // "dead tape" veto. Same shape as the chop gate's per-side floor: a shared
+  // `atrFloorPct` with optional per-side overrides (0/null = off; an override
+  // of 0 means "fall back to shared", NOT "off"). ARMED on both books
+  // 2026-09-27 for a forward test — see src/lib/vol-floor.ts for the
+  // measurement, the honest "uncertified positive" state, and the fail-closed
+  // convention. Measured on the 6-month anchor: LONG-only 0.60–0.65% removes a
+  // losing long cohort (−56.2R over 693 trades) while every SHORT-side floor
+  // removes trades that were making money (+16.2R), which is why the shipped
+  // configuration is longs-only.
+  atrFloorPct: number;                 // shared floor, 0 = off
+  atrFloorPctLong: number | null;      // per-side override; null = shared
+  atrFloorPctShort: number | null;     // per-side override; null = shared
   // CHASE GUARD (2026-09-07, LIVE only): when the live position cap delays an
   // entry, the bot remembers the FIRST signal per pair (price + bar time) and
   // refuses to enter later if price has drifted too far from that setup
@@ -436,6 +451,14 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   chopGateFloor: 0.25,
   chopGateFloorLong: null,
   chopGateFloorShort: null,
+  // Volatility floor (2026-09-27): the SHARED knob defaults OFF so a config
+  // row that never set it behaves exactly as before this feature existed; the
+  // armed state lives in each book's own stored row (paper "ema-momentum" +
+  // live "live" both carry atrFloorPctLong = 0.60). Deliberate: a default-on
+  // gate would silently arm every book and every test that spreads defaults.
+  atrFloorPct: 0,
+  atrFloorPctLong: null,
+  atrFloorPctShort: null,
   // Chase-guard defaults: skip cap-delayed entries whose price has moved more
   // than 0.5% away from the first signal, or whose first signal is older than
   // 120 minutes (8 x 15m candles). Backtested over 227 closed paper trades:
@@ -621,6 +644,12 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     chopGateFloor: c.chopGateFloor ?? DEFAULT_CONFIG.chopGateFloor,
     chopGateFloorLong: c.chopGateFloorLong ?? DEFAULT_CONFIG.chopGateFloorLong,
     chopGateFloorShort: c.chopGateFloorShort ?? DEFAULT_CONFIG.chopGateFloorShort,
+    atrFloorPct: c.atrFloorPct ?? DEFAULT_CONFIG.atrFloorPct,
+    // null is a MEANINGFUL value here ("inherit the shared floor"), so it must
+    // survive resolution — `?? default` on a stored null would have flipped the
+    // per-side knob to the default and silently re-armed/disarmed a side.
+    atrFloorPctLong: c.atrFloorPctLong === undefined ? DEFAULT_CONFIG.atrFloorPctLong : c.atrFloorPctLong,
+    atrFloorPctShort: c.atrFloorPctShort === undefined ? DEFAULT_CONFIG.atrFloorPctShort : c.atrFloorPctShort,
     chaseGuardEnabled: c.chaseGuardEnabled ?? DEFAULT_CONFIG.chaseGuardEnabled,
     maxSignalDriftPct: c.maxSignalDriftPct ?? DEFAULT_CONFIG.maxSignalDriftPct,
     signalMaxAgeMin: c.signalMaxAgeMin ?? DEFAULT_CONFIG.signalMaxAgeMin,
@@ -901,6 +930,7 @@ export interface SignalResult {
   rsiLongBlocked: boolean; // RSI(7) wick-guard veto fired (long side only)
   rsiPullbackBlocked: boolean; // RSI pullback band veto fired (either side)
   trendBlocked: boolean;   // hard EMA trend gate fired (either side)
+  atrFloorBlocked: boolean; // 15m ATR% volatility floor fired (either side)
 }
 
 export function computeLayer2Signal(
@@ -1092,6 +1122,7 @@ export function computeLayer2Signal(
   let rsiLongBlocked = false;
   let rsiPullbackBlocked = false;
   let trendBlocked = false;
+  let atrFloorBlocked = false;
   if (longScore >= cfg.minScore && longScore >= shortScore + cfg.minGap && blockers.length === 0 && !longFundingBlocked) {
     side = "LONG";
   } else if (shortScore >= cfg.minScore && shortScore >= longScore + cfg.minGap && blockers.length === 0 && !shortFundingBlocked) {
@@ -1142,6 +1173,22 @@ export function computeLayer2Signal(
     side = null;
     stretchBlocked = true;
   }
+  // 15m VOLATILITY FLOOR (2026-09-27) runs LAST, after every setup-quality
+  // veto, so a trade already rejected for a specific cause keeps reporting
+  // that cause and this gate is only ever responsible for blocks nothing else
+  // caught. Same placement rationale as the RSI pullback band above.
+  if (side) {
+    const vf = volFloorBlocks(atrPct, cfg, side);
+    if (vf.blocked) {
+      reasons.push(
+        Number.isFinite(atrPct) && atrPct > 0
+          ? `ATR ${atrPct.toFixed(2)}% below the ${vf.floor}% volatility floor — dead tape, ${side} blocked`
+          : `ATR unreadable (${String(atrPct)}) with a ${vf.floor}% volatility floor armed — ${side} blocked (fail-closed)`,
+      );
+      side = null;
+      atrFloorBlocked = true;
+    }
+  }
 
   return {
     side,
@@ -1157,6 +1204,7 @@ export function computeLayer2Signal(
     rsiLongBlocked,
     rsiPullbackBlocked,
     trendBlocked,
+    atrFloorBlocked,
   };
 }
 

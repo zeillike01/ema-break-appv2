@@ -51,6 +51,7 @@ import type { Kline } from "./types";
 import { getCachedKlines, type CachedKline } from "./kline-cache";
 import { runBacktest, atrPctSeries, type BacktestConfig } from "./backtest";
 import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
+import { atr } from "./mexc/indicators";
 
 const WINDOW_START = Date.parse("2026-03-20T00:00:00Z");
 const WINDOW_END = Date.parse("2026-09-20T00:00:00Z");
@@ -70,12 +71,37 @@ const R_POINTS = SL_PCT * 50;
  * arms are run through the `entryVeto` hook against the same `atrPctSeries` the
  * engine's own gate reads and with the same fail-CLOSED convention on warm-up.
  */
-type Arm = { label: string; floor: number; sides: "both" | "LONG" | "SHORT" };
+/**
+ * The ATR% the ENGINES read, per bar — NOT the same series as the backtest gate.
+ * `metrics.atrPct` comes from `computeAtrPct` = `atr(candles,14)` = **ema(TR,14)**
+ * with tr[0] = high−low, seeded at bar 0. `atrPctSeries` (the backtest's
+ * `minAtrPct` gate) is **Wilder**-smoothed: seed = mean(TR[1..14]), then
+ * (13·prev + TR)/14. Different smoothing, different lag, so a floor measured on
+ * one does NOT mean the same thing on the other — the shipped threshold has to
+ * be calibrated on the runtime series, which is what the `runtime` arms below
+ * are for. (Re-implemented per bar rather than sliced at each bar so one pass
+ * covers every trade; identical to computeAtrPct at the last bar.)
+ */
+function runtimeAtrPctSeries(bars: Kline[]): number[] {
+  const a = atr(bars, 14);
+  return bars.map((b, i) => (Number.isFinite(a[i]!) && b.close > 0 ? (a[i]! / b.close) * 100 : NaN));
+}
+
+type Arm = { label: string; floor: number; sides: "both" | "LONG" | "SHORT"; atr?: "wilder" | "runtime" };
 const ARMS: Arm[] = [
   { label: "anchor", floor: 0, sides: "both" },
   ...[0.45, 0.50, 0.55, 0.60, 0.65, 0.75].map<Arm>((f) => ({ label: `both ${f.toFixed(2)}`, floor: f, sides: "both" })),
   ...[0.50, 0.55, 0.60, 0.65, 0.75].map<Arm>((f) => ({ label: `LONG ${f.toFixed(2)}`, floor: f, sides: "LONG" })),
   ...[0.50, 0.60].map<Arm>((f) => ({ label: `SHORT ${f.toFixed(2)}`, floor: f, sides: "SHORT" })),
+  // ── The arms the SHIPPED gate is calibrated against ──────────────────────
+  // Same veto, read off the series the engines actually pass into
+  // computeLayer2Signal (ema-smoothed TR), longs only.
+  ...[0.45, 0.55, 0.60, 0.70, 0.80, 0.90, 1.00].map<Arm>((f) => ({
+    label: `rtL ${f.toFixed(2)}`,
+    floor: f,
+    sides: "LONG",
+    atr: "runtime",
+  })),
 ];
 
 const BASE: Partial<BacktestConfig> = {
@@ -171,7 +197,7 @@ async function main(): Promise<void> {
 
   const since15 = WINDOW_START - WARMUP_15M_BARS * BAR_MS;
   const since4h = WINDOW_START - WARMUP_4H_BARS * 4 * 3_600_000;
-  const data = new Map<string, { k15: Kline[]; k4h: Kline[]; atrPct: number[] }>();
+  const data = new Map<string, { k15: Kline[]; k4h: Kline[]; atrPct: number[]; rtAtrPct: number[] }>();
   for (const pair of SEP11_25_SNAPSHOT) {
     try {
       const [b15, b4h] = await Promise.all([
@@ -180,7 +206,7 @@ async function main(): Promise<void> {
       ]);
       const k15 = toK(b15), k4h = toK(b4h);
       if (k15.length < 200 || k4h.length < 90) continue;
-      data.set(pair, { k15, k4h, atrPct: atrPctSeries(k15) });
+      data.set(pair, { k15, k4h, atrPct: atrPctSeries(k15), rtAtrPct: runtimeAtrPctSeries(k15) });
     } catch { /* skip */ }
   }
   console.log(`loaded ${data.size}/${SEP11_25_SNAPSHOT.length} pairs · ${((Date.now() - t0) / 1000).toFixed(1)}s\n`);
@@ -197,9 +223,12 @@ async function main(): Promise<void> {
               ...BASE,
               // Same read, same fail-closed warm-up rule as the engine's own
               // volGateAllows — just restricted to one side.
-              entryVeto: (ctx) =>
-                ctx.side === arm.sides &&
-                !(Number.isFinite(d.atrPct[ctx.signalIndex]!) && d.atrPct[ctx.signalIndex]! >= arm.floor),
+              entryVeto: (ctx) => {
+                if (ctx.side !== arm.sides) return false;
+                const series = arm.atr === "runtime" ? d.rtAtrPct : d.atrPct;
+                const v = series[ctx.signalIndex]!;
+                return !(Number.isFinite(v) && v >= arm.floor);
+              },
             };
       const res = runBacktest(d.k15, d.k4h, cfg);
       for (const t of res.trades) {

@@ -867,8 +867,9 @@ The honest promotion reading, both statistics quoted:
 | both 0.60 *(the 09-21 arm)* | −0.000, t = −0.00 | +0.175, t = 0.32 |
 | LONG 0.65 | +0.012, t = 0.47 | +0.279, t = 0.82 |
 
-**No arm reaches \|t\| ≥ 2 on either statistic**, so the gate does not earn an armed state on this
-evidence — same conclusion as 09-21, reached by the right route this time. What changes is the reason:
+**No arm reaches \|t\| ≥ 2 on either statistic**, so the gate is *not certified* on this evidence — and
+what changes is the *reason*. It is not that the gate does nothing (the 09-21 reading); it is that a
++0.28 R/day effect is unprovable against day-level noise of SE ≈ 0.34 R/day at this sample size:
 the floor is not a null, it is an **uncertified positive** whose mechanism is visible, whose removed
 cohort is unambiguously negative, and whose drawdown behaviour is unchanged-to-better. Day-level variance
 (SE ≈ 0.34 R/day on ~184 days) simply swamps a +0.28 R/day effect.
@@ -881,7 +882,15 @@ step back from the edge — and it needs a config change that does not exist yet
 a per-side floor would be a new field, plus panel wiring).
 
 **Kept:** `src/lib/run-vol-floor-rejudge.ts`, `src/lib/run-stop-width-sweep.ts`, and this addendum.
-**Not armed. No engine, config or book behaviour changed.**
+
+**SUPERSEDED AT ARM TIME (2026-09-27, later the same session):** on this evidence — an uncertified
+positive whose previous rejection reason was invalid — the operator directed that the floor be **armed on
+both books** as a forward test ("better to have fewer trades that have quality"). Shipped state is
+**LONG-only 0.60**: `atrFloorPct 0` / `atrFloorPctLong 0.60` / `atrFloorPctShort null` on both the paper
+and live config rows. Enforced in `computeLayer2Signal` (shared by both engines) via
+`src/lib/vol-floor.ts`. **See `VOL_FLOOR_JOURNAL.md`** for the arm-time pre-registration, the runtime-ATR
+calibration table, the scorecard, and the one-call rollback — that file is now the live record for this
+gate; this journal section is the measurement trail that led to it.
 
 ### Side finding — the stop is NOT the problem (`run-stop-width-sweep.ts`)
 

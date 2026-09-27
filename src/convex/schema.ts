@@ -701,6 +701,13 @@ const schema = defineSchema(
       // shared floor), same pattern as shortTakeProfitPct.
       chopGateFloorLong: v.optional(v.union(v.null(), v.number())),
       chopGateFloorShort: v.optional(v.union(v.null(), v.number())),
+      // 15m VOLATILITY FLOOR (2026-09-27, armed on both books): block a side
+      // when the decision bar's own ATR% is below the floor. Shared knob plus
+      // per-side overrides, the chop-gate pattern (nullable = "inherit the
+      // shared floor"). Shipped config is longs-only 0.60; see src/lib/vol-floor.ts.
+      atrFloorPct: v.optional(v.number()),
+      atrFloorPctLong: v.optional(v.union(v.null(), v.number())),
+      atrFloorPctShort: v.optional(v.union(v.null(), v.number())),
       // Weighted-vote model (2026-09-08): strong tells (thin zones, bullish
       // divergence) weigh advisorStrongWeight; weak tells (RSI/OBV bearish
       // divergence) weigh advisorWeakWeight. Both = 1 = uniform.

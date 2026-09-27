@@ -147,6 +147,15 @@ const FIELDS: FieldDef[] = [
   { key: "chopGateFloor", label: "Chop gate ER floor (shared)", type: "number", min: 0, max: 1, step: 0.05, group: "Filters" },
   { key: "chopGateFloorLong", label: "Chop floor · long (blank = shared)", type: "number", min: 0, max: 1, step: 0.05, group: "Filters", emptyIsNull: true },
   { key: "chopGateFloorShort", label: "Chop floor · short (blank = shared)", type: "number", min: 0, max: 1, step: 0.05, group: "Filters", emptyIsNull: true },
+  // 15m VOLATILITY FLOOR (2026-09-27, ARMED on both books): block a side when
+  // the decision bar's own ATR% is below the floor — the "dead tape" veto.
+  // There is NO enable toggle: 0 in the shared field means off, and a per-side
+  // field overrides the shared one (blank = inherit it, same as the chop gate).
+  // Shipped state is longs-only 0.60, the point inside the measured plateau
+  // (LONG 0.50–0.65 all positive; 0.75 collapses), NOT the nominal maximum.
+  { key: "atrFloorPct", label: "Volatility floor · ATR% (0 = off)", type: "number", min: 0, max: 3, step: 0.05, group: "Filters", suffix: "%" },
+  { key: "atrFloorPctLong", label: "ATR floor · long (blank = shared)", type: "number", min: 0, max: 3, step: 0.05, group: "Filters", suffix: "%", emptyIsNull: true },
+  { key: "atrFloorPctShort", label: "ATR floor · short (blank = shared)", type: "number", min: 0, max: 3, step: 0.05, group: "Filters", suffix: "%", emptyIsNull: true },
   // Chase guard (2026-09-07, LIVE only): cap-delayed entries skip when price
   // drifted past maxSignalDriftPct from the pair's first signal, or that
   // signal is older than signalMaxAgeMin. Paper ignores both.

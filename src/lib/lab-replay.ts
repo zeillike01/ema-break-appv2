@@ -313,7 +313,20 @@ export async function buildBaseBars(verbose = false): Promise<BuildReport> {
   const fwdMs = FWD_BARS * 15 * 60_000;
 
   // Guards-off twin of the shipped config: identical except the two vetoes.
-  const cfgNoGuards: StrategyConfig = { ...cfg, maxEmaStretchPct: 0, rsiLongGuard: false };
+  // "No guards" must mean no guards. `cfg` is loaded from the LIVE paper config
+  // row (see loadConfig), so any gate armed there leaks into this replay unless
+  // it is stripped here — and a lab whose inputs silently change stops being
+  // comparable to its own journal. 2026-09-27: the volatility floor
+  // (`atrFloorPct*`, armed longs-only 0.60 on both books that day) joined the
+  // list for exactly that reason.
+  const cfgNoGuards: StrategyConfig = {
+    ...cfg,
+    maxEmaStretchPct: 0,
+    rsiLongGuard: false,
+    atrFloorPct: 0,
+    atrFloorPctLong: null,
+    atrFloorPctShort: null,
+  };
 
   const bars: BaseBar[] = [];
   let scored = 0;
