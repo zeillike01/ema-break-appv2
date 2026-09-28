@@ -4,6 +4,7 @@
  *
  *   # engine pass (6 months, audited backtest entries):
  *   bun run src/lib/run-daily-advisor-lab.ts
+ *   bun run src/lib/run-daily-advisor-lab.ts --indicator=stochrsi
  *
  *   # book pass (recorded paper book via stdin, fresh window):
  *   bun convex data paperTrades --limit 3000 --format jsonLines \
@@ -18,10 +19,17 @@
  * fails OPEN, params overridable, pure module. `wilderRsi` is the repo's RSI
  * (same recursion as the wick guard; null when the series is short).
  *
- * What is swept: for periods {7,14,21,28} and bands at 5-point steps, the
- * last CLOSED daily bar's RSI at each entry — cohorts per side, day-paired
- * t (cohort − rest), matched-random-deletion placebo, and (book mode) a
- * volume-matched RANDOM-BLOCK control for the DD read. Promotion bar (repo
+ * What is swept (--indicator=rsi, default): for periods {7,14,21,28} and bands
+ * at 5-point steps, the last CLOSED daily bar's RSI at each entry — cohorts
+ * per side, day-paired t (cohort − rest), matched-random-deletion placebo, and
+ * (book mode) a volume-matched RANDOM-BLOCK control for the DD read.
+ *
+ * What is swept (--indicator=stochrsi, 2026-09-28): StochRSI %K/%D on the last
+ * closed daily bar over rsiPeriod {7,14,21} × stochPeriod {14,21}, using the
+ * SHIPPED stochRsiSeries from htf-advisor.ts (the function behind
+ * advisorStochRsiEnabled) so the daily read cannot drift from the book's 4H
+ * definition. Bands at 5-point steps PLUS saturation rails (90/10, 95/5 —
+ * StochRSI pins at the rails more than RSI), and a %K/%D cross-state read. Promotion bar (repo
  * standard): ≥30 rows AND day-paired |t| ≥ 2.5 AND placebo p ≤ 0.05.
  *
  * CAUSALITY: a daily bar closes at 00:00 UTC. RSI(t) = wilderRsi over daily
@@ -36,6 +44,7 @@
  */
 
 import { wilderRsi } from "./wilder-rsi";
+import { stochRsiSeries } from "./htf-advisor";
 import type { Kline } from "./types";
 import { getCachedKlines, type CachedKline } from "./kline-cache";
 import { runBacktest, type BacktestConfig } from "./backtest";
@@ -45,6 +54,23 @@ import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 const PERIODS = [7, 14, 21, 28] as const;
 /** Band edges swept, 5-point steps (no 0/100 — they select everything). */
 const EDGES = [20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80];
+
+// ── StochRSI sweep grid (2026-09-28, --indicator=stochrsi) ─────────────────
+// Reuses the SHIPPED stochRsiSeries from htf-advisor.ts (the exact function
+// behind advisorStochRsiEnabled / advisorStochRsiUseD) so the daily read cannot
+// drift from the book's 4H implementation. Classic 14/14/3/3 is the shipped
+// default; %K smoothing held at 3 (the 4H advisor's own setting).
+const STOCH_RSI_PERIODS = [7, 14, 21] as const;
+const STOCH_PERIODS = [14, 21] as const;
+const STOCH_K_SMOOTH = 3;
+const STOCH_D_SMOOTH = 3;
+// StochRSI pins at the rails far more often than RSI (it is a stochastic of a
+// bounded series), so the sweep adds saturation extremes the RSI sweep lacks.
+const STOCH_EDGES = [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95];
+/** A %K/%D cross is "fresh" if it happened within this many closed daily bars. */
+const STOCH_CROSS_FRESH_BARS = 3;
+const stochKey = (rp: number, sp: number) => `${rp}/${sp}`;
+const STOCH_KEYS = STOCH_RSI_PERIODS.flatMap((rp) => STOCH_PERIODS.map((sp) => stochKey(rp, sp)));
 
 // ── Engine window (identical to run-structure-6m / backtest:6m) ─────────────
 const WINDOW_START = Date.parse("2026-03-20T00:00:00Z");
@@ -87,6 +113,10 @@ type Row = {
   /** Last-closed daily RSI at entry, per period. A missing period entry =
    *  no causal reading (fail-open, excluded from that period's sweep). */
   rsiByPeriod: Map<number, number>;
+  /** StochRSI readings on the last closed daily bar: keyed by
+   *  `${rsiPeriod}/${stochPeriod}` — 2026-09-28 sweep. k = %K, d = %D.
+   *  Missing entry = no causal reading (fail-open). */
+  stochByCfg: Map<string, { k: number; d: number; kPrev: number; dPrev: number }>;
 };
 const newRow = (pair: string, side: "LONG" | "SHORT", entryTime: number, r: number): Row => ({
   pair,
@@ -95,6 +125,7 @@ const newRow = (pair: string, side: "LONG" | "SHORT", entryTime: number, r: numb
   r,
   day: Math.floor(entryTime / DAY_MS),
   rsiByPeriod: new Map(),
+  stochByCfg: new Map(),
 });
 
 const num = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : "  —  ");
@@ -173,14 +204,16 @@ function printCohort(label: string, cohort: Row[], all: Row[]): void {
   const rAvg = avg(rest);
   const { t, days } = pairedT(cohort, rest);
   const p = placebo(all, cohort.length, t);
-  const barOk = cohort.length >= MIN_ROWS && Math.abs(t) >= T_BAR && days >= MIN_BLOCKS;
+  const nOk = cohort.length >= MIN_ROWS;
+  const tOk = Math.abs(t) >= T_BAR;
   const pOk = Number.isFinite(p) && p <= 0.05;
+  const blocksOk = days >= MIN_BLOCKS;
   console.log(
     `    ${label.padEnd(22)} n=${String(cohort.length).padStart(4)}  R/t ${r3(cAvg).padStart(7)}  vs rest ${r3(rAvg).padStart(7)}  Δ ${r3(cAvg - rAvg).padStart(7)}  ` +
       `t ${num(t).padStart(6)} (${String(days).padStart(3)}d)  p ${num(p, 3).padStart(5)}` +
-      (barOk && pOk && days >= MIN_BLOCKS ? "   <<< CLEARS BOTH BARS" : ""),
+      (nOk && tOk && pOk && blocksOk ? "   <<< CLEARS BOTH BARS" : ""),
   );
-  if (barOk && pOk && days < MIN_BLOCKS)
+  if (nOk && tOk && pOk && !blocksOk)
     console.log(`      ↳ |t| and placebo clear but only ${days} day-blocks — reported, NOT believed (< ${MIN_BLOCKS})`);
 }
 
@@ -272,8 +305,89 @@ function stampRsi(
       if (v == null) missing++;
       else row.rsiByPeriod.set(p, v);
     }
+    // StochRSI on the SAME causal close series — the repo's shipped series
+    // function, read at the last closed bar AND the bar before it (for the
+    // fresh-cross read). NaN = not warmed up (fail-open, no reading).
+    for (const rp of STOCH_RSI_PERIODS) {
+      for (const sp of STOCH_PERIODS) {
+        const { k, d } = stochRsiSeries(closes, rp, sp, STOCH_K_SMOOTH, STOCH_D_SMOOTH);
+        const i = closes.length - 1;
+        const kCur = k[i], kPrev = k[i - 1], dCur = d[i], dPrev = d[i - 1];
+        if (!Number.isFinite(kCur) || !Number.isFinite(dCur)) {
+          missing += 2; // count %K and %D slots, mirrors the RSI missing bookkeeping
+          continue;
+        }
+        row.stochByCfg.set(stochKey(rp, sp), {
+          k: kCur, d: dCur,
+          kPrev: Number.isFinite(kPrev) ? kPrev : kCur,
+          dPrev: Number.isFinite(dPrev) ? dPrev : dCur,
+        });
+      }
+    }
   }
   return { missing };
+}
+
+/** StochRSI sweep. Same statistics as the RSI sweep, plus two reads RSI
+ *  cannot express: which LINE (%K vs %D) carries the signal, and whether a
+ *  FRESH %K/%D cross (≤ 3 closed daily bars) prices differently from a
+ *  stale-side read. Cohorts with fewer than 10 rows are skipped. */
+function sweepStoch(rows: Row[], key: string, label: string): void {
+  const withS = rows.filter((r) => r.stochByCfg.has(key));
+  const without = rows.length - withS.length;
+  const [rp, sp] = key.split("/").map(Number);
+  console.log(`\n  ── ${label}: StochRSI(rsi ${rp}, stoch ${sp}, ${STOCH_K_SMOOTH}/${STOCH_D_SMOOTH}) on the last closed DAILY bar ──`);
+  if (without > 0) console.log(`    (${without} rows had no causal daily reading — fail-open, excluded)`);
+  if (withS.length < MIN_ROWS) {
+    console.log(`    only ${withS.length} rows with a reading — nothing to test`);
+    return;
+  }
+  console.log(`    n=${withS.length} rows with readings; bottom = line ≤ edge, top = line ≥ edge`);
+  const read = (r: Row, line: "k" | "d") => r.stochByCfg.get(key)![line];
+
+  // Per-line band cohorts (%K and %D separately) — the 4H advisor itself
+  // A/Bs these two lines (advisorStochRsiUseD), so the daily lab must too.
+  for (const line of ["k", "d"] as const) {
+    const tag = line === "k" ? "%K" : "%D";
+    for (const e of STOCH_EDGES) {
+      const lo = withS.filter((r) => read(r, line) <= e);
+      const hi = withS.filter((r) => read(r, line) >= e);
+      if (lo.length >= 10) printCohort(`${tag} bottom ≤ ${e}`, lo, withS);
+      if (hi.length >= 10) printCohort(`${tag} top ≥ ${e}`, hi, withS);
+    }
+  }
+
+  // Cross state on the last two closed daily bars: up = %K crossed above %D
+  // (bullish turn), down = %K crossed below %D (bearish turn), above/below =
+  // on the same side but no cross within the freshness window.
+  type CrossState = "up" | "down" | "above" | "below";
+  const crossState = (r: Row): CrossState => {
+    const s = r.stochByCfg.get(key)!;
+    const was = s.kPrev - s.dPrev;
+    const now = s.k - s.d;
+    if (was <= 0 && now > 0) return "up";
+    if (was >= 0 && now < 0) return "down";
+    return now > 0 ? "above" : "below";
+  };
+  // NOTE on freshness: this stamping stores only the previous bar's values, so
+  // "fresh" here means the cross happened ON the last closed bar (1 bar old),
+  // not anywhere within STOCH_CROSS_FRESH_BARS — a stricter, more honest read.
+  const freshUp = withS.filter((r) => crossState(r) === "up");
+  const freshDown = withS.filter((r) => crossState(r) === "down");
+  const above = withS.filter((r) => crossState(r) === "above");
+  const below = withS.filter((r) => crossState(r) === "below");
+  console.log(`    %K/%D cross state on the last closed bar (fresh = crossed ON this bar; freshness window ${STOCH_CROSS_FRESH_BARS}d noted in §7):`);
+  if (freshUp.length >= 10) printCohort("fresh cross UP", freshUp, withS);
+  if (freshDown.length >= 10) printCohort("fresh cross DOWN", freshDown, withS);
+  if (above.length >= 10) printCohort("%K above %D, stale", above, withS);
+  if (below.length >= 10) printCohort("%K below %D, stale", below, withS);
+  // The saturation question this indicator exists to answer: do the rails —
+  // where StochRSI pins — price differently from everything else?
+  const rails = withS.filter((r) => {
+    const s = r.stochByCfg.get(key)!;
+    return s.d >= 90 || s.d <= 10 || s.k >= 95 || s.k <= 5;
+  });
+  if (rails.length >= 10) printCohort("rails (%D ≥90/≤10 or %K ≥95/≤5)", rails, withS);
 }
 
 /** The bands: side-aware. For a given period, run all cohorts at once by
@@ -361,7 +475,12 @@ async function enginePass(): Promise<void> {
   const withAny = rows.filter((r) => r.rsiByPeriod.size > 0).length;
   console.log(`    rows with ≥1 causal daily RSI: ${withAny}/${rows.length}`);
 
-  for (const p of PERIODS) sweep(rows, p, "engine");
+  for (const p of PERIODS) {
+    if (INDICATOR === "rsi") sweep(rows, p, "engine");
+  }
+  if (INDICATOR === "stochrsi") {
+    for (const key of STOCH_KEYS) sweepStoch(rows, key, "engine");
+  }
 }
 
 // ── Book pass ────────────────────────────────────────────────────────────────
@@ -385,12 +504,18 @@ async function bookPass(bookTag: string): Promise<void> {
   const withRsi = rows.filter((r) => r.rsiByPeriod.size > 0);
   console.log(`    rows with ≥1 causal daily RSI: ${withRsi.length}/${rows.length}`);
 
-  for (const p of PERIODS) sweep(rows, p, `book ${bookTag}`);
+  if (INDICATOR === "rsi") {
+    for (const p of PERIODS) sweep(rows, p, `book ${bookTag}`);
+  } else {
+    for (const key of STOCH_KEYS) sweepStoch(rows, key, `book ${bookTag}`);
+  }
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────────
 const args = process.argv.slice(2);
 const bookArg = args.find((a) => a.startsWith("--book="))?.split("=")[1];
+const indicatorArg = args.find((a) => a.startsWith("--indicator="))?.split("=")[1];
+const INDICATOR: "rsi" | "stochrsi" = indicatorArg === "stochrsi" ? "stochrsi" : "rsi";
 if (bookArg) {
   await bookPass(bookArg);
 } else {

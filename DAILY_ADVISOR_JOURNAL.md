@@ -105,3 +105,84 @@ one of those fires, the 1D advisor stays a measurement, not a gate.
 - Typecheck: `bun tsc -b --noEmit` clean at journaling time
 - Sandbox note: this session had heavy container flapping; the engine pass and
   both book passes each ran to completion inside stable windows.
+
+## 7. StochRSI follow-up (--indicator=stochrsi, `lab:dailystoch` + `:paper/:live`) — 2026-09-28
+
+**Question:** the user asked "what if Stochastic RSI?" on the 1D timeframe — same
+lab, same bars, same causality, swapping the oscillator. The sweep REUSES the
+SHIPPED `stochRsiSeries` from `htf-advisor.ts` (the exact function behind
+`advisorStochRsiEnabled` / `advisorStochRsiUseD` on the 4H advisor), so the
+daily read cannot drift from the book's own StochRSI definition.
+
+**Design deltas vs the RSI sweep (§1):**
+- Grid: rsiPeriod {7, 14, 21} × stochPeriod {14, 21}, smoothing 3/3 (the 4H
+  advisor's own `ADVISOR_STOCHRSI_DEFAULTS`), = 6 configs, ~500 cohorts total.
+- BOTH lines read at the last closed daily bar: %K and %D swept separately.
+- Band edges 10→95 at 5-point steps PLUS the saturation rails (%D ≥ 90/≤ 10,
+  %K ≥ 95/≤ 5) — StochRSI pins at the rails far more than RSI.
+- %K/%D cross-state read (impossible in the RSI lab): fresh cross UP/DOWN
+  (crossed ON the last closed bar — stricter than the planned ≤3-bar window;
+  only prev-bar values are stored) and stale above/below.
+- Same bars everywhere: ≥30 rows, |t| ≥ 2.5, ≥10 day-blocks, placebo p ≤ 0.05.
+- Printer bug fixed en route: the "reported, NOT believed" caveat could never
+  fire (barOk already required ≥10 blocks); now fires on |t|+p clear but
+  blocks short. 27 such lines in the paper pass alone — this caveat is load
+  bearing at 14.9-day book windows.
+
+**Engine pass (6 months, 3,212 trades, 25/25 pairs, 0 unpriceable):**
+- NOTHING comes close. Max |t| across all configs and cohorts: **1.87**
+  (%D bottom ≤ 80, rsi 7/stoch 14: +0.064 vs −0.159 rest, Δ +0.223, 126d,
+  p 0.030 — still t < 2.5 and one survivor of ~250 bottom-band cohorts).
+- Cross state: dead everywhere (all |t| ≤ 1.34). Rails: dead (Δ +0.037 to
+  −0.043, |t| ≤ 1.2). Fresh crosses are NOT the tell on the engine book.
+- Weak systematic shape, same direction as the RSI lab: low daily StochRSI at
+  entry does mildly better than the rest (bottom cohorts drift +0.05 to +0.15
+  R/t), and %D top-band cohorts (≥ 80–90) drift NEGATIVE (−0.10 to −0.17) —
+  but never past t 1.9. No promotable setting. Nothing wired into any book.
+
+**Paper pass (14.9 d, 484 closed rows, 472 with readings):**
+- Same MIRROR shape as the RSI lab, now across both lines: LOW daily
+  StochRSI at entry = the book's best trades. %D bottom ≤ 70 (rsi 14/21):
+  +0.457 vs +0.153 rest, t 3.53 (6d), p 0.000. %D bottom ≤ 65 (rsi 21/21):
+  +0.550 vs −0.015, t 2.89 (7d), p 0.008. %K bottom ≤ 85 (rsi 21/14):
+  +0.407 vs +0.052, t 3.49 (9d), p 0.002.
+- High daily StochRSI bleeds: %K top ≥ 85 (rsi 21/14) +0.052 vs +0.407 rest,
+  t −3.49 (9d) — hot dailies are where the book's losers live. This replicates
+  the RSI lab's RSI(7) top ≥ 80 finding on a second oscillator.
+- BUT: every one of these clears |t| and placebo on only 5–9 day-blocks —
+  27 "reported, NOT believed" lines. Best rail cohort (rails, rsi 7/14):
+  +0.547 vs +0.233, t 1.69 (10d) — doesn't even clear |t|. Fresh crosses:
+  nothing (all |t| ≤ 1.7).
+
+**Live pass (9.2 d, 143 closed rows, 143 with readings):**
+- Direction agrees with paper (low daily StochRSI cohorts positive, e.g. %D
+  bottom ≤ 50: +0.366 vs −0.185, t 32.9 — on TWO day-blocks, meaningless),
+  but the live window is so short that most significant-looking cohorts sit
+  on 2 day-blocks. Zero cohorts carry ≥10 blocks. Nothing to believe yet.
+
+**Verdict (§7):**
+- ENGINE: daily StochRSI offers nothing promotable — max |t| 1.87 over ~500
+  cohorts, crosses and rails dead. The engine's verdict is FINAL for this
+  window: do not gate engine entries on daily StochRSI.
+- BOOKS: the paper shape ("enter weak dailies, avoid hot dailies") now
+  replicates on TWO oscillators (RSI §3, StochRSI §7) in the same 2-week
+  window, but still on <10 blocks. This upgrades it from "one-off" to
+  "consistent tentative shape" — still NOT promotable.
+- The 4H advisor's StochRSI swap (2026-09-11) is untouched and unaffected:
+  this lab reads the DAILY bar on books/engine entries; it changes no config.
+
+**Next step (pre-registered):** keep the weekly re-run rule from §5, now
+covering BOTH indicators (`lab:dailyrsi:paper` + `lab:dailystoch:paper`).
+Promotion trigger unchanged: book shape holds at ≥10 day-blocks, |t| ≥ 2.5,
+placebo p ≤ 0.05 → then, and only then, design the daily-weak arm as a
+shadow filter (never a hard veto first). If instead the engine's "hot daily
+continuation" side ever clears (§2 RSI(14) ≥ 70 was closest at t 2.37), the
+keep-filter candidate is RSI(14) ≥ 70, NOT a StochRSI band — StochRSI lost
+every head-to-head on the engine book.
+
+**Provenance (§7):** run-daily-advisor-lab.ts `--indicator=stochrsi` (this
+commit), scripts `lab:dailystoch` / `lab:dailystoch:paper` / `lab:dailystoch:live`;.
+`stochRsiSeries` imported from src/lib/htf-advisor.ts (shipped 4H definition,
+line ~424); local 1d kline cache; typecheck `bun tsc -b --noEmit` clean.
+Sandbox flapped heavily during the session; all three passes completed inside
+stable windows (exit 0, full output archived at /tmp/dstoch_{engine,paper,live}.txt).
