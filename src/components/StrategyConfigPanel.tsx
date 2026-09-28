@@ -123,10 +123,11 @@ const FIELDS: FieldDef[] = [
   // blocks BOTH sides (80 = lab default; 0 = off). The three boolean H4
   // gates live in their own switch section above.
   { key: "rsiHeatMax", label: "RSI heat ceiling (0 = off)", type: "number", min: 0, max: 95, step: 1, group: "Filters" },
-  // UBI gate (2026-09-25, both books, default ON): block LONGs while universe
-  // breadth (share of tracked pairs whose 15m EMA50 rose over 4h) is below
-  // this line. -0.2 = the L1 replay's measured veto line; -1 effectively off.
-  // The on/off kill-switch lives on the config row (ubiGateEnabled).
+  // UBI (2026-09-25 gate → ROLLED BACK to tag-only 2026-09-28, default OFF):
+  // the veto blocked LONGs while universe breadth (share of tracked pairs
+  // whose 15m EMA50 rose over 4h) was below this line. -0.2 = the L1 replay's
+  // veto line; -1 effectively off. The on/off switch is ubiGateEnabled.
+  // See UBI_LSI_JOURNAL.md §8 for why the veto was reverted.
   { key: "ubiLongMax", label: "UBI gate - block LONGs below (‑1 = off)", type: "number", min: -1, max: 0, step: 0.05, group: "Filters" },
   // NVCT shadow recorder (2026-09-25): 4h closed-bar tags only. No NVCT
   // control on this panel blocks an entry; the 6-month sweep cleared 0/144
@@ -263,10 +264,10 @@ export function StrategyConfigPanel() {
   const [h4VolClimaxBlock, setH4VolClimaxBlock] = useState(true);
   const [h4PullbackBigBlock, setH4PullbackBigBlock] = useState(true);
   const [h4PullbackDeadBlock, setH4PullbackDeadBlock] = useState(true);
-  // UBI gate (2026-09-25): block LONGs while universe breadth (share of
-  // tracked pairs whose 15m EMA50 rose over 4h) is below `ubiLongMax`.
-  // Wired into BOTH books on the user's call. Default ON, −0.2 threshold.
-  const [ubiGateEnabled, setUbiGateEnabled] = useState(true);
+  // UBI (2026-09-25 gate → ROLLED BACK to tag-only 2026-09-28): the veto
+  // blocked LONGs while universe breadth (share of tracked pairs whose 15m
+  // EMA50 rose over 4h) was below `ubiLongMax`. Now opt-IN — default OFF.
+  const [ubiGateEnabled, setUbiGateEnabled] = useState(false);
   // NVCT shadow recorder settings are persisted by the shared config save path.
   const [h4GateSaving, setH4GateSaving] = useState(false);
   const [h4GateFlash, setH4GateFlash] = useState<string | null>(null);
@@ -357,7 +358,7 @@ export function StrategyConfigPanel() {
     setH4VolClimaxBlock((config as any).h4VolClimaxBlock !== false);
     setH4PullbackBigBlock((config as any).h4PullbackBigBlock !== false);
     setH4PullbackDeadBlock((config as any).h4PullbackDeadBlock !== false);
-    setUbiGateEnabled((config as any).ubiGateEnabled !== false);
+    setUbiGateEnabled((config as any).ubiGateEnabled === true);
     setLongTrendGate((config as any).longTrendGate !== false);
     setShortTrendGate((config as any).shortTrendGate !== false);
     setBreakerEnabled((config as any).breakerEnabled !== false);

@@ -566,8 +566,9 @@ export const updateConfig = mutation({
     // UBI GATE (2026-09-25, BOTH books — user "wire UBI in the live"):
     // ubiGateEnabled blocks LONG entries while the universe-breadth reading
     // (share of tracked pairs whose 15m EMA50 rose over 4h) is below
-    // `ubiLongMax`. Defaults resolve in layer2-signal.resolveConfig: ON with
-    // ubiLongMax = −0.2 (the L1 replay's measured veto line). A missing
+    // `ubiLongMax`. Defaults resolve in layer2-signal.resolveConfig: OFF
+    // (tag-only — the veto was rolled back 2026-09-28, UBI_LSI_JOURNAL.md §8)
+    // with ubiLongMax = −0.2 (the L1 replay's measured veto line). A missing
     // reading fails OPEN inside ubiGateBlocks. SHORTs are deliberately
     // untouched — the lab measured shorts into broad downtrends as winners.
     ubiGateEnabled: v.optional(v.boolean()),

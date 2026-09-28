@@ -573,10 +573,13 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   h4PullbackBigBlock: true,
   h4PullbackDeadBlock: true,
   rsiHeatMax: 80,
-  // UBI gate (2026-09-25): wired into the live book on the user's call. The
-  // L1 replay (30,168 entries) measured the −0.2 long-veto: kept book 0.205
-  // → 0.222 R/t, maxDD 1,284R → 960R, removed trades were ~flat (0.001 R/t).
-  ubiGateEnabled: true,
+  // UBI gate (2026-09-25 → ROLLED BACK 2026-09-28): tag-only again. The L1
+  // replay measured the −0.2 long-veto at paired-day t 0.96 vs the repo's 2.5
+  // bar (its only real effect was maxDD 960R vs 1,284R), and the forward
+  // record contradicted it on both books. Default is now OFF (opt-in), so a
+  // config reset can never silently re-arm the veto; the shadow tag still
+  // records every decision. See UBI_LSI_JOURNAL.md §8.
+  ubiGateEnabled: false,
   ubiLongMax: UBI_GATE_LONG_MAX,
   // LTF 5m confluence gate (2026-09-26): wired ON for both books per the
   // user's call after the 92-day lab cleared every promotion bar. The gate
@@ -770,9 +773,10 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       typeof c.rsiHeatMax === "number" && Number.isFinite(c.rsiHeatMax)
         ? c.rsiHeatMax
         : DEFAULT_CONFIG.rsiHeatMax,
-    // UBI gate: default-ON (only an EXPLICIT stored false turns it off) and
-    // threshold-preserving like rsiHeatMax (−1 disables by never tripping).
-    ubiGateEnabled: c.ubiGateEnabled !== false,
+    // UBI gate: rolled back to tag-only (2026-09-28) — opt-IN, only an
+    // explicit stored true arms the veto (a reset cannot re-arm it silently).
+    // ubiLongMax stays threshold-preserving like rsiHeatMax (−1 never trips).
+    ubiGateEnabled: c.ubiGateEnabled === true,
     ubiLongMax:
       typeof c.ubiLongMax === "number" && Number.isFinite(c.ubiLongMax)
         ? c.ubiLongMax

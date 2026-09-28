@@ -78,9 +78,11 @@ export const SHADOW_TAG_RSI80 = "rsi-heat-80";
 // TWO ROLES, TWO THRESHOLDS (do not conflate them):
 //   · the *_ALIGN_* constants below are the SHADOW-TAG band (UBI < 0 tags a
 //     long as "against the universe") that the forward record prices;
-//   · the LIVE GATE (ubiGateBlocks, 2026-09-25) uses the lab-measured veto
-//     threshold UBI_GATE_LONG_MAX = −0.2, and is wired into both books with
-//     a config kill-switch (ubiGateEnabled, default ON).
+//   · the LIVE GATE (ubiGateBlocks, 2026-09-25) used the lab-measured veto
+//     threshold UBI_GATE_LONG_MAX = −0.2. It was ROLLED BACK to tag-only on
+//     2026-09-28 (UBI_LSI_JOURNAL.md §8): the veto is now opt-IN and the
+//     default is off, so only an explicit stored true arms it. The function
+//     and threshold stay wired for a future pre-registered A/B.
 export const UBI_ALIGN_LONG = 0; // longs want the universe agreeing (UBI ≥ 0)
 export const UBI_ALIGN_SHORT = 0; // shorts want it disagreeing (UBI ≤ 0)
 export const SHADOW_TAG_UBI_LONG_AGAINST = "ubi-long-against"; // LONG while UBI < 0
@@ -114,11 +116,16 @@ export function computeUbi(
 }
 
 /**
- * The UBI LIVE GATE (2026-09-25). Blocks LONG entries while the universe's
- * 15m EMA50 breadth is below the lab-measured veto line (−0.2): over the
- * shipped-base replay, the trades it removes (2,307 of 30,168) were flat to
- * slightly negative (0.001 R/t) while the kept book improved from 0.205 to
- * 0.222 R/t and max drawdown fell from 1,284R to 960R. SHORTs are untouched:
+ * The UBI LIVE GATE (2026-09-25, ROLLED BACK to tag-only 2026-09-28). Blocks
+ * LONG entries while the universe's 15m EMA50 breadth is below the
+ * lab-measured veto line (−0.2): over the shipped-base replay, the trades it
+ * removes (2,307 of 30,168) were flat to slightly negative (0.001 R/t) while
+ * the kept book improved from 0.205 to 0.222 R/t and max drawdown fell from
+ * 1,284R to 960R — a paired-day t of 0.96 against the repo's 2.5 bar, and the
+ * forward record then contradicted it on both books (tagged longs were the
+ * BETTER cohort; live day-paired t = −3.10 in the wrong direction).
+ * `ubiGateEnabled` now defaults OFF, so nothing blocks unless a config row
+ * explicitly stores true. SHORTs are untouched:
  * the same lab measured shorts INTO broad downtrends as the book's better
  * cohort, and a symmetric short-side rule was never replay-tested.
  *

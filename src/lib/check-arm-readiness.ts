@@ -142,13 +142,14 @@ console.log(
 console.log(`  advisor               vetoes ${advisor.vetoLong}/32 longs · ${advisor.vetoShort}/32 shorts · snapshot ${fmtAge(advisor.timestamp)}`);
 console.log(`  config sides          allowLong=${liveCfg.allowLong} allowShort=${liveCfg.allowShort}`);
 
-// UBI — Universe Breadth (2026-09-25, LIVE GATE). Shared per-tick reading
-// from ubiCache: the share of tracked pairs whose 15m EMA50 rose over 4h.
-// The gate blocks LONGs below ubiLongMax (lab default -0.2); it fails open
-// when the reading is missing, which the arm-check calls out explicitly.
+// UBI — Universe Breadth (2026-09-25 gate → ROLLED BACK to tag-only
+// 2026-09-28). Shared per-tick reading from ubiCache: the share of tracked
+// pairs whose 15m EMA50 rose over 4h. The veto is now opt-IN (default off) and
+// never blocks unless a config row explicitly stores true; the reading is still
+// reported because the forward record prices the tag. See UBI_LSI_JOURNAL.md §8.
 const ubiCache = runJson<UbiCache | null>(`bunx convex run ubiCache:getUbi '{}'`);
 const ubiVal = typeof ubiCache?.value === "number" ? ubiCache.value : null;
-const ubiOn = liveCfg.ubiGateEnabled !== false;
+const ubiOn = liveCfg.ubiGateEnabled === true;
 const ubiLine = typeof liveCfg.ubiLongMax === "number" ? liveCfg.ubiLongMax : -0.2;
 console.log(`\n── 2b · UBI (universe breadth, LIVE GATE) ──`);
 if (ubiVal == null) {
