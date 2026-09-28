@@ -84,9 +84,18 @@ type Row = {
   entryTime: number;
   r: number;
   day: number;
-  rsi: number | null; // last-closed daily RSI at entry (period 14 reference)
-  period: number;
+  /** Last-closed daily RSI at entry, per period. A missing period entry =
+   *  no causal reading (fail-open, excluded from that period's sweep). */
+  rsiByPeriod: Map<number, number>;
 };
+const newRow = (pair: string, side: "LONG" | "SHORT", entryTime: number, r: number): Row => ({
+  pair,
+  side,
+  entryTime,
+  r,
+  day: Math.floor(entryTime / DAY_MS),
+  rsiByPeriod: new Map(),
+});
 
 const num = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : "  —  ");
 const r3 = (v: number) => (Number.isFinite(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(3)}` : "  —  ");
@@ -208,15 +217,7 @@ function parseBookRows(raw: string, bookTag: string): { rows: Row[]; skipped: nu
       if (typeof t.pnlUsd === "number" && typeof risk === "number" && risk > 0) r = t.pnlUsd / risk;
       else { skipped++; continue; }
     }
-    rows.push({
-      pair: t.coin,
-      side,
-      entryTime: t.entryTime,
-      r,
-      day: Math.floor(t.entryTime / DAY_MS),
-      rsi: null,
-      period: 14,
-    });
+    rows.push(newRow(t.coin, side, t.entryTime, r));
   }
   rows.sort((a, b) => a.entryTime - b.entryTime);
   return { rows, skipped };
@@ -241,19 +242,21 @@ async function dailyClosesFor(pairs: Set<string>, startMs: number, endMs: number
 }
 
 /** Stamp rows with the last-closed daily RSI at entry, for every period.
- *  Causal: the bar must have CLOSED (closeTime ≤ entryTime). */
+ *  Causal: the bar must have CLOSED (closeTime ≤ entryTime). Returns the
+ *  number of (row, period) readings that could not be computed — those rows
+ *  simply drop out of that period's sweep (fail-open), never vetoed. */
 function stampRsi(
   rows: Row[],
   daily: Map<string, { openTime: number; closeTime: number; close: number }[]>,
   warmupStart: number,
 ): { missing: number } {
   let missing = 0;
-  const perPeriod = new Map<number, number[]>();
-  for (const p of PERIODS) perPeriod.set(p, new Array(rows.length).fill(NaN));
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i]!;
+  for (const row of rows) {
     const bars = daily.get(row.pair);
-    if (!bars || bars.length === 0) { missing++; continue; }
+    if (!bars || bars.length === 0) {
+      missing += PERIODS.length;
+      continue;
+    }
     const closes: number[] = [];
     for (const b of bars) {
       if (b.closeTime > row.entryTime) break;
@@ -262,16 +265,8 @@ function stampRsi(
     }
     for (const p of PERIODS) {
       const v = wilderRsi(closes, p);
-      if (v == null) { (perPeriod.get(p)!)[i] = NaN; missing++; }
-      else (perPeriod.get(p)!)[i] = v;
-    }
-  }
-  for (const p of PERIODS) {
-    for (let i = 0; i < rows.length; i++) {
-      if (Number.isFinite((perPeriod.get(p)!)[i]!)) {
-        rows[i]!.rsi = (perPeriod.get(p)!)[i]!;
-        rows[i]!.period = p;
-      }
+      if (v == null) missing++;
+      else row.rsiByPeriod.set(p, v);
     }
   }
   return { missing };
@@ -280,26 +275,26 @@ function stampRsi(
 /** The bands: side-aware. For a given period, run all cohorts at once by
  *  bucketing rows on their RSI for that period, then reporting every edge. */
 function sweep(rows: Row[], period: number, label: string): void {
-  const band = rows.map((r) => ({ ...r, rsi: r.period === period ? r.rsi : NaN }));
-  const withRsi = band.filter((r) => Number.isFinite(r.rsi));
-  const without = band.length - withRsi.length;
+  const withRsi = rows.filter((r) => Number.isFinite(r.rsiByPeriod.get(period)));
+  const without = rows.length - withRsi.length;
   console.log(`\n  ── ${label}: RSI(${period}) on the last closed DAILY bar ──`);
   if (without > 0) console.log(`    (${without} rows had no causal daily reading — fail-open, excluded)`);
   if (withRsi.length < MIN_ROWS) {
     console.log(`    only ${withRsi.length} rows with a reading — nothing to test`);
     return;
   }
-  const asRows = withRsi as Row[];
+  const asRows = withRsi;
+  const rsiOf = (r: Row) => r.rsiByPeriod.get(period)!;
   console.log(`    n=${asRows.length} rows with readings; bottom = RSI ≤ edge, top = RSI ≥ edge`);
   for (const e of EDGES) {
-    const lo = asRows.filter((r) => r.rsi <= e);
-    const hi = asRows.filter((r) => r.rsi >= e);
+    const lo = asRows.filter((r) => rsiOf(r) <= e);
+    const hi = asRows.filter((r) => rsiOf(r) >= e);
     if (lo.length >= 10) printCohort(`bottom ≤ ${e}`, lo, asRows);
     if (hi.length >= 10) printCohort(`top ≥ ${e}`, hi, asRows);
   }
   // The mirror question the structure lab taught us to always ask: does
   // "healthy" daily momentum (45–70) price differently from the extremes?
-  const mid = asRows.filter((r) => r.rsi > 45 && r.rsi < 70);
+  const mid = asRows.filter((r) => rsiOf(r) > 45 && rsiOf(r) < 70);
   if (mid.length >= 10) printCohort("mid 45–70", mid, asRows);
 }
 
@@ -308,6 +303,9 @@ const toK = (bars: CachedKline[]): Kline[] =>
   bars.map((x) => ({ ...x, quoteVolume: x.volume, trades: 0, isClosed: true }) as Kline);
 
 type EngineRow = Row & { exitTime: number };
+/** Engine R: pnlPercent over the R denominator of a 1.5%-stop, 50× book.
+ *  Same conversion the 6-month structure lab uses (run-structure-6m.ts). */
+const R_POINTS = SL_PCT * LEVERAGE;
 
 async function enginePass(): Promise<void> {
   console.log("══ 1D RSI ADVISOR — ENGINE PASS (audited backtest entries, 6 months) ══");
@@ -315,6 +313,7 @@ async function enginePass(): Promise<void> {
   const rows: EngineRow[] = [];
   let pairsUsed = 0;
   let pairsFailed = 0;
+  let unpriceable = 0;
   const dailyStart = WINDOW_START - 400 * DAY_MS; // RSI(28) needs ~60 closed bars; 400d is safe
   for (const pair of SEP11_25_SNAPSHOT) {
     const since15 = WINDOW_START - WARMUP_15M_BARS * BAR_MS;
@@ -334,32 +333,31 @@ async function enginePass(): Promise<void> {
     const res = runBacktest(toK(b15), toK(b4h), CFG);
     for (const t of res.trades) {
       if (t.entryTime < WINDOW_START || t.entryTime >= WINDOW_END) continue;
+      const pnlPct = t.pnlPercent;
+      if (typeof pnlPct !== "number" || !Number.isFinite(pnlPct)) {
+        unpriceable++;
+        continue;
+      }
       rows.push({
-        pair,
-        side: t.entrySignal.type === "SHORT" ? "SHORT" : "LONG",
-        entryTime: t.entryTime,
-        exitTime: t.exitTime,
-        r: t.rMultiple ?? 0,
-        day: Math.floor(t.entryTime / DAY_MS),
-        rsi: null,
-        period: 14,
+        ...newRow(pair, t.entrySignal.type === "SHORT" ? "SHORT" : "LONG", t.entryTime, pnlPct / R_POINTS),
+        exitTime: t.exitTime ?? t.entryTime,
       });
     }
     pairsUsed++;
   }
-  console.log(`    engine: ${rows.length} trades across ${pairsUsed} pairs (${pairsFailed} skipped)`);
+  console.log(
+    `    engine: ${rows.length} trades across ${pairsUsed} pairs (${pairsFailed} skipped, ${unpriceable} unpriceable)`,
+  );
 
   const pairs = new Set(rows.map((r) => r.pair));
   const daily = await dailyClosesFor(pairs, dailyStart, WINDOW_END);
-  stampRsi(rows, daily, dailyStart);
 
-  const b14 = rows.filter((r) => Number.isFinite(r.rsi));
-  const b28 = rows.filter((r) => Number.isFinite(r.rsi));
-  console.log(`    with causal daily RSI: ${b14.length}/${rows.length} rows`);
+  const stamped = stampRsi(rows, daily, dailyStart);
+  console.log(`    missing (row,period) daily readings: ${stamped.missing}`);
+  const withAny = rows.filter((r) => r.rsiByPeriod.size > 0).length;
+  console.log(`    rows with ≥1 causal daily RSI: ${withAny}/${rows.length}`);
 
-  for (const p of PERIODS) sweep(rows as Row[], p, "engine");
-  void b14;
-  void b28;
+  for (const p of PERIODS) sweep(rows, p, "engine");
 }
 
 // ── Book pass ────────────────────────────────────────────────────────────────
@@ -380,8 +378,8 @@ async function bookPass(bookTag: string): Promise<void> {
   const pairs = new Set(rows.map((r) => r.pair));
   const daily = await dailyClosesFor(pairs, dailyStart, t1 + DAY_MS);
   stampRsi(rows, daily, dailyStart);
-  const withRsi = rows.filter((r) => Number.isFinite(r.rsi));
-  console.log(`    with causal daily RSI: ${withRsi.length}/${rows.length} rows`);
+  const withRsi = rows.filter((r) => r.rsiByPeriod.size > 0);
+  console.log(`    rows with ≥1 causal daily RSI: ${withRsi.length}/${rows.length}`);
 
   for (const p of PERIODS) sweep(rows, p, `book ${bookTag}`);
 }
