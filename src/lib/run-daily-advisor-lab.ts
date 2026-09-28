@@ -178,8 +178,10 @@ function printCohort(label: string, cohort: Row[], all: Row[]): void {
   console.log(
     `    ${label.padEnd(22)} n=${String(cohort.length).padStart(4)}  R/t ${r3(cAvg).padStart(7)}  vs rest ${r3(rAvg).padStart(7)}  Δ ${r3(cAvg - rAvg).padStart(7)}  ` +
       `t ${num(t).padStart(6)} (${String(days).padStart(3)}d)  p ${num(p, 3).padStart(5)}` +
-      (barOk && pOk ? "   <<< CLEARS BOTH BARS" : ""),
+      (barOk && pOk && days >= MIN_BLOCKS ? "   <<< CLEARS BOTH BARS" : ""),
   );
+  if (barOk && pOk && days < MIN_BLOCKS)
+    console.log(`      ↳ |t| and placebo clear but only ${days} day-blocks — reported, NOT believed (< ${MIN_BLOCKS})`);
 }
 
 // ── Book pass (stdin, mirrors run-entry-family-lab's row parser) ─────────────
@@ -205,7 +207,9 @@ function parseBookRows(raw: string, bookTag: string): { rows: Row[]; skipped: nu
     } catch {
       continue;
     }
-    if (t.book !== undefined && t.book !== bookTag) continue;
+    // paperTrades stamps `book: "layer2"` (the L2 book), not "paper"; liveTrades
+    // carries no `book` column at all. Accept both shapes, never drop silently.
+    if (t.book !== undefined && t.book !== bookTag && !(bookTag === "paper" && t.book === "layer2")) continue;
     if (t.status !== "closed") continue;
     const side = t.type ?? t.side;
     if (side !== "LONG" && side !== "SHORT") { skipped++; continue; }
