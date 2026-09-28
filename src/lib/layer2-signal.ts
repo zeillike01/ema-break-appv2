@@ -315,11 +315,16 @@ export interface StrategyConfig {
   /** side-aligned RSI(7) ceiling, both sides; 0 = off. Lab default 80. */
   rsiHeatMax: number;
   /**
-   * UBI GATE (2026-09-25, both books — user "wire UBI in the live"): block
-   * LONG entries while universe breadth (share of tracked pairs whose 15m
-   * EMA50 rose over 4h) is below `ubiLongMax`. Lab-measured veto line −0.2;
-   * default-ON, only an explicit stored `false` turns it off. A missing
-   * reading fails OPEN inside ubiGateBlocks (never a silent full halt).
+   * UBI GATE (2026-09-25 → ROLLED BACK 2026-09-28, both books): TAG-ONLY
+   * again. When armed it blocked LONG entries while universe breadth (share
+   * of tracked pairs whose 15m EMA50 rose over 4h) was below `ubiLongMax`, but
+   * the L1 replay measured the −0.2 veto at paired-day t 0.96 vs the repo's
+   * 2.5 bar and the forward record contradicted it on both books, so the veto
+   * is now opt-IN — default OFF, only an explicit stored `true` arms it (a
+   * reset cannot silently re-arm it). `ubiLongMax` (−0.2) stays threshold-
+   * preserving; a missing reading still fails OPEN inside ubiGateBlocks (never
+   * a silent full halt). The shadow tag still records every decision.
+   * See UBI_LSI_JOURNAL.md §8.
    */
   ubiGateEnabled: boolean;
   /** Block LONGs when UBI < this. −0.2 = lab default; −1 = effectively off. */
@@ -781,8 +786,9 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       typeof c.ubiLongMax === "number" && Number.isFinite(c.ubiLongMax)
         ? c.ubiLongMax
         : DEFAULT_CONFIG.ubiLongMax,
-    // LTF 5m gate: default-ON (only an explicit stored false turns it off),
-    // same convention as ubiGateEnabled.
+    // LTF 5m gate: default-ON (only an explicit stored false turns it off).
+    // Deliberately the OPPOSITE convention from ubiGateEnabled, which is now
+    // opt-IN (default off) after its 2026-09-28 rollback.
     ltf5mGateEnabled: c.ltf5mGateEnabled !== false,
     // NVCT shadow recorder. The enabled flag is deliberately independent of
     // any live gate: true records a tag, false omits the extra 4h cache read.

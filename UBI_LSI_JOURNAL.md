@@ -23,6 +23,10 @@ this file.
 > journals — §7 both fixes that gap and refreshes every number below. LSI is still record-only. This
 > file's scope note (live book only) is also widened in §7 to include paper, because paper is now the
 > only book where tagged rows accumulate at any rate.
+>
+> **RESOLVED — 2026-09-28 (see §8).** The veto was rolled back: UBI is **record-only again** on both
+> books (`ubiGateEnabled` is now opt-IN and stored `false` on paper + live), so the "armed gate"
+> warning above no longer describes the running system. The shadow tag still writes every decision.
 
 ---
 
@@ -347,3 +351,70 @@ tagged rows are dominated by 09-24. The live book is still stalled below minimum
 tagged forward record is effectively frozen — paper is now the only book where these samples grow.
 The replay-vs-forward conflict in §7e is unresolved and is the single most important open question
 about this indicator.
+
+---
+
+## 8. 2026-09-28 — UBI reverted to tag-only on both books
+
+**Decision: UBI is record-only again.** The `−0.2` long-side veto was rolled back the same way it was
+armed on 2026-09-25 — in code — but this time with a journal entry and an explicit stored config row
+on each book.
+
+### 8a. Why it came off
+
+All three problems §7 raised survived the day between §7 and this entry:
+
+1. **Its replay never cleared the bar.** `DD_REDUCTION_JOURNAL.md` ARM A (LONG < −0.2 veto, kept
+   27,861 of 30,168 entries): deleted population **0.00 R/t**, paired **t 0.96** against this repo's
+   **2.5** bar. Its sibling arms measured 0.59 / 0.66 / 1.59. The family's only real effect was
+   **maxDD 959.52 vs 1,284.02** — a drawdown tool, not a return edge.
+2. **The forward record contradicted its premise.** §7d: the cohort the gate *deletes* is the
+   *better* cohort on both books — paper tagged **+0.427 R/t** vs **+0.094** kept; live tagged
+   **+0.323** vs **−0.668** kept, day-paired **t −3.10** (the bar's own statistic, in the wrong
+   direction). Burst-dominated (≈1 day), so not a refutation — but nothing in it supports the veto,
+   and the band the gate passes untouched (broad-up UBI ≥ +0.5) is the *worst* band on both books
+   (§7e: paper −0.259 R/t / 73% stops, live −0.811 / 71%).
+3. **It could never earn its own evidence.** An armed gate deletes the rows its promotion bar needs:
+   **57 blocks ever** (all LONG, 48 of them on 09-27), and the ≥30 *priced* deletions the bar demands
+   are structurally unreachable while it is armed (§7b). Leaving it on is a permanent verdict by
+   default — the exact failure mode every other arming in this tree was journaled to avoid.
+
+The reading had also gone inert: the last live value before the rollback was **−0.133** (30 pairs,
+2026-09-27T23:38Z) — 0.07 *above* the line, blocking nothing while still costing a veto branch.
+
+### 8b. What changed
+
+- `src/lib/layer2-signal.ts` `DEFAULT_CONFIG`: `ubiGateEnabled: false` (was `true`).
+- `src/lib/layer2-signal.ts` `resolveConfig`: now `c.ubiGateEnabled === true` — the veto is **opt-IN**.
+  A missing or malformed stored value resolves to OFF, so a config reset can never silently re-arm it.
+  This is deliberately the *opposite* of the H4 / `ltf5mGateEnabled` default-ON convention, and the
+  field's comments now say so.
+- Stored rows: `strategyEngine:updateConfig { book, ubiGateEnabled: false }` — **both books written
+  `false`** and read back `false` (`getConfig` returns `ubiGateEnabled: false` on paper + live).
+- `src/lib/check-arm-readiness.ts` and `src/components/StrategyConfigPanel.tsx`: the mirror default-ON
+  reads (`!== false`) → opt-in (`=== true`), matching `resolveConfig`.
+- **Unchanged on purpose:** `ubiGateBlocks`, `UBI_GATE_LONG_MAX = −0.2`, the `strategyEngine`
+  validator, the live call site, and the shadow tag. The gate is **disarmed, not deleted** — it stays
+  wired for a future pre-registered A/B.
+
+### 8c. What actually prices UBI now
+
+The shadow tag (`ubi-long-against` / `ubi-short-against`, `UBI_ALIGN_LONG/SHORT = 0`) is the only UBI
+signal that writes, and it now prices the population a gate *would* have deleted instead of silently
+removing it. Rebuild the forward record with:
+
+```bash
+bun run lab:ubi         # gate firing history + the priced tag cohorts
+bun run lab:shadowcheck # the pre-committed promotion-bar check
+bun run lab:ubilsi      # live forward record: coverage, bands, buckets, stop share
+```
+
+### 8d. Re-arming (deliberately explicit)
+
+```bash
+bunx convex run strategyEngine:updateConfig '{"book":"paper","ubiGateEnabled":true}'  # one call per book
+```
+
+Pre-requisite before it goes back on: a **pre-registered on/off A/B window** — the only design that can
+price an armed gate forward — or ≥30 *priced* deletions with day-paired **t ≥ 2.5** from the tag
+record. §7g's bar stands unchanged.
