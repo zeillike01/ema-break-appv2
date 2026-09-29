@@ -1628,6 +1628,7 @@ async function processPairLive(
     if (d1Shadow) {
       shadowFields.d1UpWickPct = d1Shadow.upWickPct;
       shadowFields.d1R5Pct = d1Shadow.r5Pct;
+      if (d1Shadow.dStochK != null) (shadowFields as any).d1StochK = d1Shadow.dStochK;
     }
     const allowedSessions = signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
     if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) return { pair, result: `${pair}: ${entrySession} session blocked`, entered: false };

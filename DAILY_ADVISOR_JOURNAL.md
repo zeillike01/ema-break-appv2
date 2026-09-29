@@ -186,3 +186,53 @@ commit), scripts `lab:dailystoch` / `lab:dailystoch:paper` / `lab:dailystoch:liv
 line ~424); local 1d kline cache; typecheck `bun tsc -b --noEmit` clean.
 Sandbox flapped heavily during the session; all three passes completed inside
 stable windows (exit 0, full output archived at /tmp/dstoch_{engine,paper,live}.txt).
+
+## 8. Sep 27–28 drawdown audit + `d1-stoch-exhaust` shadow tag (2026-09-28)
+
+**Trigger:** user asked what went wrong on the Sep 27–28 drawdown and what the
+higher timeframes said, so it can be avoided.
+
+**What happened (both books, Sep 27 + 28):** paper −15.8R over 37 trades
+(21% win); live −7.2R on Sep 28 (0/7) after a +2.1R Sep 27. Every loser
+(44 of them, −43.7R combined) was a LONG, stopped ≈ −1R. Losses clustered in
+the NY block (12:00–21:00 UTC: −27R of −33R). 19 losers came from 5 coins
+(TAO, AVAX, APT, INJ, SOL) re-entered 2–3× each.
+
+**The HTF signature at losing entries (causal, closed bars only):**
+- Daily StochRSI %K (14/14/3/3) med **76.7** at losers vs 70.6 at winners —
+  buying coins whose daily stochastic was still pinned near 100 after a run.
+- Price only **~2.3% above the 4H EMA20** at losers vs **5.1%** at winners —
+  the "pullback" had already decayed back to the 4H mean. Fuel gone.
+- 44/60 entries tagged `htfTrend1h = down`; the 15 tagged `up` went **0/15**
+  (−14.6R) — buying after the up-move already extended.
+- Combo: LONG + dK ≥ 75 + ≤4% above 4H EMA20 → last 2 days: **19 trades,
+  −0.99 R/t, 0% wins**. Excluding them, the remaining 41 trades ≈ flat
+  (−2.2R) instead of −20.9R.
+
+**But (honesty, repo bar):** on full book history (~20 days, 622 longs) the
+%K ≥ 75 cohort is still the book's worst (0.13 vs 0.27 R/t rest) yet the
+day-paired test gives only **7 day-pairs, |t| ≤ 1.0** — under the promotion
+bar (≥10 blocks, |t| ≥ 2.5, placebo p ≤ 0.05). Direction is consistent with
+the engine's own hot-daily weakness (§2/§7), but this is a HYPOTHESIS.
+
+**Action taken — SHADOW TAG ONLY, no behavior change:**
+- `src/lib/d1-shadow.ts`: `D1Reading` gains `dStochK` (daily StochRSI %K from
+  the shipped `stochRsiSeries`, same closed-bar series); new LONG-only tag
+  `d1-stoch-exhaust` (constant `D1_STOCH_EXHAUST_K = 75`) in `d1ShadowTags`.
+  Fail-open: null reading never tags, nothing blocks, nothing scores.
+- `src/convex/d1ShadowCache.ts` + schema: `dStochK` carried in the cached
+  reading (optional field, old rows read as null — no backfill needed).
+- `strategyEngine.ts` + `liveBrokerRuntime.ts`: `d1StochK` stamped onto
+  decision/entry rows next to the existing d1 shadow numbers.
+- Note: the audit's exact combo also used the 4H-EMA20 distance, which the
+  tag does not capture; the forward record prices the %K clause alone, and
+  `d1StochK` on each row lets the journal re-derive richer forms later.
+- Tests: `d1-shadow.test.ts` extended (fires at ≥75, not below, never on
+  null, never on SHORT); 13/13 pass. `bunx convex dev --once` +
+  `tsc -b --noEmit` clean.
+
+**Pre-registered promotion rule (same as §5/§7):** run the shadow check
+weekly. If `d1-stoch-exhaust`-tagged longs accumulate a forward record that
+clears ≥10 day-blocks with day-paired |t| ≥ 2.5 and placebo p ≤ 0.05, design
+a real gate (likely the two-clause combo, vetoes only). Until then it
+records, it does not block.

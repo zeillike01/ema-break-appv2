@@ -4,6 +4,8 @@ import {
   D1_DEAD_ZONE_LO_PCT,
   D1_MIN_BARS,
   D1_REJECTION_WICK_PCT,
+  D1_STOCH_EXHAUST_K,
+  SHADOW_TAG_D1_STOCH_EXHAUST,
   d1ReadingFromKlines,
   d1ShadowTags,
   type D1Bar,
@@ -92,13 +94,25 @@ describe("d1ReadingFromKlines", () => {
 });
 
 describe("d1ShadowTags", () => {
-  const base = { barOpenTime: T0, upWickPct: 0, r5Pct: 0, highSweep: false, lowReclaim: false };
+  const base = { barOpenTime: T0, upWickPct: 0, r5Pct: 0, highSweep: false, lowReclaim: false, dStochK: null as number | null };
 
   test("null reading: no tags, null numbers (fail-open)", () => {
     const t = d1ShadowTags(null, "LONG");
     expect(t.tags).toEqual([]);
     expect(t.d1UpWickPct).toBeNull();
     expect(t.d1R5Pct).toBeNull();
+    expect(t.d1StochK).toBeNull();
+  });
+
+  test("d1-stoch-exhaust fires at/above %K 75 on LONG only, null never fires", () => {
+    const at = d1ShadowTags({ ...base, dStochK: D1_STOCH_EXHAUST_K }, "LONG");
+    expect(at.tags).toContain(SHADOW_TAG_D1_STOCH_EXHAUST);
+    const below = d1ShadowTags({ ...base, dStochK: 74.9 }, "LONG");
+    expect(below.tags).not.toContain(SHADOW_TAG_D1_STOCH_EXHAUST);
+    const noReading = d1ShadowTags({ ...base, dStochK: null }, "LONG");
+    expect(noReading.tags).not.toContain(SHADOW_TAG_D1_STOCH_EXHAUST);
+    const short = d1ShadowTags({ ...base, dStochK: 95 }, "SHORT");
+    expect(short.tags).toEqual([]);
   });
 
   test("rejection-wick fires at/above 45% on LONG only", () => {
@@ -132,11 +146,13 @@ describe("d1ShadowTags", () => {
   });
 
   test("all tags together; numbers always returned", () => {
-    const t = d1ShadowTags({ ...base, upWickPct: 60, r5Pct: -5, highSweep: true }, "LONG");
+    const t = d1ShadowTags({ ...base, upWickPct: 60, r5Pct: -5, highSweep: true, dStochK: 80 }, "LONG");
     expect(t.tags).toContain("d1-rejection-wick");
     expect(t.tags).toContain("d1-dead-zone");
     expect(t.tags).toContain("d1-sweep-high");
+    expect(t.tags).toContain(SHADOW_TAG_D1_STOCH_EXHAUST);
     expect(t.d1UpWickPct).toBe(60);
     expect(t.d1R5Pct).toBe(-5);
+    expect(t.d1StochK).toBe(80);
   });
 });

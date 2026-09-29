@@ -41,6 +41,8 @@
  * constants.
  */
 
+import { stochRsiSeries } from "./htf-advisor";
+
 /** The last closed daily candle's upper wick as % of its range at/above this. */
 export const D1_REJECTION_WICK_PCT = 45;
 /** Dead-zone edges: 5-day return between −8% and −3%. */
@@ -63,6 +65,18 @@ export const SHADOW_TAG_D1_DEAD_ZONE = "d1-dead-zone";
 export const SHADOW_TAG_D1_SWEEP_HIGH = "d1-sweep-high";
 export const SHADOW_TAG_D1_SPRING_LOW = "d1-spring-low";
 
+// ── d1-stoch-exhaust (2026-09-28, candidate — see DD note at §7 of
+// DAILY_ADVISOR_JOURNAL.md and the Sep 27–28 drawdown audit) ──
+// LONG taken while the daily StochRSI %K (14/14/3/3 — the SHIPPED
+// stochRsiSeries behind the 4H advisor) is ≥ 75. Measured on the Sep 27–28
+// drawdown: LONG & dK≥75 & price ≤4% above the 4H EMA20 = 19 trades, −0.99
+// R/t, 0% wins (paper+live). The FULL combined condition (both clauses) is
+// what the audit priced; the tag records the %K clause alone, and the audit's
+// exact combo is recorded separately via d1StochK + the 4H distance so the
+// forward record can price BOTH forms without re-deriving history.
+export const D1_STOCH_EXHAUST_K = 75;
+export const SHADOW_TAG_D1_STOCH_EXHAUST = "d1-stoch-exhaust";
+
 /** Minimal daily bar shape the caller supplies (MEXC kline, oldest→newest). */
 export type D1Bar = {
   openTime: number;
@@ -84,6 +98,9 @@ export type D1Reading = {
   highSweep: boolean;
   /** True when the day pierced the prior 20d low but closed back above it. */
   lowReclaim: boolean;
+  /** Daily StochRSI %K (14/14/3/3, shipped stochRsiSeries) on the last
+   *  closed daily bar. null when the series cannot produce a reading. */
+  dStochK: number | null;
 };
 
 /**
@@ -103,12 +120,18 @@ export function d1ReadingFromKlines(bars: readonly D1Bar[], nowMs: number): D1Re
   const prior = closed.slice(n - 1 - D1_SWING_LOOKBACK, n - 1);
   const priorHigh = prior.length ? Math.max(...prior.map((b) => b.high)) : Infinity;
   const priorLow = prior.length ? Math.min(...prior.map((b) => b.low)) : -Infinity;
+  // Daily StochRSI %K on the same closed-bar closes (shipped series function).
+  // NaN-safe: a series too short for the warm-up leaves the field null.
+  const closes = closed.map((b) => b.close);
+  const { k } = stochRsiSeries(closes, 14, 14, 3, 3);
+  const kLast = k[closes.length - 1];
   return {
     barOpenTime: last.openTime,
     upWickPct: range > 0 ? ((last.high - Math.max(last.close, prevClose)) / range) * 100 : 0,
     r5Pct: r5Ref > 0 ? ((last.close - r5Ref) / r5Ref) * 100 : 0,
     highSweep: last.high > priorHigh && last.close < priorHigh,
     lowReclaim: last.low < priorLow && last.close > priorLow,
+    dStochK: Number.isFinite(kLast) ? kLast : null,
   };
 }
 
@@ -120,13 +143,18 @@ export function d1ReadingFromKlines(bars: readonly D1Bar[], nowMs: number): D1Re
 export function d1ShadowTags(
   reading: D1Reading | null,
   side: "LONG" | "SHORT",
-): { tags: string[]; d1UpWickPct: number | null; d1R5Pct: number | null } {
-  if (!reading) return { tags: [], d1UpWickPct: null, d1R5Pct: null };
+): { tags: string[]; d1UpWickPct: number | null; d1R5Pct: number | null; d1StochK: number | null } {
+  if (!reading) return { tags: [], d1UpWickPct: null, d1R5Pct: null, d1StochK: null };
   const tags: string[] = [];
   if (side === "LONG") {
     if (reading.upWickPct >= D1_REJECTION_WICK_PCT) tags.push(SHADOW_TAG_D1_REJECTION_WICK);
     if (reading.r5Pct >= D1_DEAD_ZONE_LO_PCT && reading.r5Pct <= D1_DEAD_ZONE_HI_PCT) {
       tags.push(SHADOW_TAG_D1_DEAD_ZONE);
+    }
+    // d1-stoch-exhaust (2026-09-28 candidate): LONG while the daily StochRSI
+    // %K is pinned high. Record-only — nothing blocks on it.
+    if (reading.dStochK != null && reading.dStochK >= D1_STOCH_EXHAUST_K) {
+      tags.push(SHADOW_TAG_D1_STOCH_EXHAUST);
     }
     // Sweep-context tags are LONG-only like the rest (spring is n=7 in the
     // lab - record-only); a sweep fires alongside, never instead of, the wick
@@ -134,5 +162,5 @@ export function d1ShadowTags(
     if (reading.highSweep) tags.push(SHADOW_TAG_D1_SWEEP_HIGH);
     if (reading.lowReclaim) tags.push(SHADOW_TAG_D1_SPRING_LOW);
   }
-  return { tags, d1UpWickPct: reading.upWickPct, d1R5Pct: reading.r5Pct };
+  return { tags, d1UpWickPct: reading.upWickPct, d1R5Pct: reading.r5Pct, d1StochK: reading.dStochK };
 }

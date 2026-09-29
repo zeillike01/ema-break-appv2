@@ -481,6 +481,7 @@ const schema = defineSchema(
       r5Pct: v.number(),       // 5-day return of the daily closes
       highSweep: v.boolean(),  // day exceeded prior 20d high, closed back below
       lowReclaim: v.boolean(), // day pierced prior 20d low, closed back above
+      dStochK: v.optional(v.number()), // daily StochRSI %K (14/14/3/3), 2026-09-28
       fetchedAt: v.number(),
     })
       .index("by_pair", ["pair"])

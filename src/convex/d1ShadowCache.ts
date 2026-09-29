@@ -43,6 +43,7 @@ export const putD1Shadow = mutation({
     r5Pct: v.number(),
     highSweep: v.boolean(),
     lowReclaim: v.boolean(),
+    dStochK: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     await ctx.db.insert("d1ShadowCache", { ...args, fetchedAt: Date.now() });
@@ -62,6 +63,8 @@ export async function getD1ShadowCached(ctx: any, pair: string): Promise<D1Readi
       r5Pct: cached.r5Pct,
       highSweep: !!cached.highSweep,
       lowReclaim: !!cached.lowReclaim,
+      // Rows written before 2026-09-28 have no dStochK — null (fail-open).
+      dStochK: typeof cached.dStochK === "number" ? cached.dStochK : null,
     };
   }
   try {
@@ -77,6 +80,7 @@ export async function getD1ShadowCached(ctx: any, pair: string): Promise<D1Readi
         r5Pct: reading.r5Pct,
         highSweep: reading.highSweep,
         lowReclaim: reading.lowReclaim,
+        ...(reading.dStochK != null ? { dStochK: reading.dStochK } : {}),
       })
       .catch(() => {});
     return reading;

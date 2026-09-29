@@ -1094,7 +1094,7 @@ async function processPair(
     const ltf5mTag = ltf5mShadowTag(closes5m);
     const shadowFields = {
       shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags, ...nvctTags, ...d1Tags.tags, ...(ltf5mTag ? [ltf5mTag] : [])],
-      ...(d1 ? { d1UpWickPct: d1.upWickPct, d1R5Pct: d1.r5Pct } : {}),
+      ...(d1 ? { d1UpWickPct: d1.upWickPct, d1R5Pct: d1.r5Pct, ...(d1.dStochK != null ? { d1StochK: d1.dStochK } : {}) } : {}),
       // null readings stay null — a missing reading is never rendered as zero.
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
