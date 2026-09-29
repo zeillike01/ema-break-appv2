@@ -29,6 +29,27 @@ The convex server has a separate set of environment variables that are accessibl
 
 Currently, these variables include auth-specific keys: JWKS, JWT_PRIVATE_KEY, and SITE_URL.
 
+### Fresh workspace setup (troubleshooting)
+
+In a fresh clone the dev server can fail for two reasons, both workspace-setup issues rather
+than code bugs:
+
+1. **`vite: command not found` (exit 127)** — `node_modules` is absent. Run `bun install`.
+2. **`Failed to resolve import "@/convex/_generated/api"`** — `src/convex/_generated/` is a
+   codegen artifact and is gitignored. Regenerate it with `bun convex dev --once`.
+
+If `bun convex dev --once` fails with
+`Environment variable VLY_CONVEX_AUTH_ISSUER is used in auth config file but its value was not set`,
+set it on the deployment first (it is non-secret and must match the fallback in
+`src/convex/auth.config.ts`):
+
+```sh
+bun convex env set VLY_CONVEX_AUTH_ISSUER https://freebuff.com
+bun convex dev --once
+```
+
+After codegen, verify with `bun tsc -b --noEmit` before starting the dev server.
+
 ## Journal Standard (mandatory)
 
 Every trading journal or analysis note (`LIVE_BOOK_JOURNAL.md`, `PAPER_STOP_OUT_JOURNAL.md`,
