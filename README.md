@@ -48,7 +48,31 @@ bun convex env set VLY_CONVEX_AUTH_ISSUER https://freebuff.com
 bun convex dev --once
 ```
 
+3. **Preview URL keeps drifting ports / "refused to connect"** — stale `vite`
+   processes from earlier restarts hold ports 5173+. Vite then binds the next
+   free port on every start (5174, 5175, …) and old preview URLs die. Fix: kill
+   the orphaned processes, keep the one serving the managed preview, restart:
+
+   ```sh
+   ss -tlnp | grep 517             # see which PID holds which port
+   kill <stale PIDs>               # keep only the current preview's PID
+   freebuff-preview restart        # now binds 5173 again
+   ```
+
 After codegen, verify with `bun tsc -b --noEmit` before starting the dev server.
+
+3. **Preview URL keeps drifting ports / "refused to connect"** — stale `vite`
+   processes from earlier restarts hold ports 5173+. Vite then binds the next
+   free port each start (5174, 5175, …) and old preview URLs die. Fix: kill the
+   orphaned processes (keep the one serving the managed preview) and restart —
+   vite re-binds 5173 and the preview URL becomes stable again:
+
+   ```sh
+   ps aux | grep '[v]ite'          # find all PIDs
+   ss -tlnp | grep 517             # see which port each holds
+   kill <stale PIDs>               # keep only the current preview's PID
+   freebuff-preview restart        # now binds 5173 again
+   ```
 
 ## Journal Standard (mandatory)
 
