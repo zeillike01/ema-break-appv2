@@ -86,7 +86,8 @@
     "lab:setupadvisor": "bun run src/lib/run-setup-quality-advisor-lab.ts",
     "lab:vcdvct": "bun run src/lib/run-vcdvct-lab.ts",
     "lab:4hexhaustion": "bun run src/lib/run-4h-exhaustion-veto-lab.ts",
-    "lab:regimegate": "bun run src/lib/run-regime-state-gate-lab.ts"
+    "lab:regimegate": "bun run src/lib/run-regime-state-gate-lab.ts",
+    "lab:midquality": "bun run src/lib/run-midbreadth-quality-lab.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",
