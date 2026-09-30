@@ -84,7 +84,9 @@
     "lab:fullstack": "bun run src/lib/run-fullstack-ema-3month.ts",
     "lab:setupquality": "bun run src/lib/run-setup-quality-lab.ts",
     "lab:setupadvisor": "bun run src/lib/run-setup-quality-advisor-lab.ts",
-    "lab:vcdvct": "bun run src/lib/run-vcdvct-lab.ts"
+    "lab:vcdvct": "bun run src/lib/run-vcdvct-lab.ts",
+    "lab:4hexhaustion": "bun run src/lib/run-4h-exhaustion-veto-lab.ts",
+    "lab:regimegate": "bun run src/lib/run-regime-state-gate-lab.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",
