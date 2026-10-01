@@ -89,7 +89,8 @@
     "lab:regimegate": "bun run src/lib/run-regime-state-gate-lab.ts",
     "lab:midquality": "bun run src/lib/run-midbreadth-quality-lab.ts",
     "lab:driftfix": "bun run src/lib/run-drift-filter-validation-lab.ts",
-    "lab:veto": "bun run src/lib/run-veto-counterfactual-lab.ts"
+    "lab:veto": "bun run src/lib/run-veto-counterfactual-lab.ts",
+    "lab:minscore": "bun run src/lib/run-min-score-forensics.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",
