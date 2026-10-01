@@ -97,9 +97,17 @@ export const reconcileLiveBrackets = internalAction({
  * short cadence, while the existing L1/L2/live cadences remain unchanged.
  */
 export const reconcileLiveIntents = internalAction({
-  args: {},
-  handler: async (ctx) => {
-    await ctx.runMutation(internal.heartbeat.record, { job: "live-intent-reconcile" }).catch(() => {});
+  // `silent` is set by the live-entry / live-exit cron wrappers, which invoke
+  // this pass inline before their own tick. A stamp means "the SCHEDULER's
+  // dedicated reconcile cron fired" — letting the wrappers beat the same row
+  // would mask a dead */5 cron behind the :03 entry/exit cluster (audit
+  // 2026-10-01: the row was stamped ~96 extra times/day by the wrappers).
+  // The dedicated registration in crons.ts passes nothing and still beats.
+  args: { silent: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    if (!args.silent) {
+      await ctx.runMutation(internal.heartbeat.record, { job: "live-intent-reconcile" }).catch(() => {});
+    }
     const entries = await reconcilePendingLiveEntries(ctx);
     const closes = await reconcileLiveCloseIntents(ctx);
     const brackets = await reconcileBrackets(ctx);

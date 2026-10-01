@@ -366,14 +366,19 @@ export const recordAdvisorTick = mutation({
       metrics: args.metrics,
       interval: args.interval ?? "4h",
     });
-    // Prune rows older than 48h — one delete per insert is plenty (the table
-    // grows at 6 rows/day on the 4H bar-aligned cadence).
-    const oldest = await ctx.db
-      .query("advisorTicks")
-      .withIndex("by_timestamp")
-      .order("asc")
-      .first();
-    if (oldest && oldest.timestamp < args.timestamp - TICK_MAX_AGE_MS) {
+    // Prune rows older than 48h. Bounded drain loop, not a single delete:
+    // one-per-insert never catches up after a multi-day tick outage (audit
+    // 2026-10-01) — each stale row beyond the backlog then lives until the
+    // next outage-free 48h, and the table grows without bound while stalled.
+    // Cap 20/insert keeps a pathological backlog draining over a few ticks
+    // instead of one giant write.
+    for (let i = 0; i < 20; i++) {
+      const oldest = await ctx.db
+        .query("advisorTicks")
+        .withIndex("by_timestamp")
+        .order("asc")
+        .first();
+      if (!oldest || oldest.timestamp >= args.timestamp - TICK_MAX_AGE_MS) break;
       await ctx.db.delete(oldest._id);
     }
     return { ok: true };

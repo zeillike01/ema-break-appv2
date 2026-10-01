@@ -111,11 +111,24 @@ const MAX_REPLAY_BARS = 1000; // MEXC's per-request cap; older trades fall back
  * per pass so two positions on the same pair cost one request. A failed fetch
  * resolves to [] — callers then fall back to the spot sample rather than
  * fabricating a state.
+ *
+ * The cache is PER-PASS (created fresh inside each tick handler, audit
+ * 2026-10-01): the old module-level Map was shared across concurrent action
+ * invocations in one isolate, so a pass starting mid-run wiped (clear()) or
+ * reused another pass's in-flight windows — same key, different `now`, i.e.
+ * a shorter window than the second pass asked for. Coverage validation made
+ * that fail-safe (fallback to spot) rather than wrong, but it cost refetches
+ * and, at worst, a pass running the sparser spot behaviour the replay was
+ * built to replace.
  */
-const barsCache = new Map<string, Promise<RLockBar[]>>();
-function barsFor(coin: string, startTime: number, now: number): Promise<RLockBar[]> {
+function barsFor(
+  cache: Map<string, Promise<RLockBar[]>>,
+  coin: string,
+  startTime: number,
+  now: number,
+): Promise<RLockBar[]> {
   const key = `${coin}|${startTime}`;
-  const hit = barsCache.get(key);
+  const hit = cache.get(key);
   if (hit) return hit;
   const need = Math.min(
     MAX_REPLAY_BARS,
@@ -131,7 +144,7 @@ function barsFor(coin: string, startTime: number, now: number): Promise<RLockBar
       })),
     )
     .catch(() => [] as RLockBar[]);
-  barsCache.set(key, p);
+  cache.set(key, p);
   return p;
 }
 
@@ -337,7 +350,7 @@ export const layer2ExitTick = action({
     const pairs = [...new Set(armed.map((t: any) => t.coin))];
     const priceMap = await priceMapFor(pairs);
     const now = Date.now();
-    barsCache.clear(); // per-pass: a cached window must not survive into the next run
+    const barsCache = new Map<string, Promise<RLockBar[]>>();
 
     for (const trade of armed) {
       const price = priceMap.get(trade.coin);
@@ -361,6 +374,7 @@ export const layer2ExitTick = action({
         price,
         sampleTime: now,
         getBars: () => barsFor(
+          barsCache,
           trade.coin,
           trade.trailReplayCursor ?? trade.entryTime ?? now,
           now,
@@ -551,7 +565,7 @@ export const liveRLockTick = internalAction({
 
     const pairs = [...new Set(tracked.map((t: any) => t.coin))];
     const priceMap = await priceMapFor(pairs);
-    barsCache.clear(); // per-pass: a cached window must not survive into the next run
+    const barsCache = new Map<string, Promise<RLockBar[]>>();
 
     // Exchange truth, so a partial fill or a manual downscale can never make us
     // oversize the close. A FAILED fetch leaves the map empty and we simply
@@ -604,6 +618,7 @@ export const liveRLockTick = internalAction({
         replayCursor: trade.trailReplayCursor ?? null,
         sampleTime: now,
         getBars: () => barsFor(
+          barsCache,
           trade.coin,
           trade.trailReplayCursor ?? trade.entryTime ?? now,
           now,

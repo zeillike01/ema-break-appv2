@@ -33,9 +33,11 @@ import { manualCloseAck } from "../lib/live-math";
 export const liveEntryCron = internalAction({
   args: {},
   handler: async (ctx): Promise<{ status: string; scanned: number; entries: number; results: string[] }> => {
+    // silent: this pass runs inline here — it must not stamp the dedicated
+    // live-intent-reconcile heartbeat row (see liveReconcile.ts).
     const recovery: { pending: number } = await ctx.runAction(
       internal.liveReconcile.reconcileLiveIntents,
-      {},
+      { silent: true },
     ) as { pending: number };
     if ((recovery?.pending ?? 0) > 0) {
       return {
@@ -70,7 +72,7 @@ export const liveExitCron = internalAction({
     await ctx.runMutation(internal.heartbeat.record, { job: "live-exit" }).catch(() => {});
     // Resolve accepted-but-unsettled closes before the exit worker can issue
     // another order for the same ledger row.
-    await ctx.runAction(internal.liveReconcile.reconcileLiveIntents, {}).catch((e: any) => {
+    await ctx.runAction(internal.liveReconcile.reconcileLiveIntents, { silent: true }).catch((e: any) => {
       console.warn(`[live-exit] intent reconciliation failed: ${e?.message ?? e}`);
     });
     const before: Array<{ _id: string }> = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
