@@ -202,12 +202,15 @@ if (CRONS_ENABLED) {
   // selects (src/lib/a-plus-filter.ts). It shares layer2's signal path and
   // layer2's exit bracket, so this cron only ever has to clone — the existing
   // layer2-exit tick below closes A+ positions too, under identical rules.
-  // 5-min cadence matches the exit tick so a clone exists before its first exit
-  // check; a trade that opens AND closes between two runs is still cloned
-  // complete with its exit, so the record stays whole either way.
+  // 15m bar-aligned cadence :08/:23/:38/:53 (was 5m, cut 2026-10-01 — a trade
+  // that opens AND closes between two runs is still cloned complete with its
+  // exit, so the record stays whole at any cadence; 288 → 96 fires/day for
+  // zero record loss). Sits clear of the :03/:18/:33/:48 entry cluster and of
+  // the :02/:07/… exit phase so the mirror never contends with either book's
+  // writes in the same minute.
   crons.cron(
     "aplus-mirror-tick",
-    "2,7,12,17,22,27,32,37,42,47,52,57 * * * *",
+    "8,23,38,53 * * * *",
     api.paperTrading.mirrorAPlusEntries,
     {},
   );
@@ -347,7 +350,7 @@ if (CRONS_ENABLED) {
   // next time. No-op once caught up. This is a RECORDING job: it changes no
   // gate, no threshold and no entry, and it never touches an open position.
   //
-  // HOURLY, not every 30 min (2026-09-23). This is a REPAIR path, not the
+  // EVERY 6 HOURS, not hourly (2026-10-01; was hourly since 2026-09-23). This is a REPAIR path, not the
   // forward path: a trade that closes now gets its analytics inline in
   // markLiveClosed, so the only rows this job ever sees are ones whose inline
   // pass failed, plus the pre-parity backlog it has already drained. Its idle
@@ -356,7 +359,8 @@ if (CRONS_ENABLED) {
   // newest 120 closed live rows to find nothing: 48 fires/day was ~5,800 doc
   // reads/day for a job with no work, at the same order as the paper exit
   // tick's entire read line. Nothing downstream gates on these fields and
-  // nothing reads a repair's latency, so halving the cadence is free.
+  // nothing reads a repair's latency, so cutting 24 → 4 fires/day is free —
+  // each idle fire reads the newest 120 closed rows to find nothing.
   //
   // NOT heartbeat-wrapped, deliberately — and the reason is the audit: this
   // job stalled silently for 3 hours while its cron fired on time (a queue
@@ -364,7 +368,7 @@ if (CRONS_ENABLED) {
   // Its honest health signal is the `filled/skipped/remaining` it returns.
   crons.interval(
     "live-close-analytics-backfill",
-    { hours: 1 },
+    { hours: 6 },
     internal.liveEngine.backfillLiveCloseAnalytics,
     {},
   );

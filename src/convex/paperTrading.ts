@@ -635,10 +635,25 @@ export const mirrorAPlusEntries = mutation({
     const aBalance = aplus.balance > 0 ? aplus.balance : START_BALANCE;
     const l2Balance = layer2.balance > 0 ? layer2.balance : START_BALANCE;
 
+    // I/O BOUND (audit 2026-10-01): this used to collect() the WHOLE layer2
+    // book plus one indexed `already` read PER SOURCE on every 5-minute fire —
+    // O(n) queries per run against an ever-growing ledger. Now: the newest
+    // 500 layer2 rows (new uncloned sources are always the newest rows while
+    // this cron runs; a source older than the window is only missed after a
+    // multi-day mirror outage) and ONE collect of the A+ book's clone keys
+    // for an in-memory dedupe — 2 reads per run, bounded forever.
     const sources = await ctx.db
       .query("paperTrades")
       .withIndex("by_book", (q) => q.eq("book", LAYER2_BOOK))
+      .order("desc")
+      .take(500);
+    const existingClones = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book", (q) => q.eq("book", A_PLUS_BOOK))
       .collect();
+    const clonedKeys = new Set(
+      existingClones.map((r) => `${r.coin}|${r.signalTime}`),
+    );
 
     let cloned = 0;
     for (const t of sources) {
@@ -647,13 +662,7 @@ export const mirrorAPlusEntries = mutation({
       // from before the scores were recorded can only ever under-select here,
       // never over-select.
       if (!isAPlusSetup(t.type as "LONG" | "SHORT", t.shortScore)) continue;
-      const already = await ctx.db
-        .query("paperTrades")
-        .withIndex("by_book_coin_signalTime", (q) =>
-          q.eq("book", A_PLUS_BOOK).eq("coin", t.coin).eq("signalTime", t.signalTime),
-        )
-        .first();
-      if (already) continue;
+      if (clonedKeys.has(`${t.coin}|${t.signalTime}`)) continue;
 
       // Same risk FRACTION of the A+ book's own equity that the source took of
       // layer2's, so each book compounds independently while the A/B stays
@@ -726,6 +735,7 @@ export const mirrorAPlusEntries = mutation({
           1,
         );
       }
+      clonedKeys.add(`${t.coin}|${t.signalTime}`);
       cloned++;
     }
 
