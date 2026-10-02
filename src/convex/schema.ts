@@ -239,6 +239,10 @@ const schema = defineSchema(
       // D1 shadow tags v3 (2026-09-26, record-only): daily wick % + 5d return.
       d1UpWickPct: v.optional(v.number()),
       d1R5Pct: v.optional(v.number()),
+      // Daily StochRSI %K (2026-10-02): declared everywhere the d1 shadow tags
+      // ride — its absence here cost the decision record 3 days (see the
+      // logRejections note in strategyEngine.ts).
+      d1StochK: v.optional(v.number()),
     })
       .index("by_status", ["status"])
       .index("by_book", ["book"])
@@ -1048,6 +1052,10 @@ const schema = defineSchema(
       // D1 shadow tags v3 (2026-09-26, record-only): daily wick % + 5d return.
       d1UpWickPct: v.optional(v.number()),
       d1R5Pct: v.optional(v.number()),
+      // Daily StochRSI %K (2026-10-02): declared everywhere the d1 shadow tags
+      // ride — its absence here cost the decision record 3 days (see the
+      // logRejections note in strategyEngine.ts).
+      d1StochK: v.optional(v.number()),
     })
       .index("by_status", ["status"])
       .index("by_status_entryTime", ["status", "entryTime"]) // closed list (desc)
@@ -1095,6 +1103,9 @@ const schema = defineSchema(
       // D1 shadow tags v3 (2026-09-26, record-only): daily wick % + 5d return.
       d1UpWickPct: v.optional(v.number()),
       d1R5Pct: v.optional(v.number()),
+      // Daily StochRSI %K (2026-10-02): see the logRejections note — its
+      // absence in the write surfaces killed the decision record for 3 days.
+      d1StochK: v.optional(v.number()),
       ubiAtDecision: v.optional(v.number()),
       // LSI at decision time (2026-09-24, shadow-only - src/lib/lockstep.ts):
       // Lockstep Index in [-1, +1], the mean pairwise 15m-return correlation of

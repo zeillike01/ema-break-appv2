@@ -675,6 +675,10 @@ export const recordLiveEntry = internalMutation({
     // D1 shadow tags v3 (2026-09-26, record-only): daily wick % + 5d return.
     d1UpWickPct: v.optional(v.number()),
     d1R5Pct: v.optional(v.number()),
+    // Daily StochRSI %K (2026-10-02): the live builder has recorded it since
+    // the d1-stoch candidate shipped; without this declaration the ENTIRE
+    // recordLiveEntry call is rejected the moment a reading carries one.
+    d1StochK: v.optional(v.number()),
     ubiAtDecision: v.optional(v.number()),
     // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
     // mean pairwise 15m-return correlation (4h window) — see paperTrades.
@@ -777,6 +781,7 @@ export const recordLiveEntry = internalMutation({
       shadowRsi7: args.shadowRsi7,
       d1UpWickPct: args.d1UpWickPct,
       d1R5Pct: args.d1R5Pct,
+      d1StochK: args.d1StochK,
       ...(args.ubiAtDecision != null ? { ubiAtDecision: args.ubiAtDecision } : {}),
       ...(args.lockstepAtDecision != null ? { lockstepAtDecision: args.lockstepAtDecision } : {}),
       ...(args.lockstep3hAtDecision != null ? { lockstep3hAtDecision: args.lockstep3hAtDecision } : {}),
