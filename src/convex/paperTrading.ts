@@ -1343,6 +1343,10 @@ export const insertTrade = mutation({
     // validator (the exact bug class the comment above documents).
     d1UpWickPct: v.optional(v.number()),
     d1R5Pct: v.optional(v.number()),
+    // Daily StochRSI %K (2026-10-02): same declaration rule as logRejections —
+    // an undeclared d1StochK rejects the whole insertTrade call (no entry, and
+    // processPair reports an error string that no journal records).
+    d1StochK: v.optional(v.number()),
     ubiAtDecision: v.optional(v.number()),
     // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
     // mean pairwise 15m-return correlation (4h window). Inserted via ...args.

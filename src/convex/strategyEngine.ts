@@ -71,6 +71,8 @@ import { getD1ShadowCached } from "./d1ShadowCache";
 import { ltf5mGateBlocks, ltf5mShadowTag } from "../lib/ltf5m";
 import { getNvctShadowCached } from "./nvctShadowCache";
 import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
+// Resilient journal writes (2026-10-02) — see src/lib/resilient-batch-write.ts.
+import { bisectBatchWrite, writeErrorMessage } from "../lib/resilient-batch-write";
 
 // ── Constants ──
 
@@ -749,6 +751,12 @@ export const logRejections = mutation({
         // D1 shadow tags v3 (2026-09-26): daily wick % + 5d return at decision.
         d1UpWickPct: v.optional(v.number()),
         d1R5Pct: v.optional(v.number()),
+        // Daily StochRSI %K (2026-09-28 candidate, recorded from 2026-10-02).
+        // MUST be declared here: Convex rejects the ENTIRE rows array on one
+        // undeclared field, and this call site swallowed that error — the
+        // decision record was dead 2026-09-29 02:03 → 2026-10-02 because the
+        // builder emitted d1StochK while every validator/table predated it.
+        d1StochK: v.optional(v.number()),
         // UBI at decision time (2026-09-23, audit fix): was silently dropped
         // before this field was declared — decisions stored no UBI reading.
         ubiAtDecision: v.optional(v.number()),
@@ -787,6 +795,10 @@ export const logEntryError = mutation({
   args: {
     pair: v.string(),
     message: v.string(),
+    // Journal kind (2026-10-02): writers other than the live entry path
+    // (decision-record batch, veto journal) label their failure rows so the
+    // ERROR trace names WHICH writer died. Default keeps the live wording.
+    kind: v.optional(v.string()),
     timestamp: v.number(),
   },
   handler: async (ctx, args) => {
@@ -807,7 +819,7 @@ export const logEntryError = mutation({
       atrPct: 0,
       entered: false,
       timestamp: args.timestamp,
-      veto: `entry-error: ${args.message.slice(0, 180)}`,
+      veto: `${args.kind ?? "entry-error"}: ${args.message.slice(0, 180)}`,
     });
   },
 });
@@ -876,6 +888,9 @@ export interface RejectionRow {
   // D1 shadow tags v3 (2026-09-26): daily wick % + 5d return at decision.
   d1UpWickPct?: number;
   d1R5Pct?: number;
+  // Daily StochRSI %K (2026-09-28 candidate; declared 2026-10-02 after its
+  // absence killed every rejection batch — see the logRejections note).
+  d1StochK?: number;
   // UBI at decision time (2026-09-23, audit fix): was silently stripped by
   // the logRejections validator (undclared arg) — same bug class as the
   // paper insertTrade gap. Recorded on rows only when a reading existed.
@@ -1963,19 +1978,46 @@ export const strategyTick = action({
     }
 
     // One batched veto-journal write per tick (no-op when nothing blocked).
+    // Fails SOFT but never SILENT (2026-10-02): a journal error must not fail
+    // the tick, but it must leave a durable trace (see the decision-record
+    // note below — the same silence hid a 3-day outage of this discipline).
     if (vetoes.length > 0) {
       await ctx
         .runMutation(api.strategyEngine.logVeto, { vetoes, timestamp: now })
-        .catch(() => {});
+        .catch(async (e: unknown) => {
+          await ctx
+            .runMutation(api.strategyEngine.logEntryError, {
+              pair: "SYSTEM",
+              kind: "veto-journal-write",
+              message: writeErrorMessage(e),
+              timestamp: now,
+            })
+            .catch(() => {});
+        });
     }
 
-    // One batched decision-record write per tick. Fails SILENT like the veto
-    // journal: this is an audit trail, and a logging error must never be able
-    // to block, delay or fail a tick that would otherwise enter.
+    // One batched decision-record write per tick (no-op when nothing blocked).
+    // Fails SOFT but never SILENT (2026-10-02): the batch is bisected on a
+    // rejection, so one malformed row cannot take the tick's whole record with
+    // it, and every dropped row is journaled as a side="ERROR" signal row.
+    // The old `.catch(() => {})` hid exactly that: an undeclared shadow field
+    // (d1StochK) made Convex reject the ENTIRE array, and the decision record
+    // vanished without a trace from 2026-09-29 02:03 until this fix.
     if (rejections.length > 0) {
-      await ctx
-        .runMutation(api.strategyEngine.logRejections, { rows: rejections, timestamp: now })
-        .catch(() => {});
+      const outcome = await bisectBatchWrite(rejections, (batch) =>
+        ctx.runMutation(api.strategyEngine.logRejections, { rows: batch, timestamp: now }),
+      );
+      if (outcome.dropped.length > 0) {
+        const first = outcome.dropped[0]!;
+        await ctx
+          .runMutation(api.strategyEngine.logEntryError, {
+            pair: "SYSTEM",
+            kind: "decision-record-write",
+            message: `${outcome.dropped.length}/${rejections.length} rows dropped (first ${first.row.pair}/${first.row.side}): ${first.error}`,
+            timestamp: now,
+          })
+          .catch(() => {});
+      }
     }
 
     // Release the run-guard lease so the next cron fire can proceed. (On a
@@ -2005,6 +2047,8 @@ export const logSignal = mutation({
     // is not silently stripped (same bug class the insertTrade fix documents).
     d1UpWickPct: v.optional(v.number()),
     d1R5Pct: v.optional(v.number()),
+    // Daily StochRSI %K (2026-10-02): same declaration fix as logRejections.
+    d1StochK: v.optional(v.number()),
     ubiAtDecision: v.optional(v.number()),
     lockstepAtDecision: v.optional(v.number()),
     lockstep3hAtDecision: v.optional(v.number()),
