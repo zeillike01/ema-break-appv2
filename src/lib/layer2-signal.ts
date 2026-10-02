@@ -18,6 +18,7 @@
  */
 
 import { UBI_GATE_LONG_MAX } from "./h4-shadow";
+import { clampRiskPct } from "./costs";
 import { volFloorBlocks } from "./vol-floor";
 import { wilderRsi } from "./wilder-rsi";
 
@@ -758,7 +759,9 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     ...(rLockConfigError(c.trailLockStartR ?? DEFAULT_CONFIG.trailLockStartR, c.trailLockMaxR ?? DEFAULT_CONFIG.trailLockMaxR, c.trailLockStepR ?? DEFAULT_CONFIG.trailLockStepR)
       ? { trailLockStartR: 0 }
       : {}),
-    riskPct: c.riskPct ?? DEFAULT_CONFIG.riskPct,
+    // 2% HARD CEILING (Phase 7): a stored row can never smuggle a larger
+    // size past the engines — see MAX_RISK_PCT_PER_TRADE in costs.ts.
+    riskPct: clampRiskPct(c.riskPct ?? DEFAULT_CONFIG.riskPct, DEFAULT_CONFIG.riskPct),
     // Factor-exposure cap (2026-09-23): 0-preservation matters — `??` alone
     // would resurrect a non-zero default and the panel switch could never turn
     // the cap OFF again. Anything non-finite resolves to 0 (off).

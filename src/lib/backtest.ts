@@ -2,7 +2,7 @@ import type { Kline, Signal, Trade, BacktestResult } from "./types";
 import { scanForSignals, scanReversalSignals, calculateEMA, calculateMACD, checkEma3mFilter, type FilterType, type HtfFilterOptions } from "./strategy";
 import { scanDisplacementSignals, DISPLACEMENT_DEFAULTS } from "./displacement";
 import { rsiSeries } from "./htf-advisor";
-import { COSTS } from "./costs";
+import { COSTS, clampRiskFrac } from "./costs";
 import { rLockBarStep, rLockEnabled } from "./r-lock";
 
 export interface BacktestConfig {
@@ -43,7 +43,7 @@ export interface BacktestConfig {
   ema15m: number;
   leverage: number;
   startingCapital: number;
-  /** Fraction of CURRENT equity risked per trade for the compounded equity curve (default 0.025 = 2.5%) */
+  /** Fraction of CURRENT equity risked per trade for the compounded equity curve (default 0.02 = 2%, the hard ceiling — see MAX_RISK_PCT_PER_TRADE) */
   riskPct?: number;
   /** Confirmation timeframe klines for EMA entry confirmation (optional) */
   klinesConfirm?: Kline[];
@@ -142,7 +142,7 @@ const DEFAULT_CONFIG: BacktestConfig = {
   ema15m: 50,
   leverage: 50,
   startingCapital: 300,
-  riskPct: 0.025,
+  riskPct: 0.02,
   // ── CAUSALITY + COSTS (2026-09-11 red-team audit) ──────────────────────
   // A pivot low/high is only knowable `pivotLookback` bars after it prints
   // (detectPivots requires that many right-side bars). Entering on the bar
@@ -195,6 +195,10 @@ export function runBacktest(
   config: Partial<BacktestConfig> = {},
 ): BacktestResult {
   const cfg = { ...DEFAULT_CONFIG, ...config };
+  // 2% HARD CEILING (Phase 7, fraction space: 0.02 = 2%): labs share the
+  // same ceiling as the engines — a backtest can never bless a size the
+  // live book refuses to place. (Legacy default was 0.025 = 2.5%.)
+  cfg.riskPct = clampRiskFrac(cfg.riskPct, 0.02);
   // Real MEXC futures fees come from the shared cost model (src/lib/costs.ts)
   // so every lab and both engines charge the same thing.
   const TAKER_FEE_PCT = COSTS.takerFeePct;
@@ -680,7 +684,7 @@ export function runBacktest(
   let maxDrawdown = 0;
   const equityCurve: number[] = [equity];
   const rPoints = Math.max(cfg.stopLossPercent * cfg.leverage, 1e-9); // leveraged % that equals 1R
-  const riskPct = cfg.riskPct ?? 0.025;
+  const riskPct = cfg.riskPct ?? 0.02; // clamped above to ≤ 0.02 (2% ceiling); fallback matches DEFAULT_CONFIG
   for (const t of trades) {
     const rMultiple = (t.pnlPercent ?? 0) / rPoints;
     equity += equity * riskPct * rMultiple;

@@ -34,6 +34,53 @@ export interface CostModel {
   fundingPctPer8h: number;
 }
 
+/**
+ * HARD RISK CEILING (Phase 7, 2026-10-02): maximum NOMINAL initial risk per
+ * trade, as a percent of book equity (1 = 1%). Sizing in every engine is
+ * notional = (equity × riskPct/100) ÷ stopDistance, so the stop-touch loss is
+ * exactly riskPct% of equity — this constant caps that knob. Shipped books run
+ * at 1% (DEFAULT_CONFIG.riskPct / LIVE_DEFAULT_RISK_PCT); 2% is the ceiling
+ * the operator may dial up to, never a target. Enforced at every layer:
+ * resolveConfig (defense in depth), both engine sizing sites, both live
+ * settings mutations, updateConfig, and the backtest harness (fraction space).
+ */
+export const MAX_RISK_PCT_PER_TRADE = 2;
+/** Minimum riskPct the sizing math accepts (below this is a panel typo). */
+export const MIN_RISK_PCT_PER_TRADE = 0.1;
+
+/**
+ * Clamp a percent-space riskPct (1 = 1%) into [0.1, MAX_RISK_PCT_PER_TRADE].
+ * Non-finite input resolves to the supplied fallback (default 1%).
+ */
+export function clampRiskPct(raw: unknown, fallback = 1): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(MAX_RISK_PCT_PER_TRADE, Math.max(MIN_RISK_PCT_PER_TRADE, n));
+}
+
+/**
+ * Clamp a fraction-space risk value (0.02 = 2%, the backtest convention)
+ * into [0.001, MAX_RISK_PCT_PER_TRADE/100].
+ */
+export function clampRiskFrac(raw: unknown, fallback = 0.02): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(MAX_RISK_PCT_PER_TRADE / 100, Math.max(0.001, n));
+}
+
+/**
+ * Worst-case all-in loss of a stopped-out trade as % of equity, given the
+ * nominal riskPct and stop distance. The stop-touch price loss IS riskPct by
+ * construction (notional = risk ÷ stopDistance); entry/exit slippage plus
+ * round-trip fees land on top. At the 2% ceiling with a 1.5% stop that is
+ * ≈2% × (1 + 0.093) ≈ 2.19% before funding — the ceiling bounds the
+ * controllable part; costs.ts bounds and documents the remainder.
+ */
+export function worstCaseLossPct(riskPct: number, stopLossPct: number): number {
+  if (!(riskPct > 0) || !(stopLossPct > 0)) return Infinity;
+  return riskPct * (1 + roundTripCostR(stopLossPct));
+}
+
 /** The one cost model every strategy uses. */
 export const COSTS: CostModel = {
   takerFeePct: 0.06,

@@ -228,8 +228,8 @@ export default function Live() {
       toast.error("Leverage must be between 1 and 125");
       return;
     }
-    if (riskPctNum != null && (isNaN(riskPctNum) || riskPctNum < 0.1 || riskPctNum > 10)) {
-      toast.error("Risk % must be between 0.1 and 10");
+    if (riskPctNum != null && (isNaN(riskPctNum) || riskPctNum < 0.1 || riskPctNum > 2)) {
+      toast.error("Risk % must be between 0.1 and 2 (2% hard ceiling)");
       return;
     }
     if (maxPosNum != null && (isNaN(maxPosNum) || !Number.isInteger(maxPosNum) || maxPosNum < 1 || maxPosNum > 20)) {
@@ -437,7 +437,7 @@ export default function Live() {
           <div className="flex flex-wrap items-end gap-3.5">
             {[
               { key: "lev", label: "Leverage", min: 1, max: 125, step: 1, hint: "×" },
-              { key: "risk", label: "Risk per trade %", min: 0.1, max: 10, step: 0.1, hint: "% of live equity at SL" },
+              { key: "risk", label: "Risk per trade % (max 2%)", min: 0.1, max: 2, step: 0.1, hint: "% of live equity at SL · hard ceiling 2%" },
               { key: "max", label: "Max open positions", min: 1, max: 20, step: 1, hint: "slots" },
             ].map((f) => {
               const current = f.key === "lev" ? lev : f.key === "risk" ? riskPct : maxOpen;
