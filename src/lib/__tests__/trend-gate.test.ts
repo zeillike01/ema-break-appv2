@@ -46,10 +46,12 @@ describe("LONG hard trend gate (longTrendGate, 2026-09-10)", () => {
   });
 
   it("blocks LONG on an exact EMA tie (gate is emaFast > emaSlow, strict)", () => {
-    // Flat closes → EMA7 === EMA30 === 100. Book/flow alone carries the score
-    // to LONG; the tie must veto. The trend gate runs FIRST (before stretch/
-    // RSI), so trendBlocked reports even though RSI would also be extreme.
-    const flat = Array.from({ length: 60 }, () => 100);
+    // Flat ZERO closes → EMA fast === EMA slow === 0 exactly (zeros are
+    // floating-point exact for any period; flat 100s drift by ~1e-14 on
+    // EMA30 and read as a trend). Book/flow alone carries the score to LONG;
+    // the tie must veto. The trend gate runs FIRST (before stretch/RSI), so
+    // trendBlocked reports even though RSI would also be extreme.
+    const flat = Array.from({ length: 60 }, () => 0);
     const s = computeLayer2Signal(flat, 0.9, 0.9, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
     expect(s.side).toBeNull();
     expect(s.trendBlocked).toBe(true);
@@ -92,7 +94,8 @@ describe("SHORT hard trend gate mirror (shortTrendGate, 2026-09-10)", () => {
   });
 
   it("blocks SHORT on an exact EMA tie (gate is emaFast < emaSlow, strict)", () => {
-    const flat = Array.from({ length: 60 }, () => 100);
+    // Flat ZEROs for a floating-point-exact tie (see LONG tie test above).
+    const flat = Array.from({ length: 60 }, () => 0);
     const s = computeLayer2Signal(flat, -0.9, -0.9, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
     expect(s.side).toBeNull();
     expect(s.trendBlocked).toBe(true);

@@ -380,14 +380,11 @@ export function blocklistUnion(
 }
 
 export const DEFAULT_CONFIG: StrategyConfig = {
-  // EMA speed (2026-09-08): 7/30 → 5/20 now that the HTF advisor gates
-  // entries. Measured on the run-ema-fast-sweep counterfactual over 245
-  // closed layer2 trades (Sep 2-8): 5/20 removes 11 net-losing entries
-  // (WR 27%, +$43.72 saved) without cutting the +2R winners that 5/15 and
-  // 3/15 block. Paper's stored row is migrated in strategyEngine.getConfig;
-  // live keeps 7/30 until its advisor is enabled.
-  emaFast: 5,
-  emaSlow: 20,
+  // EMA speed: 7/30 on both books per trader call (2026-09-09; the 5/20
+  // migration was retired — stored row is source of truth). Fresh rows ship
+  // 7/30 to match schema docs, labs, and production.
+  emaFast: 7,
+  emaSlow: 30,
   gapThreshold: 0.02,
   minScore: 8,
   // DEAD KNOB, DOCUMENTED 2026-09-22. `minGap` asks the winning side to beat
