@@ -32,6 +32,7 @@ Object.assign(api.liveEngine, {
   patchLiveCloseAnalytics: internal.liveEngine.patchLiveCloseAnalytics,
 });
 import { tryAcquireLease } from "../lib/strategy-utils";
+import { clampRiskPct, MAX_RISK_PCT_PER_TRADE } from "../lib/costs";
 import { detectAttributionAnomaly, planLiveExitRelabel } from "../lib/live-math";
 // Shared pure analytics — the SAME helpers paperTrading uses, so live and
 // paper produce identical close-side numbers from identical bars.
@@ -82,9 +83,11 @@ async function readLiveDefaults(ctx: MutationCtx) {
     .withIndex("by_name", (q) => q.eq("name", "live"))
     .first();
   if (doc) {
+    // Phase 7: clamp a legacy stored row — a pre-ceiling defaults doc carrying
+    // riskPct > 2 must never seed a fresh account above the ceiling.
     return {
       leverage: doc.leverage,
-      riskPct: doc.riskPct,
+      riskPct: clampRiskPct(doc.riskPct, LIVE_DEFAULT_RISK_PCT),
       maxOpenPositions: doc.maxOpenPositions,
     };
   }
@@ -291,7 +294,9 @@ export const updateLiveSettings = mutation({
       .first();
     const patch: Record<string, any> = {};
     if (args.leverage != null) patch.leverage = Math.max(1, Math.min(125, Math.round(args.leverage)));
-    if (args.riskPct != null) patch.riskPct = Math.max(0.1, Math.min(10, args.riskPct));
+    // 2% HARD CEILING (Phase 7): the live book is real money — a riskPct
+    // above MAX_RISK_PCT_PER_TRADE is clamped, never stored.
+    if (args.riskPct != null) patch.riskPct = clampRiskPct(args.riskPct, MAX_RISK_PCT_PER_TRADE);
     if (args.maxOpenPositions != null) {
       patch.maxOpenPositions = Math.max(1, Math.min(LIVE_MAX_OPEN_POSITIONS_UPPER, Math.round(args.maxOpenPositions)));
     }
@@ -342,8 +347,8 @@ export const setLiveDefaults = mutation({
       ? Math.max(1, Math.min(125, Math.round(args.leverage)))
       : (doc?.leverage ?? fallback.leverage);
     const riskPct = args.riskPct != null
-      ? Math.max(0.1, Math.min(10, args.riskPct))
-      : (doc?.riskPct ?? fallback.riskPct);
+      ? clampRiskPct(args.riskPct, MAX_RISK_PCT_PER_TRADE)
+      : clampRiskPct(doc?.riskPct ?? fallback.riskPct, MAX_RISK_PCT_PER_TRADE);
     const maxOpenPositions = args.maxOpenPositions != null
       ? Math.max(1, Math.min(LIVE_MAX_OPEN_POSITIONS_UPPER, Math.round(args.maxOpenPositions)))
       : (doc?.maxOpenPositions ?? fallback.maxOpenPositions);

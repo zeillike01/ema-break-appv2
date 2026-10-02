@@ -35,6 +35,7 @@ import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/st
 import { computeBreakerState } from "../lib/circuit-breaker";
 import { SCALE_OUT_POLICY, advanceShadowLive } from "../lib/shadow-book";
 import { advisorVetoForMode } from "../lib/htf-advisor";
+import { clampRiskPct } from "../lib/costs";
 import {
   DEFAULT_CONFIG,
   type SignalResult,
@@ -604,7 +605,10 @@ export const updateConfig = mutation({
         // then restores the null default instead of the stale number.
         updates[key] = undefined;
       } else if (val != null) {
-        updates[key] = val;
+        // 2% HARD CEILING (Phase 7): a save carrying riskPct > 2 is clamped
+        // to the ceiling instead of rejected, so the panel can never persist
+        // a book that risks more than MAX_RISK_PCT_PER_TRADE per trade.
+        updates[key] = key === "riskPct" ? clampRiskPct(val, DEFAULT_CONFIG.riskPct) : val;
       }
     }
 
@@ -1575,9 +1579,10 @@ async function processPair(
 
     // Position sizing — read actual balance, risk cfg.riskPct % of it
     // (config knob 2026-09-10; compounding unchanged: paper balance already
-    // rolls with closed PnL). Clamp to a sane band so a panel typo can't
-    // 100× the size — 0.1%..10%.
-    const riskPct = Math.min(10, Math.max(0.1, cfg.riskPct ?? RISK_PCT * 100));
+    // rolls with closed PnL). HARD 2% CEILING (Phase 7): clampRiskPct caps a
+    // panel typo or stale row at MAX_RISK_PCT_PER_TRADE — a typo can never
+    // 100× the size, and no book can exceed 2% nominal initial risk/trade.
+    const riskPct = clampRiskPct(cfg.riskPct ?? RISK_PCT * 100, RISK_PCT * 100);
     const riskAmount = (balance * riskPct) / 100;
     const sizeCoin = riskAmount / stopDistPrice;
 

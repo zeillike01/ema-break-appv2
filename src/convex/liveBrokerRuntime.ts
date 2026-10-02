@@ -46,6 +46,7 @@ import { computeAtrPct } from "../lib/mexc/indicators";
 import { newestClosedBarOpen } from "./htfCache";
 import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
+import { clampRiskPct } from "../lib/costs";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiGateBlocks, ubiShadowTags } from "../lib/h4-shadow";
 import { d1ShadowTags } from "../lib/d1-shadow";
@@ -1656,7 +1657,10 @@ async function processPairLive(
     const size = computeOrderSize({
       side: signal.side as "LONG" | "SHORT",
       entryPrice,
-      riskUsd: balanceUsd * ((account.riskPct ?? LIVE_DEFAULT_RISK_PCT) / 100),
+      // 2% HARD CEILING (Phase 7): even a stale/hand-edited account row can
+      // never size above MAX_RISK_PCT_PER_TRADE per trade — real money obeys
+      // the same ceiling as paper, enforced at the sizing call itself.
+      riskUsd: balanceUsd * (clampRiskPct(account.riskPct ?? LIVE_DEFAULT_RISK_PCT, LIVE_DEFAULT_RISK_PCT) / 100),
       stopLossPct: cfg.stopLossPct,
       takeProfitPct: cfg.takeProfitPct,
       shortTakeProfitPct: cfg.shortTakeProfitPct, // per-side SHORT TP (1.5R = 2.25% on live)
