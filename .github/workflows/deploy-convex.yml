@@ -1,0 +1,72 @@
+# Deploys the Convex backend to the live "tacit-cow-15" deployment on every
+# push to main. Freebuff hosting only builds the frontend; this workflow is
+# what pushes functions/schema to the Convex deployment the app talks to.
+#
+# One-time setup:
+#   1. Open the Convex dashboard for the project containing the deployment
+#      behind https://tacit-cow-15.convex.cloud
+#   2. Open THAT deployment's page -> Settings -> Deploy keys ->
+#      Generate a deploy key
+#   3. Grant it (at least) the "deployment:deploy" permission
+#   4. GitHub: Settings -> Secrets and variables -> Actions -> New repository
+#      secret, name CONVEX_DEPLOY_KEY, value = the generated key
+#
+# Until the secret exists, this workflow fails fast with a message saying so.
+# Use "Run workflow" (workflow_dispatch) to deploy on demand, e.g. right
+# after adding the secret instead of waiting for the next push.
+
+name: Deploy Convex backend
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two deploys at once; queue them instead of cancelling.
+concurrency:
+  group: convex-deploy-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Push functions to tacit-cow-15
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Require CONVEX_DEPLOY_KEY secret
+        run: |
+          if [ -z "$CONVEX_DEPLOY_KEY" ]; then
+            echo "::error title=Missing CONVEX_DEPLOY_KEY secret::Create a deploy key for the 'tacit-cow-15' Convex deployment and add it as a repository secret named CONVEX_DEPLOY_KEY (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Deploy Convex
+        run: npx convex deploy --message "${{ github.sha }}"
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+
+      - name: Show live deployment version
+        run: |
+          echo "https://tacit-cow-15.convex.cloud/version ->"
+          curl -fsS https://tacit-cow-15.convex.cloud/version || echo "(version endpoint unreachable)"
