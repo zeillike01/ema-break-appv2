@@ -799,6 +799,11 @@ export const logEntryError = mutation({
   args: {
     pair: v.string(),
     message: v.string(),
+    // Row side (2026-10-02, flaw-4c plumbing-skip logging): writers other
+    // than the error path log non-error rows through this journal (pre-signal
+    // plumbing skips whose side was never evaluated). Default keeps the live
+    // wording; LONG/SHORT filters keep ignoring every non-LONG/SHORT side.
+    side: v.optional(v.string()),
     // Journal kind (2026-10-02): writers other than the live entry path
     // (decision-record batch, veto journal) label their failure rows so the
     // ERROR trace names WHICH writer died. Default keeps the live wording.
@@ -808,7 +813,7 @@ export const logEntryError = mutation({
   handler: async (ctx, args) => {
     await ctx.db.insert("strategySignals", {
       pair: args.pair,
-      side: "ERROR",
+      side: args.side ?? "ERROR",
       entryPrice: 0,
       longScore: 0,
       shortScore: 0,
@@ -963,6 +968,27 @@ async function processPair(
     const lastTradeTime = recentTrades.get(pair);
     if (lastTradeTime && now - lastTradeTime < COOLDOWN_MS) {
       const cooldownLeft = Math.round((COOLDOWN_MS - (now - lastTradeTime)) / 60_000);
+      // PLUMBING-SKIP RECORD (2026-10-02, flaw 4c): the cooldown fires before
+      // any signal is computed, so no score vector exists — record the
+      // zero-vector SKIP row (never a decision input; the tick only batches
+      // it into the decision log like every other rejection).
+      sink.rejection = {
+        pair,
+        side: "SKIP",
+        longScore: 0,
+        shortScore: 0,
+        reasons: [`signal not evaluated — cooldown (${cooldownLeft}m left)`],
+        blockers: [],
+        emaFast: 0,
+        emaSlow: 0,
+        imbalance: metrics.imbalance ?? 0,
+        flowBias: metrics.flowBias ?? 0,
+        fundingRate: resolveFundingRate(metrics.fundingRate, metrics.fundingValid) ?? 0,
+        spreadPct: metrics.spreadPct ?? 0,
+        atrPct: metrics.atrPct ?? 0,
+        signalBarClose: now,
+        veto: "plumbing: cooldown",
+      };
       return { pair, result: `${pair}: cooldown (${cooldownLeft}m left)` };
     }
 
@@ -973,6 +999,26 @@ async function processPair(
     // entered:false signal-log row for locked coins is no longer written
     // (those rows were the only place the lock's rejected signals showed).
     if (openCoinSet.has(pair)) {
+      // PLUMBING-SKIP RECORD (2026-10-02, flaw 4c): same zero-vector SKIP
+      // row as the cooldown above — the lock previously left no trace, so no
+      // lab could price what holding a position costs in forgone entries.
+      sink.rejection = {
+        pair,
+        side: "SKIP",
+        longScore: 0,
+        shortScore: 0,
+        reasons: ["signal not evaluated — open position already exists (locked)"],
+        blockers: [],
+        emaFast: 0,
+        emaSlow: 0,
+        imbalance: metrics.imbalance ?? 0,
+        flowBias: metrics.flowBias ?? 0,
+        fundingRate: resolveFundingRate(metrics.fundingRate, metrics.fundingValid) ?? 0,
+        spreadPct: metrics.spreadPct ?? 0,
+        atrPct: metrics.atrPct ?? 0,
+        signalBarClose: now,
+        veto: "plumbing: open position",
+      };
       return { pair, result: `${pair}: skip — open position already exists (locked)` };
     }
 
@@ -1262,9 +1308,14 @@ async function processPair(
     // you see losing there (e.g. ldn-ny shorts) is exactly what this blocks.
     const allowedSessions = signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
     if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) {
+      // Canonical blocked-shape (2026-10-02, flaw 4c): the old "no X entry"
+      // wording bypassed the tick's `blocked —` veto regex, so session
+      // refusals kept whatever veto the capture assigned (usually ""). Same
+      // counting, same behavior — now the veto journal and the decision row
+      // both name the session.
       return {
         pair,
-        result: `${pair}: no ${signal.side} entry — ${entrySession} session blocked (manual session filter)`,
+        result: `${pair}: ${signal.side} blocked — ${entrySession} session (manual session filter)`,
       };
     }
 
@@ -2074,6 +2125,11 @@ export const logSignal = mutation({
     atrPct: v.number(),
     entered: v.boolean(),
     timestamp: v.number(),
+    // Plumbing-skip label (2026-10-02, flaw 4c): post-signal skips that never
+    // reach an entry (session / cap / sizing) are logged with the full vector
+    // plus this veto, so gate-pricing labs can finally see them. Optional so
+    // every existing entry row stays valid; the column already exists.
+    veto: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     await ctx.db.insert("strategySignals", args);
