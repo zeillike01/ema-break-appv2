@@ -941,6 +941,35 @@ export interface SignalResult {
   rsiPullbackBlocked: boolean; // RSI pullback band veto fired (either side)
   trendBlocked: boolean;   // hard EMA trend gate fired (either side)
   atrFloorBlocked: boolean; // 15m ATR% volatility floor fired (either side)
+  streakBlocked: boolean;  // chase-streak veto fired (either side, 2026-10-03)
+}
+
+/**
+ * CHASE-STREAK VETO (2026-10-03, both books, HARDCODED — Mech-4 PASS).
+ * Blocks a side when the just-closed signal bar extends a run of >= N
+ * consecutive same-direction closes in the side's own direction: LONG after 4
+ * straight higher closes (buying the top of the run), SHORT after 4 straight
+ * lower closes. Deliberately NOT a config knob: the A/B plateau holds at
+ * N=3/4/5 (day-paired t +2.18/+2.58/+3.11, same-sign time halves), so a tunable
+ * threshold would invite the exact single-threshold overfit this project
+ * rejects — the constant ships the validated middle. Measured on the 20-day L1
+ * replay (mech4-anti-chase.ts): vetoed cohort 370 setups @ -0.080 R/t, WR
+ * 34.3% on BOTH sides; the arm gains +147R net by deleting losers, not by
+ * adding winners. Pure closed-candle read (no L1, no future) — see
+ * ANTI_CHASE_JOURNAL.md. Equal closes break the run (a pause is not a chase).
+ */
+export const CHASE_STREAK_VETO_N = 4;
+
+export function streakVetoBlocks(closes: readonly number[], side: "LONG" | "SHORT" | null): boolean {
+  if (side !== "LONG" && side !== "SHORT") return false;
+  let run = 0;
+  for (let k = closes.length - 1; k >= 1; k--) {
+    const c = closes[k]!;
+    const p = closes[k - 1]!;
+    if (side === "LONG" ? c > p : c < p) run++;
+    else break;
+  }
+  return run >= CHASE_STREAK_VETO_N;
 }
 
 export function computeLayer2Signal(
@@ -1142,6 +1171,7 @@ export function computeLayer2Signal(
   let rsiPullbackBlocked = false;
   let trendBlocked = false;
   let atrFloorBlocked = false;
+  let streakBlocked = false;
   if (longScore >= cfg.minScore && longScore >= shortScore + cfg.minGap && blockers.length === 0 && !longFundingBlocked) {
     side = "LONG";
   } else if (shortScore >= cfg.minScore && shortScore >= longScore + cfg.minGap && blockers.length === 0 && !shortFundingBlocked) {
@@ -1162,6 +1192,18 @@ export function computeLayer2Signal(
     reasons.push(`EMA${cfg.emaFast} >= EMA${cfg.emaSlow} — hard trend gate blocks SHORT (no score compensation)`);
     side = null;
     trendBlocked = true;
+  }
+  // CHASE-STREAK VETO (2026-10-03, Mech-4 PASS): runs AFTER the trend gates
+  // (a counter-trend chase is already dead) and BEFORE stretch/RSI, so a
+  // streak-chase reports its own cause rather than the distance symptom.
+  if (side !== null && streakVetoBlocks(closes, side)) {
+    reasons.push(
+      side === "LONG"
+        ? `${CHASE_STREAK_VETO_N} straight higher closes — chase-streak veto blocks LONG (buying the top of the run)`
+        : `${CHASE_STREAK_VETO_N} straight lower closes — chase-streak veto blocks SHORT (selling the bottom of the run)`,
+    );
+    side = null;
+    streakBlocked = true;
   }
   if (side === "LONG" && stretchEnabled && longStretchPct > cfg.maxEmaStretchPct) {
     reasons.push(`Price ${longStretchPct.toFixed(2)}% above EMA${cfg.emaFast} — over-extended (max ${cfg.maxEmaStretchPct}%)`);
@@ -1224,6 +1266,7 @@ export function computeLayer2Signal(
     rsiPullbackBlocked,
     trendBlocked,
     atrFloorBlocked,
+    streakBlocked,
   };
 }
 
