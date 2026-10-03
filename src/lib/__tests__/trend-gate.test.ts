@@ -25,6 +25,24 @@ function upCloses(n = 60, base = 100): number[] {
   return out;
 }
 
+/**
+ * Run-BROKEN variants (2026-10-03, chase-streak veto): identical trend, but the
+ * last bar counter-moves so the streak veto (blocks LONG after 4 straight
+ * higher closes, SHORT after 4 straight lower) does not fire. Tests of OLDER
+ * gates use these to keep isolating their own gate — the veto has its own
+ * suite in streak-veto.test.ts.
+ */
+function upClosesCool(n = 60, base = 100): number[] {
+  const out = upCloses(n, base);
+  out[out.length - 1] = out[out.length - 2]! - 0.3;
+  return out;
+}
+function downClosesCool(n = 60, base = 100): number[] {
+  const out = downCloses(n, base);
+  out[out.length - 1] = out[out.length - 2]! + 0.3;
+  return out;
+}
+
 describe("LONG hard trend gate (longTrendGate, 2026-09-10)", () => {
   it("default config ships the gate ON", () => {
     expect(DEFAULT_CONFIG.longTrendGate).toBe(true);
@@ -58,7 +76,7 @@ describe("LONG hard trend gate (longTrendGate, 2026-09-10)", () => {
   });
 
   it("does not block LONG when EMA fast > EMA slow", () => {
-    const s = computeLayer2Signal(upCloses(), 0.5, 0.5, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    const s = computeLayer2Signal(upClosesCool(), 0.5, 0.5, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
     expect(s.side).toBe("LONG");
     expect(s.trendBlocked).toBe(false);
   });
@@ -102,13 +120,13 @@ describe("SHORT hard trend gate mirror (shortTrendGate, 2026-09-10)", () => {
   });
 
   it("does not block SHORT when EMA fast < EMA slow", () => {
-    const s = computeLayer2Signal(downCloses(), -0.5, -0.5, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    const s = computeLayer2Signal(downClosesCool(), -0.5, -0.5, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
     expect(s.side).toBe("SHORT");
     expect(s.trendBlocked).toBe(false);
   });
 
   it("does not touch LONG (mirror is side-specific)", () => {
-    const s = computeLayer2Signal(upCloses(), 0.9, 0.9, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
+    const s = computeLayer2Signal(upClosesCool(), 0.9, 0.9, null, 0.5, 0.5, 0.4, 0.02, 1e8, BASE_CFG);
     expect(s.side).toBe("LONG");
     expect(s.trendBlocked).toBe(false);
   });

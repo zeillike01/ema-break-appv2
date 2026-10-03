@@ -21,6 +21,23 @@ function shortCloses(n = 80, base = 200): number[] {
   return out;
 }
 
+/**
+ * Run-BROKEN variants (2026-10-03, chase-streak veto): same trend, last bar
+ * counter-moves so the streak veto stays silent and these tests keep isolating
+ * the pullback term. RSI bands below are derived from the same series, so they
+ * stay consistent. The veto itself is pinned in streak-veto.test.ts.
+ */
+function longClosesCool(n = 80, base = 100): number[] {
+  const out = longCloses(n, base);
+  out[out.length - 1] = out[out.length - 2]! - 0.2;
+  return out;
+}
+function shortClosesCool(n = 80, base = 200): number[] {
+  const out = shortCloses(n, base);
+  out[out.length - 1] = out[out.length - 2]! + 0.2;
+  return out;
+}
+
 /** Base config with every other veto neutralised, so a test isolates this term. */
 const BASE_CFG: StrategyConfig = resolveConfig({
   minScore: 0,
@@ -96,7 +113,7 @@ describe("RSI pullback term — veto mode", () => {
   });
 
   it("blocks LONG when its RSI sits outside the configured band", () => {
-    const closes = longCloses();
+    const closes = longClosesCool();
     const rsi = wilderRsi(closes, 14)!;
     // Band strictly ABOVE the reading → outside → veto.
     const cfg = { ...BASE_CFG, rsiPullbackMode: "veto" as const, rsiPullbackLongMin: rsi + 5, rsiPullbackLongMax: rsi + 10 };
@@ -107,7 +124,7 @@ describe("RSI pullback term — veto mode", () => {
   });
 
   it("allows LONG when its RSI sits inside the band", () => {
-    const closes = longCloses();
+    const closes = longClosesCool();
     const rsi = wilderRsi(closes, 14)!;
     const cfg = { ...BASE_CFG, rsiPullbackMode: "veto" as const, rsiPullbackLongMin: rsi - 1, rsiPullbackLongMax: rsi + 1 };
     const s = call(closes, cfg);
@@ -116,7 +133,7 @@ describe("RSI pullback term — veto mode", () => {
   });
 
   it("bands are inclusive at both edges", () => {
-    const closes = longCloses();
+    const closes = longClosesCool();
     const rsi = wilderRsi(closes, 14)!;
     for (const band of [
       { min: rsi, max: rsi + 5 },
@@ -133,7 +150,7 @@ describe("RSI pullback term — veto mode", () => {
   });
 
   it("uses the SHORT band for a short candidate (bands never cross sides)", () => {
-    const closes = shortCloses();
+    const closes = shortClosesCool();
     const rsi = wilderRsi(closes, 14)!;
     // LONG band would allow nothing here; the SHORT band is what decides.
     const blocked = call(closes, {
@@ -156,7 +173,7 @@ describe("RSI pullback term — veto mode", () => {
   });
 
   it("fails OPEN on missing history: too few closed bars is no opinion, not a veto", () => {
-    const closes = longCloses(12); // shorter than period + 2
+    const closes = longClosesCool(12); // shorter than period + 2
     expect(wilderRsi(closes, 14)).toBeNull();
     const s = call(closes, {
       ...BASE_CFG,

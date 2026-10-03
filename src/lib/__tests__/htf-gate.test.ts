@@ -155,7 +155,10 @@ describe("funding policy scoring", () => {
   });
 
   it("ignores funding on paper while the gate is off (no veto, no bonus)", () => {
-    const bullishCloses = Array.from({ length: 60 }, (_, i) => 100 + i);
+    // Run broken at the last bar (2026-10-03, chase-streak veto): the dip keeps
+    // EMA trend/scores identical while silencing the streak veto, so these
+    // funding-policy tests keep isolating funding.
+    const bullishCloses = [...Array.from({ length: 59 }, (_, i) => 100 + i), 157];
     // rsiLongGuard/maxEmaStretch disabled: these fixtures isolate FUNDING
     // policy, and monotone rising closes print RSI(7)=100 (would trip the
     // wick guard shipped 2026-09-09).
@@ -207,7 +210,10 @@ describe("funding policy scoring", () => {
   });
 
   it("does not block paper entries when funding is unavailable while the gate is off", () => {
-    const bullishCloses = Array.from({ length: 60 }, (_, i) => 100 + i);
+    // Run broken at the last bar (2026-10-03, chase-streak veto): the dip keeps
+    // EMA trend/scores identical while silencing the streak veto, so these
+    // funding-policy tests keep isolating funding.
+    const bullishCloses = [...Array.from({ length: 59 }, (_, i) => 100 + i), 157];
     const result = computeLayer2Signal(
       bullishCloses,
       0,
@@ -241,7 +247,10 @@ describe("funding policy scoring", () => {
   });
 
   it("strict mode vetoes only the side that funding disagrees with", () => {
-    const bullishCloses = Array.from({ length: 60 }, (_, i) => 100 + i);
+    // Run broken at the last bar (2026-10-03, chase-streak veto): the dip keeps
+    // EMA trend/scores identical while silencing the streak veto, so these
+    // funding-policy tests keep isolating funding.
+    const bullishCloses = [...Array.from({ length: 59 }, (_, i) => 100 + i), 157];
     const strict = resolveConfig({ fundingMode: "strict", rsiLongGuard: false, maxEmaStretchPct: 0 });
     const positiveFunding = computeLayer2Signal(
       bullishCloses,

@@ -107,11 +107,16 @@ describe("volatility floor — the verdict", () => {
 
 // ── Wiring through the shared signal function (both books call this) ──────────
 
-/** Rising closes that trip LONG (EMA fast > slow) with the break candle last. */
+/**
+ * Rising closes that trip LONG (EMA fast > slow). The last bar is a mild
+ * pullback, NOT a breakout: since 2026-10-03 the chase-streak veto blocks LONG
+ * after 4 straight higher closes, so a breakout-last fixture would trip the
+ * wrong gate and these floor-wiring tests would stop isolating the floor.
+ */
 function longCloses(n = 60, base = 100): number[] {
   const out: number[] = [];
   for (let i = 0; i < n; i++) out.push(base + i * 0.4);
-  out[out.length - 1] = base + n * 0.4 + 3;
+  out[out.length - 1] = out[out.length - 2]! - 0.5;
   return out;
 }
 
