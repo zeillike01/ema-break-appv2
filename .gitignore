@@ -1,5 +1,8 @@
 .env.local
 node_modules
 dist
-src/convex/_generated
+# src/convex/_generated is COMMITTED on purpose (2026-10-05): a clean checkout
+# cannot typecheck without it (30+ TS2307) and 2 test files fail to import, while
+# `npx convex codegen` needs deployment credentials that CI does not have.
+# Regenerate with `npx convex dev`; the files are 24 KB and carry no secrets.
 data/memwatch.tsv
