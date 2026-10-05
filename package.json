@@ -91,7 +91,8 @@
     "lab:driftfix": "bun run src/lib/run-drift-filter-validation-lab.ts",
     "lab:veto": "bun run src/lib/run-veto-counterfactual-lab.ts",
     "lab:minscore": "bun run src/lib/run-min-score-forensics.ts",
-    "lab:residual": "bun run src/lib/run-residual-breakout-lab.ts"
+    "lab:residual": "bun run src/lib/run-residual-breakout-lab.ts",
+    "lab:mining": "bun run src/lib/run-trade-mining.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",
