@@ -186,6 +186,19 @@ function classifyRegime4h(k4h: Kline[]): string {
  * Passed in by the caller because this helper has no db access. When absent
  * or the series doesn't cover the pair yet, `openInterestDelta` stays
  * undefined and `oiAtEntry` falls back to the entry-ticker holdVol snapshot.
+ * (2026-10-06: the caller now actually PASSES oiCtx — it was fetched every
+ * entry and then dropped, which is why openInterestDelta was undefined on
+ * every paper row while the live book recorded it.)
+ *
+ * `volRatioAtEntry` (2026-10-06): the SIGNAL bar's volume against the 20-bar
+ * SMA before it, anchored at `signalTime`. The column was declared — and the
+ * one-time backfill could fill it — but nothing wrote it at entry, so every
+ * paper row carried no volume reading at all. Definition matches
+ * liveEngine.backfillLiveCloseAnalytics, so the two books' tags compare.
+ *
+ * `pairVsBtc1h` (2026-10-06): the pair's 1h return now comes from the SAME
+ * 1h fetch that already serves htfTrend1h, instead of a third per-entry MEXC
+ * request that frequently failed and left this field undefined.
  */
 export async function buildTradeEnrichment(
   coin: string,
@@ -218,6 +231,7 @@ export async function buildTradeEnrichment(
   let oiAtEntry: number | undefined;
   let bidAskImbalance: number | undefined;
   let pairVsBtc1h: number | undefined;
+  let volRatioAtEntry: number | undefined;
 
   // BTC 1h history (single 720-bar fetch) → percentile-EMA20 regime + 1h
   // change; its last two closes also serve as the BTC leg of pair-vs-BTC
@@ -271,9 +285,16 @@ export async function buildTradeEnrichment(
         if (td.holdVol != null) oiAtEntry = +Number(td.holdVol).toFixed(2);
       })
       .catch(() => {}),
-    // 1h coin klines → htfTrend1h (EMA20 vs prior close)
+    // 1h coin klines → htfTrend1h (EMA20 vs prior close) AND the pair leg of
+    // pair-vs-BTC (its last two closes — exactly what the separate 2-bar
+    // request used to return, so that third per-entry MEXC call is gone).
     fetchMexcKlines(coin, "1h", 60)
       .then((k1h) => {
+        if (k1h.length >= 2) {
+          pairRet1h =
+            (k1h[k1h.length - 1].close - k1h[k1h.length - 2].close) /
+            k1h[k1h.length - 2].close;
+        }
         if (k1h.length >= 20) {
           const c1h = k1h.map((k) => k.close);
           let ema1h = c1h[0]; const k1 = 2 / 21;
@@ -319,15 +340,6 @@ export async function buildTradeEnrichment(
         if (bidVol + askVol > 0) bidAskImbalance = +(bidVol / (bidVol + askVol)).toFixed(4);
       })
       .catch(() => {}),
-    // Tier 6 relative strength: the pair's own 1h return only — the BTC leg
-    // comes from the 720-bar BTC fetch above (no second BTC request).
-    fetchMexcKlines(coin, "1h", 2)
-      .then((pairK1h) => {
-        if (pairK1h.length >= 2) {
-          pairRet1h = (pairK1h[pairK1h.length - 1].close - pairK1h[0].close) / pairK1h[0].close;
-        }
-      })
-      .catch(() => {}),
   ]);
 
   // BTC leg of pair-vs-BTC from the same history fetched above.
@@ -344,11 +356,26 @@ export async function buildTradeEnrichment(
   if (oiCtx?.deltaPct != null) openInterestDelta = oiCtx.deltaPct;
   if (oiAtEntry === undefined && oiCtx?.oiNow != null) oiAtEntry = oiCtx.oiNow;
 
+  // volRatioAtEntry (2026-10-06): the signal bar's volume against the 20-bar
+  // SMA BEFORE it — the paper twin of liveEngine.backfillLiveCloseAnalytics,
+  // which is the only place this was ever computed. Anchored at the signal
+  // bar's close, so an overlapping tick or a late fill cannot move it. `k15`
+  // is the same 400-bar array processPair just scored: no extra I/O.
+  if (k15.length >= 21) {
+    const closed = k15.filter((k) => k.closeTime <= signalTime);
+    if (closed.length >= 21) {
+      let volSum = 0;
+      for (let i = closed.length - 21; i < closed.length - 1; i++) volSum += closed[i].volume;
+      const volSma = volSum / 20;
+      if (volSma > 0) volRatioAtEntry = +(closed[closed.length - 1].volume / volSma).toFixed(3);
+    }
+  }
+
   return {
     session, regime, volPct, spreadPct, btcTrendAtEntry, btcChange1h, atrPctAtEntry: volPct,
     htfEma20_4h, htfEma50_4h, htfTrend1h, htfVol4h, htfVol4hAvg, distToSwingSr,
     fundingRate, openInterestDelta, oiAtEntry, bidAskImbalance,
-    pairVsBtc1h,
+    pairVsBtc1h, volRatioAtEntry,
   };
 }
 // ── Account management ────────────────────────────────────────
@@ -1657,7 +1684,13 @@ export const closeTrade = mutation({
       volDelta: args.volDelta,
       btcMoveDuringTrade: args.btcMoveDuringTrade,
       ethMoveDuringTrade: args.ethMoveDuringTrade,
-      pairVsBtc1h: args.pairVsBtc1h,
+      // pairVsBtc1h is an ENTRY-time field (schema: "pair return vs BTC return
+      // over 1H at entry") and NO exit path passes it — the unconditional write
+      // here was therefore patching every closed row's entry reading to
+      // undefined. Measured on the deployment: 1 of 544 layer2 rows carries a
+      // value, and that one is the only row still OPEN. Write it only when a
+      // caller actually supplies a reading.
+      ...(args.pairVsBtc1h != null ? { pairVsBtc1h: args.pairVsBtc1h } : {}),
       churnPctAtExit: args.churnPctAtExit,
       churnRatioAtExit: args.churnRatioAtExit,
       churnTradedUsdAtExit: args.churnTradedUsdAtExit,
