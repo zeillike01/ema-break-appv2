@@ -15,15 +15,26 @@
  * PRE-REGISTERED ARMS (declared before any number prints), as deletions of
  * vetoed entries on the 6-month engine book (2026-03-20 → 09-20, rlock
  * 1.5/0.25/6, ~3,212 trades — parity-anchored below):
- *   A1 shipped   — mode both, LONG 2 / SHORT 1 (the re-price itself)
- *   A2 pair-only — mode pair, LONG 2 / SHORT 1 (drop the BTC leg)
- *   A3 short-2   — mode both, LONG 2 / SHORT 2 (kill the hair-trigger)
- *   A4 pair+S2   — mode pair, LONG 2 / SHORT 2 (both fixes)
+ *   A1 shipped   — 4H mode both, LONG 2 / SHORT 1 (the re-price itself)
+ *   A2 pair-only — 4H mode pair, LONG 2 / SHORT 1 (drop the BTC leg)
+ *   A3 short-2   — 4H mode both, LONG 2 / SHORT 2 (kill the hair-trigger)
+ *   A4 pair+S2   — 4H mode pair, LONG 2 / SHORT 2 (both fixes)
+ * 2026-10-06 extension — the 1H layer (SAME detector on 1H bars, tfLabel 1H,
+ * divergence age 12 = the shipped 1H value in convex/advisor.ts) repriced on
+ * the IDENTICAL 6-month book and bar. The layer's only evidence is a 2–4 week
+ * trio-window grid claim (4H=pair + 1H=btc +74.3R over pair-only 4H) that
+ * conflicts with the BTC-leg conviction above and never cleared a bar:
+ *   B1 1H both    — 1H mode both, LONG 2 / SHORT 1 (1H shipped-convention)
+ *   B2 1H pair    — 1H mode pair, LONG 2 / SHORT 1
+ *   B3 1H short-2 — 1H mode both, LONG 2 / SHORT 2
+ *   B4 1H pair+S2 — 1H mode pair, LONG 2 / SHORT 2
+ *   C1 grid-best  — 4H pair-only ∪ 1H BTC-only, LONG 2 / SHORT 1 (the old
+ *                    grid's best cell, repriced at 6 months)
  * BAR (6-month harness standard): full-window paired-day |t| ≥ 2 AND both
  * halves |t| ≥ 2, plus beating the 200-seed random-deletion p95.
- * Terminal outcomes: keep (A1 clears) / demote to tag (A1 fails) /
- * ship refined arm (A2/A3/A4 clears). Nothing arms here — this lab only
- * prices; wiring is a separate user decision.
+ * Terminal outcomes: keep (A1 clears) / demote to tag (A1 fails — DONE,
+ * ADVISOR_REPRICE_JOURNAL §3) / ship refined arm (any B/C arm clears).
+ * Nothing arms here — this lab only prices; wiring is a separate user decision.
  *
  * Usage: bun run lab:advreprice
  */
@@ -44,6 +55,7 @@ const ADV_WINDOW = 400;
 // Identical loader bounds to run-6m-rlock-backtest.ts — entry parity depends on them.
 const WARMUP_15M_BARS = 300;
 const WARMUP_4H_BARS = 300;
+const WARMUP_1H_BARS = 300;
 const BASE: Partial<BacktestConfig> = {
   pivotLookback: 5, stopLossPercent: 1.5, takeProfitPercent: 3.0,
   filterType: "ema", ema15m: 50, leverage: 50, startingCapital: 300,
@@ -58,19 +70,31 @@ const ADV_CFG = {
   advisorStochRsiKSmooth: 3, advisorStochRsiDSmooth: 3, advisorStochRsiUseD: true,
   advisorTfLabel: "4H",
 };
+// 1H layer config (2026-10-06): the SAME detector on 1H bars — tfLabel 1H so
+// reason strings are attributable, divergence age 12 = the shipped 1H value
+// (convex/advisor.ts advisor1hDivergenceAgeBars). All vote weights identical.
+const ADV_CFG_1H = { ...ADV_CFG, advisorTfLabel: "1H", advisorDivergenceAgeBars: 12 };
 
-export type ArmId = "A1" | "A2" | "A3" | "A4";
+export type ArmId = "A1" | "A2" | "A3" | "A4" | "B1" | "B2" | "B3" | "B4" | "C1";
 export const ARMS: Array<{ id: ArmId; name: string; mode: "both" | "pair"; thrShort: number }> = [
   { id: "A1", name: "A1 shipped (both, L2/S1)", mode: "both", thrShort: 1 },
   { id: "A2", name: "A2 pair-only (pair, L2/S1)", mode: "pair", thrShort: 1 },
   { id: "A3", name: "A3 short-2 (both, L2/S2)", mode: "both", thrShort: 2 },
   { id: "A4", name: "A4 pair+S2 (pair, L2/S2)", mode: "pair", thrShort: 2 },
+  { id: "B1", name: "B1 1H both (L2/S1)", mode: "both", thrShort: 1 },
+  { id: "B2", name: "B2 1H pair (L2/S1)", mode: "pair", thrShort: 1 },
+  { id: "B3", name: "B3 1H both S2 (L2/S2)", mode: "both", thrShort: 2 },
+  { id: "B4", name: "B4 1H pair+S2 (L2/S2)", mode: "pair", thrShort: 2 },
+  { id: "C1", name: "C1 4Hpair+1Hbtc (L2/S1)", mode: "both", thrShort: 1 },
 ];
 
 export type Row = {
   pair: string; side: "LONG" | "SHORT"; entryTime: number; r: number; day: number;
   vetoBoth: boolean; vetoPair: boolean; vetoS2both: boolean; vetoS2pair: boolean;
+  veto1hBoth: boolean; veto1hPair: boolean; veto1hBtc: boolean;
+  veto1hS2both: boolean; veto1hS2pair: boolean;
   reasons: string[];
+  reasons1h: string[];
 };
 
 export function vetoedByArm(r: Row, id: ArmId): boolean {
@@ -79,6 +103,11 @@ export function vetoedByArm(r: Row, id: ArmId): boolean {
     case "A2": return r.vetoPair;
     case "A3": return r.vetoS2both;
     case "A4": return r.vetoS2pair;
+    case "B1": return r.veto1hBoth;
+    case "B2": return r.veto1hPair;
+    case "B3": return r.veto1hS2both;
+    case "B4": return r.veto1hS2pair;
+    case "C1": return r.vetoPair || r.veto1hBtc;
   }
 }
 
@@ -150,33 +179,46 @@ async function main() {
   console.log(`═══ ADVISOR REPRICE LAB · 6-month engine book 2026-03-20 → 2026-09-20 ═══\n`);
   const since15 = WINDOW_START - WARMUP_15M_BARS * BAR_MS;
   const since4h = WINDOW_START - WARMUP_4H_BARS * 4 * 3_600_000;
+  const since1h = WINDOW_START - WARMUP_1H_BARS * 3_600_000;
   const rows: Row[] = [];
   for (const pair of SEP11_25_SNAPSHOT) {
     try {
-      const [b15, b4h] = await Promise.all([
+      const [b15, b4h, b1h] = await Promise.all([
         getCachedKlines(pair, "15m", { startMs: since15, endMs: WINDOW_END, localOnly: true }),
         getCachedKlines(pair, "4h", { startMs: since4h, endMs: WINDOW_END, localOnly: true }),
+        getCachedKlines(pair, "1h", { startMs: since1h, endMs: WINDOW_END, localOnly: true }),
       ]);
-      const k15 = toK(b15), k4h = toK(b4h);
-      if (k15.length < 200 || k4h.length < 90) continue;
+      const k15 = toK(b15), k4h = toK(b4h), k1h = toK(b1h);
+      if (k15.length < 200 || k4h.length < 90 || k1h.length < 200) continue;
       const res = runBacktest(k15, k4h, BASE);
       const adv = advisorLookup(k4h, ADV_CFG);
+      const adv1h = advisorLookup(k1h, ADV_CFG_1H);
       for (const t of res.trades) {
         if (t.entryTime < WINDOW_START || t.entryTime >= WINDOW_END) continue;
         const side = t.entrySignal.type as "LONG" | "SHORT";
         const sigTime = t.entrySignal?.time ?? Math.floor(t.entryTime / BAR_MS) * BAR_MS;
-        const at = sigTime; // advisor read at the signal (closed 4H bar lookup inside)
+        const at = sigTime; // advisor read at the signal (closed-bar lookup inside)
         const btcAdv = advisorLookupCache.get("BTC")?.(at);
+        const btcAdv1h = advisorLookupCache.get("BTC-1H")?.(at);
         const vBoth = advisorVetoForMode(adv(at), btcAdv, side, side === "LONG" ? 2 : 1, "both");
         const vPair = advisorVetoForMode(adv(at), btcAdv, side, side === "LONG" ? 2 : 1, "pair");
         const vS2both = advisorVetoForMode(adv(at), btcAdv, side, 2, "both");
         const vS2pair = advisorVetoForMode(adv(at), btcAdv, side, 2, "pair");
+        const hBoth = advisorVetoForMode(adv1h(at), btcAdv1h, side, side === "LONG" ? 2 : 1, "both");
+        const hPair = advisorVetoForMode(adv1h(at), btcAdv1h, side, side === "LONG" ? 2 : 1, "pair");
+        const hBtc = advisorVetoForMode(adv1h(at), btcAdv1h, side, side === "LONG" ? 2 : 1, "btc");
+        const hS2both = advisorVetoForMode(adv1h(at), btcAdv1h, side, 2, "both");
+        const hS2pair = advisorVetoForMode(adv1h(at), btcAdv1h, side, 2, "pair");
         rows.push({
           pair, side, entryTime: t.entryTime, r: (t.pnlPercent ?? 0) / R_POINTS,
           day: Math.floor(t.entryTime / 86_400_000),
           vetoBoth: vBoth.status === "veto", vetoPair: vPair.status === "veto",
           vetoS2both: vS2both.status === "veto", vetoS2pair: vS2pair.status === "veto",
+          veto1hBoth: hBoth.status === "veto", veto1hPair: hPair.status === "veto",
+          veto1hBtc: hBtc.status === "veto",
+          veto1hS2both: hS2both.status === "veto", veto1hS2pair: hS2pair.status === "veto",
           reasons: vBoth.status === "veto" ? vBoth.reasons : [],
+          reasons1h: hBoth.status === "veto" ? hBoth.reasons : [],
         });
       }
     } catch (e: any) { console.error(`${pair}: ${e.message}`); }
@@ -245,6 +287,21 @@ async function main() {
   console.log("  ...");
   for (const e of ranked.slice(-5)) console.log(`  [${e.net.toFixed(1)}R n=${e.n}] ${e.k}`);
 
+  // ── 1H reason attribution for the 1H shipped-convention arm (B1) ─────────
+  const b1Del = rows.filter((t) => t.veto1hBoth);
+  const byReason1h = new Map<string, Row[]>();
+  for (const r of b1Del) for (const reason of r.reasons1h) {
+    const key = reason.replace(/^pair: |^BTC: /, (m) => m);
+    if (!byReason1h.has(key)) byReason1h.set(key, []);
+    byReason1h.get(key)!.push(r);
+  }
+  const ranked1h = [...byReason1h.entries()].map(([k, v]) => ({ k, n: v.length, net: v.reduce((s, x) => s + x.r, 0) }))
+    .sort((x, y) => y.net - x.net);
+  console.log("\n── B1 (1H both) veto reasons: top winners killed / bottom losers caught ──");
+  for (const e of ranked1h.slice(0, 8)) console.log(`  [+${e.net.toFixed(1)}R n=${e.n}] ${e.k}`);
+  console.log("  ...");
+  for (const e of ranked1h.slice(-5)) console.log(`  [${e.net.toFixed(1)}R n=${e.n}] ${e.k}`);
+
   const fs = await import("node:fs");
   fs.writeFileSync(
     "data/lab/advisor-reprice-lab.json",
@@ -252,6 +309,7 @@ async function main() {
       generatedAt: new Date().toISOString(), window: ["2026-03-20", "2026-09-20"],
       pairs: SEP11_25_SNAPSHOT.length, base: { ...base, maxDD: baseDD.maxDD }, arms: out,
       reasonTop: ranked.slice(0, 12), reasonBottom: ranked.slice(-8),
+      reason1hTop: ranked1h.slice(0, 12), reason1hBottom: ranked1h.slice(-8),
     }, null, 1),
   );
   console.log(`\nwrote data/lab/advisor-reprice-lab.json · ${((Date.now() - t0) / 1000).toFixed(0)}s`);
@@ -263,9 +321,11 @@ const advisorLookupCache = new Map<string, ReturnType<typeof advisorLookup>>();
 if (import.meta.main) {
   (async () => {
     try {
-      // Build the shared BTC market leg first so per-pair rows can read it.
+      // Build the shared BTC market legs first so per-pair rows can read them.
       const btcBars = toK(await getCachedKlines("BTC", "4h", { localOnly: true }));
       advisorLookupCache.set("BTC", advisorLookup(btcBars, ADV_CFG));
+      const btcBars1h = toK(await getCachedKlines("BTC", "1h", { localOnly: true }));
+      advisorLookupCache.set("BTC-1H", advisorLookup(btcBars1h, ADV_CFG_1H));
       await main();
     } catch (e) { console.error(e); process.exit(1); }
   })();

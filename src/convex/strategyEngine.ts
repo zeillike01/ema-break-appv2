@@ -34,7 +34,7 @@ import { getBtcRegimeCached } from "./btcRegimeCache";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
 import { computeBreakerState } from "../lib/circuit-breaker";
 import { SCALE_OUT_POLICY, advanceShadowLive } from "../lib/shadow-book";
-import { advisorVetoForMode } from "../lib/htf-advisor";
+import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
 import { clampRiskPct } from "../lib/costs";
 import {
   DEFAULT_CONFIG,
@@ -1248,8 +1248,26 @@ async function processPair(
       closes5m = k5.map((b: any) => b.close);
     } catch { closes5m = []; }
     const ltf5mTag = ltf5mShadowTag(closes5m);
+    // 4H ADVISOR SHADOW TAGS (2026-10-06, record-only — ADVISOR_REPRICE_JOURNAL
+    // §3 verdict: DEMOTE TO SHADOW TAG). The shipped arm (both/L2/S1) deleted
+    // +104R of winners on the 6m book, so the layer records what it WOULD have
+    // vetoed under this book's own thresholds instead of deciding. Rides the
+    // decision record (spread below) and the entry row (entryShadowTags merge)
+    // so `lab:shadowcheck` prices the forward record; nothing reads it to block.
+    const advSide: "LONG" | "SHORT" | null = signal.side ?? shadowSide;
+    const advTags =
+      advSide != null
+        ? advisorShadowTags({
+            metrics: advisor?.[pair],
+            btcMetrics: advisor?.BTC,
+            side: advSide,
+            longThreshold: cfg.advisorLongThreshold,
+            shortThreshold: cfg.advisorShortThreshold,
+            mode: cfg.advisorMode ?? "both",
+          })
+        : [];
     const shadowFields = {
-      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags, ...nvctTags, ...d1Tags.tags, ...(ltf5mTag ? [ltf5mTag] : [])],
+      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags, ...nvctTags, ...d1Tags.tags, ...(ltf5mTag ? [ltf5mTag] : []), ...advTags],
       ...(d1 ? { d1UpWickPct: d1.upWickPct, d1R5Pct: d1.r5Pct, ...(d1.dStochK != null ? { d1StochK: d1.dStochK } : {}) } : {}),
       // null readings stay null — a missing reading is never rendered as zero.
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),

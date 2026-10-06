@@ -62,7 +62,7 @@ import { estimateBtcBeta, netBtcBeta, signedBeta, betaCapBlocks, BTC_BETA_FALLBA
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
 import { resolveConfig, computeLayer2Signal, resolveFundingRate, evaluateChaseGuard, mergePendingSignal, type PendingSignal } from "../lib/layer2-signal";
 import { computeOrderSize, expectedExitPrice, estimateExit, expectedMarketExitPrice, recordLiveCloseWrite, maxSafeLeverage, dealSidesFor, matchLiveDealVolume, matchPositionEntry, nameExitFromFill, LIVE_TAKER_FEE } from "../lib/live-math";
-import { advisorVetoForMode } from "../lib/htf-advisor";
+import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
 import { computeLiveBreakerState } from "../lib/live-breaker";
 import { toMexcSymbol, fromMexcSymbol } from "../lib/tracked-pairs";
 
@@ -1626,6 +1626,10 @@ async function processPairLive(
     });
     const nvct = nvctConfig ? await getNvctShadowCached(ctx, pair, nvctConfig) : null;
     const h4Shadow=await getH4ShadowCached(ctx,pair), shadowRsi7=rsi7FromCloses(closes), shadowPullback=extAtrApprox(signal.side,closes[closes.length-1]??0,signal.emaSlow,metrics.atrPct)<PULLBACK_EXT_ATR, shadow=evalShadowTags({h4:h4Shadow,rsi7:shadowRsi7,pullback:shadowPullback}), ubiTags=ubiShadowTags(ubiState?.value!=null?{value:ubiState.value,pairs:ubiState.pairs??0,computedAt:ubiState.computedAt}:null,signal.side), lsi=(lsiState??(ubiState as {lsi?:LockstepState|null}|null|undefined)?.lsi??null) as LockstepState|null, lsi3h=universeLsi3h(lsi3hState,ubiState), lsiTags=lockstepShadowTags(lsi,signal.side), shadowFields:any={shadowTags:[...shadow.tags,...ubiTags,...lsiTags,...lockstep3hShadowTags(lsi3h,signal.side),...(nvct ? [nvctTag(nvct.signal)] : [])]}; if(shadow.h4RangePct!=null)shadowFields.shadowH4RangePct=shadow.h4RangePct; if(shadow.h4VolLog2!=null)shadowFields.shadowH4VolLog2=shadow.h4VolLog2; if(shadow.rsi7!=null)shadowFields.shadowRsi7=shadow.rsi7; if(ubiState?.value!=null)shadowFields.ubiAtDecision=ubiState.value; if(lsi)shadowFields.lockstepAtDecision=lsi.value; if(lsi3h)Object.assign(shadowFields,{lockstep3hAtDecision:lsi3h.value,lockstep3hComputedAt:lsi3h.computedAt});
+    // 4H ADVISOR SHADOW TAGS (2026-10-06, record-only — ADVISOR_REPRICE_JOURNAL §3).
+    // Records what the shipped arm would have vetoed under this book's own
+    // thresholds; priced forward by lab:shadowcheck, never read to block.
+    try{shadowFields.shadowTags.push(...advisorShadowTags({metrics:advisorMap?.[pair],btcMetrics:advisorMap?.BTC,side:signal.side,longThreshold:cfg.advisorLongThreshold,shortThreshold:cfg.advisorShortThreshold,mode:(cfg as any).advisorMode??"both"}));}catch{};
 
     const h4GateBlock = h4GateBlocks({ h4: h4Shadow, extAtr: extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct), rsi7: shadowRsi7, side: signal.side, cfg: { h4VolClimaxBlock: cfg.h4VolClimaxBlock, h4PullbackBigBlock: cfg.h4PullbackBigBlock, h4PullbackDeadBlock: cfg.h4PullbackDeadBlock, rsiHeatMax: cfg.rsiHeatMax } });
     if (h4GateBlock) return { pair, result: `${pair}: ${signal.side} blocked — ${h4GateBlock}`, entered: false };

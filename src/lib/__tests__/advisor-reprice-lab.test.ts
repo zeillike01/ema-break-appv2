@@ -12,7 +12,13 @@ const row = (day: number, r: number, flags?: Partial<Row>): Row => ({
   vetoPair: false,
   vetoS2both: false,
   vetoS2pair: false,
+  veto1hBoth: false,
+  veto1hPair: false,
+  veto1hBtc: false,
+  veto1hS2both: false,
+  veto1hS2pair: false,
   reasons: [],
+  reasons1h: [],
   ...flags,
 });
 
@@ -30,6 +36,22 @@ describe("advisor-reprice helpers", () => {
     expect(vetoedByArm(s2b, "A4")).toBe(false);
     expect(vetoedByArm(s2p, "A4")).toBe(true);
     expect(vetoedByArm(none, "A1")).toBe(false);
+    const hboth = row(1, 1, { veto1hBoth: true });
+    const hpair = row(1, 1, { veto1hPair: true });
+    const hbtc = row(1, 1, { veto1hBtc: true });
+    const hs2b = row(1, 1, { veto1hS2both: true });
+    const hs2p = row(1, 1, { veto1hS2pair: true });
+    expect(vetoedByArm(hboth, "B1")).toBe(true);
+    expect(vetoedByArm(hboth, "B2")).toBe(false);
+    expect(vetoedByArm(hpair, "B2")).toBe(true);
+    expect(vetoedByArm(hs2b, "B3")).toBe(true);
+    expect(vetoedByArm(hs2b, "B4")).toBe(false);
+    expect(vetoedByArm(hs2p, "B4")).toBe(true);
+    // C1 = 4H pair-only UNION 1H BTC-only (the old grid's best cell).
+    expect(vetoedByArm(pair, "C1")).toBe(true);
+    expect(vetoedByArm(hbtc, "C1")).toBe(true);
+    expect(vetoedByArm(hpair, "C1")).toBe(false);
+    expect(vetoedByArm(none, "C1")).toBe(false);
   });
 
   it("pairedT is positive when kept beats deleted per day", () => {
