@@ -505,13 +505,16 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   liveBreakerEnabled: true,
   liveBreakerMaxLossStreak: 3,
   liveBreakerCooldownMin: 720,
-  // HTF advisor defaults. Both books default ENFORCED via getConfig in
-  // strategyEngine.ts when the stored row has never set the field (the
-  // advisor is not optional — it is the replay-validated drawdown layer).
-  // Threshold 2 = RSI + at least one volume line, or two exhaustion tells —
-  // measured in run-divergence-lab.ts as the confluence needed to beat
-  // 50/50 noise.
-  advisorEnabled: true,
+  // HTF advisor defaults. DEMOTED 2026-10-06 (ADVISOR_REPRICE_JOURNAL §3):
+  // the 6-month reprice deleted +104R of winners at paired-day t=−0.62, so
+  // both books default TAG-ONLY via getConfig in strategyEngine.ts when the
+  // stored row has never set the field — a config reset can never silently
+  // re-arm the veto. The votes/thresholds below are unchanged: they still
+  // shape the adv4h-* shadow tags. Explicit stored true re-arms (panel
+  // opt-in). Threshold 2 = RSI + at least one volume line, or two
+  // exhaustion tells — measured in run-divergence-lab.ts as the confluence
+  // needed to beat 50/50 noise.
+  advisorEnabled: false,
   advisorMode: "both",
   advisorVetoThreshold: 2,
   // Per-side thresholds: LONG = 2 (needs the exhaustion confluence), SHORT

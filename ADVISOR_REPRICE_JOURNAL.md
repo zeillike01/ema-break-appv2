@@ -57,3 +57,20 @@ Top winners killed (B1 reasons): pair 1H CMF bullish div +91.3 (560), pair thin-
 - `advisorShadowTags()` (`src/lib/htf-advisor.ts`, +5 tests): side-specific tag when the shipped arm would veto under the book's own thresholds; fail-open on missing readings.
 - Stamped into `shadowTags` in `strategyEngine.processPair` (rides the decision record + entry row) and `liveBrokerRuntime` (rides the live entry row). Picked up by `lab:shadowcheck` with no lab change (bar: t≥2.5, n≥30).
 - Enforcement untouched: 4H veto stays ON, 1H stays default-OFF until the user approves the §3 rollback.
+
+## 6. Demote wired 2026-10-06 (user-approved)
+
+- `DEFAULT_CONFIG.advisorEnabled` → `false` + `getConfig` null-fill → `false` (`layer2-signal.ts`, `strategyEngine.ts`): both books are TAG-ONLY on fresh/unset rows; an explicit stored `true` still re-arms (panel opt-in). Vote knobs unchanged — they still shape the `adv4h-*` tags.
+- Regression test `src/lib/__tests__/advisor-demote.test.ts` (3 tests): fresh rows never enforce, explicit `true` survives, knobs intact. Full suite 74 files / 1051 tests green, tsc clean.
+- Expected effect on the 6m book: the +104R of A1-deleted winners is re-admitted (kept R/t −0.010 → +0.026); DD 161.1 → 213.2 until a surviving gate earns the cut back.
+- Operational note: rows carrying an explicit stored `true` (if the panel ever saved one) stay enforced — both books should read Off in the Advisor panel after the next tick; flip any straggler there.
+
+## 7. Remaining enforced gates (post-demote inventory, 2026-10-06)
+
+Plumbing (always on): 1h cooldown, open-position lock, blocklist union (default `["ENA"]` + live row's list on paper).
+
+Enforced by default ON: hard EMA trend gates (both sides — the structural veto everything else stacks on), SHORT flow gate (sell-flow confirmation), LTF 5m confluence (LONG-only), H4 quality gates (vol-climax + big/dead pullback + RSI-heat 80), HTF-gate SHORT arm (4h EMA75; LONG arm off), score floor `minScore` 8 (`minGap` 2 is a documented dead knob), spread/ATR-spike penalties, EMA-stretch 1.5% chase cap, RSI long-guard 78, paper circuit breaker.
+
+Armed only by stored row (defaults off): UBI gate, chop gate, vol floor (rows carry 0.60), factor-exposure cap, RSI-pullback band, BTC DOWN-BLOCK + long-slope-min, side/session switches, 1H advisor layer, and now the 4H advisor itself (opt-in).
+
+Deliberately record-only: all shadow tags (`adv4h-*`, `ltf5m-*`, `stall-*`, H4/UBI/LSI/NVCT/D1 families) — priced forward by `lab:shadowcheck` (bar: t≥2.5, n≥30).

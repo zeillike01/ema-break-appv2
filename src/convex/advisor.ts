@@ -477,10 +477,10 @@ export const advisorTick = action({
       }
     }
 
-    // Config read: the paper book forces advisorEnabled ON via getConfig's
-    // paper default; live reads its own row. Read the PAPER book's numbers so
-    // the advisor tick computes votes the same way strategyTick will read
-    // them (paper is the validation book).
+    // Config read: read the PAPER book's numbers so the advisor tick computes
+    // votes the same way strategyTick reads them (paper is the validation
+    // book). DEMOTED 2026-10-06: votes still compute (they feed the adv4h-*
+    // shadow tags) but no book enforces them unless its row opts back in.
     const config: any = await ctx
       .runQuery(api.strategyEngine.getConfig, { book: "paper" })
       .catch(() => null);
