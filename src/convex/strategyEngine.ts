@@ -70,6 +70,7 @@ import {
 import { getH4ShadowCached } from "./h4ShadowCache";
 import { getD1ShadowCached } from "./d1ShadowCache";
 import { ltf5mGateBlocks, ltf5mShadowTag } from "../lib/ltf5m";
+import { stallShadowTags } from "../lib/stall-shadow";
 import { getNvctShadowCached } from "./nvctShadowCache";
 import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 // Resilient journal writes (2026-10-02) — see src/lib/resilient-batch-write.ts.
@@ -1751,6 +1752,20 @@ async function processPair(
     // a local indexed query; the enrichment below is the MEXC-bound half.
     const oiCtx = await ctx.runQuery(api.marketData.getOiContext, { pair }).catch(() => null);
     const enrich = await buildTradeEnrichment(pair, klines, signalBarTime, oiCtx);
+    // STALL shadow tags (2026-10-06, record-only — src/lib/stall-shadow.ts):
+    // the Rule B/F forward record, read off the enrichment strings the ledger
+    // pricing used (htfTrend1h / btcTrendAtEntry / atrPctAtEntry — zero extra
+    // I/O, fail-open on missing). Merged over the decision-time tags on the
+    // entry row and its signal row; nothing reads them to block or score.
+    const entryShadowTags = [
+      ...(shadowFields.shadowTags ?? []),
+      ...stallShadowTags({
+        side: signal.side,
+        htfTrend1h: enrich.htfTrend1h,
+        btcTrendAtEntry: enrich.btcTrendAtEntry,
+        atrPctAtEntry: enrich.atrPctAtEntry,
+      }),
+    ];
 
     // Insert trade
     const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
@@ -1794,6 +1809,9 @@ async function processPair(
       ...(metrics.churnTradedUsd !== undefined ? { churnTradedUsdAtEntry: metrics.churnTradedUsd } : {}),
       // H4 shadow tags (2026-09-23): record-only, see src/lib/h4-shadow.ts.
       ...shadowFields,
+      // STALL tags (2026-10-06): decision-time tags plus the entry-time
+      // stall read — the forward record for Rules B/F.
+      shadowTags: entryShadowTags,
     });
 
     // Log the signal
@@ -1815,6 +1833,7 @@ async function processPair(
       entered: inserted,
       timestamp: now,
       ...shadowFields,
+      shadowTags: entryShadowTags,
     });
 
     if (inserted) {
