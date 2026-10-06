@@ -62,7 +62,7 @@ const OUT_JSON = path.join(process.cwd(), "data", "lab", "exit-sweep-lab.json");
  */
 const LIVE_FEE_R = 1.1201 / 111 / 0.1221;
 
-type Variant = {
+export type Variant = {
   name: string;
   /** R at which the trailing lock arms; null = no trail (stop + target only) */
   startR: number | null;
@@ -70,6 +70,16 @@ type Variant = {
   maxR: number;
   /** move the stop to break-even once the peak reaches this R (null = never) */
   beR?: number | null;
+  /**
+   * Scale-out arm (M1 revisit shape, 2026-10-06): bank `frac` of the position
+   * at `takeR` once a survived bar's excursion reaches it, and let the
+   * remainder (1 - frac) ride the runner defined by startR/stepR/maxR above.
+   * This is the ONLY 1.0R shape the journal leaves open — the full move of
+   * the rung to 1.0R is BLOCKED (R/t 0.158 vs shipped 0.203, t=−1.39, worse
+   * in both halves). The partial does not alter the runner's path, so the
+   * comparison stays per-trade against the same shipped sequence.
+   */
+  scaleOut?: { takeR: number; frac: number };
 };
 
 /** Declared before any number is printed. `shipped` is the book as it runs. */
@@ -86,9 +96,23 @@ const VARIANTS: Variant[] = [
   { name: "target 12R", startR: 1.5, stepR: 0.25, maxR: 12 },
   { name: "break-even at +1R", startR: null, stepR: 0.25, maxR: 6, beR: 1.0 },
   { name: "no lock (SL + 6R TP)", startR: null, stepR: 0.25, maxR: 6 },
+  {
+    name: "scale 50% @1.0R + runner",
+    startR: 1.5,
+    stepR: 0.25,
+    maxR: 6,
+    scaleOut: { takeR: 1.0, frac: 0.5 },
+  },
+  {
+    name: "scale 25% @1.0R + runner",
+    startR: 1.5,
+    stepR: 0.25,
+    maxR: 6,
+    scaleOut: { takeR: 1.0, frac: 0.25 },
+  },
 ];
 
-type Entry = {
+export type Entry = {
   t: number;
   day: string;
   pair: string;
@@ -107,21 +131,33 @@ type Entry = {
 type ExitOut = { r: number; reason: string };
 
 /**
- * `simulateExit` (src/lib/lab-replay.ts) verbatim, plus two options the sweep
- * needs: `startR: null` (no trail) and `beR` (break-even stop). Adverse-first,
+ * `simulateExit` (src/lib/lab-replay.ts) verbatim, plus three options the sweep
+ * needs: `startR: null` (no trail), `beR` (break-even stop), and `scaleOut`
+ * (bank a fraction at takeR, remainder rides the runner). Adverse-first,
  * lock before target, peak advanced only on bars the trade survived.
+ *
+ * The partial never alters the runner's path (same stop/lock/target on the
+ * full forward window), so the blended R is exact under the bar-granular
+ * convention: a bar that hits the stop books the stop with NO partial
+ * (adverse-first), while a bar that survives the stop/lock checks and reaches
+ * takeR fires the partial — including the bar that exits at the max target.
  */
-function simulateVariant(e: Entry, v: Variant): ExitOut {
+export function simulateVariant(e: Entry, v: Variant): ExitOut {
   const long = e.side === "LONG";
   const sign = long ? 1 : -1;
   const { entry, sl, riskDist } = e;
   const maxPrice = entry + sign * riskDist * v.maxR;
-  const done = (price: number, reason: string): ExitOut => ({
-    r: ((price - entry) * sign) / riskDist,
-    reason,
-  });
-
   let peakR = 0;
+  let partialFired = false;
+  const done = (price: number, reason: string): ExitOut => {
+    const runnerR = ((price - entry) * sign) / riskDist;
+    if (v.scaleOut != null && partialFired) {
+      const { takeR, frac } = v.scaleOut;
+      return { r: frac * takeR + (1 - frac) * runnerR, reason: `ScaleOut ${frac * 100}% @${takeR}R + ${reason}` };
+    }
+    return { r: runnerR, reason };
+  };
+
   let lockPrice = 0;
   for (let k = 0; k < e.fwdN; k++) {
     const high = e.fwd[k * 3]!;
@@ -130,8 +166,9 @@ function simulateVariant(e: Entry, v: Variant): ExitOut {
     if (lockPrice !== 0 && (long ? low <= lockPrice : high >= lockPrice)) {
       return done(lockPrice, "Trail Lock");
     }
-    if (long ? high >= maxPrice : low <= maxPrice) return done(maxPrice, "Max Target");
     const barPeakR = long ? (high - entry) / riskDist : (entry - low) / riskDist;
+    if (v.scaleOut != null && !partialFired && barPeakR >= v.scaleOut.takeR) partialFired = true;
+    if (long ? high >= maxPrice : low <= maxPrice) return done(maxPrice, "Max Target");
     if (barPeakR > peakR) peakR = barPeakR;
     if (v.startR != null && peakR >= v.startR) {
       const lockR = v.startR + Math.floor((peakR - v.startR) / v.stepR) * v.stepR;
@@ -146,7 +183,7 @@ function simulateVariant(e: Entry, v: Variant): ExitOut {
 
 type Row = { t: number; day: string; r: number; side: "LONG" | "SHORT"; reason: string };
 
-function runVariant(entries: Entry[], v: Variant): Row[] {
+export function runVariant(entries: Entry[], v: Variant): Row[] {
   return entries.map((e) => {
     const out = simulateVariant(e, v);
     return { t: e.t, day: e.day, r: out.r, side: e.side, reason: out.reason };
@@ -349,7 +386,10 @@ async function main(): Promise<void> {
   w(`wrote ${path.relative(process.cwd(), OUT_JSON)} · ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+// Guarded so unit tests can import the simulator without launching the sweep.
+if (import.meta.main) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}
