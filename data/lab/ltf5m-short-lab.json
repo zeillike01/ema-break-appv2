@@ -1,0 +1,89 @@
+{
+ "generatedAt": "2026-10-06T14:18:01.033Z",
+ "window": [
+  "2026-06-19",
+  "2026-09-19"
+ ],
+ "pairs": 25,
+ "base": {
+  "n": 802,
+  "rT": 0.030369752701583083,
+  "wr": 41.895261845386536,
+  "net": 24.35654166666963
+ },
+ "arms": [
+  {
+   "name": "HEADLINE del 5m-against (EMA20)",
+   "delN": 290,
+   "delR": -50.58133333333225,
+   "keptRPerTrade": 0.14636303710937862,
+   "pairedT": 2.3441224759631627,
+   "randP95": 0.05036161123071228,
+   "clears": true
+  },
+  {
+   "name": "del rising (slope>+0.1%)",
+   "delN": 50,
+   "delR": -23.59887499999981,
+   "keptRPerTrade": 0.06377050088652847,
+   "pairedT": 2.296753944924714,
+   "randP95": 0.017856588167214894,
+   "clears": true
+  },
+  {
+   "name": "del against OR rising",
+   "delN": 290,
+   "delR": -50.58133333333225,
+   "keptRPerTrade": 0.14636303710937862,
+   "pairedT": 2.3441224759631627,
+   "randP95": 0.05036161123071228,
+   "clears": true
+  },
+  {
+   "name": "del RSI>70",
+   "delN": 27,
+   "delR": -3.0565416666665737,
+   "keptRPerTrade": 0.03537172043011123,
+   "pairedT": 0.0013168020504218494,
+   "randP95": 0.013341645147883004,
+   "clears": false
+  },
+  {
+   "name": "del RSI<=15",
+   "delN": 17,
+   "delR": 0.521250000000038,
+   "keptRPerTrade": 0.030363428874738346,
+   "pairedT": 0.14311644944068858,
+   "randP95": 0.011850947935363294,
+   "clears": false
+  },
+  {
+   "name": "del chased (<=-2.5 ATR)",
+   "delN": 190,
+   "delR": -7.769291666665995,
+   "keptRPerTrade": 0.05249319172113664,
+   "pairedT": 0.3345078889106101,
+   "randP95": 0.04714134479297381,
+   "clears": false
+  },
+  {
+   "name": "del vol>=4x",
+   "delN": 84,
+   "delR": 8.305791666666845,
+   "keptRPerTrade": 0.02235480501393145,
+   "pairedT": -0.4716432549232611,
+   "randP95": 0.02267818137455803,
+   "clears": false
+  },
+  {
+   "name": "split H1 (Jun19-Aug03)",
+   "delN": 167,
+   "pairedT": 0.23851989790312234
+  },
+  {
+   "name": "split H2 (Aug03-Sep19)",
+   "delN": 123,
+   "pairedT": 4.144658517513281
+  }
+ ]
+}

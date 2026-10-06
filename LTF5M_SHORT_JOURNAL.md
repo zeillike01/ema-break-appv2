@@ -1,0 +1,32 @@
+# LTF 5M SHORT-MIRROR JOURNAL — the gate stays LONG-only
+
+**Run:** 2026-10-06 · `bun run src/lib/run-ltf5m-short-lab.ts` · code `src/lib/run-ltf5m-short-lab.ts` (+2 tests) · raw output `data/lab/ltf5m-short-lab.json`
+**Parent:** `src/lib/ltf5m.ts` (ships LONG-only by evidence boundary) · `run-ltf5m-92d-lab.ts` (LONG arm: t=3.63, halves 2.42/2.69)
+**Bar (same as the LONG lab):** paired-day t ≥ 2.2 AND beating the 200-seed random-deletion p95, confirmed on both split-halves.
+
+## 1. Pre-registered headline arm (declared before any number printed)
+
+**Del 5m-against-short** — delete SHORTs whose last CLOSED 5m bar closed ABOVE its EMA20 (the exact mirror of the shipped LONG arm), on the identical 92-day window (2026-06-19 → 09-19), engine (rlock 1.5/0.25/6), and 5m cache.
+
+## 2. Results
+
+Sample: 25 pairs · **802 shorts · R/t 0.030 · WR 41.9%**.
+
+| arm | del n (delR) | kept R/t | t | rand p95 | verdict |
+|---|---|---|---|---|---|
+| HEADLINE del 5m-against | 290 (**−50.6**) | 0.030→0.146 | **2.34** | +0.050 | clears full window + random… |
+| del rising (slope>+0.1%) | 50 (−23.6) | →0.064 | 2.30 | +0.018 | subset of headline (same 290 deletions when OR'd) |
+| del RSI>70 / ≤15, chased, vol≥4x | — | — | ≤0.34 | — | nothing |
+
+Split-half on the headline (the leg that matters):
+
+| half | n | R/t | del (delR) | t |
+|---|---|---|---|---|
+| H1 (Jun19–Aug03) | 441 | 0.096→0.131 | 167 (**+6.2**) | **0.24** |
+| H2 (Aug03–Sep19) | 361 | −0.049→0.164 | 123 (−56.8) | **4.14** |
+
+## 3. Verdict: NO WIRE (split-half failure)
+
+The full-window number clears (t=2.34, beats random), but the halves sign-flip: H1 deletes **winners** (+6.2R) at t=0.24 while H2 deletes −56.8R at t=4.14. That is regime-dependence, not an edge — the same shape that killed the dead-channel 1H advisor (H1 wrong, H2 right). The bar requires both halves; H1 fails it outright.
+
+**Gate stays LONG-only.** The `ltf5m-with/against` shadow tags already ride SHORT rows, so the forward record keeps pricing the mirror for free — if a regime arrives where H2-like tape dominates, the tags will show it before any lab re-run does.
