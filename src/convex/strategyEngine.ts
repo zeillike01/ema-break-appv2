@@ -264,12 +264,13 @@ export const getConfig = query({
           ((liveRow as any)?.blocklist ?? []) as string[],
         );
       }
-      // HTF advisor default (2026-09-08): paper is the validation bed and
-      // live is wired with the same veto layer (2026-09-08, replay-validated
-      // on the paper book) — both books start with the advisor ENFORCED;
-      // the stored row wins once the panel explicitly flips the toggle.
+      // HTF advisor default — DEMOTED 2026-10-06 (ADVISOR_REPRICE_JOURNAL
+      // §3): the 6-month reprice deleted +104R of winners, so both books
+      // start TAG-ONLY; the stored row wins once the panel explicitly flips
+      // the toggle back on. The resolved vote counts are unchanged — they
+      // still feed the adv4h-* shadow tags.
       if ((existing as any).advisorEnabled == null) {
-        merged.advisorEnabled = true;
+        merged.advisorEnabled = false;
       }
       // EMA speed migration RETIRED (2026-09-09): the 7/30 → 5/20
       // read-time override blocked the panel from ever displaying 7/30 on
