@@ -1,57 +1,57 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-10-05T22:51:22.413Z",
+  "generatedAt": "2026-10-06T05:24:39.683Z",
   "deployment": "https://tacit-cow-15.convex.cloud",
   "window": {
-    "asOf": 1791240681579,
-    "closed": 540,
+    "asOf": 1791264278195,
+    "closed": 543,
     "coverage": {
-      "confirmedAt": 541,
-      "entryContext": 533,
+      "confirmedAt": 544,
+      "entryContext": 536,
       "excursionOrder": 245,
-      "signalTime": 541,
-      "total": 541
+      "signalTime": 544,
+      "total": 544
     },
-    "daysElapsed": 21.97,
+    "daysElapsed": 22.25,
     "open": 1,
-    "trades": 541,
-    "tradesPerDay": 24.62,
+    "trades": 544,
+    "tradesPerDay": 24.45,
     "windowStart": 1789342298083
   },
   "counts": {
-    "rows": 730,
-    "closed": 729,
+    "rows": 733,
+    "closed": 732,
     "open": 1,
     "byBook": {
       "aplus": 6,
-      "layer2": 541,
+      "layer2": 544,
       "live": 143,
       "proxy": 40
     },
     "sides": {
       "SHORT": 46,
-      "LONG": 684
+      "LONG": 687
     }
   },
   "headline": {
-    "n": 729,
+    "n": 732,
     "open": 1,
-    "winRate": 44.44,
-    "netR": 139.39,
-    "netUsd": 182.31,
-    "feesUsd": 152.42,
+    "winRate": 44.26,
+    "netR": 136.33,
+    "netUsd": 171.49,
+    "feesUsd": 153.2,
     "fundingUsd": 1.63,
     "rPerTrade": 0.19,
     "avgWinR": 1.7,
     "avgLossR": 1.02,
-    "profitFactorR": 1.34,
-    "profitFactorUsd": 1.15,
+    "profitFactorR": 1.33,
+    "profitFactorUsd": 1.14,
     "maxDrawdownR": 54.81,
     "maxWinStreak": 28,
     "maxLossStreak": 20,
-    "stopShare": 55.01,
-    "armedShare": 28.12,
-    "usdPerR": 1.31
+    "stopShare": 55.19,
+    "armedShare": 28.01,
+    "usdPerR": 1.26
   },
   "books": {
     "aplus": {
@@ -75,24 +75,24 @@
       "usdPerR": 0.88
     },
     "layer2": {
-      "n": 540,
+      "n": 543,
       "open": 1,
-      "winRate": 47.22,
-      "netR": 141.39,
-      "netUsd": 179.85,
-      "feesUsd": 146.07,
+      "winRate": 46.96,
+      "netR": 138.33,
+      "netUsd": 169.02,
+      "feesUsd": 146.86,
       "fundingUsd": 1.42,
-      "rPerTrade": 0.26,
+      "rPerTrade": 0.25,
       "avgWinR": 1.69,
       "avgLossR": 1.02,
-      "profitFactorR": 1.49,
-      "profitFactorUsd": 1.16,
+      "profitFactorR": 1.47,
+      "profitFactorUsd": 1.14,
       "maxDrawdownR": 41.38,
       "maxWinStreak": 21,
       "maxLossStreak": 13,
-      "stopShare": 52.78,
-      "armedShare": 30.56,
-      "usdPerR": 1.27
+      "stopShare": 53.04,
+      "armedShare": 30.39,
+      "usdPerR": 1.22
     },
     "live": {
       "n": 143,
@@ -138,31 +138,31 @@
   "primary": {
     "book": "layer2",
     "stats": {
-      "n": 540,
+      "n": 543,
       "open": 1,
-      "winRate": 47.22,
-      "netR": 141.39,
-      "netUsd": 179.85,
-      "feesUsd": 146.07,
+      "winRate": 46.96,
+      "netR": 138.33,
+      "netUsd": 169.02,
+      "feesUsd": 146.86,
       "fundingUsd": 1.42,
-      "rPerTrade": 0.26,
+      "rPerTrade": 0.25,
       "avgWinR": 1.69,
       "avgLossR": 1.02,
-      "profitFactorR": 1.49,
-      "profitFactorUsd": 1.16,
+      "profitFactorR": 1.47,
+      "profitFactorUsd": 1.14,
       "maxDrawdownR": 41.38,
       "maxWinStreak": 21,
       "maxLossStreak": 13,
-      "stopShare": 52.78,
-      "armedShare": 30.56,
-      "usdPerR": 1.27
+      "stopShare": 53.04,
+      "armedShare": 30.39,
+      "usdPerR": 1.22
     },
     "exits": [
       {
         "key": "Stop",
-        "n": 285,
+        "n": 288,
         "winRate": 0,
-        "netR": -290.63,
+        "netR": -293.68,
         "rPerTrade": -1.02
       },
       {
@@ -190,10 +190,10 @@
     "bySide": [
       {
         "key": "LONG",
-        "n": 509,
-        "winRate": 47.54,
-        "netR": 138.09,
-        "rPerTrade": 0.27
+        "n": 512,
+        "winRate": 47.27,
+        "netR": 135.03,
+        "rPerTrade": 0.26
       },
       {
         "key": "SHORT",
@@ -220,17 +220,17 @@
       },
       {
         "key": "APT",
-        "n": 38,
-        "winRate": 39.47,
-        "netR": -0.58,
-        "rPerTrade": -0.02
+        "n": 39,
+        "winRate": 38.46,
+        "netR": -1.6,
+        "rPerTrade": -0.04
       },
       {
         "key": "PUMP",
-        "n": 36,
-        "winRate": 58.33,
-        "netR": 22.73,
-        "rPerTrade": 0.63
+        "n": 37,
+        "winRate": 56.76,
+        "netR": 21.71,
+        "rPerTrade": 0.59
       },
       {
         "key": "INJ",
@@ -373,18 +373,18 @@
         "rPerTrade": 0.42
       },
       {
+        "key": "FARTCOIN",
+        "n": 9,
+        "winRate": 11.11,
+        "netR": -6.09,
+        "rPerTrade": -0.68
+      },
+      {
         "key": "VIRTUAL",
         "n": 8,
         "winRate": 37.5,
         "netR": 0.87,
         "rPerTrade": 0.11
-      },
-      {
-        "key": "FARTCOIN",
-        "n": 8,
-        "winRate": 12.5,
-        "netR": -5.07,
-        "rPerTrade": -0.63
       },
       {
         "key": "XAG",
@@ -453,10 +453,10 @@
     "bySession": [
       {
         "key": "asia",
-        "n": 147,
-        "winRate": 48.3,
-        "netR": 44.78,
-        "rPerTrade": 0.3
+        "n": 149,
+        "winRate": 47.65,
+        "netR": 42.74,
+        "rPerTrade": 0.29
       },
       {
         "key": "london",
@@ -467,10 +467,10 @@
       },
       {
         "key": "ny",
-        "n": 116,
-        "winRate": 47.41,
-        "netR": 32.43,
-        "rPerTrade": 0.28
+        "n": 117,
+        "winRate": 47.01,
+        "netR": 31.41,
+        "rPerTrade": 0.27
       },
       {
         "key": "ldn-ny",
@@ -490,10 +490,10 @@
     "byRegime": [
       {
         "key": "trend-up",
-        "n": 427,
-        "winRate": 47.54,
-        "netR": 118.71,
-        "rPerTrade": 0.28
+        "n": 430,
+        "winRate": 47.21,
+        "netR": 115.66,
+        "rPerTrade": 0.27
       },
       {
         "key": "chop",
@@ -520,10 +520,10 @@
       },
       {
         "key": "chop",
-        "n": 160,
-        "winRate": 53.75,
-        "netR": 72.18,
-        "rPerTrade": 0.45
+        "n": 163,
+        "winRate": 52.76,
+        "netR": 69.12,
+        "rPerTrade": 0.42
       },
       {
         "key": "down",
@@ -536,10 +536,10 @@
     "byHtfTrend": [
       {
         "key": "down",
-        "n": 452,
-        "winRate": 47.79,
-        "netR": 122.95,
-        "rPerTrade": 0.27
+        "n": 455,
+        "winRate": 47.47,
+        "netR": 119.89,
+        "rPerTrade": 0.26
       },
       {
         "key": "up",
@@ -552,10 +552,10 @@
     "byDayOfWeek": [
       {
         "key": "Mon",
-        "n": 130,
-        "winRate": 48.46,
-        "netR": 44.64,
-        "rPerTrade": 0.34
+        "n": 131,
+        "winRate": 48.09,
+        "netR": 43.62,
+        "rPerTrade": 0.33
       },
       {
         "key": "Fri",
@@ -565,18 +565,18 @@
         "rPerTrade": 0.42
       },
       {
+        "key": "Tue",
+        "n": 85,
+        "winRate": 43.53,
+        "netR": 9.18,
+        "rPerTrade": 0.11
+      },
+      {
         "key": "Sun",
         "n": 84,
         "winRate": 41.67,
         "netR": 10.59,
         "rPerTrade": 0.13
-      },
-      {
-        "key": "Tue",
-        "n": 83,
-        "winRate": 44.58,
-        "netR": 11.22,
-        "rPerTrade": 0.14
       },
       {
         "key": "Thu",
@@ -603,10 +603,10 @@
     "byDuration": [
       {
         "key": "medium",
-        "n": 244,
-        "winRate": 48.77,
-        "netR": 72.12,
-        "rPerTrade": 0.3
+        "n": 245,
+        "winRate": 48.57,
+        "netR": 71.1,
+        "rPerTrade": 0.29
       },
       {
         "key": "slow",
@@ -617,18 +617,18 @@
       },
       {
         "key": "fast",
-        "n": 127,
-        "winRate": 30.71,
-        "netR": -23.4,
-        "rPerTrade": -0.18
+        "n": 129,
+        "winRate": 30.23,
+        "netR": -25.44,
+        "rPerTrade": -0.2
       }
     ],
     "byRBucket": [
       {
         "key": "stop -1R",
-        "n": 285,
+        "n": 288,
         "winRate": 0,
-        "netR": -290.63,
+        "netR": -293.68,
         "rPerTrade": -1.02
       },
       {
@@ -663,9 +663,9 @@
     "byCapture": [
       {
         "key": "<0.25",
-        "n": 247,
+        "n": 248,
         "winRate": 0,
-        "netR": -251.88,
+        "netR": -252.9,
         "rPerTrade": -1.02
       },
       {
@@ -723,35 +723,35 @@
     "byEntryDelay": [
       {
         "key": "0-5m",
-        "n": 540,
-        "winRate": 47.22,
-        "netR": 141.39,
-        "rPerTrade": 0.26
+        "n": 543,
+        "winRate": 46.96,
+        "netR": 138.33,
+        "rPerTrade": 0.25
       }
     ],
     "byScore": [
       {
         "key": "20+",
-        "n": 476,
-        "winRate": 48.11,
-        "netR": 135.78,
-        "rPerTrade": 0.29
+        "n": 478,
+        "winRate": 47.91,
+        "netR": 133.74,
+        "rPerTrade": 0.28
       },
       {
         "key": "10-20",
-        "n": 64,
-        "winRate": 40.63,
-        "netR": 5.61,
-        "rPerTrade": 0.09
+        "n": 65,
+        "winRate": 40,
+        "netR": 4.59,
+        "rPerTrade": 0.07
       }
     ],
     "byFunding": [
       {
         "key": "neutral",
-        "n": 461,
-        "winRate": 49.02,
-        "netR": 140.99,
-        "rPerTrade": 0.31
+        "n": 464,
+        "winRate": 48.71,
+        "netR": 137.93,
+        "rPerTrade": 0.3
       },
       {
         "key": "negative",
@@ -771,10 +771,10 @@
     "bySpread": [
       {
         "key": "<0.02%",
-        "n": 344,
-        "winRate": 47.38,
-        "netR": 87.81,
-        "rPerTrade": 0.26
+        "n": 347,
+        "winRate": 46.97,
+        "netR": 84.75,
+        "rPerTrade": 0.24
       },
       {
         "key": "0.02-0.05%",
@@ -802,24 +802,24 @@
     "byAtr": [
       {
         "key": ">1%",
-        "n": 223,
-        "winRate": 41.7,
-        "netR": 32,
+        "n": 224,
+        "winRate": 41.52,
+        "netR": 30.98,
         "rPerTrade": 0.14
       },
       {
         "key": "0.6-1%",
-        "n": 221,
-        "winRate": 53.85,
-        "netR": 92.2,
-        "rPerTrade": 0.42
+        "n": 222,
+        "winRate": 53.6,
+        "netR": 91.18,
+        "rPerTrade": 0.41
       },
       {
         "key": "0.3-0.6%",
-        "n": 81,
-        "winRate": 48.15,
-        "netR": 21.41,
-        "rPerTrade": 0.26
+        "n": 82,
+        "winRate": 47.56,
+        "netR": 20.39,
+        "rPerTrade": 0.25
       },
       {
         "key": "<0.3%",
@@ -832,9 +832,9 @@
     "armedVsNot": [
       {
         "key": "never armed",
-        "n": 375,
-        "winRate": 24,
-        "netR": -137.63,
+        "n": 378,
+        "winRate": 23.81,
+        "netR": -140.68,
         "rPerTrade": -0.37
       },
       {
@@ -1116,47 +1116,47 @@
   },
   "stability": {
     "start": 1789342298083,
-    "end": 1791231485158,
-    "split": 1790524800000,
+    "end": 1791245885136,
+    "split": 1790582400000,
     "first": {
-      "n": 460,
+      "n": 473,
       "open": 0,
-      "winRate": 51.09,
-      "netR": 168.95,
-      "netUsd": 322.88,
-      "feesUsd": 121.13,
+      "winRate": 50.11,
+      "netR": 160.86,
+      "netUsd": 279.08,
+      "feesUsd": 126.17,
       "fundingUsd": 1.42,
-      "rPerTrade": 0.37,
-      "avgWinR": 1.7,
+      "rPerTrade": 0.34,
+      "avgWinR": 1.69,
       "avgLossR": 1.02,
-      "profitFactorR": 1.74,
-      "profitFactorUsd": 1.36,
+      "profitFactorR": 1.67,
+      "profitFactorUsd": 1.29,
       "maxDrawdownR": 18.59,
       "maxWinStreak": 21,
       "maxLossStreak": 10,
-      "stopShare": 48.91,
-      "armedShare": 31.52,
-      "usdPerR": 1.91
+      "stopShare": 49.89,
+      "armedShare": 31.08,
+      "usdPerR": 1.73
     },
     "last": {
-      "n": 80,
+      "n": 70,
       "open": 0,
-      "winRate": 25,
-      "netR": -27.56,
-      "netUsd": -143.03,
-      "feesUsd": 24.94,
+      "winRate": 25.71,
+      "netR": -22.53,
+      "netUsd": -110.06,
+      "feesUsd": 20.69,
       "fundingUsd": 0,
-      "rPerTrade": -0.34,
-      "avgWinR": 1.68,
+      "rPerTrade": -0.32,
+      "avgWinR": 1.69,
       "avgLossR": 1.02,
-      "profitFactorR": 0.55,
-      "profitFactorUsd": 0.45,
-      "maxDrawdownR": 31.89,
+      "profitFactorR": 0.58,
+      "profitFactorUsd": 0.49,
+      "maxDrawdownR": 24.73,
       "maxWinStreak": 3,
       "maxLossStreak": 13,
-      "stopShare": 75,
-      "armedShare": 25,
-      "usdPerR": 5.19
+      "stopShare": 74.29,
+      "armedShare": 25.71,
+      "usdPerR": 4.89
     }
   },
   "outliers": {
@@ -1485,13 +1485,13 @@
             "avgDelayMin": 3.1,
             "avgMaeR": 0.65,
             "avgMfeR": 1.32,
-            "closed": 160,
+            "closed": 163,
             "maxDelayMin": 3.249833333333333,
-            "open": 1,
-            "profitFactor": 1.48,
-            "totalPnl": 148.31,
-            "trades": 161,
-            "winRate": 53.8
+            "open": 0,
+            "profitFactor": 1.43,
+            "totalPnl": 137.49,
+            "trades": 163,
+            "winRate": 52.8
           },
           "down": {
             "avgDelayMin": 3.1,
@@ -1499,10 +1499,10 @@
             "avgMfeR": 1.17,
             "closed": 60,
             "maxDelayMin": 3.204483333333333,
-            "open": 0,
+            "open": 1,
             "profitFactor": 1.19,
             "totalPnl": 22.83,
-            "trades": 60,
+            "trades": 61,
             "winRate": 46.7
           },
           "up": {
@@ -1535,13 +1535,13 @@
             "avgDelayMin": 3.1,
             "avgMaeR": 0.93,
             "avgMfeR": 1.13,
-            "closed": 38,
+            "closed": 39,
             "maxDelayMin": 3.1971333333333334,
             "open": 0,
-            "profitFactor": 0.74,
-            "totalPnl": -27.58,
-            "trades": 38,
-            "winRate": 39.5
+            "profitFactor": 0.71,
+            "totalPnl": -31.21,
+            "trades": 39,
+            "winRate": 38.5
           },
           "ARB": {
             "avgDelayMin": 3.1,
@@ -1561,10 +1561,10 @@
             "avgMfeR": 1.26,
             "closed": 32,
             "maxDelayMin": 3.1945333333333332,
-            "open": 0,
+            "open": 1,
             "profitFactor": 1.13,
             "totalPnl": 9.67,
-            "trades": 32,
+            "trades": 33,
             "winRate": 46.9
           },
           "BTC": {
@@ -1618,14 +1618,14 @@
           "FARTCOIN": {
             "avgDelayMin": 3.1,
             "avgMaeR": null,
-            "avgMfeR": 0.93,
-            "closed": 8,
+            "avgMfeR": 0.86,
+            "closed": 9,
             "maxDelayMin": 3.19955,
-            "open": 1,
-            "profitFactor": 0.21,
-            "totalPnl": -25.95,
+            "open": 0,
+            "profitFactor": 0.19,
+            "totalPnl": -29.52,
             "trades": 9,
-            "winRate": 12.5
+            "winRate": 11.1
           },
           "HYPE": {
             "avgDelayMin": 3.1,
@@ -1715,13 +1715,13 @@
             "avgDelayMin": 3.1,
             "avgMaeR": 0.82,
             "avgMfeR": 1.6,
-            "closed": 36,
+            "closed": 37,
             "maxDelayMin": 3.202933333333333,
             "open": 0,
-            "profitFactor": 1.96,
-            "totalPnl": 62.22,
-            "trades": 36,
-            "winRate": 58.3
+            "profitFactor": 1.86,
+            "totalPnl": 58.6,
+            "trades": 37,
+            "winRate": 56.8
           },
           "PYTH": {
             "avgDelayMin": 3,
@@ -1956,14 +1956,14 @@
           "Mon": {
             "avgDelayMin": 3.1,
             "avgMaeR": 0.83,
-            "avgMfeR": 1.44,
-            "closed": 130,
+            "avgMfeR": 1.43,
+            "closed": 131,
             "maxDelayMin": 3.2712333333333334,
-            "open": 1,
-            "profitFactor": 1.35,
-            "totalPnl": 98.63,
+            "open": 0,
+            "profitFactor": 1.33,
+            "totalPnl": 95.05,
             "trades": 131,
-            "winRate": 48.5
+            "winRate": 48.1
           },
           "Sat": {
             "avgDelayMin": 3.1,
@@ -2005,13 +2005,13 @@
             "avgDelayMin": 3.1,
             "avgMaeR": 0.85,
             "avgMfeR": 1.24,
-            "closed": 83,
+            "closed": 85,
             "maxDelayMin": 3.2953666666666668,
-            "open": 0,
-            "profitFactor": 1.02,
-            "totalPnl": 5.02,
-            "trades": 83,
-            "winRate": 44.6
+            "open": 1,
+            "profitFactor": 0.99,
+            "totalPnl": -2.23,
+            "trades": 86,
+            "winRate": 43.5
           },
           "Wed": {
             "avgDelayMin": 3.1,
@@ -2031,13 +2031,13 @@
             "avgDelayMin": 3.1,
             "avgMaeR": 0.76,
             "avgMfeR": 1.3,
-            "closed": 509,
+            "closed": 512,
             "maxDelayMin": 3.2953666666666668,
             "open": 1,
-            "profitFactor": 1.16,
-            "totalPnl": 179.26,
-            "trades": 510,
-            "winRate": 47.5
+            "profitFactor": 1.15,
+            "totalPnl": 168.44,
+            "trades": 513,
+            "winRate": 47.3
           },
           "SHORT": {
             "avgDelayMin": 3,
@@ -2057,25 +2057,25 @@
             "avgDelayMin": 3.1,
             "avgMaeR": 0.74,
             "avgMfeR": 1.04,
-            "closed": 127,
+            "closed": 129,
             "maxDelayMin": 3.2112333333333334,
             "open": 0,
-            "profitFactor": 0.59,
-            "totalPnl": -154.24,
-            "trades": 127,
-            "winRate": 30.7
+            "profitFactor": 0.58,
+            "totalPnl": -161.5,
+            "trades": 129,
+            "winRate": 30.2
           },
           "medium": {
             "avgDelayMin": 3.1,
             "avgMaeR": 0.84,
             "avgMfeR": 1.26,
-            "closed": 244,
+            "closed": 245,
             "maxDelayMin": 3.2475666666666667,
             "open": 0,
-            "profitFactor": 1.29,
-            "totalPnl": 148.73,
-            "trades": 244,
-            "winRate": 48.8
+            "profitFactor": 1.28,
+            "totalPnl": 145.16,
+            "trades": 245,
+            "winRate": 48.6
           },
           "slow": {
             "avgDelayMin": 3.1,
@@ -2119,13 +2119,13 @@
             "avgDelayMin": 3.1,
             "avgMaeR": 0.75,
             "avgMfeR": 1.31,
-            "closed": 461,
+            "closed": 464,
             "maxDelayMin": 3.2953666666666668,
             "open": 1,
-            "profitFactor": 1.22,
-            "totalPnl": 216.56,
-            "trades": 462,
-            "winRate": 49
+            "profitFactor": 1.21,
+            "totalPnl": 205.74,
+            "trades": 465,
+            "winRate": 48.7
           }
         },
         "byHtfTrend": {
@@ -2133,13 +2133,13 @@
             "avgDelayMin": 3.1,
             "avgMaeR": 0.76,
             "avgMfeR": 1.28,
-            "closed": 452,
+            "closed": 455,
             "maxDelayMin": 3.2953666666666668,
             "open": 1,
-            "profitFactor": 1.15,
-            "totalPnl": 146.55,
-            "trades": 453,
-            "winRate": 47.8
+            "profitFactor": 1.14,
+            "totalPnl": 135.72,
+            "trades": 456,
+            "winRate": 47.5
           },
           "up": {
             "avgDelayMin": 3.1,
@@ -2221,14 +2221,14 @@
             "W1": {
               "avgDelayMin": 3.2,
               "avgMaeR": null,
-              "avgMfeR": 1.23,
-              "closed": 39,
+              "avgMfeR": 1.21,
+              "closed": 42,
               "maxDelayMin": 3.2712333333333334,
               "open": 1,
-              "profitFactor": 0.55,
-              "totalPnl": -49.04,
-              "trades": 40,
-              "winRate": 28.2
+              "profitFactor": 0.5,
+              "totalPnl": -59.87,
+              "trades": 43,
+              "winRate": 26.2
             },
             "W2": {
               "avgDelayMin": null,
@@ -2269,14 +2269,14 @@
             "total": {
               "avgDelayMin": 3.2,
               "avgMaeR": null,
-              "avgMfeR": 1.23,
-              "closed": 39,
+              "avgMfeR": 1.21,
+              "closed": 42,
               "maxDelayMin": 3.2712333333333334,
               "open": 1,
-              "profitFactor": 0.55,
-              "totalPnl": -49.04,
-              "trades": 40,
-              "winRate": 28.2
+              "profitFactor": 0.5,
+              "totalPnl": -59.87,
+              "trades": 43,
+              "winRate": 26.2
             }
           }
         },
@@ -2287,10 +2287,10 @@
             "avgMfeR": 1.2,
             "closed": 61,
             "maxDelayMin": 3.205433333333333,
-            "open": 0,
+            "open": 1,
             "profitFactor": 1.15,
             "totalPnl": 14.91,
-            "trades": 61,
+            "trades": 62,
             "winRate": 52.5
           },
           "trend-down": {
@@ -2309,13 +2309,13 @@
             "avgDelayMin": 3.1,
             "avgMaeR": 0.83,
             "avgMfeR": 1.31,
-            "closed": 427,
+            "closed": 430,
             "maxDelayMin": 3.2953666666666668,
-            "open": 1,
-            "profitFactor": 1.21,
-            "totalPnl": 198.72,
-            "trades": 428,
-            "winRate": 47.5
+            "open": 0,
+            "profitFactor": 1.19,
+            "totalPnl": 187.89,
+            "trades": 430,
+            "winRate": 47.2
           }
         },
         "byScore": {
@@ -2323,25 +2323,25 @@
             "avgDelayMin": 3.1,
             "avgMaeR": 0.87,
             "avgMfeR": 1.17,
-            "closed": 64,
+            "closed": 65,
             "maxDelayMin": 3.214,
             "open": 0,
-            "profitFactor": 0.83,
-            "totalPnl": -28.86,
-            "trades": 64,
-            "winRate": 40.6
+            "profitFactor": 0.81,
+            "totalPnl": -32.49,
+            "trades": 65,
+            "winRate": 40
           },
           "20+": {
             "avgDelayMin": 3.1,
             "avgMaeR": 0.75,
             "avgMfeR": 1.3,
-            "closed": 476,
+            "closed": 478,
             "maxDelayMin": 3.2953666666666668,
             "open": 1,
-            "profitFactor": 1.21,
-            "totalPnl": 208.71,
-            "trades": 477,
-            "winRate": 48.1
+            "profitFactor": 1.2,
+            "totalPnl": 201.52,
+            "trades": 479,
+            "winRate": 47.9
           }
         },
         "bySession": {
@@ -2349,13 +2349,13 @@
             "avgDelayMin": 3.1,
             "avgMaeR": 0.78,
             "avgMfeR": 1.31,
-            "closed": 147,
+            "closed": 149,
             "maxDelayMin": 3.2712333333333334,
-            "open": 0,
-            "profitFactor": 1.21,
-            "totalPnl": 62.78,
-            "trades": 147,
-            "winRate": 48.3
+            "open": 1,
+            "profitFactor": 1.18,
+            "totalPnl": 55.52,
+            "trades": 150,
+            "winRate": 47.7
           },
           "late": {
             "avgDelayMin": 3.1,
@@ -2397,13 +2397,13 @@
             "avgDelayMin": 3.1,
             "avgMaeR": 0.77,
             "avgMfeR": 1.25,
-            "closed": 116,
+            "closed": 117,
             "maxDelayMin": 3.214,
-            "open": 1,
-            "profitFactor": 1.31,
-            "totalPnl": 75.79,
+            "open": 0,
+            "profitFactor": 1.29,
+            "totalPnl": 72.22,
             "trades": 117,
-            "winRate": 47.4
+            "winRate": 47
           }
         },
         "bySessionAndDirection": {
@@ -2412,13 +2412,13 @@
               "avgDelayMin": 3.1,
               "avgMaeR": 0.77,
               "avgMfeR": 1.34,
-              "closed": 140,
+              "closed": 142,
               "maxDelayMin": 3.2712333333333334,
-              "open": 0,
-              "profitFactor": 1.23,
-              "totalPnl": 66.35,
-              "trades": 140,
-              "winRate": 49.3
+              "open": 1,
+              "profitFactor": 1.2,
+              "totalPnl": 59.1,
+              "trades": 143,
+              "winRate": 48.6
             },
             "SHORT": {
               "avgDelayMin": 2.9,
@@ -2515,14 +2515,14 @@
             "LONG": {
               "avgDelayMin": 3.1,
               "avgMaeR": 0.78,
-              "avgMfeR": 1.25,
-              "closed": 115,
+              "avgMfeR": 1.24,
+              "closed": 116,
               "maxDelayMin": 3.214,
-              "open": 1,
-              "profitFactor": 1.3,
-              "totalPnl": 73.47,
+              "open": 0,
+              "profitFactor": 1.28,
+              "totalPnl": 69.9,
               "trades": 116,
-              "winRate": 47
+              "winRate": 46.6
             },
             "SHORT": {
               "avgDelayMin": 3.1,
@@ -2580,14 +2580,14 @@
         "summary": {
           "avgDelayMin": 3.1,
           "avgMaeR": 0.76,
-          "avgMfeR": 1.29,
-          "closed": 540,
+          "avgMfeR": 1.28,
+          "closed": 543,
           "maxDelayMin": 3.2953666666666668,
           "open": 1,
-          "profitFactor": 1.16,
-          "totalPnl": 179.85,
-          "trades": 541,
-          "winRate": 47.2
+          "profitFactor": 1.14,
+          "totalPnl": 169.02,
+          "trades": 544,
+          "winRate": 47
         }
       },
       "live": {
@@ -3322,13 +3322,13 @@
         "avgDelayMin": 3.2,
         "avgMaeR": 0.78,
         "avgMfeR": 1.29,
-        "closed": 580,
+        "closed": 583,
         "maxDelayMin": 3.80985,
         "open": 1,
-        "profitFactor": 1.15,
-        "totalPnl": 183.02,
-        "trades": 581,
-        "winRate": 46.7
+        "profitFactor": 1.14,
+        "totalPnl": 172.19,
+        "trades": 584,
+        "winRate": 46.5
       },
       "5-15m": {
         "avgDelayMin": 8.3,
@@ -3367,8 +3367,8 @@
         "wins": 2
       },
       "layer2|high>0.8": {
-        "pnl": 87.41,
-        "trades": 327,
+        "pnl": 80.15,
+        "trades": 329,
         "wins": 146
       },
       "layer2|low<0.4": {
@@ -3377,8 +3377,8 @@
         "wins": 10
       },
       "layer2|mid0.4-0.8": {
-        "pnl": 131.95,
-        "trades": 184,
+        "pnl": 128.38,
+        "trades": 185,
         "wins": 99
       },
       "live|high>0.8": {
@@ -50523,9 +50523,11 @@
       "regime": "chop",
       "session": "ldn-ny",
       "shadowBankedR": 1.25,
+      "shadowExitReason": "tp1+breakeven",
       "shadowH4RangePct": 3.447852760736198,
       "shadowH4VolLog2": 1.1790443014853496,
-      "shadowOpen": 1,
+      "shadowR": 1.25,
+      "shadowResolvedAt": 1791251564529,
       "shadowRsi7": 54.567569144842494,
       "shadowTags": [
         "ubi-long-against",
@@ -50611,9 +50613,11 @@
       "regime": "trend-up",
       "session": "ny",
       "shadowBankedR": 0,
+      "shadowExitReason": "stop",
       "shadowH4RangePct": 3.7477258944814946,
       "shadowH4VolLog2": 0.9372379701767926,
-      "shadowOpen": 1,
+      "shadowR": -1,
+      "shadowResolvedAt": 1791249769506,
       "shadowRsi7": 71.83761522679106,
       "shadowTags": [
         "rsi-heat-70",
@@ -50657,6 +50661,7 @@
       "_creationTime": 1791234186867.7007,
       "_id": "k972srxq6vnyy4v1qhzx3jkbzn8fqexe",
       "atrPctAtEntry": 0.5249769984304825,
+      "barsHeld": 15,
       "bidAskImbalance": 0.4296,
       "book": "layer2",
       "btcChange1h": -0.06076730089377068,
@@ -50671,8 +50676,11 @@
       "d1UpWickPct": 7.299912049252384,
       "dayOfWeek": 1,
       "distToSwingSr": 4.1048,
+      "durationBucket": "medium",
       "entryPrice": 0.18442,
       "entryTime": 1791234185118,
+      "exitPrice": 0.18159920389,
+      "exitTime": 1791247664565,
       "fundingRate": 0.000162,
       "htfEma20_4h": 0.1814868,
       "htfEma50_4h": 0.18181218,
@@ -50684,14 +50692,21 @@
       "lockstep3hComputedAt": 1791232385191,
       "lockstepAtDecision": 0.20631146007956805,
       "longScore": 45.63996669259325,
+      "mfeCaptureRatio": -2.1533,
+      "mfeR": 0.47355673643495133,
       "oiAtEntry": 16074390,
-      "pairVsBtc1h": -0.1287,
+      "pnlPercent": -98.97299999999984,
+      "pnlUsd": -3.5704739776582954,
+      "realizedR": -1.0196999999999987,
+      "reason": "Stop Loss",
       "regime": "trend-up",
       "session": "ny",
       "shadowBankedR": 0,
+      "shadowExitReason": "stop",
       "shadowH4RangePct": 2.877854690140066,
       "shadowH4VolLog2": 0.1569670139576324,
-      "shadowOpen": 1,
+      "shadowR": -1,
+      "shadowResolvedAt": 1791247665249,
       "shadowRsi7": 75.00633584147984,
       "shadowTags": [
         "rsi-heat-70",
@@ -50705,7 +50720,8 @@
       "sizeCoin": 1173.687205730485,
       "slPrice": 0.1816537,
       "spreadPct": 0.005424022997862936,
-      "status": "open",
+      "status": "closed",
+      "totalFeesUsd": 0.25974167337697923,
       "tpPrice": 0.2065504,
       "trailLockPrice": 0,
       "trailMaxR": 8,
@@ -50715,12 +50731,255 @@
       "type": "LONG",
       "ubiAtDecision": -0.5333333333333333,
       "variant": "layer2-v1",
+      "volAtEntry": 0.5249769984304825,
       "volPct": 0.5249769984304825,
+      "derived": {
+        "label": "Stop",
+        "peakAnomaly": false,
+        "holdHours": 3.74,
+        "entryDelayMin": 3.11,
+        "capture": -2.1533,
+        "excursionOrder": null,
+        "peakArmed": false,
+        "gaveBackR": null,
+        "rBucket": "stop -1R"
+      }
+    },
+    {
+      "_creationTime": 1791244991664.9812,
+      "_id": "k973m26dnxgf3k1n0scrdbr5pn8fs4q0",
+      "atrPctAtEntry": 1.1637425606761211,
+      "barsHeld": 3,
+      "bidAskImbalance": 0.3745,
+      "book": "layer2",
+      "btcChange1h": 0.07466351835497605,
+      "btcTrendAtEntry": "chop",
+      "churnPctAtEntry": 2.0891091190063946,
+      "churnRatioAtEntry": 8.06517330700755,
+      "churnTradedUsdAtEntry": 4036.1547400000004,
+      "coin": "PUMP",
+      "confirmedAt": 1791244991664,
+      "d1R5Pct": 9.015701502616913,
+      "d1StochK": 94.71400334044047,
+      "d1UpWickPct": 34.374999999999964,
+      "dayOfWeek": 2,
+      "distToSwingSr": 5.0054,
+      "durationBucket": "fast",
+      "entryPrice": 0.006473,
+      "entryTime": 1791244985139,
+      "exitPrice": 0.0063739922284999995,
+      "exitTime": 1791247364743,
+      "fundingRate": 0.00005,
+      "htfEma20_4h": 0.00623095,
+      "htfEma50_4h": 0.00579469,
+      "htfTrend1h": "down",
+      "htfVol4h": 258709,
+      "htfVol4hAvg": 10948499.75,
+      "leverage": 60,
+      "lockstep3hAtDecision": 0.25652588408540206,
+      "lockstep3hComputedAt": 1791244085246,
+      "lockstepAtDecision": 0.29315194959588675,
+      "longScore": 46.60834358261697,
+      "oiAtEntry": 52754481,
+      "pnlPercent": -98.97300000000008,
+      "pnlUsd": -3.6273559423559862,
+      "realizedR": -1.0196999999999992,
+      "reason": "Stop Loss",
+      "regime": "trend-up",
+      "session": "asia",
+      "shadowBankedR": 0,
+      "shadowExitReason": "stop",
+      "shadowH4RangePct": 5.792163543441229,
+      "shadowH4VolLog2": 0.3830338562400737,
+      "shadowR": -1,
+      "shadowResolvedAt": 1791247366313,
+      "shadowRsi7": 52.9258871200145,
+      "shadowTags": [
+        "nvct-none",
+        "d1-stoch-exhaust",
+        "ltf5m-with"
+      ],
+      "shortScore": -26.608343582616964,
+      "signalPrice": 0.006473,
+      "signalTime": 1791244800000,
+      "sizeCoin": 33971.84099102838,
+      "slPrice": 0.006375904999999999,
+      "spreadPct": 0.01544043850845569,
+      "status": "closed",
+      "totalFeesUsd": 0.26387967208191204,
+      "tpPrice": 0.007249759999999999,
+      "trailLockPrice": 0,
+      "trailMaxR": 8,
+      "trailPeakR": 0,
+      "trailStartR": 1.5,
+      "trailStepR": 0.25,
+      "type": "LONG",
+      "ubiAtDecision": 0.8,
+      "variant": "layer2-v1",
+      "volAtEntry": 1.1637425606761211,
+      "volPct": 1.1637425606761211,
+      "derived": {
+        "label": "Stop",
+        "peakAnomaly": false,
+        "holdHours": 0.66,
+        "entryDelayMin": 3.19,
+        "capture": null,
+        "excursionOrder": null,
+        "peakArmed": false,
+        "gaveBackR": null,
+        "rBucket": "stop -1R"
+      }
+    },
+    {
+      "_creationTime": 1791245886509.935,
+      "_id": "k975aykxz4svykms5n9he3f9ax8frdnp",
+      "atrPctAtEntry": 0.8278034156364734,
+      "barsHeld": 2,
+      "bidAskImbalance": 0.4987,
+      "book": "layer2",
+      "btcChange1h": 0.16344310814894653,
+      "btcTrendAtEntry": "chop",
+      "churnPctAtEntry": 2.248270843112168,
+      "churnRatioAtEntry": 13.704006663019918,
+      "churnTradedUsdAtEntry": 360305.5717,
+      "coin": "APT",
+      "confirmedAt": 1791245886509,
+      "d1R5Pct": 9.779220779220783,
+      "d1StochK": 24.564988536545872,
+      "d1UpWickPct": 18.63270777479881,
+      "dayOfWeek": 2,
+      "distToSwingSr": 1.3208,
+      "durationBucket": "fast",
+      "entryPrice": 0.8481,
+      "entryTime": 1791245885136,
+      "exitPrice": 0.8351278864499999,
+      "exitTime": 1791247664565,
+      "fundingRate": 0.0001,
+      "htfEma20_4h": 0.81326126,
+      "htfEma50_4h": 0.81013448,
+      "htfTrend1h": "down",
+      "htfVol4h": 639862,
+      "htfVol4hAvg": 18304487.8,
+      "leverage": 60,
+      "lockstep3hAtDecision": 0.25652588408540206,
+      "lockstep3hComputedAt": 1791244085246,
+      "lockstepAtDecision": 0.29315194959588675,
+      "longScore": 19.874358367607094,
+      "oiAtEntry": 297463790,
+      "pnlPercent": -98.97300000000038,
+      "pnlUsd": -3.627355942355998,
+      "realizedR": -1.0197,
+      "reason": "Stop Loss",
+      "regime": "trend-up",
+      "session": "asia",
+      "shadowBankedR": 0,
+      "shadowExitReason": "stop",
+      "shadowH4RangePct": 4.128711699988162,
+      "shadowH4VolLog2": 1.4542963319226865,
+      "shadowR": -1,
+      "shadowResolvedAt": 1791247665249,
+      "shadowRsi7": 60.33271002883334,
+      "shadowTags": [
+        "nvct-none",
+        "ltf5m-with"
+      ],
+      "shortScore": 0.1256416323929077,
+      "signalPrice": 0.8481,
+      "signalTime": 1791245700000,
+      "sizeCoin": 259.2851394115396,
+      "slPrice": 0.8353784999999999,
+      "spreadPct": 0.01179453912838226,
+      "status": "closed",
+      "totalFeesUsd": 0.26387967208191204,
+      "tpPrice": 0.9498719999999999,
+      "trailLockPrice": 0,
+      "trailMaxR": 8,
+      "trailPeakR": 0,
+      "trailStartR": 1.5,
+      "trailStepR": 0.25,
+      "type": "LONG",
+      "ubiAtDecision": 0.8,
+      "variant": "layer2-v1",
+      "volAtEntry": 0.8278034156364734,
+      "volPct": 0.8278034156364734,
+      "derived": {
+        "label": "Stop",
+        "peakAnomaly": false,
+        "holdHours": 0.49,
+        "entryDelayMin": 3.11,
+        "capture": null,
+        "excursionOrder": null,
+        "peakArmed": false,
+        "gaveBackR": null,
+        "rBucket": "stop -1R"
+      }
+    },
+    {
+      "_creationTime": 1791253091243.0151,
+      "_id": "k97cx1s9chrnqev29z29pm8ypn8fsmag",
+      "atrPctAtEntry": 0.5875658534090364,
+      "bidAskImbalance": 0.5229,
+      "book": "layer2",
+      "btcChange1h": -0.17891657372425251,
+      "btcTrendAtEntry": "down",
+      "churnPctAtEntry": 1.554043732678861,
+      "churnRatioAtEntry": 4.393080159054898,
+      "churnTradedUsdAtEntry": 5623238.092999999,
+      "coin": "AVAX",
+      "confirmedAt": 1791253091243,
+      "d1R5Pct": 1.7563117453347983,
+      "d1StochK": 11.419451100170514,
+      "d1UpWickPct": 12.105263157894546,
+      "dayOfWeek": 2,
+      "distToSwingSr": 1.2455,
+      "entryPrice": 11.159,
+      "entryTime": 1791253085149,
+      "fundingRate": 0.0001,
+      "htfEma20_4h": 11.02220644,
+      "htfEma50_4h": 10.99010584,
+      "htfTrend1h": "down",
+      "htfVol4h": 4011001,
+      "htfVol4hAvg": 5574643.05,
+      "leverage": 60,
+      "lockstep3hAtDecision": 0.42494979792243576,
+      "lockstep3hComputedAt": 1791253085213,
+      "lockstepAtDecision": 0.37670477143540193,
+      "longScore": 23.392876929196362,
+      "oiAtEntry": 63805005,
+      "pairVsBtc1h": 0.2058,
+      "regime": "chop",
+      "session": "asia",
+      "shadowBankedR": 0,
+      "shadowH4RangePct": 2.6699029126213643,
+      "shadowH4VolLog2": -0.2101505357262792,
+      "shadowOpen": 1,
+      "shadowRsi7": 61.67775887694697,
+      "shadowTags": [
+        "nvct-none",
+        "ltf5m-with"
+      ],
+      "shortScore": -3.3928769291963627,
+      "signalPrice": 11.159,
+      "signalTime": 1791252900000,
+      "sizeCoin": 19.0593185912728,
+      "slPrice": 10.991615000000001,
+      "spreadPct": 0.017922752934856782,
+      "status": "open",
+      "tpPrice": 12.498080000000002,
+      "trailLockPrice": 0,
+      "trailMaxR": 8,
+      "trailPeakR": 0.9797771604385115,
+      "trailStartR": 1.5,
+      "trailStepR": 0.25,
+      "type": "LONG",
+      "ubiAtDecision": 0.3333333333333333,
+      "variant": "layer2-v1",
+      "volPct": 0.5875658534090364,
       "derived": {
         "label": "Other",
         "peakAnomaly": false,
         "holdHours": null,
-        "entryDelayMin": 3.11,
+        "entryDelayMin": 3.19,
         "capture": null,
         "excursionOrder": null,
         "peakArmed": false,
