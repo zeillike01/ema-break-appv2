@@ -923,6 +923,80 @@ const NEAR_MISS_BAND = 3;
 /** Per-tick ceiling on decision-record rows, so one wide scan cannot flood the table. */
 const MAX_REJECTION_ROWS_PER_TICK = 60;
 
+/**
+ * BOOK CONTEXT AT ENTRY (2026-10-06, record-only).
+ *
+ * The two entry-time tags the journals have never been able to read:
+ *   - `rollingWr20`: win rate over the last BREAKER_WINDOW closed layer2
+ *     trades. Taken straight from the BREAKER (already computed this tick), so
+ *     the tag and the rule can never disagree about the same window; scaled to
+ *     a PERCENTAGE (0-100) to match analytics.toFeatures' `?? 50` default.
+ *   - `consecutiveStreak`: signed run of the most recent closes, +N wins /
+ *     -N losses, 0 while flat. Truncated at the window, so a run longer than
+ *     BREAKER_WINDOW reports ±BREAKER_WINDOW.
+ *
+ * Both come from data strategyTick already loaded (recentClosed + the breaker
+ * state), so this adds no read, no network call and no gate. They exist so
+ * "was this entry taken into a losing streak?" is answerable from the trade
+ * row instead of reconstructed after the fact from exit times — which is
+ * exactly what the stack/stop-out journal had to do.
+ */
+function consecutiveStreakOf(recentClosed: any[], windowSize: number): number {
+  const window = recentClosed
+    .filter((t) => t.exitTime !== undefined)
+    .sort((a, b) => (b.exitTime ?? 0) - (a.exitTime ?? 0))
+    .slice(0, windowSize);
+  let streak = 0;
+  for (const t of window) {
+    const pnl = t.pnlUsd ?? 0;
+    if (pnl === 0) break; // a flat close ends the run
+    const sign = pnl > 0 ? 1 : -1;
+    if (streak === 0) streak = sign;
+    else if (Math.sign(streak) === sign) streak += sign;
+    else break;
+  }
+  return streak;
+}
+
+/**
+ * Zero-vector plumbing-skip row (2026-10-02 flaw-4c; extended 2026-10-06).
+ *
+ * A skip that fires BEFORE any score exists (cooldown, open-position lock,
+ * short/bad kline history, no closed signal bar) has no numbers to record, so
+ * the row carries the Layer-1 snapshot, the reason and a `plumbing: …` veto
+ * label. These are decision records, never entries: nothing reads them to make
+ * a decision, and the LONG/SHORT filters ignore the SKIP side.
+ *
+ * The 2026-10-06 extension added the three data/kline paths, which previously
+ * returned a tick-summary string and left NOTHING durable — the same silence
+ * that hid the decision-record outage documented in logRejections.
+ */
+function plumbingSkipRow(
+  pair: string,
+  metrics: any,
+  reason: string,
+  veto: string,
+  signalBarClose: number,
+): RejectionRow {
+  return {
+    pair,
+    side: "SKIP",
+    longScore: 0,
+    shortScore: 0,
+    reasons: [reason],
+    blockers: [],
+    emaFast: 0,
+    emaSlow: 0,
+    imbalance: metrics.imbalance ?? 0,
+    flowBias: metrics.flowBias ?? 0,
+    fundingRate: resolveFundingRate(metrics.fundingRate, metrics.fundingValid) ?? 0,
+    spreadPct: metrics.spreadPct ?? 0,
+    atrPct: metrics.atrPct ?? 0,
+    signalBarClose,
+    veto,
+  };
+}
+
 /** Process a single pair: fetch klines, compute signal, optionally enter trade. */
 async function processPair(
   pair: string,
@@ -949,6 +1023,12 @@ async function processPair(
   },
   /** Out-param: filled with the candidate's numbers when the scan did not enter it. */
   sink: { rejection?: RejectionRow } = {},
+  /**
+   * Book state at entry (2026-10-06, record-only): rollingWr20 (percent, from
+   * the breaker's window) + consecutiveStreak, stamped on every entry row.
+   * Never read by a gate; undefined only while the book has no closed trades.
+   */
+  bookContext?: { rollingWr20?: number; consecutiveStreak?: number },
   /** Shared per-tick UBI reading (2026-09-23, shadow-only — ubiCache.ts). */
   ubiState?: UniverseShadowTick | null,
   /** Shared per-tick 4h LSI reading (2026-09-24, shadow-only — src/lib/lockstep.ts). */
@@ -972,23 +1052,13 @@ async function processPair(
       // any signal is computed, so no score vector exists — record the
       // zero-vector SKIP row (never a decision input; the tick only batches
       // it into the decision log like every other rejection).
-      sink.rejection = {
+      sink.rejection = plumbingSkipRow(
         pair,
-        side: "SKIP",
-        longScore: 0,
-        shortScore: 0,
-        reasons: [`signal not evaluated — cooldown (${cooldownLeft}m left)`],
-        blockers: [],
-        emaFast: 0,
-        emaSlow: 0,
-        imbalance: metrics.imbalance ?? 0,
-        flowBias: metrics.flowBias ?? 0,
-        fundingRate: resolveFundingRate(metrics.fundingRate, metrics.fundingValid) ?? 0,
-        spreadPct: metrics.spreadPct ?? 0,
-        atrPct: metrics.atrPct ?? 0,
-        signalBarClose: now,
-        veto: "plumbing: cooldown",
-      };
+        metrics,
+        `signal not evaluated — cooldown (${cooldownLeft}m left)`,
+        "plumbing: cooldown",
+        now,
+      );
       return { pair, result: `${pair}: cooldown (${cooldownLeft}m left)` };
     }
 
@@ -1002,23 +1072,13 @@ async function processPair(
       // PLUMBING-SKIP RECORD (2026-10-02, flaw 4c): same zero-vector SKIP
       // row as the cooldown above — the lock previously left no trace, so no
       // lab could price what holding a position costs in forgone entries.
-      sink.rejection = {
+      sink.rejection = plumbingSkipRow(
         pair,
-        side: "SKIP",
-        longScore: 0,
-        shortScore: 0,
-        reasons: ["signal not evaluated — open position already exists (locked)"],
-        blockers: [],
-        emaFast: 0,
-        emaSlow: 0,
-        imbalance: metrics.imbalance ?? 0,
-        flowBias: metrics.flowBias ?? 0,
-        fundingRate: resolveFundingRate(metrics.fundingRate, metrics.fundingValid) ?? 0,
-        spreadPct: metrics.spreadPct ?? 0,
-        atrPct: metrics.atrPct ?? 0,
-        signalBarClose: now,
-        veto: "plumbing: open position",
-      };
+        metrics,
+        "signal not evaluated — open position already exists (locked)",
+        "plumbing: open position",
+        now,
+      );
       return { pair, result: `${pair}: skip — open position already exists (locked)` };
     }
 
@@ -1037,6 +1097,16 @@ async function processPair(
     // Fetch 15m candles for EMA computation (400 bars ≈ 4.2 days)
     const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
     if (klines.length < EMA_MIN_BARS) {
+      // PLUMBING-SKIP RECORD (2026-10-06): a short feed used to leave no trace
+      // at all — the decision record only starts once a score vector exists,
+      // so a data outage looked identical to a quiet market.
+      sink.rejection = plumbingSkipRow(
+        pair,
+        metrics,
+        `signal not evaluated — only ${klines.length}/${EMA_MIN_BARS} candles`,
+        "plumbing: klines",
+        now,
+      );
       return { pair, result: `${pair}: skip (only ${klines.length}/${EMA_MIN_BARS} candles)` };
     }
 
@@ -1046,6 +1116,16 @@ async function processPair(
     // fabricate a "close above the EMA" and enter a phantom setup.
     const integrity = validateKlines(klines, { intervalMs: 15 * 60_000, minBars: EMA_MIN_BARS });
     if (!integrity.ok) {
+      // PLUMBING-SKIP RECORD (2026-10-06): a partial/missing/impossible candle
+      // now leaves a row instead of only a tick-summary string — this is the
+      // fail-CLOSED guard, so its firings are exactly what a journal needs.
+      sink.rejection = plumbingSkipRow(
+        pair,
+        metrics,
+        `signal not evaluated — bad candle data (${integrity.reason})`,
+        "plumbing: candle integrity",
+        now,
+      );
       return { pair, result: `${pair}: skip — bad candle data (${integrity.reason})` };
     }
 
@@ -1064,6 +1144,16 @@ async function processPair(
     // tagged with.
     const signalBarTime = resolveSignalBarTime(klines);
     if (signalBarTime == null) {
+      // PLUMBING-SKIP RECORD (2026-10-06): the idempotency-key failure. Rare,
+      // but when it fires the pair silently drops out of the scan, and nothing
+      // recorded that it happened.
+      sink.rejection = plumbingSkipRow(
+        pair,
+        metrics,
+        "signal not evaluated — no valid closed signal bar for the idempotency key",
+        "plumbing: no signal bar",
+        now,
+      );
       return { pair, result: `${pair}: skip (no valid closed signal bar for idempotency key)` };
     }
     const entrySession = sessionOf(signalBarTime);
@@ -1294,9 +1384,14 @@ async function processPair(
     // extra MEXC call — disabling a side skips the price fetch + enrichment
     // for it, so the switch doubles as an I/O saver while it is off.
     if (signal.side === "LONG" && !cfg.allowLong) {
+      // Label the decision row explicitly (2026-10-06): the tick's veto regex
+      // only matches the "<pair>: <SIDE> blocked — …" shape, so a manual
+      // switch was recorded with an EMPTY veto and could not be counted.
+      if (sink.rejection) sink.rejection.veto = "manual switch: long side disabled";
       return { pair, result: `${pair}: no LONG entry — long side disabled (manual switch)` };
     }
     if (signal.side === "SHORT" && !cfg.allowShort) {
+      if (sink.rejection) sink.rejection.veto = "manual switch: short side disabled";
       return { pair, result: `${pair}: no SHORT entry — short side disabled (manual switch)` };
     }
 
@@ -1566,6 +1661,9 @@ async function processPair(
     // Get current price for entry
     const entryPrice = await fetchTickerPrice(pair);
     if (!entryPrice || entryPrice <= 0) {
+      // Same labelling rule as the manual switch above: this return shape does
+      // not match the veto regex, so the row would otherwise be blank.
+      if (sink.rejection) sink.rejection.veto = "plumbing: no entry price";
       return { pair, result: `${pair}: skip (no price)` };
     }
 
@@ -1645,12 +1743,14 @@ async function processPair(
     // buildTradeEnrichment still records htfTrend1h (EMA-20 read) on every
     // stored trade for analytics continuity — the GATE itself no longer reads
     // it; it evaluates the per-side period above, before the price fetch.
-    // OI context (2026-09-09) comes from the Layer-1 tick series so entries
-    // log a true 4h OI % delta (openInterestDelta) + raw snapshot (oiAtEntry).
-    const [enrich, oiCtx] = await Promise.all([
-      buildTradeEnrichment(pair, klines, signalBarTime),
-      ctx.runQuery(api.marketData.getOiContext, { pair }).catch(() => null),
-    ]);
+    // OI context (2026-09-09) comes from the Layer-1 tick series so entries log
+    // a true 4h OI % delta (openInterestDelta) + raw snapshot (oiAtEntry). READ
+    // IT FIRST (2026-10-06): this was gathered in parallel and then DROPPED —
+    // only `...enrich` was spread into insertTrade, so `openInterestDelta` was
+    // undefined on every paper row while the live book recorded it. The read is
+    // a local indexed query; the enrichment below is the MEXC-bound half.
+    const oiCtx = await ctx.runQuery(api.marketData.getOiContext, { pair }).catch(() => null);
+    const enrich = await buildTradeEnrichment(pair, klines, signalBarTime, oiCtx);
 
     // Insert trade
     const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
@@ -1672,6 +1772,11 @@ async function processPair(
       variant: "layer2-v1",
       book: "layer2",
       ...enrich,
+      // Book state at entry (2026-10-06, record-only). Both columns existed
+      // and were never written; a journal trying to price
+      // "entries taken during a losing streak" had to rebuild this from exits.
+      rollingWr20: bookContext?.rollingWr20,
+      consecutiveStreak: bookContext?.consecutiveStreak,
       dayOfWeek: new Date(now).getUTCDay(),
       longScore: signal.longScore,
       shortScore: signal.shortScore,
@@ -1715,9 +1820,23 @@ async function processPair(
     if (inserted) {
       return { pair, result: `${pair}: ENTERED ${signal.side} @ ${entryPrice.toFixed(4)} (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})` };
     } else {
+      if (sink.rejection) sink.rejection.veto = "plumbing: duplicate open trade";
       return { pair, result: `${pair}: blocked (duplicate open trade)` };
     }
   } catch (e: any) {
+    // DURABLE FAILURE TRACE (2026-10-06): a throw in processPair (klines
+    // fetch, insertTrade rejecting a row, a malformed candidate) previously
+    // left ONLY the tick-summary string, which the next tick overwrote — the
+    // exact silence that let an undeclared insertTrade field kill entries with
+    // no trace. Journal it through the entry-error path instead.
+    await ctx
+      .runMutation(api.strategyEngine.logEntryError, {
+        pair,
+        kind: "pair-scan-error",
+        message: e?.message ?? String(e),
+        timestamp: Date.now(),
+      })
+      .catch(() => {});
     return { pair, result: `${pair}: error (${e.message})` };
   }
 }
@@ -1835,6 +1954,13 @@ export const strategyTick = action({
       });
     }
     const breaker = computeBreakerState({ recentClosed, dailyClosed, balance, now: nowMs, cfg });
+    // ENTRY TAGS (2026-10-06, record-only): the rolling win rate comes from the
+    // breaker state computed one line above (same window, same "win" rule), and
+    // the streak from the same recentClosed read. No extra I/O, nothing gates.
+    const bookContext = {
+      rollingWr20: breaker.wr20 != null ? +(breaker.wr20 * 100).toFixed(1) : undefined,
+      consecutiveStreak: consecutiveStreakOf(recentClosed, BREAKER_WINDOW),
+    };
     if (breaker.paused) {
       return {
         status: "circuit-breaker",
@@ -2010,7 +2136,7 @@ export const strategyTick = action({
       const batchSinks: { rejection?: RejectionRow }[] = batch.map(() => ({}));
       const batchResults = await Promise.all(
         batch.map((metrics: any, i: number) =>
-          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime, exposure, batchSinks[i], ubiState)
+          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime, exposure, batchSinks[i], bookContext, ubiState)
         ),
       );
       for (let i = 0; i < batchResults.length; i++) {
