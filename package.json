@@ -94,7 +94,8 @@
     "lab:residual": "bun run src/lib/run-residual-breakout-lab.ts",
     "lab:mining": "bun run src/lib/run-trade-mining.ts",
     "backtest:stallrule": "bun run src/lib/run-stall-rule-backtest.ts",
-    "lab:ltfdd": "bun run src/lib/run-ltf-dd-lab.ts"
+    "lab:ltfdd": "bun run src/lib/run-ltf-dd-lab.ts",
+    "lab:advreprice": "bun run src/lib/run-advisor-reprice-lab.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",

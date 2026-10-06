@@ -1,0 +1,176 @@
+{
+ "generatedAt": "2026-10-06T13:01:57.370Z",
+ "window": [
+  "2026-03-20",
+  "2026-09-20"
+ ],
+ "pairs": 25,
+ "base": {
+  "n": 3212,
+  "rT": 0.025807246264013813,
+  "net": 82.89287500001237,
+  "maxDD": 213.22999999999732
+ },
+ "arms": [
+  {
+   "id": "A1",
+   "name": "A1 shipped (both, L2/S1)",
+   "delN": 1126,
+   "delR": 103.97362500000413,
+   "keptRPerTrade": -0.010105824544579181,
+   "pairedT": -0.6227850150581777,
+   "h1T": -0.890097541024002,
+   "h2T": 0.06622516405171201,
+   "randP95": 0.03028811167782453,
+   "baseMaxDD": 213.22999999999732,
+   "keptMaxDD": 161.09970833333145,
+   "clears": false
+  },
+  {
+   "id": "A2",
+   "name": "A2 pair-only (pair, L2/S1)",
+   "delN": 848,
+   "delR": 53.23891666667001,
+   "keptRPerTrade": 0.012543975606320786,
+   "pairedT": 0.13577899291999423,
+   "h1T": -0.7503036931691377,
+   "h2T": 1.086767393279098,
+   "randP95": 0.02470865193113955,
+   "baseMaxDD": 213.22999999999732,
+   "keptMaxDD": 161.09970833333145,
+   "clears": false
+  },
+  {
+   "id": "A3",
+   "name": "A3 short-2 (both, L2/S2)",
+   "delN": 1126,
+   "delR": 103.97362500000413,
+   "keptRPerTrade": -0.010105824544579181,
+   "pairedT": -0.6227850150581777,
+   "h1T": -0.890097541024002,
+   "h2T": 0.06622516405171201,
+   "randP95": 0.03028811167782453,
+   "baseMaxDD": 213.22999999999732,
+   "keptMaxDD": 161.09970833333145,
+   "clears": false
+  },
+  {
+   "id": "A4",
+   "name": "A4 pair+S2 (pair, L2/S2)",
+   "delN": 848,
+   "delR": 53.23891666667001,
+   "keptRPerTrade": 0.012543975606320786,
+   "pairedT": 0.13577899291999423,
+   "h1T": -0.7503036931691377,
+   "h2T": 1.086767393279098,
+   "randP95": 0.02470865193113955,
+   "baseMaxDD": 213.22999999999732,
+   "keptMaxDD": 161.09970833333145,
+   "clears": false
+  }
+ ],
+ "reasonTop": [
+  {
+   "k": "BTC: 4H OBV bullish divergence (price LL, OBV HL)",
+   "n": 114,
+   "net": 63.19158333333377
+  },
+  {
+   "k": "BTC: 4H CMF bullish divergence (price LL, CMF HL)",
+   "n": 192,
+   "net": 35.80925000000074
+  },
+  {
+   "k": "pair: Price in thin-volume zone near 4H lows",
+   "n": 261,
+   "net": 31.49100000000106
+  },
+  {
+   "k": "pair: 4H MACD(6/14/10) bullish divergence (price LL, MACD line HL)",
+   "n": 183,
+   "net": 25.49683333333404
+  },
+  {
+   "k": "pair: 4H A/D bearish divergence (price HH, A/D LH)",
+   "n": 142,
+   "net": 24.492833333333916
+  },
+  {
+   "k": "BTC: 4H A/D bullish divergence (price LL, A/D HL)",
+   "n": 105,
+   "net": 14.193250000000427
+  },
+  {
+   "k": "pair: 4H OBV bearish divergence (price HH, OBV LH)",
+   "n": 104,
+   "net": 13.14404166666711
+  },
+  {
+   "k": "BTC: 4H OBV bearish divergence (price HH, OBV LH)",
+   "n": 50,
+   "net": 11.644583333333506
+  },
+  {
+   "k": "pair: 4H CMF bearish divergence (price HH, CMF LH)",
+   "n": 176,
+   "net": 11.260791666667387
+  },
+  {
+   "k": "BTC: 4H A/D bearish divergence (price HH, A/D LH)",
+   "n": 52,
+   "net": 10.62829166666688
+  },
+  {
+   "k": "pair: 4H MACD histogram flipped up within 3 bars",
+   "n": 122,
+   "net": 10.192250000000538
+  },
+  {
+   "k": "pair: 4H CMF bullish divergence (price LL, CMF HL)",
+   "n": 280,
+   "net": 7.723708333334392
+  }
+ ],
+ "reasonBottom": [
+  {
+   "k": "pair: 4H StochRSI(14/14/3/3) %D bearish divergence (price HH, oscillator LH)",
+   "n": 110,
+   "net": -5.520291666666143
+  },
+  {
+   "k": "pair: Price in thin-volume zone near 4H highs",
+   "n": 94,
+   "net": -6.9785416666662785
+  },
+  {
+   "k": "BTC: Price in thin-volume zone near 4H lows",
+   "n": 93,
+   "net": -8.502208333332977
+  },
+  {
+   "k": "pair: 4H A/D bullish divergence (price LL, A/D HL)",
+   "n": 166,
+   "net": -8.547833333332756
+  },
+  {
+   "k": "pair: 4H MACD histogram flipped down within 3 bars",
+   "n": 68,
+   "net": -10.115541666666424
+  },
+  {
+   "k": "BTC: 4H StochRSI(14/14/3/3) %D bullish divergence (price LL, oscillator HL)",
+   "n": 105,
+   "net": -10.982708333332894
+  },
+  {
+   "k": "BTC: 4H MACD(6/14/10) bearish divergence (price HH, MACD line LH)",
+   "n": 80,
+   "net": -22.20362499999976
+  },
+  {
+   "k": "pair: 4H OBV bullish divergence (price LL, OBV HL)",
+   "n": 150,
+   "net": -30.58970833333279
+  }
+ ]
+}
