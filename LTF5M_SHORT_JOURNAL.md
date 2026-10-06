@@ -30,3 +30,11 @@ Split-half on the headline (the leg that matters):
 The full-window number clears (t=2.34, beats random), but the halves sign-flip: H1 deletes **winners** (+6.2R) at t=0.24 while H2 deletes −56.8R at t=4.14. That is regime-dependence, not an edge — the same shape that killed the dead-channel 1H advisor (H1 wrong, H2 right). The bar requires both halves; H1 fails it outright.
 
 **Gate stays LONG-only.** The `ltf5m-with/against` shadow tags already ride SHORT rows, so the forward record keeps pricing the mirror for free — if a regime arrives where H2-like tape dominates, the tags will show it before any lab re-run does.
+
+## 4. Feature sweep (2026-10-06 — hunting a sweet short arm)
+
+27 pre-registered arms (F1–F6 singles + against-conjunctions + contrarians), strict bar: full t≥2.2 AND H1≥2 AND H2≥2 AND beat random p95. Code `src/lib/run-ltf5m-short-sweep.ts`, raw output `data/lab/ltf5m-short-sweep.json`.
+
+**0/22 clear (5 too thin at n<30).** Closest is F2 rising / against+rising (identical — every rising bar is an above bar): full t=2.30, beats random, H2 3.43, but **H1 1.24 < 2**. The triple (against+rising+RSI>65) manages t=1.83 with H1 0.76. Everything else is ≤1.31 or sign-flipped. The H1 leg kills every candidate: H1's short book (R/t 0.096) simply has no 5m-tell losers worth deleting, while H2's (−0.049) does.
+
+**Question closed at this resolution.** No 5m state — alignment, slope, RSI, volume, drift, recency, or their conjunctions — separates short-side losers in both halves. The gate stays LONG-only; the forward tags remain the only live long-shot, and they cost nothing.

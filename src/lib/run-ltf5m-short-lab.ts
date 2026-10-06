@@ -26,27 +26,27 @@ import { runBacktest, type BacktestConfig } from "./backtest";
 import { SEP11_25_SNAPSHOT } from "./tracked-pairs";
 import { existsSync, readFileSync } from "node:fs";
 
-const WINDOW_START = Date.parse("2026-06-19T00:00:00Z");
-const WINDOW_END = Date.parse("2026-09-19T00:00:00Z");
-const BAR_MS = 900_000;
-const R_POINTS = 1.5 * 50;
+export const WINDOW_START = Date.parse("2026-06-19T00:00:00Z");
+export const WINDOW_END = Date.parse("2026-09-19T00:00:00Z");
+export const BAR_MS = 900_000;
+export const R_POINTS = 1.5 * 50;
 // Identical engine to the LONG lab — the book being priced must be the same.
-const BASE: Partial<BacktestConfig> = {
+export const BASE: Partial<BacktestConfig> = {
   pivotLookback: 5, stopLossPercent: 1.5, takeProfitPercent: 3,
   filterType: "ema", ema15m: 50, leverage: 50, startingCapital: 300,
   riskPct: 0.01, tpMode: "rlock", lockStartR: 1.5, lockStepR: 0.25, maxTargetR: 6,
 };
 
-type B5 = { t: number; c: number; h: number; l: number; v: number };
-type F = { above: boolean; slopeFrac: number; rsi: number; volLog2: number; drift: number; sinceHigh: number };
+export type B5 = { t: number; c: number; h: number; l: number; v: number };
+export type F = { above: boolean; slopeFrac: number; rsi: number; volLog2: number; drift: number; sinceHigh: number };
 
-async function fetch5m(pair: string): Promise<B5[]> {
+export async function fetch5m(pair: string): Promise<B5[]> {
   const file = `data/klines/${pair}-5m-92d.json`;
   if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8")) as B5[];
   return [];
 }
 
-function featsAt(b5: B5[], at: number, entryPrice: number, sigClose: number): F | null {
+export function featsAt(b5: B5[], at: number, entryPrice: number, sigClose: number): F | null {
   let i = b5.length - 1;
   while (i >= 0 && b5[i]!.t + 300_000 > at) i--; // last CLOSED 5m bar
   if (i < 60) return null;
@@ -90,8 +90,8 @@ export function shortAgainst(f: F): boolean {
   return f.above;
 }
 
-const toK = (bars: CachedKline[]) => bars.map((x) => ({ ...x, quoteVolume: x.volume, trades: 0, isClosed: true }) as Kline);
-type Row = { r: number; day: number; f: F };
+export const toK = (bars: CachedKline[]) => bars.map((x) => ({ ...x, quoteVolume: x.volume, trades: 0, isClosed: true }) as Kline);
+export type Row = { r: number; day: number; f: F };
 const st = (rows: Row[]) => {
   const n = rows.length;
   if (!n) return { n: 0, rT: NaN, wr: NaN, net: 0 };
