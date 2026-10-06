@@ -38,3 +38,13 @@ The full-window number clears (t=2.34, beats random), but the halves sign-flip: 
 **0/22 clear (5 too thin at n<30).** Closest is F2 rising / against+rising (identical — every rising bar is an above bar): full t=2.30, beats random, H2 3.43, but **H1 1.24 < 2**. The triple (against+rising+RSI>65) manages t=1.83 with H1 0.76. Everything else is ≤1.31 or sign-flipped. The H1 leg kills every candidate: H1's short book (R/t 0.096) simply has no 5m-tell losers worth deleting, while H2's (−0.049) does.
 
 **Question closed at this resolution.** No 5m state — alignment, slope, RSI, volume, drift, recency, or their conjunctions — separates short-side losers in both halves. The gate stays LONG-only; the forward tags remain the only live long-shot, and they cost nothing.
+
+## 5. 3-minute replay (2026-10-06 — one octave down)
+
+Same 27-arm grid on 3m bars built by exact aggregation of the 1m-30d cache (25 pairs, aligned 3-minute boundaries, closed bars only). Window set by the data: 2026-08-29 → 09-27 (29d), split at 09-12T12:00Z. Code `src/lib/run-ltf3m-short-sweep.ts`, raw output `data/lab/ltf3m-short-sweep.json`.
+
+Sample: 23 pairs · **176 shorts** · R/t 0.025 (H1 −0.008 / H2 +0.072).
+
+**0/9 clear (18 arms too thin at n<30 to even test).** Best of the testable: F1-against t=1.41 with halves **+2.46 / −0.23** (the sign-flip again, mirrored across the midpoint), F5-chased t=1.76 (H1 1.11 / H2 1.32 — directionally consistent but below the bar on a 52-trade deletion). Everything else ≤0.82 or negative.
+
+**Nothing at 3m either — with a thin-sample caveat.** 176 shorts cannot power 27 arms; most conjunctions never reach n=30. The two readable signals point opposite ways (F1 flips by half, chased is weak-but-stable). The short-confluence question is closed at 5m and unreadable at 3m; it stays closed until the forward `ltf5m-*` tags — which cost nothing and cover both sides — say otherwise.
