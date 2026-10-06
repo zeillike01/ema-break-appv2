@@ -16,6 +16,9 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  ADV4H_TAG_VETO_LONG,
+  ADV4H_TAG_VETO_SHORT,
+  advisorShadowTags,
   advisorSignalWeights,
   advisorVetoFor,
   evaluateAdvisor,
@@ -530,5 +533,32 @@ describe("advisor oscillator selection (StochRSI swap, 2026-09-11)", () => {
     const rsi = rsiSeries(closes, 14);
     expect(legacy.long.reasons.join(" ")).toContain("RSI(14)");
     expect(legacy.rsi).toBeCloseTo(rsi[rsi.length - 1], 6);
+  });
+});
+
+describe("4H advisor shadow tags (record-only, 2026-10-06)", () => {
+  const vetoLong = { longStatus: "veto", longVotes: 2.5, longReasons: ["4H thin"], shortStatus: "ok", shortVotes: 0, shortReasons: [] };
+  const vetoShort = { longStatus: "ok", longVotes: 0, longReasons: [], shortStatus: "veto", shortVotes: 2, shortReasons: ["1H bull div"] };
+  const base = { metrics: vetoLong, btcMetrics: null, longThreshold: 2, shortThreshold: 1, mode: "both" as const };
+
+  it("tags a LONG the shipped arm would veto", () => {
+    expect(advisorShadowTags({ ...base, side: "LONG" })).toEqual([ADV4H_TAG_VETO_LONG]);
+  });
+
+  it("tags a SHORT the shipped arm would veto (threshold 1)", () => {
+    expect(advisorShadowTags({ ...base, metrics: vetoShort, side: "SHORT" })).toEqual([ADV4H_TAG_VETO_SHORT]);
+  });
+
+  it("emits nothing when the verdict is ok", () => {
+    expect(advisorShadowTags({ ...base, side: "SHORT" })).toEqual([]);
+  });
+
+  it("fails open on missing readings (never tags without data)", () => {
+    expect(advisorShadowTags({ ...base, metrics: null, side: "LONG" })).toEqual([]);
+  });
+
+  it("applies the book's own per-side threshold at tag time", () => {
+    // 2.5 votes vetoes at threshold 2 but not at 3 — the tag follows the gate.
+    expect(advisorShadowTags({ ...base, side: "LONG", longThreshold: 3 })).toEqual([]);
   });
 });

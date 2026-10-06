@@ -35,3 +35,25 @@ A1 does not clear the bar on any leg (full t=−0.62, halves −0.89/+0.07, insi
 **Prescription (wiring is a separate user decision):** advisor stops vetoing on both books; every current reason string keeps recording as a shadow tag; `lab:shadowcheck` re-prices at n≥30/t≥2.5. Expected effect on the 6m book: +104R of deleted winners re-admitted, kept R/t −0.010 → +0.026. Live-book caution: this is the engine family (43%-flag population), not scored entries (18%) — the forward tag record is the tiebreaker, exactly as with UBI.
 
 *Nothing here changes live behavior yet. Shipped veto stays ON until the user approves the rollback.*
+
+## 4. 1H reprice (2026-10-06, same 6-month book, parity exact 3212/+82.89R)
+
+Same detector on 1H bars (tfLabel 1H, divergence age 12 = shipped 1H value). Pre-registered: B1 1H both L2/S1, B2 1H pair L2/S1, B3 1H both L2/S2, B4 1H pair L2/S2, C1 4H-pair ∪ 1H-BTC L2/S1 (the old grid's best cell).
+
+| arm | del n (delR) | kept R/t | t (H1 / H2) | rand p95 | DD | verdict |
+|---|---|---|---|---|---|---|
+| B1 1H both | 1753 (**+79.4**) | 0.026→0.002 | +0.22 (−0.71 / +0.92) | +0.038 | 213.2→130.9 (−39%) | fails every leg; deletes 55% of the book |
+| B2 1H pair | 1365 (+81.4) | →0.001 | +0.39 (−0.26 / +0.78) | +0.035 | →130.9 | nothing |
+| B3 1H short-2 | = B1 exactly | — | — | — | — | **zero 1H SHORT vetoes carry exactly 1 vote** — same finding as A3/A4: the hair-trigger is not the mechanism |
+| B4 1H pair+S2 | = B2 exactly | — | — | — | — | same |
+| C1 4Hpair+1Hbtc | 1478 (+22.5) | →0.035 | +0.46 (−0.39 / +1.07) | +0.035 | →161.1 | best of nine, still inside random (lift +0.009 < p95 +0.035), halves split |
+
+Top winners killed (B1 reasons): pair 1H CMF bullish div +91.3 (560), pair thin-zone-highs +42.6 (164), pair 1H A/D bullish div +26.8 (436). Correctly caught: pair 1H A/D bearish div −26.2 (313), BTC 1H CMF bearish div −19.0 (220). Same disease as 4H one octave up: the volume-divergence family vetoes continuation as exhaustion.
+
+**Verdict: NO 1H ARM SHIPS.** Nothing clears any leg of the bar; the DD-policy leg fails too (B1 spends 96% of net for its 39% DD cut — policy allows ≤25%). C1's +74.3R grid claim does not survive six months (+22.5R deleted, t=+0.46). The 1H layer stays default-OFF; the 4H shadow tags (§3, now wired in `strategyEngine` + `liveBrokerRuntime` as `adv4h-veto-long/short`, record-only) are the forward record for both layers' votes.
+
+## 5. Wired 2026-10-06 (record-only, no behavior change)
+
+- `advisorShadowTags()` (`src/lib/htf-advisor.ts`, +5 tests): side-specific tag when the shipped arm would veto under the book's own thresholds; fail-open on missing readings.
+- Stamped into `shadowTags` in `strategyEngine.processPair` (rides the decision record + entry row) and `liveBrokerRuntime` (rides the live entry row). Picked up by `lab:shadowcheck` with no lab change (bar: t≥2.5, n≥30).
+- Enforcement untouched: 4H veto stays ON, 1H stays default-OFF until the user approves the §3 rollback.

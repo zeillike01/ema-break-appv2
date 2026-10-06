@@ -348,6 +348,42 @@ export function advisorVetoForMode(
   return { status: "veto", votes: pair.votes + btc.votes, reasons, source };
 }
 
+/**
+ * 4H ADVISOR SHADOW TAGS (2026-10-06, record-only — ADVISOR_REPRICE_JOURNAL
+ * §3 verdict: DEMOTE TO SHADOW TAG).
+ *
+ * The 6-month reprice (A1 shipped both/L2/S1 on the 3212t engine book) deleted
+ * 1126 trades at +104.0R, turned the kept book negative (R/t 0.026 → −0.010,
+ * paired-day t=−0.62, halves −0.89/+0.07, inside random) for a 24% DD cut
+ * (below the 30% policy leg). No refined arm cleared either. An enforced veto
+ * cannot survive its own promotion test with that record — so the layer stops
+ * deciding and starts recording.
+ *
+ * Returns the side-specific tag when the shipped-arm verdict WOULD have
+ * vetoed this candidate, else []. NOTHING reads these to block or score —
+ * they are data for `bun run lab:shadowcheck`, which prices every tag in
+ * `shadowTags` generically (bar: day-paired kept-vs-deleted t ≥ 2.5, n ≥ 30).
+ * Missing/malformed readings fail OPEN (no tag) — a tag with no data never
+ * fires. Side-specific on purpose: the decision row carries the side, so one
+ * tag per side keeps each deletion cohort thick enough to price.
+ */
+export const ADV4H_TAG_VETO_LONG = "adv4h-veto-long";
+export const ADV4H_TAG_VETO_SHORT = "adv4h-veto-short";
+
+export function advisorShadowTags(input: {
+  metrics: StoredAdvisorMetrics | null | undefined;
+  btcMetrics: StoredAdvisorMetrics | null | undefined;
+  side: "LONG" | "SHORT";
+  longThreshold: number;
+  shortThreshold: number;
+  mode: AdvisorMode;
+}): string[] {
+  const threshold = input.side === "LONG" ? input.longThreshold : input.shortThreshold;
+  const v = advisorVetoForMode(input.metrics, input.btcMetrics, input.side, threshold, input.mode);
+  if (v.status !== "veto") return [];
+  return [input.side === "LONG" ? ADV4H_TAG_VETO_LONG : ADV4H_TAG_VETO_SHORT];
+}
+
 const PIVOT_L = 2;
 const PIVOT_R = 2;
 const MIN_PIVOT_SEP = 3;
