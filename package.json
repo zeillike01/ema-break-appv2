@@ -92,7 +92,8 @@
     "lab:veto": "bun run src/lib/run-veto-counterfactual-lab.ts",
     "lab:minscore": "bun run src/lib/run-min-score-forensics.ts",
     "lab:residual": "bun run src/lib/run-residual-breakout-lab.ts",
-    "lab:mining": "bun run src/lib/run-trade-mining.ts"
+    "lab:mining": "bun run src/lib/run-trade-mining.ts",
+    "backtest:stallrule": "bun run src/lib/run-stall-rule-backtest.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",
