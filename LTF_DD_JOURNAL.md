@@ -41,4 +41,21 @@ Consistency notes: A2 = A4 exactly (every rolling bar is also against on this wi
 3. **Ship as shadow tag only:** `ltf5m-stack-against` (5m EMA5<EMA20 at decision) joins the record-only forward test. It is the one new alignment state with bar-clearing evidence; if a future regime flips the A1/A5 ranking, the forward record will show it. Re-price at n≥30 tagged closes, t≥2.5.
 4. **Limitations:** single 17-day window, n=286, no train/test split (H1/H2 are same-regime halves, not OOS); audited-engine book, not layer2; LONG-only like the shipped gate.
 
+## 5. 4-state split (position x stack) — ADDENDUM 2026-10-06, same replay + `stackState()`
+
+| state | n | net R | R/t | WR | DD-without (vs 37.7) | read |
+|---|---|---|---|---|---|---|
+| S1 with + stack-up | 167 | +28.7 | +0.172 | 44% | 59.3 | the money: removing S1's winners nearly doubles DD |
+| S2 with BUT stack-against | 4 | −1.7 | −0.427 | 25% | 36.6 | the topping slice **essentially never occurs** (1.4% of entries): price above EMA20 almost always has EMA5 above it too |
+| S3 against but stack-up | 27 | −21.6 | **−0.799** | 11% | 21.5 | snap-backs are the **worst** cohort (t=4.30 vs rest) — re-admission would add −21.6R. Idea dead |
+| S4 cascade | 88 | −36.0 | −0.409 | 25% | 17.5 | the core losers |
+
+Exact decomposition (cross-check): A1 del 92 = S2(4)+S4(88); A5 del 115 = S3(27)+S4(88). The shipped gate beats the stack veto **entirely because it catches S3**, the −0.80/t cohort the stack calls "recovering."
+
+## 6. Wire/no-wire verdict: NO WIRE — question closed, not deferred
+
+- The only incremental slice a stack tag adds beyond shipped is S2: **n=4**. Nothing to promote, nothing worth a forward record — a tag firing 1.4% of the time re-measures `ltf5m-against` at full schema cost.
+- The re-admission refinement is refuted by S3 (−0.799 R/t, 11% WR): the shipped gate's deleted set is exactly right to include it.
+- The stack question is therefore fully decomposed with no residue: position gate dominates because slope disagrees with price precisely when price is right (S3 loses) and agrees when it doesn't matter (S4). No shadow tag, no gate, no revisit without a new window showing S2 at n≥30.
+
 *Nothing here changes live behavior. Shipped gate stays ON.*

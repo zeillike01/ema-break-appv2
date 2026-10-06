@@ -169,6 +169,20 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** The four position x stack states. Exported for unit tests. */
+export type StackState = "with-up" | "with-against" | "against-up" | "against-down";
+export function stackState(f: F): StackState {
+  if (f.above) return f.stackUp ? "with-up" : "with-against";
+  return f.stackUp ? "against-up" : "against-down";
+}
+
+const STATES: Array<{ name: StackState; label: string }> = [
+  { name: "with-up", label: "S1 with + stack-up (strong trend)" },
+  { name: "with-against", label: "S2 with BUT stack-against (topping?)" },
+  { name: "against-up", label: "S3 against but stack-up (snap-back?)" },
+  { name: "against-down", label: "S4 against + stack-down (cascade)" },
+];
+
 const ARMS: Array<{ name: string; pred: (f: F) => boolean }> = [
   { name: "A1 del stack-against (5m EMA5<EMA20)", pred: (f) => !f.stackUp },
   { name: "A2 del against AND rolling", pred: (f) => !f.above && f.slopeFrac < -0.001 },
@@ -260,6 +274,21 @@ async function main() {
     });
   }
 
+  console.log("\n── 4-state split (position x stack) · DD-without = maxDD with the state removed");
+  const stateOut: any[] = [];
+  for (const s of STATES) {
+    const sub = rows.filter((t) => stackState(t.f) === s.name);
+    const rest = rows.filter((t) => stackState(t.f) !== s.name);
+    const m = st(sub);
+    const delR = sub.reduce((x, y) => x + y.r, 0);
+    const woDD = maxDrawdown([...rest].sort((a, b) => a.t - b.t).map((r) => r.r));
+    const t = pairedT(rest, sub);
+    console.log(
+      `  ${s.label.padEnd(40)} n=${String(m.n).padStart(4)} net ${m.net.toFixed(1).padStart(8)}R · R/t ${r3(m.rT)} · WR ${Number.isFinite(m.wr) ? m.wr.toFixed(0).padStart(3) : "—"}% · t vs rest ${r3(t)} · DD-without ${woDD.maxDD.toFixed(1)}R`,
+    );
+    stateOut.push({ state: s.name, n: m.n, net: m.net, rPerTrade: m.rT, wr: m.wr, delR, pairedTvsRest: t, ddWithout: woDD.maxDD });
+  }
+
   const mid = Date.parse("2026-09-27T12:00:00Z");
   console.log("\n── split-half (H1 09-19→09-27 cached era · H2 09-27→10-06 fresh tail)");
   for (const [label, sub] of [["H1", rows.filter((x) => x.t < mid)], ["H2", rows.filter((x) => x.t >= mid)]] as const) {
@@ -276,7 +305,7 @@ async function main() {
   }
   writeFileSync(
     "data/lab/ltf-dd-lab.json",
-    JSON.stringify({ generatedAt: new Date().toISOString(), window: ["2026-09-19", "2026-10-06"], pairs, base: { ...base, maxDD: baseDD.maxDD }, kBar, arms: out }, null, 1),
+    JSON.stringify({ generatedAt: new Date().toISOString(), window: ["2026-09-19", "2026-10-06"], pairs, base: { ...base, maxDD: baseDD.maxDD }, kBar, arms: out, states: stateOut }, null, 1),
   );
   console.log(`\nwrote data/lab/ltf-dd-lab.json · ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 }

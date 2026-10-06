@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { featsAt5m, maxDrawdown } from "../run-ltf-dd-lab";
+import { featsAt5m, maxDrawdown, stackState } from "../run-ltf-dd-lab";
 
 function bars(n: number, close: (i: number) => number) {
   return Array.from({ length: n }, (_, i) => ({
@@ -35,6 +35,13 @@ describe("ltf-dd helpers", () => {
     expect(f!.above).toBe(false);
     expect(f!.stackUp).toBe(false);
     expect(f!.slopeFrac).toBeLessThan(0);
+  });
+
+  it("stackState maps position x stack to the four states", () => {
+    expect(stackState({ above: true, stackUp: true } as any)).toBe("with-up");
+    expect(stackState({ above: true, stackUp: false } as any)).toBe("with-against");
+    expect(stackState({ above: false, stackUp: true } as any)).toBe("against-up");
+    expect(stackState({ above: false, stackUp: false } as any)).toBe("against-down");
   });
 
   it("featsAt5m returns null when the series is too short", () => {
