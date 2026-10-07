@@ -1,8 +1,10 @@
 #!/usr/bin/env bun
 // Phase-2 analysis: per-strategy profiles, family insights, failure modes.
 import fs from "node:fs";
-const RES = "data/lab/luxalgo/results";
-const AN = "data/lab/luxalgo/analysis";
+// Optional argv overrides for re-runs on other datasets (defaults = Phase 2 paths).
+// Usage: bun run src/lib/luxphase2/analyze.ts [resultsDir] [analysisDir]
+const RES = process.argv[2] ?? "data/lab/luxalgo/results";
+const AN = process.argv[3] ?? "data/lab/luxalgo/analysis";
 fs.mkdirSync(AN, { recursive: true });
 type M = Record<string, any>;
 const files = fs.readdirSync(RES).filter((f) => /__.*\.json$/.test(f) && !f.startsWith("_") && !f.includes("regime_breakdown"));
@@ -15,7 +17,8 @@ for (const f of files) {
 // regime aggregates per strategy
 const regOf = (s: string, coin: string) => JSON.parse(fs.readFileSync(`${RES}/${s}__${coin}_regime_breakdown.json`, "utf8"));
 const REGS = ["trend_up", "trend_down", "ranging", "high_vol", "low_vol", "neutral"];
-let md = "# Strengths & Weaknesses (Phase 2, 1H)\n\nWindow 2026-07-15 -> 2026-09-12, 28 coins, fees+slippage 0.05%/side, 1% risk/trade.\n\n## 5a. Per-strategy profiles\n\n";
+const engCfg = JSON.parse(fs.readFileSync(`${RES}/_engine_config.json`, "utf8"));
+let md = `# Strengths & Weaknesses (1H)\n\nWindow ${engCfg.windowStart} -> ${engCfg.windowEnd}, ${engCfg.coins.length} coins (${engCfg.coins.join(", ")}), fees+slippage 0.05%/side, 1% risk/trade.\n\n## 5a. Per-strategy profiles\n\n`;
 const prof: Record<string, any> = {};
 for (const [s, runs] of Object.entries(byStrat)) {
   const tot = runs.reduce((a, r) => a + r.total_return_pct, 0) / runs.length;

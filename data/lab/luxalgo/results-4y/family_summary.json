@@ -1,0 +1,98 @@
+{
+ "momentum": {
+  "runs": 143,
+  "avg_total_return_pct": -67.389,
+  "avg_max_drawdown_pct": 70.453,
+  "avg_win_rate_pct": 36.775,
+  "avg_profit_factor": 0.753,
+  "avg_num_trades": 1870.818
+ },
+ "volatility": {
+  "runs": 117,
+  "avg_total_return_pct": -55.808,
+  "avg_max_drawdown_pct": 63.264,
+  "avg_win_rate_pct": 29.369,
+  "avg_profit_factor": 0.807,
+  "avg_num_trades": 1489.376
+ },
+ "patterns": {
+  "runs": 182,
+  "avg_total_return_pct": -20.779,
+  "avg_max_drawdown_pct": 39.768,
+  "avg_win_rate_pct": 25.24,
+  "avg_profit_factor": 0.806,
+  "avg_num_trades": 1025.918
+ },
+ "wyckoff": {
+  "runs": 39,
+  "avg_total_return_pct": -6.722,
+  "avg_max_drawdown_pct": 13.453,
+  "avg_win_rate_pct": 43.182,
+  "avg_profit_factor": 0.805,
+  "avg_num_trades": 57.256
+ },
+ "smc-ict": {
+  "runs": 117,
+  "avg_total_return_pct": -71.006,
+  "avg_max_drawdown_pct": 73.751,
+  "avg_win_rate_pct": 31.72,
+  "avg_profit_factor": 0.746,
+  "avg_num_trades": 1457.436
+ },
+ "elliott-harmonics": {
+  "runs": 104,
+  "avg_total_return_pct": 19.239,
+  "avg_max_drawdown_pct": 21.459,
+  "avg_win_rate_pct": 44.012,
+  "avg_profit_factor": 1.265,
+  "avg_num_trades": 377.644
+ },
+ "trend": {
+  "runs": 130,
+  "avg_total_return_pct": -56.389,
+  "avg_max_drawdown_pct": 70.079,
+  "avg_win_rate_pct": 24.454,
+  "avg_profit_factor": 0.841,
+  "avg_num_trades": 2142.462
+ },
+ "levels": {
+  "runs": 78,
+  "avg_total_return_pct": -62.615,
+  "avg_max_drawdown_pct": 62.905,
+  "avg_win_rate_pct": 20.29,
+  "avg_profit_factor": 0.492,
+  "avg_num_trades": 1918.538
+ },
+ "market-structure": {
+  "runs": 91,
+  "avg_total_return_pct": -66.008,
+  "avg_max_drawdown_pct": 72.565,
+  "avg_win_rate_pct": 33.97,
+  "avg_profit_factor": 0.814,
+  "avg_num_trades": 1631.077
+ },
+ "risk-exits": {
+  "runs": 52,
+  "avg_total_return_pct": -62.706,
+  "avg_max_drawdown_pct": 66.288,
+  "avg_win_rate_pct": 21.095,
+  "avg_profit_factor": 0.599,
+  "avg_num_trades": 2032.673
+ },
+ "volume-orderflow": {
+  "runs": 39,
+  "avg_total_return_pct": -98.685,
+  "avg_max_drawdown_pct": 98.776,
+  "avg_win_rate_pct": 31.352,
+  "avg_profit_factor": 0.733,
+  "avg_num_trades": 4571.564
+ },
+ "time-seasonality": {
+  "runs": 13,
+  "avg_total_return_pct": -87.585,
+  "avg_max_drawdown_pct": 88.856,
+  "avg_win_rate_pct": 33.977,
+  "avg_profit_factor": 0.763,
+  "avg_num_trades": 1290.615
+ }
+}
