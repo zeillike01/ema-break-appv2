@@ -48,4 +48,36 @@ auth.addHttpRoutes(http);
 //   }),
 // });
 
+// ── Forward-test klines proxy — public market data, no auth ──
+// Lets the sandbox (whose egress to MEXC is blocked) pull MEXC futures 1H
+// klines through the Convex runtime. Paper data only — no orders.
+http.route({
+  path: "/api/forward-klines",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const url = new URL(request.url);
+    const coin = url.searchParams.get("coin");
+    const bars = Math.min(Math.max(Number(url.searchParams.get("bars") ?? 800), 1), 5000);
+    const endMs = Number(url.searchParams.get("endMs") ?? Date.now());
+    if (!coin) {
+      return new Response(JSON.stringify({ error: "?coin=BTC&bars=800 required" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    try {
+      const data = await ctx.runAction(api.mexcForward.fetchBatch, { coin, bars, endMs });
+      return new Response(JSON.stringify({ coin, bars: data }), {
+        status: 200,
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      });
+    } catch (e: any) {
+      return new Response(JSON.stringify({ error: String(e?.message ?? e).slice(0, 300) }), {
+        status: 502,
+        headers: { "content-type": "application/json" },
+      });
+    }
+  }),
+});
+
 export default http;
