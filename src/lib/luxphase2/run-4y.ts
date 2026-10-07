@@ -11,17 +11,21 @@ import { S1 } from "./strategies1";
 import { S2 } from "./strategies2";
 import { S3 } from "./strategies3";
 
-const CACHE = "data/lab/luxalgo/cache-4y";
-const RES = "data/lab/luxalgo/results-4y";
-const REG = "data/lab/luxalgo/regimes-4y";
-const COINS4Y = ["BTC", "ETH", "SOL", "ADA", "INJ", "JASMY", "AVAX", "DOT", "DOGE", "LINK", "XRP", "ZEC", "SHIB"];
-fs.mkdirSync(RES, { recursive: true });
-fs.mkdirSync(REG, { recursive: true });
-
 const arg = (n: string) => {
   const h = process.argv.find((a) => a.startsWith(`--${n}=`));
   return h ? h.slice(n.length + 3) : null;
 };
+// Overridable so an audited re-run can land beside the original and be diffed
+// byte-for-byte without touching it. `--no-csv` skips the ~1.9GB of per-run
+// trades/equity CSVs (the reproducibility diff only needs the metrics JSONs).
+const CACHE = arg("cache") ?? "data/lab/luxalgo/cache-4y";
+const RES = arg("out") ?? "data/lab/luxalgo/results-4y";
+const REG = arg("reg") ?? "data/lab/luxalgo/regimes-4y";
+const NO_CSV = process.argv.includes("--no-csv");
+const RESUME = process.argv.includes("--resume");
+const COINS4Y = ["BTC", "ETH", "SOL", "ADA", "INJ", "JASMY", "AVAX", "DOT", "DOGE", "LINK", "XRP", "ZEC", "SHIB"];
+fs.mkdirSync(RES, { recursive: true });
+fs.mkdirSync(REG, { recursive: true });
 const GROUPS: Record<string, any[]> = { s1: S1, s2: S2, s3: S3, all: [...S1, ...S2, ...S3] };
 
 function loadCoin(coin: string): Bars {
@@ -135,22 +139,25 @@ const t0 = Date.now();
 let runs = 0;
 for (const s of group) {
   for (const { coin, b } of sliced) {
+    const key = `${s.slug}__${coin}`;
+    if (RESUME && fs.existsSync(`${RES}/${key}.json`) && fs.existsSync(`${RES}/${key}_regime_breakdown.json`)) continue;
     const res = backtest(b, s, REGIMES[coin], WARMUP);
     const bh = ((b.c[b.c.length - 1] / b.c[WARMUP]) - 1) * 100;
     const m = metrics(res.equity, res.trades, WARMUP, bh);
-    const key = `${s.slug}__${coin}`;
     fs.writeFileSync(`${RES}/${key}.json`, JSON.stringify({ strategy: s.slug, family: s.family, coin, ...m, exposure_pct: Math.round(res.exposure * 100000) / 1000 }, null, 1));
-    let tc = "entry_time,exit_time,direction,entry_price,exit_price,size,notional,pnl,pnl_pct,exit_reason,regime_at_entry,regime_at_exit,hold_bars\n";
-    for (const t of res.trades) tc += `${new Date(t.entryTime).toISOString()},${new Date(t.exitTime).toISOString()},${t.direction},${t.entryPrice},${t.exitPrice},${t.notional / t.entryPrice},${t.notional.toFixed(2)},${t.pnl.toFixed(2)},${t.pnlPct.toFixed(3)},${t.exitReason},${t.regimeIn},${t.regimeOut},${t.holdBars}\n`;
-    fs.writeFileSync(`${RES}/${key}_trades.csv`, tc);
-    let ec = "timestamp,equity,drawdown_pct\n";
-    let peak = 10000;
-    for (let i = WARMUP; i < b.t.length; i++) {
-      const e = res.equity[i];
-      if (e > peak) peak = e;
-      ec += `${new Date(b.t[i]).toISOString()},${e.toFixed(2)},${(((peak - e) / peak) * 100).toFixed(3)}\n`;
+    if (!NO_CSV) {
+      let tc = "entry_time,exit_time,direction,entry_price,exit_price,size,notional,pnl,pnl_pct,exit_reason,regime_at_entry,regime_at_exit,hold_bars\n";
+      for (const t of res.trades) tc += `${new Date(t.entryTime).toISOString()},${new Date(t.exitTime).toISOString()},${t.direction},${t.entryPrice},${t.exitPrice},${t.notional / t.entryPrice},${t.notional.toFixed(2)},${t.pnl.toFixed(2)},${t.pnlPct.toFixed(3)},${t.exitReason},${t.regimeIn},${t.regimeOut},${t.holdBars}\n`;
+      fs.writeFileSync(`${RES}/${key}_trades.csv`, tc);
+      let ec = "timestamp,equity,drawdown_pct\n";
+      let peak = 10000;
+      for (let i = WARMUP; i < b.t.length; i++) {
+        const e = res.equity[i];
+        if (e > peak) peak = e;
+        ec += `${new Date(b.t[i]).toISOString()},${e.toFixed(2)},${(((peak - e) / peak) * 100).toFixed(3)}\n`;
+      }
+      fs.writeFileSync(`${RES}/${key}_equity.csv`, ec);
     }
-    fs.writeFileSync(`${RES}/${key}_equity.csv`, ec);
     const regs: Regime[] = ["trend_up", "trend_down", "ranging", "high_vol", "low_vol", "neutral"];
     const bd: Record<string, any> = {};
     for (const rg of regs) {
