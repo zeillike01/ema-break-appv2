@@ -28,7 +28,6 @@ import type * as liveBrokerRuntime from "../liveBrokerRuntime.js";
 import type * as liveEngine from "../liveEngine.js";
 import type * as liveReconcile from "../liveReconcile.js";
 import type * as marketData from "../marketData.js";
-import type * as mexcForward from "../mexcForward.js";
 import type * as mining from "../mining.js";
 import type * as nvctShadowCache from "../nvctShadowCache.js";
 import type * as pairReview from "../pairReview.js";
@@ -66,7 +65,6 @@ declare const fullApi: ApiFromModules<{
   liveEngine: typeof liveEngine;
   liveReconcile: typeof liveReconcile;
   marketData: typeof marketData;
-  mexcForward: typeof mexcForward;
   mining: typeof mining;
   nvctShadowCache: typeof nvctShadowCache;
   pairReview: typeof pairReview;
