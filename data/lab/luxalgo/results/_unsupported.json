@@ -1,0 +1,12 @@
+[
+ {
+  "slug": "*",
+  "coin": "VIRTUAL",
+  "reason": "no local 1H cache and MEXC fetch blocked (HTTP 403)"
+ },
+ {
+  "slug": "*",
+  "coin": "SHIB",
+  "reason": "no local 1H cache and MEXC fetch blocked (HTTP 403)"
+ }
+]

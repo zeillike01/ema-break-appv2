@@ -1,0 +1,2 @@
+entry_time,exit_time,direction,entry_price,exit_price,size,notional,pnl,pnl_pct,exit_reason,regime_at_entry,regime_at_exit,hold_bars
+2026-09-03T15:00:00.000Z,2026-09-04T04:00:00.000Z,SHORT,11.788,11.985508498204588,506.30732808476716,5968.35,-112.04,-1.676,stop,neutral,trend_up,13

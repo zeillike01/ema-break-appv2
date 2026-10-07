@@ -1,0 +1,44 @@
+{
+ "trend_up": {
+  "trades": 5,
+  "win_rate_pct": 60,
+  "profit_factor": 2.163,
+  "avg_return_pct": 1.049,
+  "total_return_pct": 5.244
+ },
+ "trend_down": {
+  "trades": 5,
+  "win_rate_pct": 20,
+  "profit_factor": 0.406,
+  "avg_return_pct": -0.132,
+  "total_return_pct": -0.66
+ },
+ "ranging": {
+  "trades": 15,
+  "win_rate_pct": 26.67,
+  "profit_factor": 0.672,
+  "avg_return_pct": 0.11,
+  "total_return_pct": 1.646
+ },
+ "high_vol": {
+  "trades": 3,
+  "win_rate_pct": 100,
+  "profit_factor": 99,
+  "avg_return_pct": 1.178,
+  "total_return_pct": 3.535
+ },
+ "low_vol": {
+  "trades": 0,
+  "win_rate_pct": 0,
+  "profit_factor": 0,
+  "avg_return_pct": 0,
+  "total_return_pct": 0
+ },
+ "neutral": {
+  "trades": 14,
+  "win_rate_pct": 7.14,
+  "profit_factor": 0.142,
+  "avg_return_pct": -0.324,
+  "total_return_pct": -4.543
+ }
+}
