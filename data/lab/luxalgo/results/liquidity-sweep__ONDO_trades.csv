@@ -1,0 +1,3 @@
+entry_time,exit_time,direction,entry_price,exit_price,size,notional,pnl,pnl_pct,exit_reason,regime_at_entry,regime_at_exit,hold_bars
+2026-08-10T00:00:00.000Z,2026-08-10T00:00:00.000Z,SHORT,0.348,0.35120382355064833,31212.705200248405,10862.02,-121.82,-0.921,stop,neutral,neutral,0
+2026-08-28T03:00:00.000Z,2026-08-28T14:00:00.000Z,SHORT,0.3704,0.3595656658055923,18234.94786099428,6754.22,184.25,2.925,target,ranging,ranging,11

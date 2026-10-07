@@ -1,0 +1,4 @@
+entry_time,exit_time,direction,entry_price,exit_price,size,notional,pnl,pnl_pct,exit_reason,regime_at_entry,regime_at_exit,hold_bars
+2026-08-19T17:00:00.000Z,2026-08-19T20:00:00.000Z,LONG,0.6861,0.7088739635158713,8781.95839124006,6025.30,187.75,3.319,target,trend_up,high_vol,3
+2026-08-19T21:00:00.000Z,2026-08-20T10:00:00.000Z,LONG,0.7054,0.7305528340268845,8100.677152965256,5714.22,192.12,3.566,target,high_vol,trend_up,13
+2026-09-05T13:00:00.000Z,2026-09-06T04:00:00.000Z,LONG,0.8,0.7965,7097.857950268852,5678.29,-36.17,-0.438,signal,trend_up,trend_up,15

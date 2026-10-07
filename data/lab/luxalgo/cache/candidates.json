@@ -1,0 +1,7080 @@
+[
+ {
+  "slug": "strategy-switching-and-rotation",
+  "name": "strategy switching & rotation",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/strategy-switching-and-rotation/",
+  "score": 46,
+  "why": [
+   "head:# Strategy Switching & Rotation",
+   "head:## What is Strategy Switching & Rotation?",
+   "head:## How traders use it",
+   "head:## Strategy Switching & Rotation vs related composition idea",
+   "head:### Is switching between strategies better than running one ",
+   "head:### What are retirement rules in a trading strategy?",
+   "head:### What is session-based strategy switching?",
+   "head:### How many strategies do you need for rotation to be worth",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "rsi-2",
+  "name": "RSI-2",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/rsi-2/",
+  "score": 21,
+  "why": [
+   "head:## How traders use it",
+   "head:### What settings does the RSI-2 strategy use?",
+   "head:### Who created the RSI-2 strategy?",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "filter-setup-trigger-exit-architecture",
+  "name": "filter-setup-trigger-exit architecture",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/filter-setup-trigger-exit-architecture/",
+  "score": 21,
+  "why": [
+   "head:## How to structure a strategy in this architecture",
+   "head:## How traders use it",
+   "head:### Why separate filters from entry signals in a strategy?",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "volatility-regime-switches",
+  "name": "volatility regime switches",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/volatility-regime-switches/",
+  "score": 21,
+  "why": [
+   "head:## How traders use it",
+   "head:### Does adding a volatility switch improve a trading strate",
+   "head:### Should the regime switch read a higher timeframe than th",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "dca",
+  "name": "DCA",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/dca/",
+  "score": 20,
+  "why": [
+   "head:## How traders use it",
+   "head:### Is DCA a trading strategy or an investing strategy?",
+   "entry",
+   "exit",
+   "sl",
+   "tp"
+  ]
+ },
+ {
+  "slug": "benchmark-comparison-discipline",
+  "name": "benchmark comparison discipline",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/benchmark-comparison-discipline/",
+  "score": 17,
+  "why": [
+   "head:## How traders use it",
+   "head:### What benchmark should I use for a single-instrument stra",
+   "head:### My strategy underperformed buy-and-hold. Is it worthless",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "relative-volatility-index",
+  "name": "relative volatility index",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/relative-volatility-index/",
+  "score": 16,
+  "why": [
+   "head:## How traders use it",
+   "head:### What were Dorsey's original RVI trading rules?",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "non-price-exits",
+  "name": "non-price exits",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/non-price-exits/",
+  "score": 16,
+  "why": [
+   "head:## How traders use it",
+   "head:### Should every strategy include a non-price exit?",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "pyramiding",
+  "name": "pyramiding",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/pyramiding/",
+  "score": 16,
+  "why": [
+   "head:## How traders use it",
+   "head:### What does the pyramiding setting mean in strategy backte",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "signal-inversion",
+  "name": "signal inversion",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/signal-inversion/",
+  "score": 16,
+  "why": [
+   "head:## How traders use it",
+   "head:### If a trading strategy loses money, will the inverse stra",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "fixed-stops",
+  "name": "fixed stops",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/fixed-stops/",
+  "score": 15,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl",
+   "tp"
+  ]
+ },
+ {
+  "slug": "order-constructs",
+  "name": "order constructs",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/order-constructs/",
+  "score": 15,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl",
+   "tp"
+  ]
+ },
+ {
+  "slug": "profit-target-taxonomy",
+  "name": "profit target taxonomy",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/profit-target-taxonomy/",
+  "score": 15,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl",
+   "tp"
+  ]
+ },
+ {
+  "slug": "robustness-testing",
+  "name": "robustness testing",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/robustness-testing/",
+  "score": 14,
+  "why": [
+   "head:## How traders use it",
+   "head:### Should a robust strategy work on every market?",
+   "head:### How do I test a strategy against regimes it has never se",
+   "entry"
+  ]
+ },
+ {
+  "slug": "breakout",
+  "name": "breakout",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/breakout/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "donchian-trend-rules",
+  "name": "Donchian trend rules",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/donchian-trend-rules/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "explicit-signal"
+  ]
+ },
+ {
+  "slug": "retest",
+  "name": "retest",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/retest/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "tp"
+  ]
+ },
+ {
+  "slug": "triangular-ma",
+  "name": "triangular MA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/triangular-ma/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "head:### Is the TMA good for trading signals on its own?",
+   "entry"
+  ]
+ },
+ {
+  "slug": "stochastic-pop",
+  "name": "stochastic pop",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/stochastic-pop/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "explicit-signal"
+  ]
+ },
+ {
+  "slug": "atr",
+  "name": "ATR",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/atr/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "atr-based-stop-distance",
+  "name": "ATR-based stop distance",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/atr-based-stop-distance/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "kase-studies",
+  "name": "Kase studies",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/kase-studies/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "tp"
+  ]
+ },
+ {
+  "slug": "structure-invalidation",
+  "name": "structure invalidation",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/structure-invalidation/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "swing-failure-pattern",
+  "name": "swing failure pattern",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/swing-failure-pattern/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "tp"
+  ]
+ },
+ {
+  "slug": "killzones",
+  "name": "killzones",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/killzones/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "head:### Are killzones a strategy on their own?",
+   "entry"
+  ]
+ },
+ {
+  "slug": "liquidity-sweep",
+  "name": "liquidity sweep",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/liquidity-sweep/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "re-accumulation-vs-re-distribution-diagnosis",
+  "name": "re-accumulation vs re-distribution diagnosis",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/re-accumulation-vs-re-distribution-diagnosis/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "tp"
+  ]
+ },
+ {
+  "slug": "gap-and-go",
+  "name": "gap-and-go",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/gap-and-go/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "tp"
+  ]
+ },
+ {
+  "slug": "opening-range-and-orb",
+  "name": "opening range & ORB",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/opening-range-and-orb/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "head:### Do opening range breakout strategies still work?",
+   "entry"
+  ]
+ },
+ {
+  "slug": "insider-transactions",
+  "name": "insider transactions",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/insider-transactions/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "head:### Do insider buys work as a trading signal?",
+   "entry"
+  ]
+ },
+ {
+  "slug": "breakeven-move-rules",
+  "name": "breakeven move rules",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/breakeven-move-rules/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "equity-curve-based-throttling",
+  "name": "equity-curve-based throttling",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/equity-curve-based-throttling/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "head:### Is turning a strategy off the same as it having no edge?",
+   "entry"
+  ]
+ },
+ {
+  "slug": "no-stop-hedging",
+  "name": "no-stop hedging",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/no-stop-hedging/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "order-types",
+  "name": "order types",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/order-types/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "pattern-invalidation-stop",
+  "name": "pattern-invalidation stop",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/pattern-invalidation-stop/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "r-multiple-framework",
+  "name": "R-multiple framework",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/r-multiple-framework/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "scaling-out",
+  "name": "scaling out",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/scaling-out/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "tp"
+  ]
+ },
+ {
+  "slug": "stop-placement-vs-liquidity-pools",
+  "name": "stop placement vs liquidity pools",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/stop-placement-vs-liquidity-pools/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "volatility-stop",
+  "name": "volatility stop",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/volatility-stop/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "alternative-bar-types",
+  "name": "alternative bar types",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/alternative-bar-types/",
+  "score": 13,
+  "why": [
+   "head:## How traders use it",
+   "head:### Can strategies be backtested reliably on alternative bar",
+   "exit"
+  ]
+ },
+ {
+  "slug": "equal-highs-lows-as-liquidity",
+  "name": "equal highs/lows as liquidity",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/equal-highs-lows-as-liquidity/",
+  "score": 12,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sl",
+   "tp"
+  ]
+ },
+ {
+  "slug": "evening-star",
+  "name": "evening star",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/evening-star/",
+  "score": 12,
+  "why": [
+   "head:## How traders use it",
+   "exit",
+   "sl",
+   "tp"
+  ]
+ },
+ {
+  "slug": "randomization-tests",
+  "name": "randomization tests",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/randomization-tests/",
+  "score": 12,
+  "why": [
+   "head:## How traders use it",
+   "head:### What p-value should a strategy clear?",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "throughput-stats",
+  "name": "throughput stats",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/throughput-stats/",
+  "score": 12,
+  "why": [
+   "head:## How traders use it",
+   "head:### How do I estimate a strategy's capacity?",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "win-rate",
+  "name": "win rate",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/win-rate/",
+  "score": 12,
+  "why": [
+   "head:## How traders use it",
+   "head:### What is a good win rate for a trading strategy?",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "alligator",
+  "name": "Alligator",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/alligator/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "atr-trailing-regime",
+  "name": "ATR trailing regime",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/atr-trailing-regime/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "chande-kroll-stop",
+  "name": "Chande Kroll stop",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/chande-kroll-stop/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "chandelier-stop",
+  "name": "Chandelier stop",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/chandelier-stop/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "ehlers-instantaneous-trendline",
+  "name": "Ehlers Instantaneous Trendline",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/ehlers-instantaneous-trendline/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "gann-hilo-activator",
+  "name": "Gann HiLo activator",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/gann-hilo-activator/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "halftrend",
+  "name": "halftrend",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/halftrend/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "ma-slope-filter",
+  "name": "MA slope filter",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/ma-slope-filter/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "nrtr",
+  "name": "NRTR",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/nrtr/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "parabolic-sar",
+  "name": "Parabolic SAR",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/parabolic-sar/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "reversal",
+  "name": "reversal",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/reversal/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "trend-exhaustion",
+  "name": "trend exhaustion",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/trend-exhaustion/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "trendline",
+  "name": "trendline",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/trendline/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "accumulative-swing-index",
+  "name": "Accumulative Swing Index",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/accumulative-swing-index/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "elder-impulse-system",
+  "name": "Elder Impulse system",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/elder-impulse-system/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "momentum-thrust",
+  "name": "momentum thrust",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/momentum-thrust/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "oscillator-swing-failure",
+  "name": "oscillator swing failure",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/oscillator-swing-failure/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "osma",
+  "name": "OsMA",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/osma/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "overbought-oversold",
+  "name": "overbought/oversold",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/overbought-oversold/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "premier-stochastic",
+  "name": "Premier Stochastic",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/premier-stochastic/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "rahul-mohindar-oscillator",
+  "name": "Rahul Mohindar Oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/rahul-mohindar-oscillator/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "rsi-failure-swing",
+  "name": "RSI failure swing",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/rsi-failure-swing/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "stochastic-rsi",
+  "name": "Stochastic RSI",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/stochastic-rsi/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "band-walk",
+  "name": "band walk",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/band-walk/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "damiani-volatmeter",
+  "name": "Damiani Volatmeter",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/damiani-volatmeter/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "donchian-channels",
+  "name": "Donchian Channels",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/donchian-channels/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "double-bollinger-zones",
+  "name": "double Bollinger zones",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/double-bollinger-zones/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "keltner-channels",
+  "name": "Keltner Channels",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/keltner-channels/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "squeeze-release-direction",
+  "name": "squeeze release direction",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/squeeze-release-direction/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "ttm-squeeze",
+  "name": "TTM Squeeze",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/ttm-squeeze/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "volatility-regime-classification",
+  "name": "volatility regime classification",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/volatility-regime-classification/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "waddah-attar-explosion",
+  "name": "Waddah Attar Explosion",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/waddah-attar-explosion/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "80-percent-rule",
+  "name": "80% rule",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/80-percent-rule/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "pocket-pivot",
+  "name": "pocket pivot",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/pocket-pivot/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "volume-divergence",
+  "name": "volume divergence",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/volume-divergence/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "breakout-pullback-continuation",
+  "name": "breakout-pullback-continuation",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/breakout-pullback-continuation/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "change-of-character",
+  "name": "change of character",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/change-of-character/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "deviation-above-below-range",
+  "name": "deviation above/below range",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/deviation-above-below-range/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "fractal-nesting",
+  "name": "fractal nesting",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/fractal-nesting/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "impulse-leg",
+  "name": "impulse leg",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/impulse-leg/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "livermore-pivotal-point",
+  "name": "Livermore pivotal point",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/livermore-pivotal-point/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "turtle-soup",
+  "name": "Turtle Soup",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/turtle-soup/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "mitigation-block",
+  "name": "mitigation block",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/mitigation-block/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "smart-money-reversal",
+  "name": "smart money reversal",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/smart-money-reversal/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "point-and-figure-cause-counting",
+  "name": "point & figure cause counting",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/point-and-figure-cause-counting/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "upthrust",
+  "name": "upthrust",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/upthrust/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "upthrust-after-distribution",
+  "name": "upthrust after distribution",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/upthrust-after-distribution/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "wyckoff-distribution-schematic",
+  "name": "Wyckoff distribution schematic",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/wyckoff-distribution-schematic/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "butterfly",
+  "name": "Butterfly",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/butterfly/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "rsi-bamm",
+  "name": "RSI BAMM",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/rsi-bamm/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "ascending-base",
+  "name": "ascending base",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/ascending-base/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "bump-and-run-reversal",
+  "name": "bump-and-run reversal",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/bump-and-run-reversal/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "channel-continuation",
+  "name": "channel continuation",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/channel-continuation/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "classic-bar-setups",
+  "name": "classic bar setups",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/classic-bar-setups/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "cup-and-handle",
+  "name": "cup & handle",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/cup-and-handle/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "dragonfly-doji",
+  "name": "dragonfly doji",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/dragonfly-doji/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "engulfing-bar",
+  "name": "engulfing bar",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/engulfing-bar/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "exhaustion-bar",
+  "name": "exhaustion bar",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/exhaustion-bar/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "hanging-man",
+  "name": "hanging man",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/hanging-man/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "hikkake",
+  "name": "Hikkake",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/hikkake/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "island-reversal",
+  "name": "island reversal",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/island-reversal/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "oneil-base-analysis",
+  "name": "O'Neil base analysis",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/oneil-base-analysis/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "pin-bar",
+  "name": "pin bar",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/pin-bar/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "scallop",
+  "name": "scallop",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/scallop/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "wolfe-waves",
+  "name": "Wolfe Waves",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/wolfe-waves/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "role-reversal",
+  "name": "role reversal",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/role-reversal/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "supply-and-demand-zones",
+  "name": "supply & demand zones",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/supply-and-demand-zones/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "support-level",
+  "name": "support level",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/support-level/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "zone-scoring-and-refinement",
+  "name": "zone scoring & refinement",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/zone-scoring-and-refinement/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "buyback-blackout-windows",
+  "name": "buyback blackout windows",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/buyback-blackout-windows/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "sell-in-may",
+  "name": "sell-in-May",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/sell-in-may/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "short-interest",
+  "name": "short interest",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/short-interest/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "averaging-down",
+  "name": "averaging down",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/averaging-down/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "mae-mfe-informed-management",
+  "name": "MAE/MFE-informed management",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/mae-mfe-informed-management/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "mental-vs-hard-stop",
+  "name": "mental vs hard stop",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/mental-vs-hard-stop/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "stop-and-reverse",
+  "name": "stop-and-reverse",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/stop-and-reverse/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "structure-stop",
+  "name": "structure stop",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/structure-stop/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "trailing-method-taxonomy",
+  "name": "trailing method taxonomy",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/trailing-method-taxonomy/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "volatility-targeted-sizing",
+  "name": "volatility-targeted sizing",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/volatility-targeted-sizing/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "alerts-and-webhooks",
+  "name": "alerts & webhooks",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/alerts-and-webhooks/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "confluence-and-scoring-systems",
+  "name": "confluence & scoring systems",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/confluence-and-scoring-systems/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "heikin-ashi",
+  "name": "Heikin Ashi",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/heikin-ashi/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "htf-level-proximity-filters",
+  "name": "HTF-level proximity filters",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/htf-level-proximity-filters/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "repaint-safe-engineering",
+  "name": "repaint-safe engineering",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/repaint-safe-engineering/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "signal-hygiene",
+  "name": "signal hygiene",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/signal-hygiene/",
+  "score": 11,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "death-cross",
+  "name": "death cross",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/death-cross/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "exit",
+   "explicit-signal"
+  ]
+ },
+ {
+  "slug": "moving-average-crossovers",
+  "name": "moving average crossovers",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/moving-average-crossovers/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "head:### Do moving average crossover strategies actually work?"
+  ]
+ },
+ {
+  "slug": "parallel-channel",
+  "name": "parallel channel",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/parallel-channel/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "tp"
+  ]
+ },
+ {
+  "slug": "pullback",
+  "name": "pullback",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/pullback/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "tp"
+  ]
+ },
+ {
+  "slug": "random-walk-index",
+  "name": "Random Walk Index",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/random-walk-index/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "explicit-signal"
+  ]
+ },
+ {
+  "slug": "supertrend",
+  "name": "Supertrend",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/supertrend/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "trend-regime-label",
+  "name": "trend regime label",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/trend-regime-label/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "tp"
+  ]
+ },
+ {
+  "slug": "cci",
+  "name": "CCI",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/cci/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "exit",
+   "explicit-signal"
+  ]
+ },
+ {
+  "slug": "pretty-good-oscillator",
+  "name": "Pretty Good Oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/pretty-good-oscillator/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "exit",
+   "explicit-signal"
+  ]
+ },
+ {
+  "slug": "inducement",
+  "name": "inducement",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/inducement/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sl"
+  ]
+ },
+ {
+  "slug": "liquidity-pool",
+  "name": "liquidity pool",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/liquidity-pool/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "smart-money-concepts",
+  "name": "smart money concepts",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/smart-money-concepts/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sl"
+  ]
+ },
+ {
+  "slug": "unicorn",
+  "name": "Unicorn",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/unicorn/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "tp"
+  ]
+ },
+ {
+  "slug": "wyckoff-method",
+  "name": "Wyckoff method",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/wyckoff-method/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sl"
+  ]
+ },
+ {
+  "slug": "elliott-wave-theory",
+  "name": "Elliott wave theory",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/elliott-wave-theory/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sl"
+  ]
+ },
+ {
+  "slug": "gartley",
+  "name": "Gartley",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/gartley/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sl"
+  ]
+ },
+ {
+  "slug": "triangle",
+  "name": "triangle",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/triangle/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "tp"
+  ]
+ },
+ {
+  "slug": "measure-rule",
+  "name": "measure rule",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/measure-rule/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "tp"
+  ]
+ },
+ {
+  "slug": "v-top-v-bottom",
+  "name": "V-top/V-bottom",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/v-top-v-bottom/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "exit",
+   "tp"
+  ]
+ },
+ {
+  "slug": "naked-poc-as-level",
+  "name": "naked POC as level",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/naked-poc-as-level/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "tp"
+  ]
+ },
+ {
+  "slug": "trading-sessions",
+  "name": "trading sessions",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/trading-sessions/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "head:### What is the Asian range strategy?"
+  ]
+ },
+ {
+  "slug": "breadth-omens",
+  "name": "breadth omens",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/breadth-omens/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "exit",
+   "explicit-signal"
+  ]
+ },
+ {
+  "slug": "fear-and-greed-index",
+  "name": "fear & greed index",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/fear-and-greed-index/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "head:### Is buying extreme fear a reliable strategy?"
+  ]
+ },
+ {
+  "slug": "execution-cost-modeling",
+  "name": "execution cost modeling",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/execution-cost-modeling/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sl"
+  ]
+ },
+ {
+  "slug": "loss-control-rules",
+  "name": "loss-control rules",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/loss-control-rules/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sl"
+  ]
+ },
+ {
+  "slug": "martingale-anti-martingale",
+  "name": "martingale / anti-martingale",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/martingale-anti-martingale/",
+  "score": 10,
+  "why": [
+   "head:## How traders use it",
+   "head:### Why do martingale strategies show such good backtests?",
+   "entry",
+   "sizing-not-setup"
+  ]
+ },
+ {
+  "slug": "round-numbers",
+  "name": "round numbers",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/round-numbers/",
+  "score": 9,
+  "why": [
+   "head:## How traders use it",
+   "sl",
+   "tp"
+  ]
+ },
+ {
+  "slug": "resampling-tests",
+  "name": "resampling tests",
+  "family": "statistics",
+  "url": "https://www.luxalgo.com/library/concept/resampling-tests/",
+  "score": 9,
+  "why": [
+   "head:## How traders use it",
+   "head:### Can resampling validate a strategy by itself?",
+   "entry"
+  ]
+ },
+ {
+  "slug": "reinforcement-learning-policies",
+  "name": "reinforcement-learning policies",
+  "family": "machine-learning",
+  "url": "https://www.luxalgo.com/library/concept/reinforcement-learning-policies/",
+  "score": 9,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "explicit-signal"
+  ]
+ },
+ {
+  "slug": "cost-model-realism",
+  "name": "cost-model realism",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/cost-model-realism/",
+  "score": 9,
+  "why": [
+   "head:## How traders use it",
+   "head:### How much can costs change a strategy's ranking?",
+   "entry"
+  ]
+ },
+ {
+  "slug": "cost-sensitivity",
+  "name": "cost sensitivity",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/cost-sensitivity/",
+  "score": 9,
+  "why": [
+   "head:## How traders use it",
+   "head:### Why are fast strategies hit hardest by costs?",
+   "entry"
+  ]
+ },
+ {
+  "slug": "deflated-sharpe-ratio",
+  "name": "deflated Sharpe ratio",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/deflated-sharpe-ratio/",
+  "score": 9,
+  "why": [
+   "head:## How traders use it",
+   "head:### Is a high DSR proof the strategy will work live?",
+   "entry"
+  ]
+ },
+ {
+  "slug": "live-decay-tracking",
+  "name": "live decay tracking",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/live-decay-tracking/",
+  "score": 9,
+  "why": [
+   "head:## How traders use it",
+   "head:### Should I re-optimize a decaying strategy?",
+   "entry"
+  ]
+ },
+ {
+  "slug": "mae-mfe-distributions",
+  "name": "MAE/MFE distributions",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/mae-mfe-distributions/",
+  "score": 9,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit",
+   "sl"
+  ]
+ },
+ {
+  "slug": "multiple-testing-correction",
+  "name": "multiple-testing correction",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/multiple-testing-correction/",
+  "score": 9,
+  "why": [
+   "head:## How traders use it",
+   "head:### Do corrections apply if I only ever tested one strategy?",
+   "entry"
+  ]
+ },
+ {
+  "slug": "significance-of-returns",
+  "name": "significance of returns",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/significance-of-returns/",
+  "score": 9,
+  "why": [
+   "head:## How traders use it",
+   "head:### Does a significant t-stat mean the strategy will keep wo",
+   "entry"
+  ]
+ },
+ {
+  "slug": "walk-forward-analysis",
+  "name": "walk-forward analysis",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/walk-forward-analysis/",
+  "score": 9,
+  "why": [
+   "head:## How traders use it",
+   "head:### Is a good walk-forward result proof the strategy will wo",
+   "entry"
+  ]
+ },
+ {
+  "slug": "alma",
+  "name": "ALMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/alma/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "aroon",
+  "name": "Aroon",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/aroon/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "climactic-moves",
+  "name": "climactic moves",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/climactic-moves/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "continuation",
+  "name": "continuation",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/continuation/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "coral-trend",
+  "name": "Coral trend",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/coral-trend/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "correlation-trend-indicator",
+  "name": "Correlation Trend Indicator",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/correlation-trend-indicator/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "dema",
+  "name": "DEMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/dema/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "dynamic-s-r-via-ma",
+  "name": "dynamic S/R via MA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/dynamic-s-r-via-ma/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "ema",
+  "name": "EMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/ema/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "gann-box",
+  "name": "Gann box",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/gann-box/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "gann-square-of-9",
+  "name": "Gann Square of 9",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/gann-square-of-9/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "gaussian-filter",
+  "name": "Gaussian filter",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/gaussian-filter/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "geometric-ma",
+  "name": "geometric MA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/geometric-ma/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "golden-cross",
+  "name": "golden cross",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/golden-cross/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "guppy-gmma",
+  "name": "Guppy GMMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/guppy-gmma/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "higher-timeframe-trend-filter",
+  "name": "higher-timeframe trend filter",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/higher-timeframe-trend-filter/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "ichimoku-signals",
+  "name": "Ichimoku signals",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/ichimoku-signals/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "ichimoku-system",
+  "name": "Ichimoku system",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/ichimoku-system/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "lsma",
+  "name": "LSMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/lsma/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "mcginley-dynamic",
+  "name": "McGinley Dynamic",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/mcginley-dynamic/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "rainbow-ma-stack",
+  "name": "rainbow MA stack",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/rainbow-ma-stack/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "sine-weighted-ma",
+  "name": "sine-weighted MA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/sine-weighted-ma/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "tema",
+  "name": "TEMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/tema/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "trend-acceleration-inflection",
+  "name": "trend acceleration/inflection",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/trend-acceleration-inflection/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "trend-intensity-index",
+  "name": "Trend Intensity Index",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/trend-intensity-index/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "trend-magic",
+  "name": "trend magic",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/trend-magic/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "trend-quality-composites",
+  "name": "trend-quality composites",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/trend-quality-composites/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "ultimate-smoother",
+  "name": "Ultimate Smoother",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/ultimate-smoother/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "vwma",
+  "name": "VWMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/vwma/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "wma",
+  "name": "WMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/wma/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "5-35-oscillator",
+  "name": "5/35 oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/5-35-oscillator/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "accelerator-oscillator",
+  "name": "Accelerator Oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/accelerator-oscillator/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "connors-rsi",
+  "name": "Connors RSI",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/connors-rsi/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "divergence-variants-and-confirmation",
+  "name": "divergence variants & confirmation",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/divergence-variants-and-confirmation/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "elder-ray",
+  "name": "Elder Ray",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/elder-ray/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "embedded-readings",
+  "name": "embedded readings",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/embedded-readings/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "hidden-divergence",
+  "name": "hidden divergence",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/hidden-divergence/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "inverse-fisher-transform",
+  "name": "Inverse Fisher Transform",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/inverse-fisher-transform/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "laguerre-rsi",
+  "name": "Laguerre RSI",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/laguerre-rsi/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "momentum-expansion-vs-contraction",
+  "name": "momentum expansion vs contraction",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/momentum-expansion-vs-contraction/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "regular-bullish-bearish-divergence",
+  "name": "regular bullish/bearish divergence",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/regular-bullish-bearish-divergence/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "traders-dynamic-index",
+  "name": "Traders Dynamic Index",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/traders-dynamic-index/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "ultimate-oscillator",
+  "name": "Ultimate Oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/ultimate-oscillator/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "woodies-cci-conventions",
+  "name": "Woodies CCI conventions",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/woodies-cci-conventions/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "acceleration-bands",
+  "name": "acceleration bands",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/acceleration-bands/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "atr-bands",
+  "name": "ATR bands",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/atr-bands/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "atr-expansion-contraction",
+  "name": "ATR expansion/contraction",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/atr-expansion-contraction/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "bollinger-band-tag-reversion",
+  "name": "Bollinger band tag reversion",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/bollinger-band-tag-reversion/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "choppiness-index",
+  "name": "Choppiness Index",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/choppiness-index/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "donchian-width",
+  "name": "Donchian width",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/donchian-width/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "envelope",
+  "name": "envelope",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/envelope/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "garch-family-clustering",
+  "name": "GARCH-family clustering",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/garch-family-clustering/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "nr4-nr7-narrow-range-bars",
+  "name": "NR4/NR7 narrow-range bars",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/nr4-nr7-narrow-range-bars/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "realized-volatility",
+  "name": "realized volatility",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/realized-volatility/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "starc-bands",
+  "name": "STARC bands",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/starc-bands/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "sve-bands",
+  "name": "SVE bands",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/sve-bands/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "volatility-contraction-pattern",
+  "name": "volatility contraction pattern",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/volatility-contraction-pattern/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "volatility-percentile-rank",
+  "name": "volatility percentile/rank",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/volatility-percentile-rank/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "volatility-ratio",
+  "name": "volatility ratio",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/volatility-ratio/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "volatility-term-structure",
+  "name": "volatility term structure",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/volatility-term-structure/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "absorption-and-exhaustion",
+  "name": "absorption & exhaustion",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/absorption-and-exhaustion/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "auction-failure",
+  "name": "auction failure",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/auction-failure/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "auction-open-close-imbalances",
+  "name": "auction open/close imbalances",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/auction-open-close-imbalances/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "chaikin-money-flow",
+  "name": "Chaikin Money Flow",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/chaikin-money-flow/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "churn",
+  "name": "churn",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/churn/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "climactic-action",
+  "name": "climactic action",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/climactic-action/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "delta-divergence",
+  "name": "delta divergence",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/delta-divergence/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "force-index",
+  "name": "Force Index",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/force-index/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "no-demand-no-supply-bars",
+  "name": "no-demand / no-supply bars",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/no-demand-no-supply-bars/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "periodic-vwaps",
+  "name": "periodic VWAPs",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/periodic-vwaps/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "poor-high-poor-low",
+  "name": "poor high/poor low",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/poor-high-poor-low/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "session-vwap",
+  "name": "session VWAP",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/session-vwap/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "stopping-volume",
+  "name": "stopping volume",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/stopping-volume/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "sweep-detection",
+  "name": "sweep detection",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/sweep-detection/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "tape-reading",
+  "name": "tape reading",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/tape-reading/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "value-area",
+  "name": "Value Area",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/value-area/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "value-migration",
+  "name": "value migration",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/value-migration/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "volume-at-breakout",
+  "name": "volume at breakout",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/volume-at-breakout/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "volume-flow-indicator",
+  "name": "Volume Flow Indicator",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/volume-flow-indicator/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "vsa-test-bar",
+  "name": "VSA test bar",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/vsa-test-bar/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "vwap-bands",
+  "name": "VWAP bands",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/vwap-bands/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "vwap-mean-reversion-vs-trend-regimes",
+  "name": "VWAP mean-reversion vs trend regimes",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/vwap-mean-reversion-vs-trend-regimes/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "williams-a-d",
+  "name": "Williams A/D",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/williams-a-d/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "1-2-3-reversal",
+  "name": "1-2-3 reversal",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/1-2-3-reversal/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "break-of-structure",
+  "name": "break of structure",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/break-of-structure/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "corrective-leg",
+  "name": "corrective leg",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/corrective-leg/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "dow-theory",
+  "name": "Dow Theory",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/dow-theory/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "expansion-retracement-consolidation-cycle",
+  "name": "expansion → retracement → consolidation cycle",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/expansion-retracement-consolidation-cycle/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "false-breakout",
+  "name": "false breakout",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/false-breakout/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "internal-vs-external-structure",
+  "name": "internal vs external structure",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/internal-vs-external-structure/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "measured-move",
+  "name": "measured move",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/measured-move/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "multi-timeframe-structure-alignment",
+  "name": "multi-timeframe structure alignment",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/multi-timeframe-structure-alignment/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "swing-structure-grammar",
+  "name": "swing structure grammar",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/swing-structure-grammar/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "accumulation-manipulation-distribution",
+  "name": "accumulation-manipulation-distribution",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/accumulation-manipulation-distribution/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "balanced-price-range",
+  "name": "balanced price range",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/balanced-price-range/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "breaker-block",
+  "name": "breaker block",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/breaker-block/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "bullish-bearish-order-block",
+  "name": "bullish/bearish order block",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/bullish-bearish-order-block/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "buy-side-liquidity",
+  "name": "buy-side liquidity",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/buy-side-liquidity/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "change-in-state-of-delivery",
+  "name": "change in state of delivery",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/change-in-state-of-delivery/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "consequent-encroachment",
+  "name": "consequent encroachment",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/consequent-encroachment/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "displacement",
+  "name": "displacement",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/displacement/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "draw-on-liquidity",
+  "name": "draw on liquidity",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/draw-on-liquidity/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "fair-value-gap",
+  "name": "fair value gap",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/fair-value-gap/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "fvg-behavior-rules",
+  "name": "FVG behavior rules",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/fvg-behavior-rules/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "ict-macros",
+  "name": "ICT macros",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/ict-macros/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "immediate-rebalance",
+  "name": "immediate rebalance",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/immediate-rebalance/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "implied-fvg",
+  "name": "implied FVG",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/implied-fvg/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "institutional-order-flow",
+  "name": "institutional order flow",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/institutional-order-flow/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "internal-vs-external-range-liquidity",
+  "name": "internal vs external range liquidity",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/internal-vs-external-range-liquidity/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "inversion-fvg",
+  "name": "inversion FVG",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/inversion-fvg/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "judas-swing",
+  "name": "Judas swing",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/judas-swing/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "market-maker-models",
+  "name": "market maker models",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/market-maker-models/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "model-2022",
+  "name": "Model 2022",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/model-2022/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "one-shot-one-kill",
+  "name": "one-shot-one-kill",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/one-shot-one-kill/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "optimal-trade-entry",
+  "name": "optimal trade entry",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/optimal-trade-entry/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "order-block-anatomy-and-refinement",
+  "name": "order block anatomy & refinement",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/order-block-anatomy-and-refinement/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "pd-arrays",
+  "name": "PD arrays",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/pd-arrays/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "premium-and-discount",
+  "name": "premium & discount",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/premium-and-discount/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "propulsion-block",
+  "name": "propulsion block",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/propulsion-block/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "quarterly-theory",
+  "name": "quarterly theory",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/quarterly-theory/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "reclaimed-order-block",
+  "name": "reclaimed order block",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/reclaimed-order-block/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "rejection-block",
+  "name": "rejection block",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/rejection-block/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "seek-and-destroy-profile",
+  "name": "seek & destroy profile",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/seek-and-destroy-profile/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "sell-side-liquidity",
+  "name": "sell-side liquidity",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/sell-side-liquidity/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "session-and-weekly-profiles",
+  "name": "session & weekly profiles",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/session-and-weekly-profiles/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "silver-bullet",
+  "name": "Silver Bullet",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/silver-bullet/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "smart-money-technique-divergence",
+  "name": "smart money technique divergence",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/smart-money-technique-divergence/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "standard-deviation-projections",
+  "name": "standard-deviation projections",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/standard-deviation-projections/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "trendline-liquidity",
+  "name": "trendline liquidity",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/trendline-liquidity/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "volume-imbalance",
+  "name": "volume imbalance",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/volume-imbalance/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "cause-and-effect",
+  "name": "cause & effect",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/cause-and-effect/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "markup-and-markdown",
+  "name": "markup & markdown",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/markup-and-markdown/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "nine-buying-selling-tests",
+  "name": "nine buying/selling tests",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/nine-buying-selling-tests/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "spring",
+  "name": "spring",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/spring/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "trading-range-position",
+  "name": "trading-range position",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/trading-range-position/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "wyckoff-accumulation-schematic",
+  "name": "Wyckoff accumulation schematic",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/wyckoff-accumulation-schematic/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "5-0",
+  "name": "5-0",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/5-0/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "abcd",
+  "name": "ABCD",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/abcd/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "bamm",
+  "name": "BAMM",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/bamm/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "bat",
+  "name": "Bat",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/bat/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "corrective-wave",
+  "name": "corrective wave",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/corrective-wave/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "crab",
+  "name": "Crab",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/crab/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "cypher",
+  "name": "Cypher",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/cypher/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "elliott-hard-rules",
+  "name": "Elliott hard rules",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/elliott-hard-rules/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "exotic-harmonics",
+  "name": "exotic harmonics",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/exotic-harmonics/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "harmonic-patterns",
+  "name": "harmonic patterns",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/harmonic-patterns/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "impulse",
+  "name": "impulse",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/impulse/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "neowave-logic",
+  "name": "NeoWave logic",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/neowave-logic/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "potential-reversal-zone",
+  "name": "potential reversal zone",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/potential-reversal-zone/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "prz-execution",
+  "name": "PRZ execution",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/prz-execution/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "shark",
+  "name": "Shark",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/shark/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "truncation",
+  "name": "truncation",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/truncation/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "ascending-descending-symmetrical-triangle",
+  "name": "ascending/descending/symmetrical triangle",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/ascending-descending-symmetrical-triangle/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "bart-pattern",
+  "name": "Bart pattern",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/bart-pattern/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "breakaway-gap",
+  "name": "breakaway gap",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/breakaway-gap/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "breakout-confirmation",
+  "name": "breakout confirmation",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/breakout-confirmation/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "bull-bear-flag",
+  "name": "bull/bear flag",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/bull-bear-flag/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "bullish-bearish-engulfing",
+  "name": "bullish/bearish engulfing",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/bullish-bearish-engulfing/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "candlestick-patterns",
+  "name": "candlestick patterns",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/candlestick-patterns/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "common-gap",
+  "name": "common gap",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/common-gap/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "complex-h-and-s",
+  "name": "complex H&S",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/complex-h-and-s/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "dark-cloud-cover",
+  "name": "dark cloud cover",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/dark-cloud-cover/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "diamond-top-bottom",
+  "name": "diamond top/bottom",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/diamond-top-bottom/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "doji",
+  "name": "doji",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/doji/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "double-bottom-base",
+  "name": "double-bottom base",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/double-bottom-base/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "double-top-bottom",
+  "name": "double top/bottom",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/double-top-bottom/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "gap-fill",
+  "name": "gap fill",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/gap-fill/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "hammer",
+  "name": "hammer",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/hammer/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "head-and-shoulders",
+  "name": "head & shoulders",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/head-and-shoulders/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "high-tight-flag",
+  "name": "high tight flag",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/high-tight-flag/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "high-wave-candle",
+  "name": "high-wave candle",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/high-wave-candle/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "inside-bar",
+  "name": "inside bar",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/inside-bar/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "inverse-head-and-shoulders",
+  "name": "inverse head & shoulders",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/inverse-head-and-shoulders/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "inverted-hammer",
+  "name": "inverted hammer",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/inverted-hammer/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "ipo-base",
+  "name": "IPO base",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/ipo-base/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "key-reversal",
+  "name": "key reversal",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/key-reversal/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "mat-hold",
+  "name": "mat hold",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/mat-hold/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "measured-move-up-down",
+  "name": "measured-move up/down",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/measured-move-up-down/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "morning-star",
+  "name": "morning star",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/morning-star/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "on-neck-in-neck-thrusting",
+  "name": "on-neck / in-neck / thrusting",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/on-neck-in-neck-thrusting/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "pattern-failure-statistics",
+  "name": "pattern failure statistics",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/pattern-failure-statistics/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "pennant",
+  "name": "pennant",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/pennant/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "rare-reversal-patterns",
+  "name": "rare reversal patterns",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/rare-reversal-patterns/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "rectangle",
+  "name": "rectangle",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/rectangle/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "rising-falling-three-methods",
+  "name": "rising/falling three methods",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/rising-falling-three-methods/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "rising-falling-wedge",
+  "name": "rising/falling wedge",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/rising-falling-wedge/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "rounding-top-bottom",
+  "name": "rounding top/bottom",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/rounding-top-bottom/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "shooting-star",
+  "name": "shooting star",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/shooting-star/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "spinning-top",
+  "name": "spinning top",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/spinning-top/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "three-bar-reversal",
+  "name": "three-bar reversal",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/three-bar-reversal/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "three-black-crows",
+  "name": "three black crows",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/three-black-crows/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "three-inside-up-down",
+  "name": "three inside up/down",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/three-inside-up-down/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "three-outside-up-down",
+  "name": "three outside up/down",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/three-outside-up-down/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "three-white-soldiers",
+  "name": "three white soldiers",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/three-white-soldiers/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "tri-star",
+  "name": "tri-star",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/tri-star/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "two-bar-reversal",
+  "name": "two-bar reversal",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/two-bar-reversal/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "upside-downside-tasuki-gap",
+  "name": "upside/downside tasuki gap",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/upside-downside-tasuki-gap/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "volume-signature-per-pattern",
+  "name": "volume signature per pattern",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/volume-signature-per-pattern/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "anchored-vwap-as-level",
+  "name": "anchored VWAP as level",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/anchored-vwap-as-level/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "camarilla",
+  "name": "Camarilla",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/camarilla/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "curve-position",
+  "name": "curve position",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/curve-position/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "dinapoli-levels",
+  "name": "DiNapoli levels",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/dinapoli-levels/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "fib-retracement",
+  "name": "fib retracement",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/fib-retracement/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "fib-time-tools",
+  "name": "fib time tools",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/fib-time-tools/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "golden-pocket",
+  "name": "golden pocket",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/golden-pocket/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "level-freshness-and-decay",
+  "name": "level freshness & decay",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/level-freshness-and-decay/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "level-interaction-rules",
+  "name": "level interaction rules",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/level-interaction-rules/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "pivot-points",
+  "name": "Pivot Points",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/pivot-points/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "resistance-level",
+  "name": "resistance level",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/resistance-level/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "s-r-zone",
+  "name": "S/R zone",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/s-r-zone/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "futures-roll-dates",
+  "name": "futures roll dates",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/futures-roll-dates/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "gap-rules-interaction",
+  "name": "gap rules interaction",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/gap-rules-interaction/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "january-effect",
+  "name": "January effect",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/january-effect/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "macro-event-days",
+  "name": "macro event days",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/macro-event-days/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "quarterly-earnings-season-phases",
+  "name": "quarterly earnings season phases",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/quarterly-earnings-season-phases/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "santa-claus-rally",
+  "name": "Santa Claus rally",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/santa-claus-rally/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "tax-loss-selling-season",
+  "name": "tax-loss selling season",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/tax-loss-selling-season/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "0dte-flow-effects",
+  "name": "0DTE flow effects",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/0dte-flow-effects/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "13f-concentration",
+  "name": "13F concentration",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/13f-concentration/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "alternative-sentiment-data",
+  "name": "alternative sentiment data",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/alternative-sentiment-data/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "analyst-revision-breadth",
+  "name": "analyst revision breadth",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/analyst-revision-breadth/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "breadth-thrusts",
+  "name": "breadth thrusts",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/breadth-thrusts/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "buyback-flows",
+  "name": "buyback flows",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/buyback-flows/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "credit-spreads",
+  "name": "credit spreads",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/credit-spreads/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "currency-strength-meter",
+  "name": "currency strength meter",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/currency-strength-meter/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "dark-pool-prints",
+  "name": "dark pool prints",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/dark-pool-prints/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "dxy-correlation-regimes",
+  "name": "DXY correlation regimes",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/dxy-correlation-regimes/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "equal-weight-vs-cap-weight-ratio",
+  "name": "equal-weight vs cap-weight ratio",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/equal-weight-vs-cap-weight-ratio/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "es-fair-value-basis",
+  "name": "ES fair-value basis",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/es-fair-value-basis/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "fund-flows",
+  "name": "fund flows",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/fund-flows/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "futures-basis",
+  "name": "futures basis",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/futures-basis/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "intermarket-analysis",
+  "name": "intermarket analysis",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/intermarket-analysis/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "liquidation-clusters",
+  "name": "liquidation clusters",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/liquidation-clusters/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "macro-event-playbooks",
+  "name": "macro event playbooks",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/macro-event-playbooks/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "magazine-cover-indicator",
+  "name": "magazine-cover indicator",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/magazine-cover-indicator/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "margin-debt",
+  "name": "margin debt",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/margin-debt/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "max-pain",
+  "name": "max pain",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/max-pain/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "odd-lot-activity",
+  "name": "odd-lot activity",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/odd-lot-activity/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "open-interest",
+  "name": "open interest",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/open-interest/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "real-yields",
+  "name": "real yields",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/real-yields/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "relative-rotation-graphs",
+  "name": "Relative Rotation Graphs",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/relative-rotation-graphs/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "risk-reversals",
+  "name": "risk reversals",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/risk-reversals/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "sentiment-surveys",
+  "name": "sentiment surveys",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/sentiment-surveys/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "skew-index",
+  "name": "SKEW index",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/skew-index/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "strike-walls",
+  "name": "strike walls",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/strike-walls/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "trin",
+  "name": "TRIN",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/trin/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "vanna-charm-flows",
+  "name": "vanna/charm flows",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/vanna-charm-flows/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "vix-term-structure",
+  "name": "VIX term structure",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/vix-term-structure/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "vvix",
+  "name": "VVIX",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/vvix/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "yield-curve",
+  "name": "yield curve",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/yield-curve/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "elder-safezone-stop",
+  "name": "Elder SafeZone stop",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/elder-safezone-stop/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "exchange-order-flags",
+  "name": "exchange order flags",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/exchange-order-flags/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "max-heat",
+  "name": "max heat",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/max-heat/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "portfolio-aware-sizing",
+  "name": "portfolio-aware sizing",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/portfolio-aware-sizing/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "sizing-bases",
+  "name": "sizing bases",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/sizing-bases/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "twap-vwap-pov-execution",
+  "name": "TWAP/VWAP/POV execution",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/twap-vwap-pov-execution/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "cross-instrument-composition",
+  "name": "cross-instrument composition",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/cross-instrument-composition/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "custom-indices-baskets",
+  "name": "custom indices/baskets",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/custom-indices-baskets/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "lead-lag-instrument-triggers",
+  "name": "lead-lag instrument triggers",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/lead-lag-instrument-triggers/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "line-break",
+  "name": "line break",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/line-break/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "mtf-alignment-and-confluence-scoring",
+  "name": "MTF alignment & confluence scoring",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/mtf-alignment-and-confluence-scoring/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "renko",
+  "name": "Renko",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/renko/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "exit"
+  ]
+ },
+ {
+  "slug": "top-down-analysis",
+  "name": "top-down analysis",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/top-down-analysis/",
+  "score": 8,
+  "why": [
+   "head:## How traders use it",
+   "entry"
+  ]
+ },
+ {
+  "slug": "ma-envelope",
+  "name": "MA envelope",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/ma-envelope/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "tp"
+  ]
+ },
+ {
+  "slug": "fisher-transform",
+  "name": "Fisher Transform",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/fisher-transform/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "tp"
+  ]
+ },
+ {
+  "slug": "jump-detection",
+  "name": "jump detection",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/jump-detection/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "sl"
+  ]
+ },
+ {
+  "slug": "resting-liquidity-liquidity-heatmap",
+  "name": "resting liquidity / liquidity heatmap",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/resting-liquidity-liquidity-heatmap/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "sl"
+  ]
+ },
+ {
+  "slug": "three-drives",
+  "name": "three drives",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/three-drives/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "tp"
+  ]
+ },
+ {
+  "slug": "runaway-gap",
+  "name": "runaway gap",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/runaway-gap/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "tp"
+  ]
+ },
+ {
+  "slug": "fib-clusters",
+  "name": "fib clusters",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/fib-clusters/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "tp"
+  ]
+ },
+ {
+  "slug": "cointegration",
+  "name": "cointegration",
+  "family": "statistics",
+  "url": "https://www.luxalgo.com/library/concept/cointegration/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "hodrick-prescott-filter",
+  "name": "Hodrick-Prescott filter",
+  "family": "statistics",
+  "url": "https://www.luxalgo.com/library/concept/hodrick-prescott-filter/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "pairs-trading-stack",
+  "name": "pairs trading stack",
+  "family": "statistics",
+  "url": "https://www.luxalgo.com/library/concept/pairs-trading-stack/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "percentile-rank",
+  "name": "percentile rank",
+  "family": "statistics",
+  "url": "https://www.luxalgo.com/library/concept/percentile-rank/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "probability-cones",
+  "name": "probability cones",
+  "family": "statistics",
+  "url": "https://www.luxalgo.com/library/concept/probability-cones/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "random-entry-baselines",
+  "name": "random-entry baselines",
+  "family": "statistics",
+  "url": "https://www.luxalgo.com/library/concept/random-entry-baselines/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "kelly-criterion",
+  "name": "Kelly criterion",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/kelly-criterion/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sl",
+   "sizing-not-setup"
+  ]
+ },
+ {
+  "slug": "purged-cross-validation",
+  "name": "purged cross-validation",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/purged-cross-validation/",
+  "score": 7,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "exit"
+  ]
+ },
+ {
+  "slug": "z-score",
+  "name": "z-score",
+  "family": "statistics",
+  "url": "https://www.luxalgo.com/library/concept/z-score/",
+  "score": 6,
+  "why": [
+   "head:## How traders use it",
+   "head:### What is a good z-score threshold for trading signals?"
+  ]
+ },
+ {
+  "slug": "sqn",
+  "name": "SQN",
+  "family": "validation",
+  "url": "https://www.luxalgo.com/library/concept/sqn/",
+  "score": 6,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sl"
+  ]
+ },
+ {
+  "slug": "adx-dmi-system",
+  "name": "ADX / DMI system",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/adx-dmi-system/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "andrews-pitchfork",
+  "name": "Andrews' Pitchfork",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/andrews-pitchfork/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "displaced-ma",
+  "name": "displaced MA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/displaced-ma/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "elastic-volume-weighted-ma",
+  "name": "elastic volume-weighted MA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/elastic-volume-weighted-ma/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "frama",
+  "name": "FRAMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/frama/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "hma",
+  "name": "HMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/hma/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "ichimoku-theories",
+  "name": "Ichimoku theories",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/ichimoku-theories/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "jma",
+  "name": "JMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/jma/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "kaufman-efficiency-ratio",
+  "name": "Kaufman Efficiency Ratio",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/kaufman-efficiency-ratio/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "laguerre-filter",
+  "name": "Laguerre filter",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/laguerre-filter/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "linear-regression-channel",
+  "name": "linear-regression channel",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/linear-regression-channel/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "mama-fama",
+  "name": "MAMA/FAMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/mama-fama/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "ma-of-ma",
+  "name": "MA of MA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/ma-of-ma/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "ma-ribbon",
+  "name": "MA ribbon",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/ma-ribbon/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "polynomial-regression-band",
+  "name": "polynomial regression band",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/polynomial-regression-band/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "rma",
+  "name": "RMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/rma/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "r-squared-trend-fit",
+  "name": "R-squared trend fit",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/r-squared-trend-fit/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "sma",
+  "name": "SMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/sma/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "speed-resistance-lines",
+  "name": "speed resistance lines",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/speed-resistance-lines/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "standard-error-channel",
+  "name": "standard-error channel",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/standard-error-channel/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "swiss-army-knife-filter",
+  "name": "Swiss Army Knife filter",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/swiss-army-knife-filter/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "trama",
+  "name": "TRAMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/trama/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "vertical-horizontal-filter",
+  "name": "Vertical Horizontal Filter",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/vertical-horizontal-filter/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "vidya",
+  "name": "VIDYA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/vidya/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "whittaker-henderson-smoother",
+  "name": "Whittaker–Henderson smoother",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/whittaker-henderson-smoother/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "zlema",
+  "name": "ZLEMA",
+  "family": "trend",
+  "url": "https://www.luxalgo.com/library/concept/zlema/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "adaptive-dynamic-rsi",
+  "name": "adaptive/dynamic RSI",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/adaptive-dynamic-rsi/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "adaptive-stochastic",
+  "name": "adaptive stochastic",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/adaptive-stochastic/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "apo",
+  "name": "APO",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/apo/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "awesome-oscillator",
+  "name": "Awesome Oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/awesome-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "balance-of-power",
+  "name": "Balance of Power",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/balance-of-power/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "centerline-regime",
+  "name": "centerline regime",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/centerline-regime/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "center-of-gravity",
+  "name": "Center of Gravity",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/center-of-gravity/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "chande-forecast-oscillator",
+  "name": "Chande Forecast Oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/chande-forecast-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "chande-momentum-oscillator",
+  "name": "Chande Momentum Oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/chande-momentum-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "cyber-cycle",
+  "name": "Cyber Cycle",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/cyber-cycle/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "detrended-price-oscillator",
+  "name": "Detrended Price Oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/detrended-price-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "disparity-index",
+  "name": "disparity index",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/disparity-index/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "double-stochastic",
+  "name": "double stochastic",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/double-stochastic/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "dss-bressert",
+  "name": "DSS Bressert",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/dss-bressert/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "ergodic-oscillator",
+  "name": "Ergodic oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/ergodic-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "gator-oscillator",
+  "name": "Gator oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/gator-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "impulse-macd",
+  "name": "Impulse MACD",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/impulse-macd/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "intraday-momentum-index",
+  "name": "Intraday Momentum Index",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/intraday-momentum-index/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "know-sure-thing",
+  "name": "Know Sure Thing",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/know-sure-thing/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "macd-v",
+  "name": "MACD-V",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/macd-v/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "momentum",
+  "name": "momentum",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/momentum/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "oscillator-of-oscillator",
+  "name": "oscillator of oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/oscillator-of-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "polarized-fractal-efficiency",
+  "name": "Polarized Fractal Efficiency",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/polarized-fractal-efficiency/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "psychological-line",
+  "name": "psychological line",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/psychological-line/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "qqe",
+  "name": "QQE",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/qqe/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "rainbow-oscillator",
+  "name": "Rainbow oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/rainbow-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "reflex-trendflex",
+  "name": "Reflex/Trendflex",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/reflex-trendflex/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "roc",
+  "name": "ROC",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/roc/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "roc-of-roc",
+  "name": "ROC-of-ROC",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/roc-of-roc/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "rsi-range-rules",
+  "name": "RSI range rules",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/rsi-range-rules/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "schaff-trend-cycle",
+  "name": "Schaff Trend Cycle",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/schaff-trend-cycle/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "special-k",
+  "name": "Special K",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/special-k/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "stochastic-momentum-index",
+  "name": "Stochastic Momentum Index",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/stochastic-momentum-index/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "stochastic-oscillator",
+  "name": "Stochastic Oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/stochastic-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "trix",
+  "name": "TRIX",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/trix/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "true-strength-index",
+  "name": "True Strength Index",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/true-strength-index/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "wave-trend-oscillator",
+  "name": "Wave Trend Oscillator",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/wave-trend-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "williams-percent-r",
+  "name": "Williams %R",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/williams-percent-r/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "zero-lag-macd",
+  "name": "zero-lag MACD",
+  "family": "momentum",
+  "url": "https://www.luxalgo.com/library/concept/zero-lag-macd/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "percent-b",
+  "name": "%B",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/percent-b/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "bandwidth",
+  "name": "BandWidth",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/bandwidth/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "event-driven-volatility",
+  "name": "event-driven volatility",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/event-driven-volatility/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "gap-volatility-relation",
+  "name": "gap-volatility relation",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/gap-volatility-relation/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "garman-klass-yang-zhang-hybrid",
+  "name": "Garman-Klass–Yang-Zhang hybrid",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/garman-klass-yang-zhang-hybrid/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "parkinson-estimator",
+  "name": "Parkinson estimator",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/parkinson-estimator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "projection-bands",
+  "name": "projection bands",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/projection-bands/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "range-expansion-contraction",
+  "name": "range expansion/contraction",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/range-expansion-contraction/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "rogers-satchell-estimator",
+  "name": "Rogers-Satchell estimator",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/rogers-satchell-estimator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "standard-deviation-channel-width",
+  "name": "standard-deviation channel width",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/standard-deviation-channel-width/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "the-range-indicator",
+  "name": "The Range Indicator",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/the-range-indicator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "ulcer-index",
+  "name": "Ulcer Index",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/ulcer-index/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "volatility-cones",
+  "name": "volatility cones",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/volatility-cones/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "volatility-estimators",
+  "name": "Volatility Estimators",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/volatility-estimators/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "volatility-of-volatility",
+  "name": "volatility of volatility",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/volatility-of-volatility/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "volatility-switch",
+  "name": "volatility switch",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/volatility-switch/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "weekend-overnight-volatility-profile",
+  "name": "weekend/overnight volatility profile",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/weekend-overnight-volatility-profile/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "yang-zhang-estimator",
+  "name": "Yang-Zhang estimator",
+  "family": "volatility",
+  "url": "https://www.luxalgo.com/library/concept/yang-zhang-estimator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "accumulation-distribution-line",
+  "name": "Accumulation/Distribution line",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/accumulation-distribution-line/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "balance-vs-imbalance",
+  "name": "balance vs imbalance",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/balance-vs-imbalance/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "bid-ask-imbalance",
+  "name": "bid/ask imbalance",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/bid-ask-imbalance/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "block-trades",
+  "name": "block trades",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/block-trades/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "chaikin-oscillator",
+  "name": "Chaikin Oscillator",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/chaikin-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "delta-profile",
+  "name": "delta profile",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/delta-profile/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "dom",
+  "name": "DOM",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/dom/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "execution-algo-footprints",
+  "name": "execution algo footprints",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/execution-algo-footprints/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "herrick-payoff-index",
+  "name": "Herrick Payoff Index",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/herrick-payoff-index/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "high-low-volume-nodes",
+  "name": "high/low-volume nodes",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/high-low-volume-nodes/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "intraday-intensity",
+  "name": "Intraday Intensity",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/intraday-intensity/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "klinger-volume-oscillator",
+  "name": "Klinger Volume Oscillator",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/klinger-volume-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "naked-poc",
+  "name": "naked POC",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/naked-poc/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "negative-volume-index",
+  "name": "Negative Volume Index",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/negative-volume-index/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "obv",
+  "name": "OBV",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/obv/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "obv-divergence",
+  "name": "OBV divergence",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/obv-divergence/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "order-book-imbalance",
+  "name": "order-book imbalance",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/order-book-imbalance/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "positive-volume-index",
+  "name": "Positive Volume Index",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/positive-volume-index/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "price-zone-oscillator",
+  "name": "Price Zone Oscillator",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/price-zone-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "responsive-vs-initiative-activity",
+  "name": "responsive vs initiative activity",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/responsive-vs-initiative-activity/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "rolling-vwap",
+  "name": "rolling VWAP",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/rolling-vwap/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "smart-money-index",
+  "name": "smart money index",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/smart-money-index/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "twiggs-money-flow",
+  "name": "Twiggs Money Flow",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/twiggs-money-flow/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "unfinished-auction",
+  "name": "unfinished auction",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/unfinished-auction/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "up-down-volume-ratio",
+  "name": "up/down volume ratio",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/up-down-volume-ratio/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "volume-dry-up",
+  "name": "volume dry-up",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/volume-dry-up/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "volume-profile",
+  "name": "volume profile",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/volume-profile/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "volume-zone-oscillator",
+  "name": "Volume Zone Oscillator",
+  "family": "volume-orderflow",
+  "url": "https://www.luxalgo.com/library/concept/volume-zone-oscillator/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "accumulation-vs-distribution-ranges",
+  "name": "accumulation vs distribution ranges",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/accumulation-vs-distribution-ranges/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "compression-into-level",
+  "name": "compression into level",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/compression-into-level/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "parabolic-phase",
+  "name": "parabolic phase",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/parabolic-phase/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "re-accumulation",
+  "name": "re-accumulation",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/re-accumulation/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "re-distribution",
+  "name": "re-distribution",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/re-distribution/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "strong-vs-weak-swings",
+  "name": "strong vs weak swings",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/strong-vs-weak-swings/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "swing-magnitude-filters",
+  "name": "swing magnitude filters",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/swing-magnitude-filters/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "trading-range",
+  "name": "trading range",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/trading-range/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "zigzag-structure",
+  "name": "zigzag structure",
+  "family": "market-structure",
+  "url": "https://www.luxalgo.com/library/concept/zigzag-structure/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it",
+   "head:### Is the zigzag a trading signal by itself?"
+  ]
+ },
+ {
+  "slug": "ict-time-anchors",
+  "name": "ICT time anchors",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/ict-time-anchors/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "low-resistance-vs-high-resistance-liquidity-runs",
+  "name": "low-resistance vs high-resistance liquidity runs",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/low-resistance-vs-high-resistance-liquidity-runs/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "session-liquidity",
+  "name": "session liquidity",
+  "family": "smc-ict",
+  "url": "https://www.luxalgo.com/library/concept/session-liquidity/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "absorption",
+  "name": "absorption",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/absorption/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "composite-man",
+  "name": "composite man",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/composite-man/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "effort-vs-result",
+  "name": "effort vs result",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/effort-vs-result/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "supply-and-demand",
+  "name": "supply & demand",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/supply-and-demand/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "wyckoff-wave-and-volume-studies",
+  "name": "Wyckoff wave & volume studies",
+  "family": "wyckoff",
+  "url": "https://www.luxalgo.com/library/concept/wyckoff-wave-and-volume-studies/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "anti-patterns",
+  "name": "anti-patterns",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/anti-patterns/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "combination-corrections",
+  "name": "combination corrections",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/combination-corrections/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "diagonals",
+  "name": "diagonals",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/diagonals/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "elliott-guidelines",
+  "name": "Elliott guidelines",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/elliott-guidelines/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "flat",
+  "name": "flat",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/flat/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "motive-wave",
+  "name": "motive wave",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/motive-wave/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "wave-degree-hierarchy",
+  "name": "wave degree hierarchy",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/wave-degree-hierarchy/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "wave-extension",
+  "name": "wave extension",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/wave-extension/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "zigzag",
+  "name": "zigzag",
+  "family": "elliott-harmonics",
+  "url": "https://www.luxalgo.com/library/concept/zigzag/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "broadening-formation",
+  "name": "broadening formation",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/broadening-formation/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "cup-with-handle-base",
+  "name": "cup-with-handle base",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/cup-with-handle-base/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "exhaustion-gap",
+  "name": "exhaustion gap",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/exhaustion-gap/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "flat-base",
+  "name": "flat base",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/flat-base/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "kicking",
+  "name": "kicking",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/kicking/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "marubozu",
+  "name": "marubozu",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/marubozu/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "matching-low-high",
+  "name": "matching low/high",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/matching-low-high/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "outside-bar",
+  "name": "outside bar",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/outside-bar/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "tweezer-top-bottom",
+  "name": "tweezer top/bottom",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/tweezer-top-bottom/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "weekend-gap",
+  "name": "weekend gap",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/weekend-gap/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "wide-range-bar",
+  "name": "wide-range bar",
+  "family": "patterns",
+  "url": "https://www.luxalgo.com/library/concept/wide-range-bar/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "all-time-and-52-week-extremes",
+  "name": "all-time & 52-week extremes",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/all-time-and-52-week-extremes/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "fib-projection",
+  "name": "fib projection",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/fib-projection/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "floor-pivots",
+  "name": "floor pivots",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/floor-pivots/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "monday-range",
+  "name": "Monday range",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/monday-range/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "murrey-math-levels",
+  "name": "Murrey Math levels",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/murrey-math-levels/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "overnight-and-eth-levels",
+  "name": "overnight & ETH levels",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/overnight-and-eth-levels/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "period-opens",
+  "name": "period opens",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/period-opens/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "woodie-pivots",
+  "name": "Woodie pivots",
+  "family": "levels",
+  "url": "https://www.luxalgo.com/library/concept/woodie-pivots/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "crypto-halving-cycle",
+  "name": "crypto halving cycle",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/crypto-halving-cycle/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "day-of-week-effects",
+  "name": "day-of-week effects",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/day-of-week-effects/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "defining-range",
+  "name": "defining range",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/defining-range/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "gann-time-cycles-anniversaries",
+  "name": "Gann time cycles/anniversaries",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/gann-time-cycles-anniversaries/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "hurst-cycle-analysis",
+  "name": "Hurst cycle analysis",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/hurst-cycle-analysis/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "intraday-time-of-day-effects",
+  "name": "intraday time-of-day effects",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/intraday-time-of-day-effects/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "long-horizon-calendar-cycles",
+  "name": "long-horizon calendar cycles",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/long-horizon-calendar-cycles/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "pre-holiday-drift",
+  "name": "pre-holiday drift",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/pre-holiday-drift/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "seasonality-tooling",
+  "name": "seasonality tooling",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/seasonality-tooling/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "session-high-low-statistics",
+  "name": "session high/low statistics",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/session-high-low-statistics/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "session-open-close-behaviors",
+  "name": "session open/close behaviors",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/session-open-close-behaviors/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "turn-of-month-effects",
+  "name": "turn-of-month effects",
+  "family": "time-seasonality",
+  "url": "https://www.luxalgo.com/library/concept/turn-of-month-effects/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "advance-decline-internals",
+  "name": "advance/decline internals",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/advance-decline-internals/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "cot-analysis",
+  "name": "COT analysis",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/cot-analysis/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "crypto-cycle-models",
+  "name": "crypto cycle models",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/crypto-cycle-models/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "exchange-and-stablecoin-flows",
+  "name": "exchange & stablecoin flows",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/exchange-and-stablecoin-flows/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "funding-rate",
+  "name": "funding rate",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/funding-rate/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "implied-volatility",
+  "name": "implied volatility",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/implied-volatility/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "long-short-account-ratio",
+  "name": "long/short account ratio",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/long-short-account-ratio/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "mvrv",
+  "name": "MVRV",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/mvrv/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "nvt-ratio",
+  "name": "NVT ratio",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/nvt-ratio/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "on-chain-valuation-suite",
+  "name": "on-chain valuation suite",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/on-chain-valuation-suite/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "power-law-growth-curves",
+  "name": "power-law growth curves",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/power-law-growth-curves/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "sector-rotation-model",
+  "name": "sector rotation model",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/sector-rotation-model/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it",
+   "head:### Do sector rotation strategies beat buy-and-hold?"
+  ]
+ },
+ {
+  "slug": "percent-stocks-above-20-50-200-day-ma",
+  "name": "% stocks above 20/50/200-day MA",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/percent-stocks-above-20-50-200-day-ma/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "tick-index",
+  "name": "TICK index",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/tick-index/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "whale-wallet-tracking",
+  "name": "whale-wallet tracking",
+  "family": "sentiment-breadth",
+  "url": "https://www.luxalgo.com/library/concept/whale-wallet-tracking/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "fixed-fractional",
+  "name": "fixed fractional",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/fixed-fractional/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sizing-not-setup"
+  ]
+ },
+ {
+  "slug": "fixed-ratio",
+  "name": "fixed ratio",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/fixed-ratio/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sizing-not-setup"
+  ]
+ },
+ {
+  "slug": "optimal-f",
+  "name": "optimal f",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/optimal-f/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sizing-not-setup"
+  ]
+ },
+ {
+  "slug": "risk-of-ruin",
+  "name": "risk of ruin",
+  "family": "risk-exits",
+  "url": "https://www.luxalgo.com/library/concept/risk-of-ruin/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it",
+   "entry",
+   "sizing-not-setup"
+  ]
+ },
+ {
+  "slug": "currency-adjusted-charting",
+  "name": "currency-adjusted charting",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/currency-adjusted-charting/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "kagi",
+  "name": "Kagi",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/kagi/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "point-and-figure",
+  "name": "point & figure",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/point-and-figure/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "ratio-spread-charts",
+  "name": "ratio/spread charts",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/ratio-spread-charts/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ },
+ {
+  "slug": "trend-range-classifiers",
+  "name": "trend/range classifiers",
+  "family": "meta-composition",
+  "url": "https://www.luxalgo.com/library/concept/trend-range-classifiers/",
+  "score": 5,
+  "why": [
+   "head:## How traders use it"
+  ]
+ }
+]

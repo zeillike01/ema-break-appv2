@@ -1,0 +1,852 @@
+{
+ "macd": {
+  "tot": -7.980142857142857,
+  "nt": 1700,
+  "dd": 21.995,
+  "sharpe": -2.560892857142857,
+  "best": "low_vol",
+  "worst": "trend_up",
+  "flag": "Fragile",
+  "fam": "momentum"
+ },
+ "rsi-range-rules": {
+  "tot": -2.115928571428572,
+  "nt": 547,
+  "dd": 12.635,
+  "sharpe": -0.9837857142857145,
+  "best": "neutral",
+  "worst": "trend_up",
+  "flag": "Regime-dependent",
+  "fam": "momentum"
+ },
+ "overbought-oversold": {
+  "tot": 0.23496428571428568,
+  "nt": 84,
+  "dd": 4.566,
+  "sharpe": -0.3401071428571429,
+  "best": "neutral",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "momentum"
+ },
+ "inverse-head-and-shoulders": {
+  "tot": 0.16696428571428568,
+  "nt": 133,
+  "dd": 4.288,
+  "sharpe": -0.4096071428571429,
+  "best": "ranging",
+  "worst": "low_vol",
+  "flag": "Robust",
+  "fam": "patterns"
+ },
+ "butterfly": {
+  "tot": -0.38489285714285704,
+  "nt": 66,
+  "dd": 4.628,
+  "sharpe": -0.7104999999999999,
+  "best": "ranging",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "elliott-harmonics"
+ },
+ "rsi-failure-swing": {
+  "tot": -4.1592142857142855,
+  "nt": 302,
+  "dd": 14.668,
+  "sharpe": -2.9753214285714287,
+  "best": "ranging",
+  "worst": "trend_up",
+  "flag": "Fragile",
+  "fam": "momentum"
+ },
+ "wave-trend-oscillator": {
+  "tot": -7.4476071428571435,
+  "nt": 711,
+  "dd": 17.367,
+  "sharpe": -3.650964285714287,
+  "best": "neutral",
+  "worst": "trend_up",
+  "flag": "Fragile",
+  "fam": "momentum"
+ },
+ "bullish-bearish-order-block": {
+  "tot": -6.237785714285714,
+  "nt": 1031,
+  "dd": 21.501,
+  "sharpe": -2.126642857142857,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "smc-ict"
+ },
+ "band-walk": {
+  "tot": 7.404035714285713,
+  "nt": 406,
+  "dd": 11.746,
+  "sharpe": 0.1783928571428572,
+  "best": "trend_up",
+  "worst": "trend_down",
+  "flag": "Robust",
+  "fam": "volatility"
+ },
+ "fvg-behavior-rules": {
+  "tot": -4.267500000000001,
+  "nt": 795,
+  "dd": 20.623,
+  "sharpe": -1.637178571428571,
+  "best": "trend_up",
+  "worst": "trend_down",
+  "flag": "Regime-dependent",
+  "fam": "smc-ict"
+ },
+ "break-of-structure": {
+  "tot": -10.878214285714288,
+  "nt": 2624,
+  "dd": 34.56,
+  "sharpe": -2.571214285714285,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "market-structure"
+ },
+ "wolfe-waves": {
+  "tot": 1.9634642857142859,
+  "nt": 414,
+  "dd": 7.335,
+  "sharpe": 0.8552142857142856,
+  "best": "ranging",
+  "worst": "high_vol",
+  "flag": "Robust",
+  "fam": "patterns"
+ },
+ "breaker-block": {
+  "tot": -25.467035714285714,
+  "nt": 4637,
+  "dd": 50.385,
+  "sharpe": -5.427499999999999,
+  "best": "trend_up",
+  "worst": "trend_down",
+  "flag": "Fragile",
+  "fam": "smc-ict"
+ },
+ "wyckoff-accumulation-schematic": {
+  "tot": -0.8087499999999999,
+  "nt": 41,
+  "dd": 3.591,
+  "sharpe": -1.4363214285714287,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "wyckoff"
+ },
+ "supply-and-demand-zones": {
+  "tot": -8.236821428571428,
+  "nt": 994,
+  "dd": 24.409,
+  "sharpe": -3.4368214285714296,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "levels"
+ },
+ "donchian-channels": {
+  "tot": -21.54214285714286,
+  "nt": 2387,
+  "dd": 46.285,
+  "sharpe": -4.607035714285715,
+  "best": "ranging",
+  "worst": "trend_up",
+  "flag": "Regime-dependent",
+  "fam": "volatility"
+ },
+ "elder-impulse-system": {
+  "tot": -37.41464285714285,
+  "nt": 7495,
+  "dd": 54.835,
+  "sharpe": -9.650357142857143,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "momentum"
+ },
+ "pin-bar": {
+  "tot": -18.096035714285712,
+  "nt": 1898,
+  "dd": 34.411,
+  "sharpe": -5.457857142857143,
+  "best": "low_vol",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "patterns"
+ },
+ "elder-safezone-stop": {
+  "tot": 4.094714285714286,
+  "nt": 988,
+  "dd": 19.929,
+  "sharpe": 0.04571428571428569,
+  "best": "ranging",
+  "worst": "trend_down",
+  "flag": "Robust",
+  "fam": "risk-exits"
+ },
+ "optimal-trade-entry": {
+  "tot": -13.49582142857143,
+  "nt": 1484,
+  "dd": 32.723,
+  "sharpe": -4.724464285714288,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "smc-ict"
+ },
+ "gap-and-go": {
+  "tot": 0,
+  "nt": 0,
+  "dd": 0,
+  "sharpe": 0,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "patterns"
+ },
+ "inside-bar": {
+  "tot": -18.29646428571429,
+  "nt": 2147,
+  "dd": 37.561,
+  "sharpe": -5.218107142857143,
+  "best": "low_vol",
+  "worst": "trend_up",
+  "flag": "Fragile",
+  "fam": "patterns"
+ },
+ "spring": {
+  "tot": -0.4314642857142857,
+  "nt": 41,
+  "dd": 4.48,
+  "sharpe": -0.6640714285714286,
+  "best": "ranging",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "wyckoff"
+ },
+ "cup-and-handle": {
+  "tot": 0.9053928571428572,
+  "nt": 207,
+  "dd": 6.958,
+  "sharpe": -0.1167142857142857,
+  "best": "trend_up",
+  "worst": "low_vol",
+  "flag": "Robust",
+  "fam": "patterns"
+ },
+ "supertrend": {
+  "tot": 0,
+  "nt": 0,
+  "dd": 0,
+  "sharpe": 0,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "trend"
+ },
+ "stochastic-pop": {
+  "tot": -9.372142857142858,
+  "nt": 2175,
+  "dd": 26.93,
+  "sharpe": -4.165142857142857,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "momentum"
+ },
+ "stochastic-rsi": {
+  "tot": -1.6146785714285716,
+  "nt": 1029,
+  "dd": 13.727,
+  "sharpe": -0.6130000000000001,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "momentum"
+ },
+ "gann-hilo-activator": {
+  "tot": -26.187071428571432,
+  "nt": 5354,
+  "dd": 51.672,
+  "sharpe": -4.424714285714286,
+  "best": "trend_up",
+  "worst": "trend_down",
+  "flag": "Fragile",
+  "fam": "trend"
+ },
+ "moving-average-crossovers": {
+  "tot": 12.187,
+  "nt": 652,
+  "dd": 29.252,
+  "sharpe": 0.5475357142857142,
+  "best": "ranging",
+  "worst": "low_vol",
+  "flag": "Robust",
+  "fam": "trend"
+ },
+ "double-top-bottom": {
+  "tot": -21.46892857142857,
+  "nt": 1999,
+  "dd": 43.039,
+  "sharpe": -6.022857142857142,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Regime-dependent",
+  "fam": "patterns"
+ },
+ "potential-reversal-zone": {
+  "tot": -11.333464285714284,
+  "nt": 1459,
+  "dd": 22.725,
+  "sharpe": -3.8040714285714285,
+  "best": "ranging",
+  "worst": "trend_up",
+  "flag": "Regime-dependent",
+  "fam": "elliott-harmonics"
+ },
+ "pullback": {
+  "tot": -6.080714285714286,
+  "nt": 1728,
+  "dd": 21.648,
+  "sharpe": -2.11875,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "trend"
+ },
+ "central-pivot-range": {
+  "tot": 0,
+  "nt": 0,
+  "dd": 0,
+  "sharpe": 0,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "levels"
+ },
+ "waddah-attar-explosion": {
+  "tot": -1.2925,
+  "nt": 132,
+  "dd": 25.823,
+  "sharpe": -0.48700000000000004,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "volatility"
+ },
+ "morning-star": {
+  "tot": 0,
+  "nt": 0,
+  "dd": 0,
+  "sharpe": 0,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "patterns"
+ },
+ "shark": {
+  "tot": -0.6890714285714286,
+  "nt": 393,
+  "dd": 18.002,
+  "sharpe": -0.5534285714285716,
+  "best": "trend_up",
+  "worst": "high_vol",
+  "flag": "Regime-dependent",
+  "fam": "elliott-harmonics"
+ },
+ "bull-bear-flag": {
+  "tot": 0,
+  "nt": 0,
+  "dd": 0,
+  "sharpe": 0,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "patterns"
+ },
+ "volatility-stop": {
+  "tot": 0,
+  "nt": 0,
+  "dd": 0,
+  "sharpe": 0,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "risk-exits"
+ },
+ "connors-rsi": {
+  "tot": -0.6775000000000001,
+  "nt": 64,
+  "dd": 5.557,
+  "sharpe": -1.2957142857142858,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "momentum"
+ },
+ "vwap-mean-reversion-vs-trend-regimes": {
+  "tot": -10.760464285714287,
+  "nt": 1589,
+  "dd": 32.165,
+  "sharpe": -3.324071428571428,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "volume-orderflow"
+ },
+ "rising-falling-wedge": {
+  "tot": -2.871785714285714,
+  "nt": 190,
+  "dd": 8.155,
+  "sharpe": -2.6969999999999996,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Regime-dependent",
+  "fam": "patterns"
+ },
+ "abcd": {
+  "tot": 0.5225357142857143,
+  "nt": 537,
+  "dd": 12.644,
+  "sharpe": 0.022821428571428597,
+  "best": "ranging",
+  "worst": "trend_down",
+  "flag": "Robust",
+  "fam": "elliott-harmonics"
+ },
+ "opening-range-and-orb": {
+  "tot": -10.064357142857144,
+  "nt": 1013,
+  "dd": 24.616,
+  "sharpe": -3.922321428571429,
+  "best": "high_vol",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "time-seasonality"
+ },
+ "change-of-character": {
+  "tot": -6.635821428571428,
+  "nt": 1350,
+  "dd": 36.436,
+  "sharpe": -2.1637857142857144,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "market-structure"
+ },
+ "chandelier-stop": {
+  "tot": -0.6460000000000002,
+  "nt": 784,
+  "dd": 12.746,
+  "sharpe": -1.962107142857143,
+  "best": "high_vol",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "trend"
+ },
+ "role-reversal": {
+  "tot": -12.496857142857142,
+  "nt": 1801,
+  "dd": 29.222,
+  "sharpe": -3.382928571428571,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "levels"
+ },
+ "swing-failure-pattern": {
+  "tot": -3.8858214285714285,
+  "nt": 438,
+  "dd": 12.096,
+  "sharpe": -2.500357142857143,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Regime-dependent",
+  "fam": "market-structure"
+ },
+ "retest": {
+  "tot": -10.519178571428567,
+  "nt": 1404,
+  "dd": 26.403,
+  "sharpe": -3.1715357142857132,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "trend"
+ },
+ "pattern-invalidation-stop": {
+  "tot": -12.965428571428571,
+  "nt": 1764,
+  "dd": 28.84,
+  "sharpe": -3.508892857142857,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "risk-exits"
+ },
+ "ttm-squeeze": {
+  "tot": -5.93142857142857,
+  "nt": 1069,
+  "dd": 18.64,
+  "sharpe": -2.4416428571428574,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Regime-dependent",
+  "fam": "volatility"
+ },
+ "fair-value-gap": {
+  "tot": -5.714107142857142,
+  "nt": 1411,
+  "dd": 26.042,
+  "sharpe": -1.6355357142857139,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "smc-ict"
+ },
+ "keltner-channels": {
+  "tot": 9.741,
+  "nt": 537,
+  "dd": 15.077,
+  "sharpe": 0.8667857142857143,
+  "best": "trend_up",
+  "worst": "trend_down",
+  "flag": "Regime-dependent",
+  "fam": "volatility"
+ },
+ "hikkake": {
+  "tot": -4.924535714285716,
+  "nt": 622,
+  "dd": 15.756,
+  "sharpe": -2.4894285714285713,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "patterns"
+ },
+ "bat": {
+  "tot": -0.2063214285714286,
+  "nt": 36,
+  "dd": 3.344,
+  "sharpe": -0.3650714285714285,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "elliott-harmonics"
+ },
+ "session-vwap": {
+  "tot": -47.30267857142858,
+  "nt": 6867,
+  "dd": 63.369,
+  "sharpe": -10.999857142857142,
+  "best": "low_vol",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "volume-orderflow"
+ },
+ "donchian-trend-rules": {
+  "tot": 8.320464285714285,
+  "nt": 226,
+  "dd": 14.938,
+  "sharpe": -1.0382857142857138,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Robust",
+  "fam": "trend"
+ },
+ "cypher": {
+  "tot": 0.337,
+  "nt": 31,
+  "dd": 1.914,
+  "sharpe": 0.005142857142857179,
+  "best": "trend_up",
+  "worst": "low_vol",
+  "flag": "Fragile",
+  "fam": "elliott-harmonics"
+ },
+ "regular-bullish-bearish-divergence": {
+  "tot": -10.41832142857143,
+  "nt": 1815,
+  "dd": 29.402,
+  "sharpe": -2.723607142857142,
+  "best": "neutral",
+  "worst": "trend_up",
+  "flag": "Regime-dependent",
+  "fam": "momentum"
+ },
+ "nr4-nr7-narrow-range-bars": {
+  "tot": -18.019142857142857,
+  "nt": 2376,
+  "dd": 41.132,
+  "sharpe": -4.830678571428572,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "volatility"
+ },
+ "parabolic-sar": {
+  "tot": -17.25075,
+  "nt": 2842,
+  "dd": 36.056,
+  "sharpe": -3.482428571428571,
+  "best": "low_vol",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "trend"
+ },
+ "breakout-pullback-continuation": {
+  "tot": -11.30542857142857,
+  "nt": 1627,
+  "dd": 25.873,
+  "sharpe": -3.142142857142858,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "market-structure"
+ },
+ "head-and-shoulders": {
+  "tot": -0.052250000000000005,
+  "nt": 2,
+  "dd": 1.056,
+  "sharpe": -0.1955,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "patterns"
+ },
+ "breakout": {
+  "tot": -6.850178571428571,
+  "nt": 1648,
+  "dd": 26.351,
+  "sharpe": -1.9898214285714286,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "trend"
+ },
+ "anchored-vwap": {
+  "tot": -22.816892857142854,
+  "nt": 3400,
+  "dd": 49.09,
+  "sharpe": -5.024321428571429,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "volume-orderflow"
+ },
+ "pivot-points": {
+  "tot": 0,
+  "nt": 0,
+  "dd": 0,
+  "sharpe": 0,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "levels"
+ },
+ "turtle-soup": {
+  "tot": -24.03725,
+  "nt": 2808,
+  "dd": 44.89,
+  "sharpe": -5.735892857142856,
+  "best": "neutral",
+  "worst": "trend_up",
+  "flag": "Fragile",
+  "fam": "market-structure"
+ },
+ "upthrust": {
+  "tot": -0.9351428571428572,
+  "nt": 70,
+  "dd": 3.657,
+  "sharpe": -1.4286428571428569,
+  "best": "trend_down",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "wyckoff"
+ },
+ "gartley": {
+  "tot": 0.4420714285714285,
+  "nt": 42,
+  "dd": 2.292,
+  "sharpe": 0.45725,
+  "best": "trend_down",
+  "worst": "low_vol",
+  "flag": "Regime-dependent",
+  "fam": "elliott-harmonics"
+ },
+ "halftrend": {
+  "tot": -14.755464285714288,
+  "nt": 3609,
+  "dd": 32.456,
+  "sharpe": -3.4747499999999993,
+  "best": "low_vol",
+  "worst": "trend_down",
+  "flag": "Fragile",
+  "fam": "trend"
+ },
+ "killzones": {
+  "tot": -5.4668214285714285,
+  "nt": 957,
+  "dd": 18.483,
+  "sharpe": -2.181785714285714,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "smc-ict"
+ },
+ "fib-retracement": {
+  "tot": -24.502428571428585,
+  "nt": 3658,
+  "dd": 51.217,
+  "sharpe": -5.448714285714287,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "levels"
+ },
+ "false-breakout": {
+  "tot": -5.671285714285715,
+  "nt": 391,
+  "dd": 14.259,
+  "sharpe": -3.7946428571428577,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "market-structure"
+ },
+ "mitigation-block": {
+  "tot": -6.306928571428572,
+  "nt": 823,
+  "dd": 17.925,
+  "sharpe": -2.9284642857142864,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "smc-ict"
+ },
+ "rsi-2": {
+  "tot": -3.6674285714285717,
+  "nt": 1645,
+  "dd": 19.881,
+  "sharpe": -1.8322142857142854,
+  "best": "neutral",
+  "worst": "low_vol",
+  "flag": "Regime-dependent",
+  "fam": "momentum"
+ },
+ "squeeze-release-direction": {
+  "tot": -3.669428571428571,
+  "nt": 793,
+  "dd": 13.739,
+  "sharpe": -1.7037142857142855,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Regime-dependent",
+  "fam": "volatility"
+ },
+ "golden-pocket": {
+  "tot": -24.027571428571427,
+  "nt": 3652,
+  "dd": 48.833,
+  "sharpe": -5.4707857142857135,
+  "best": "trend_up",
+  "worst": "ranging",
+  "flag": "Regime-dependent",
+  "fam": "levels"
+ },
+ "crab": {
+  "tot": 0.16075,
+  "nt": 10,
+  "dd": 2.431,
+  "sharpe": 0.1347142857142857,
+  "best": "trend_down",
+  "worst": "trend_up",
+  "flag": "Fragile",
+  "fam": "elliott-harmonics"
+ },
+ "bollinger-band-tag-reversion": {
+  "tot": -25.385535714285712,
+  "nt": 3381,
+  "dd": 47.254,
+  "sharpe": -6.750821428571429,
+  "best": "neutral",
+  "worst": "trend_up",
+  "flag": "Fragile",
+  "fam": "volatility"
+ },
+ "bullish-bearish-engulfing": {
+  "tot": -33.1915,
+  "nt": 4370,
+  "dd": 53.706,
+  "sharpe": -7.260357142857144,
+  "best": "low_vol",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "patterns"
+ },
+ "bollinger-squeeze": {
+  "tot": -0.2283214285714286,
+  "nt": 8,
+  "dd": 1.128,
+  "sharpe": -0.782,
+  "best": "trend_up",
+  "worst": "trend_down",
+  "flag": "Fragile",
+  "fam": "volatility"
+ },
+ "1-2-3-reversal": {
+  "tot": -0.5256785714285714,
+  "nt": 389,
+  "dd": 11.025,
+  "sharpe": -0.4619642857142856,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Regime-dependent",
+  "fam": "market-structure"
+ },
+ "liquidity-sweep": {
+  "tot": -1.1014285714285716,
+  "nt": 84,
+  "dd": 7.004,
+  "sharpe": -1.3487142857142858,
+  "best": "ranging",
+  "worst": "high_vol",
+  "flag": "Fragile",
+  "fam": "smc-ict"
+ },
+ "silver-bullet": {
+  "tot": -2.589357142857143,
+  "nt": 210,
+  "dd": 13.555,
+  "sharpe": -2.2768928571428573,
+  "best": "neutral",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "smc-ict"
+ },
+ "stop-and-reverse": {
+  "tot": -10.493892857142857,
+  "nt": 4132,
+  "dd": 42.571,
+  "sharpe": -1.9812857142857148,
+  "best": "neutral",
+  "worst": "trend_down",
+  "flag": "Regime-dependent",
+  "fam": "risk-exits"
+ },
+ "evening-star": {
+  "tot": 0,
+  "nt": 0,
+  "dd": 0,
+  "sharpe": 0,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "patterns"
+ }
+}
