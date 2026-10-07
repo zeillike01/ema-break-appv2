@@ -6,3 +6,7 @@ dist
 # `npx convex codegen` needs deployment credentials that CI does not have.
 # Regenerate with `npx convex dev`; the files are 24 KB and carry no secrets.
 data/memwatch.tsv
+# 4y backtest per-run curves (~1.9GB, regenerable via src/lib/luxphase2/run-4y.ts).
+# The metrics JSONs, regime breakdowns, correlation + family summary ARE committed.
+data/lab/luxalgo/results-4y/*_equity.csv
+data/lab/luxalgo/results-4y/*_trades.csv

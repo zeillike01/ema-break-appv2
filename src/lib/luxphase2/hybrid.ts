@@ -8,10 +8,15 @@ import { S1 } from "./strategies1";
 import { S2 } from "./strategies2";
 import { S3 } from "./strategies3";
 const ALL = [...S1, ...S2, ...S3];
-const POOL = ["moving-average-crossovers", "donchian-trend-rules", "band-walk", "elder-safezone-stop", "wolfe-waves"];
+// Optional argv overrides for re-runs on other datasets (defaults = Phase 2).
+// Usage: hybrid.ts [poolCsv] [resultsDir] [hybridDir] [engineConfig] [klineDir] [dedupNote]
+const POOL = (process.argv[2] ?? "moving-average-crossovers,donchian-trend-rules,band-walk,elder-safezone-stop,wolfe-waves").split(",").filter(Boolean);
 const CORE: Regime[] = ["trend_up", "trend_down", "ranging", "high_vol"];
-const RES = "data/lab/luxalgo/results";
-const HY = "data/lab/luxalgo/hybrid";
+const RES = process.argv[3] ?? "data/lab/luxalgo/results";
+const HY = process.argv[4] ?? "data/lab/luxalgo/hybrid";
+const CFG_PATH = process.argv[5] ?? "data/lab/luxalgo/cache/engine-config.json";
+const KLINE_DIR = process.argv[6] ?? "data/klines";
+const DEDUP_NOTE = process.argv[7] ?? "(band-walk/keltner 0.996 pair deduplicated to band-walk)";
 fs.mkdirSync(HY, { recursive: true });
 
 // regime return per component (sum across coins)
@@ -34,7 +39,7 @@ const defs = Object.fromEntries(ALL.map((s) => [s.slug, s]));
 fs.writeFileSync(`${HY}/hybrid_spec.md`, `# Hybrid spec (Method A — regime-switching, iteration 1)
 
 Components: ${POOL.join(", ")} — all Robust flag, >=200 trades stack-wide,
-pairwise |corr| < 0.15 (band-walk/keltner 0.996 pair deduplicated to band-walk).
+pairwise |corr| < 0.15 ${DEDUP_NOTE}.
 
 Regime mapping (top-3 pool components by stack-wide regime return):
 ${CORE.map((r) => `- ${r}: ${mapping[r].join(", ")}`).join("\n")}
@@ -51,11 +56,11 @@ void defs;
 // hybrid backtest per coin: gate component signals by regime
 import { classify } from "./engine";
 import type { Trade } from "./engine";
-const cfg = JSON.parse(fs.readFileSync("data/lab/luxalgo/cache/engine-config.json", "utf8"));
+const cfg = JSON.parse(fs.readFileSync(CFG_PATH, "utf8"));
 const allTrades: Trade[] = [];
 const perCoin: Record<string, any> = {};
 for (const coin of cfg.coins as string[]) {
-  const j = JSON.parse(fs.readFileSync(`data/klines/${coin}-1h.json`, "utf8"));
+  const j = JSON.parse(fs.readFileSync(`${KLINE_DIR}/${coin}-1h.json`, "utf8"));
   const t0 = j.time.findIndex((t: number) => t >= Date.parse(cfg.windowStart));
   let i1 = j.time.length - 1;
   while (i1 > 0 && j.time[i1] > Date.parse(cfg.windowEnd)) i1--;
