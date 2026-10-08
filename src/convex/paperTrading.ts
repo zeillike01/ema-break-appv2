@@ -25,6 +25,13 @@ import { fetchFundingRateHistory, fundingRateAtEntry } from "../lib/mexc/mexcFet
 // Book identity lives in ONE place — see src/lib/books.ts for why a duplicated
 // literal is a silent-failure hazard rather than a style preference.
 import { A_PLUS_BOOK, LAYER2_BOOK, STATS_BOOKS, WOLFE_BOOK } from "../lib/books";
+import {
+  captureRatio,
+  closeFeesUsd,
+  fundingCostUsd as fundingCostFor,
+  holdProfile,
+  snapshotExcursion,
+} from "../lib/exit-telemetry";
 import { isAPlusSetup } from "../lib/a-plus-filter";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
@@ -1064,9 +1071,15 @@ export const getWolfeAccount = query({
  *
  * Accounting mirrors the shared exit path's conventions: realizedR is the
  * gross price move in units of the trade's own stop distance (fees live in
- * totalFeesUsd, never in R), pnlUsd is net of the backtest-identical 0.05%
- * fee + 0.05% slippage per side. Balance is re-derived from the book's own
- * closed ledger so a partial run can never leave it disagreeing.
+ * totalFeesUsd, never in R), pnlUsd is net of taker-in + taker-out (the leg-A
+ * convention — aligned 2026-10-08; was 0.1%/side, which biased exit-mix P&L
+ * against this leg by ~8bps/round-trip). Balance is re-derived from the
+ * book's own closed ledger so a partial run can never leave it disagreeing.
+ *
+ * Leg-B parity telemetry (tuning plan item 1): the hourly tick computes
+ * excursion/vol/BTC/churn and passes it in; anything absent falls back to a
+ * snapshot excursion so MFE/MAE are never empty, and hold-time/funding/
+ * capture are derived here from fields the row already carries.
  */
 export const closeWolfeSignalExits = mutation({
   args: {
@@ -1076,6 +1089,20 @@ export const closeWolfeSignalExits = mutation({
         coin: v.string(),
         exitPrice: v.number(),
         exitTime: v.number(),
+        // Leg-B parity telemetry, computed by the tick (all optional —
+        // absent fields fall back below so the close still books fully).
+        mfeR: v.optional(v.number()),
+        maeR: v.optional(v.number()),
+        timeToMfe: v.optional(v.number()),
+        timeToMae: v.optional(v.number()),
+        volAtEntry: v.optional(v.number()),
+        volAtExit: v.optional(v.number()),
+        volDelta: v.optional(v.number()),
+        btcMoveDuringTrade: v.optional(v.number()),
+        ethMoveDuringTrade: v.optional(v.number()),
+        churnPctAtExit: v.optional(v.number()),
+        churnRatioAtExit: v.optional(v.number()),
+        churnTradedUsdAtExit: v.optional(v.number()),
       }),
     ),
   },
@@ -1095,9 +1122,25 @@ export const closeWolfeSignalExits = mutation({
       const move = (c.exitPrice - row.entryPrice) * dir;
       const realizedR = move / stopDist;
       const gross = move * row.sizeCoin;
-      const fees = (row.entryPrice + c.exitPrice) * row.sizeCoin * 0.001;
+      // Aligned with leg A (was 0.1%/side): taker entry + taker signal-exit.
+      const fees = closeFeesUsd(row.entryPrice, row.sizeCoin, false);
       const pnlUsd = gross - fees;
       const margin = (row.sizeCoin * row.entryPrice) / (row.leverage || 1);
+      const { barsHeld, durationBucket } = holdProfile(row.entryTime, c.exitTime);
+      // Snapshot fallback when the tick passed no excursion (older caller or
+      // empty bars): MFE/MAE are never left blank on a signal close.
+      const excursion =
+        c.mfeR != null || c.maeR != null
+          ? { mfeR: c.mfeR ?? 0, maeR: c.maeR ?? 0 }
+          : snapshotExcursion(
+              {
+                type: row.type,
+                entryPrice: row.entryPrice,
+                slPrice: row.slPrice,
+                entryTime: row.entryTime,
+              },
+              c.exitPrice,
+            );
       await ctx.db.patch(row._id, {
         status: "closed",
         exitTime: c.exitTime,
@@ -1107,6 +1150,27 @@ export const closeWolfeSignalExits = mutation({
         pnlPercent: margin > 0 ? (pnlUsd / margin) * 100 : 0,
         realizedR,
         totalFeesUsd: fees,
+        mfeR: excursion.mfeR,
+        maeR: excursion.maeR,
+        timeToMfe: c.timeToMfe,
+        timeToMae: c.timeToMae,
+        barsHeld,
+        durationBucket,
+        mfeCaptureRatio: captureRatio(realizedR, excursion.mfeR),
+        volAtEntry: c.volAtEntry,
+        volAtExit: c.volAtExit,
+        volDelta: c.volDelta,
+        btcMoveDuringTrade: c.btcMoveDuringTrade,
+        ethMoveDuringTrade: c.ethMoveDuringTrade,
+        fundingCostUsd: fundingCostFor(
+          row.entryPrice,
+          row.sizeCoin,
+          row.entryTime,
+          c.exitTime,
+        ),
+        churnPctAtExit: c.churnPctAtExit,
+        churnRatioAtExit: c.churnRatioAtExit,
+        churnTradedUsdAtExit: c.churnTradedUsdAtExit,
       });
       await foldBookStats(ctx, args.book, { pnlUsd, totalFeesUsd: fees }, 1);
       closed++;
