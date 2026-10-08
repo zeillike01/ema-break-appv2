@@ -8,6 +8,7 @@
 - levels: avgRet -62.615% · avgDD 62.905% · avgWR 20.29% · avgPF 0.492 · avgN 1918.538
 - risk-exits: avgRet -62.706% · avgDD 66.288% · avgWR 21.095% · avgPF 0.599 · avgN 2032.673
 - market-structure: avgRet -66.008% · avgDD 72.565% · avgWR 33.97% · avgPF 0.814 · avgN 1631.077
+- original: avgRet -66.256% · avgDD 75.397% · avgWR 33.179% · avgPF 1.04 · avgN 1813.938
 - momentum: avgRet -67.389% · avgDD 70.453% · avgWR 36.775% · avgPF 0.753 · avgN 1870.818
 - smc-ict: avgRet -71.006% · avgDD 73.751% · avgWR 31.72% · avgPF 0.746 · avgN 1457.436
 - time-seasonality: avgRet -87.585% · avgDD 88.856% · avgWR 33.977% · avgPF 0.763 · avgN 1290.615
