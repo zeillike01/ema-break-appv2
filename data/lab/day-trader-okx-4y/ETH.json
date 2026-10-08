@@ -1,0 +1,18 @@
+{
+ "summary": {
+  "coin": "ETH",
+  "window": "2022-08-22→2026-10-07",
+  "bars5m": 434016,
+  "evals": 102624,
+  "signals": 0,
+  "trades": 0,
+  "tradesPerWeek": 0,
+  "winRate": 0,
+  "profitFactor": 0,
+  "netPnl": 0,
+  "netR": 0,
+  "equityEnd": 10000,
+  "retPct": 0
+ },
+ "trades": []
+}

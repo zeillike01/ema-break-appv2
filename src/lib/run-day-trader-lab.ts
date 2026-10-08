@@ -26,6 +26,8 @@ const START = Date.parse(arg("start") ?? "2025-12-01T00:00:00Z");
 const END = Date.parse(arg("end") ?? "2026-09-19T00:00:00Z");
 const OUT = arg("out") ?? "data/lab/day-trader";
 const RESUME = process.argv.includes("--resume");
+const SOURCE = arg("source") ?? "mexc"; // mexc = kline-cache, okx = data/klines-okx
+const OKX_DIR = arg("okx-dir") ?? "data/klines-okx";
 const FEE = 0.0005, SLIP = 0.0005;
 const EQUITY0 = 10000;
 fs.mkdirSync(OUT, { recursive: true });
@@ -46,13 +48,27 @@ async function runCoin(coin: string) {
     console.log(`${coin}: resumed (exists, --resume)`);
     return JSON.parse(fs.readFileSync(outPath, "utf8"));
   }
-  const [b4h, b1h, b15, b5] = await Promise.all([
-    getCachedKlines(coin, "4h", { startMs: START - 120 * 4 * 3_600_000, endMs: END }),
-    getCachedKlines(coin, "1h", { startMs: START - 200 * 3_600_000, endMs: END }),
-    getCachedKlines(coin, "15m", { startMs: START - 200 * 900_000, endMs: END }),
-    getCachedKlines(coin, "5m", { startMs: START - 600 * 300_000, endMs: END }),
-  ]);
-  const c4 = b4h.map(toC), c1 = b1h.map(toC), c15 = b15.map(toC), c5 = b5.map(toC);
+  let c4: Candle[], c1: Candle[], c15: Candle[], c5: Candle[];
+  if (SOURCE === "okx") {
+    const loadOkx = (iv: string): Candle[] => {
+      const j = JSON.parse(fs.readFileSync(`${OKX_DIR}/${coin}-${iv}.json`, "utf8"));
+      const out: Candle[] = [];
+      for (let i = 0; i < j.time.length; i++) {
+        if (j.time[i] < START - 130 * 4 * 3_600_000 || j.time[i] > END) continue;
+        out.push({ time: j.time[i], open: j.open[i], high: j.high[i], low: j.low[i], close: j.close[i], volume: j.vol[i] });
+      }
+      return out;
+    };
+    c4 = loadOkx("4h"); c1 = loadOkx("1h"); c15 = loadOkx("15m"); c5 = loadOkx("5m");
+  } else {
+    const [b4h, b1h, b15, b5] = await Promise.all([
+      getCachedKlines(coin, "4h", { startMs: START - 120 * 4 * 3_600_000, endMs: END }),
+      getCachedKlines(coin, "1h", { startMs: START - 200 * 3_600_000, endMs: END }),
+      getCachedKlines(coin, "15m", { startMs: START - 200 * 900_000, endMs: END }),
+      getCachedKlines(coin, "5m", { startMs: START - 600 * 300_000, endMs: END }),
+    ]);
+    c4 = b4h.map(toC); c1 = b1h.map(toC); c15 = b15.map(toC); c5 = b5.map(toC);
+  }
   if (!c5.length || !c15.length || !c1.length || !c4.length) {
     console.log(`${coin}: missing data (4h=${c4.length} 1h=${c1.length} 15m=${c15.length} 5m=${c5.length}), skipped`);
     return null;
