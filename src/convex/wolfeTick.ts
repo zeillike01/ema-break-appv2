@@ -36,6 +36,15 @@
  * the Wolfe book by regime/session like every other book. dayOfWeek is
  * auto-filled by insertTrade; durationBucket/mfeR/maeR land at close time
  * via closeWolfeSignalExits and the shared 5-minute exit tick.
+ *
+ * SIGNAL JOURNAL (2026-10-08, spec §3+§6): EVERY evaluated fire journals
+ * a wolfeSignals row — entered or blocked (open-position / invalid-market /
+ * zero-notional / duplicate-or-open / insert-error) — with the params
+ * snapshot (stopAtrs/targetR/riskPct/universe + WOLFE_CODE_VERSION) and the
+ * same context vector an entry stores. A per-tick sweep resolves rows older
+ * than 24h with the 24h forward excursion, so skipped-setup analysis prices
+ * what the filters refused. Per-fire health (latency/skips/errors) lands in
+ * wolfeTickRuns. ADX(14) trend strength rides both the trade and the signal.
  */
 import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
@@ -46,6 +55,7 @@ import { S3 } from "../lib/luxphase2/strategies3";
 import { buildTradeEnrichment } from "./paperTrading";
 import { WOLFE_BOOK } from "../lib/books";
 import { atrPct, computeExcursion } from "../lib/exit-telemetry";
+import { adx14Of } from "../lib/trade-context";
 import { LAYER1_PAIRS } from "../lib/tracked-pairs";
 
 /**
@@ -60,6 +70,11 @@ const MIN_BARS = 260; // EMA200 + pivot lookback + margin
 const RISK_PCT = 0.01;
 const STOP_ATRS = 1; // wolfe-waves stopAtrs
 const TARGET_R = 2; // wolfe-waves targetR
+// Spec §6: bump on ANY strategy-logic change (pattern, exits, bracket,
+// universe rule). Logging/enrichment-only changes keep the version — the
+// params snapshot on each signal row already distinguishes those eras.
+const WOLFE_CODE_VERSION = "1.1";
+const VARIANT = "wolfe-v1";
 // Costs (0.05% fee + 0.05% slippage/side, backtest-identical) are booked in
 // closeWolfeSignalExits and the shared exit tick — not here.
 
@@ -68,6 +83,7 @@ const WOLFE_DEF = S3.find((s) => s.slug === "wolfe-waves");
 export const wolfeTick = action({
   args: {},
   handler: async (ctx) => {
+    const tickStart = Date.now();
     await ctx.runMutation(internal.heartbeat.record, { job: "wolfe-tick" }).catch(() => {});
     if (!WOLFE_DEF) return { scanned: 0, entered: 0, signalClosed: 0, error: "wolfe-waves def missing" };
 
@@ -246,16 +262,45 @@ export const wolfeTick = action({
           continue;
         }
       }
-      if (openByCoin.has(coin)) continue; // one position per coin; stop/TP leg stays out
-
       const wantLong = WOLFE_DEF.long(b, i, cache);
       const wantShort = !wantLong && WOLFE_DEF.short(b, i, cache);
       if (!wantLong && !wantShort) continue;
+
+      // Signal journal base (spec §3+§6): every evaluated fire is logged,
+      // entered or not. Fail-open — the journal must never block an entry.
+      const side = wantLong ? "LONG" : "SHORT";
+      const journal = (enteredSig: boolean, extra: Record<string, any> = {}) =>
+        ctx
+          .runMutation(api.paperTrading.logWolfeSignal, {
+            book: WOLFE_BOOK,
+            coin,
+            type: side,
+            signalTime: b.t[i],
+            signalPrice: b.c[i],
+            variant: VARIANT,
+            codeVersion: WOLFE_CODE_VERSION,
+            stopAtrs: STOP_ATRS,
+            targetR: TARGET_R,
+            riskPct: RISK_PCT,
+            stopDist: 0,
+            universeSize: WOLFE_COINS.length,
+            entered: enteredSig,
+            ...extra,
+          })
+          .catch(() => null);
+
+      if (openByCoin.has(coin)) {
+        // One position per coin; stop/TP leg stays out — but the fire still
+        // journals so skipped-setup analysis sees it.
+        await journal(false, { blockReason: "open-position", stopDist: 0 });
+        continue;
+      }
 
       const atr = cache.atr14[i];
       const entry = b.c[i];
       if (!(atr > 0) || !(entry > 0) || !(equity > 0)) {
         skipped.push(`${coin}: bad atr/price/equity`);
+        await journal(false, { blockReason: "invalid-market", stopDist: 0 });
         continue;
       }
       const stopD = STOP_ATRS * atr;
@@ -263,6 +308,7 @@ export const wolfeTick = action({
       const notional = Math.min(risk / (stopD / entry), 2 * equity);
       if (!(notional > 0)) {
         skipped.push(`${coin}: zero notional`);
+        await journal(false, { blockReason: "zero-notional", stopDist: stopD });
         continue;
       }
       const sizeCoin = notional / entry;
@@ -278,6 +324,15 @@ export const wolfeTick = action({
       // key stays the bar open). Fail-open: any fetch failure still books
       // the trade, minus the enrichment. Bounded cost: entries are rare
       // (~0.35/coin/day in the 4Y run), and this runs only on entry.
+      // Trend strength at decision time (spec §2): Wilder's ADX(14) off the
+      // in-hand 1H bars — zero extra fetch. Stored on the trade AND the
+      // signal row so blocked setups keep their context.
+      let adx: number | undefined;
+      try {
+        adx = adx14Of(b.h.map((h, k) => ({ high: h, low: b.l[k], close: b.c[k] })));
+      } catch {
+        adx = undefined;
+      }
       let enrich: Record<string, any> = {};
       try {
         const k15 = await fetchKlines(coin, "15m", 60).catch(() => []);
@@ -285,6 +340,19 @@ export const wolfeTick = action({
       } catch {
         enrich = {};
       }
+      const ctxFields = {
+        stopDist: stopD,
+        session: enrich.session,
+        regime: enrich.regime,
+        volPct: enrich.volPct,
+        spreadPct: enrich.spreadPct,
+        fundingRate: enrich.fundingRate,
+        btcTrendAtEntry: enrich.btcTrendAtEntry,
+        htfTrend1h: enrich.htfTrend1h,
+        atrPctAtEntry: enrich.atrPctAtEntry,
+        adx14_1h: adx,
+        volRatioAtEntry: enrich.volRatioAtEntry,
+      };
       try {
         const ok: any = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin,
@@ -297,19 +365,86 @@ export const wolfeTick = action({
           entryTime: b.t[i],
           signalTime: b.t[i],
           signalPrice: entry,
-          variant: "wolfe-v1",
+          variant: VARIANT,
           book: WOLFE_BOOK,
           ...enrich,
+          adx14_1h: adx,
         });
         if (ok) {
           entered++;
           openByCoin.set(coin, { type: wantLong ? "LONG" : "SHORT" });
+          await journal(true, ctxFields);
+        } else {
+          await journal(false, { ...ctxFields, blockReason: "duplicate-or-open" });
         }
       } catch (e) {
         errors.push(`${coin}: insert ${e instanceof Error ? e.message : "failed"}`);
+        await journal(false, { ...ctxFields, blockReason: "insert-error" });
       }
     }
 
-    return { scanned, entered, signalClosed, skipped, errors };
+    // Outcome sweep (spec §3: what price did afterward). Resolves journaled
+    // signals older than 24h — entered or blocked — with the 24h forward
+    // excursion in signal-time R units. Bounded (10/tick) and fail-open:
+    // observability must never break the trading path.
+    try {
+      const due: any[] = await ctx
+        .runQuery(api.paperTrading.getUnresolvedWolfeSignals, {
+          olderThanMs: Date.now() - 24 * 3_600_000,
+          limit: 10,
+        })
+        .catch(() => []);
+      for (const s of due) {
+        try {
+          if (!(s.stopDist > 0) || !(s.signalPrice > 0)) continue;
+          const kl = await fetchKlines(s.coin, "1h", 30, s.signalTime + 30 * 3_600_000).catch(() => []);
+          const post = kl.filter(
+            (k: any) => k.closeTime > s.signalTime && k.closeTime <= s.signalTime + 24 * 3_600_000,
+          );
+          if (post.length === 0) continue;
+          const dir = s.type !== "SHORT" ? 1 : -1;
+          const lastClose = post[post.length - 1].close;
+          const fwd = (((lastClose - s.signalPrice) * dir) / s.signalPrice) * 100;
+          const exc = computeExcursion(
+            {
+              type: s.type,
+              entryPrice: s.signalPrice,
+              slPrice: dir > 0 ? s.signalPrice - s.stopDist : s.signalPrice + s.stopDist,
+              entryTime: s.signalTime,
+            },
+            post.map((k: any) => ({ high: k.high, low: k.low, closeTime: k.closeTime })),
+          );
+          await ctx
+            .runMutation(api.paperTrading.patchWolfeSignalOutcome, {
+              id: s._id,
+              resolvedAt: Date.now(),
+              fwdReturn24hPct: +fwd.toFixed(4),
+              mfe24hR: +Math.max(0, exc.mfeR).toFixed(4),
+              mae24hR: +Math.max(0, exc.maeR).toFixed(4),
+            })
+            .catch(() => null);
+        } catch {
+          /* per-signal failure must not stall the sweep */
+        }
+      }
+    } catch {
+      /* sweep is observability */
+    }
+
+    // Tick health record (spec §4) — fail-open like the heartbeat.
+    const durationMs = Date.now() - tickStart;
+    await ctx
+      .runMutation(api.paperTrading.logWolfeTickRun, {
+        at: tickStart,
+        durationMs,
+        scanned,
+        entered,
+        signalClosed,
+        skipped,
+        errors,
+      })
+      .catch(() => {});
+
+    return { scanned, entered, signalClosed, skipped, errors, durationMs };
   },
 });

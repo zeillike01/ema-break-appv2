@@ -1196,6 +1196,126 @@ export const closeWolfeSignalExits = mutation({
   },
 });
 
+/**
+ * WOLFE SIGNAL JOURNAL (2026-10-08, spec §3+§6) — every evaluated signal,
+ * not just the trades that fired. Entered rows join 1:1 to paperTrades on
+ * (book, coin, signalTime); blocked rows carry the reason + full context.
+ * Idempotent on (book, coin, signalTime): overlapping ticks re-firing the
+ * same signal key return the existing row instead of double-logging.
+ */
+export const logWolfeSignal = mutation({
+  args: {
+    book: v.string(),
+    coin: v.string(),
+    type: v.string(),
+    signalTime: v.number(),
+    signalPrice: v.number(),
+    variant: v.string(),
+    codeVersion: v.string(),
+    stopAtrs: v.number(),
+    targetR: v.number(),
+    riskPct: v.number(),
+    stopDist: v.number(),
+    universeSize: v.number(),
+    entered: v.boolean(),
+    blockReason: v.optional(v.string()),
+    session: v.optional(v.string()),
+    regime: v.optional(v.string()),
+    volPct: v.optional(v.number()),
+    spreadPct: v.optional(v.number()),
+    fundingRate: v.optional(v.number()),
+    btcTrendAtEntry: v.optional(v.string()),
+    htfTrend1h: v.optional(v.string()),
+    atrPctAtEntry: v.optional(v.number()),
+    adx14_1h: v.optional(v.number()),
+    volRatioAtEntry: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const { book, coin, signalTime, ...rest } = args as any;
+    const dup = await ctx.db
+      .query("wolfeSignals")
+      .withIndex("by_book", (q) => q.eq("book", book))
+      .filter((q) => q.and(q.eq(q.field("coin"), coin), q.eq(q.field("signalTime"), signalTime)))
+      .first();
+    if (dup) return dup._id;
+    return await ctx.db.insert("wolfeSignals", { book, coin, signalTime, ...rest });
+  },
+});
+
+/** Sweeper-filled 24h forward outcome for a signal row (spec §3: what price
+ * did afterward). Patched by the tick's own sweep — never blocks entries. */
+export const patchWolfeSignalOutcome = mutation({
+  args: {
+    id: v.id("wolfeSignals"),
+    resolvedAt: v.number(),
+    fwdReturn24hPct: v.number(),
+    mfe24hR: v.number(),
+    mae24hR: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get(args.id);
+    if (!row || row.resolvedAt != null) return false;
+    await ctx.db.patch(args.id, {
+      resolvedAt: args.resolvedAt,
+      fwdReturn24hPct: args.fwdReturn24hPct,
+      mfe24hR: args.mfe24hR,
+      mae24hR: args.mae24hR,
+    });
+    return true;
+  },
+});
+
+export const getUnresolvedWolfeSignals = query({
+  args: { olderThanMs: v.number(), limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const all = await ctx.db
+      .query("wolfeSignals")
+      .withIndex("by_book", (q) => q.eq("book", "wolfe"))
+      .collect();
+    return all
+      .filter((s: any) => s.resolvedAt == null && s.signalTime < args.olderThanMs)
+      .sort((a: any, b: any) => a.signalTime - b.signalTime)
+      .slice(0, args.limit ?? 20);
+  },
+});
+
+export const getWolfeSignals = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const all = await ctx.db
+      .query("wolfeSignals")
+      .withIndex("by_book", (q) => q.eq("book", "wolfe"))
+      .collect();
+    return all
+      .sort((a: any, b: any) => b.signalTime - a.signalTime)
+      .slice(0, args.limit ?? 30);
+  },
+});
+
+/** Per-fire tick health record (spec §4): latency, coverage, skips, errors. */
+export const logWolfeTickRun = mutation({
+  args: {
+    at: v.number(),
+    durationMs: v.number(),
+    scanned: v.number(),
+    entered: v.number(),
+    signalClosed: v.number(),
+    skipped: v.array(v.string()),
+    errors: v.array(v.string()),
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.insert("wolfeTickRuns", args);
+  },
+});
+
+export const getWolfeTickRuns = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const all = await ctx.db.query("wolfeTickRuns").collect();
+    return all.sort((a: any, b: any) => b.at - a.at).slice(0, args.limit ?? 10);
+  },
+});
+
 /** Refill the Layer 2 paper account (2026-09-09). Paper is the unfiltered
  *  data-gathering instrument, so a drawdown can burn the balance down to
  *  dust-sized positions; this tops the balance back up WITHOUT wiping the
@@ -1479,6 +1599,7 @@ export const insertTrade = mutation({
     spreadPct: v.optional(v.number()),
     volRatioAtEntry: v.optional(v.number()),
     atrPctAtEntry: v.optional(v.number()),
+    adx14_1h: v.optional(v.number()),
     btcTrendAtEntry: v.optional(v.string()),
     btcChange1h: v.optional(v.number()),
     btcSlopeRaw: v.optional(v.number()),
@@ -2245,6 +2366,7 @@ export const patchTradeFields = mutation({
     tradeId: v.id("paperTrades"),
     volRatioAtEntry: v.optional(v.number()),
     atrPctAtEntry: v.optional(v.number()),
+    adx14_1h: v.optional(v.number()),
     btcTrendAtEntry: v.optional(v.string()),
     btcChange1h: v.optional(v.number()),
     btcSlopeRaw: v.optional(v.number()),
