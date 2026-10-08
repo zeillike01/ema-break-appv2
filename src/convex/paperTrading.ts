@@ -2280,6 +2280,11 @@ export const patchTradeFields = mutation({
     spreadPct: v.optional(v.number()),
     durationBucket: v.optional(v.string()),
     mfeCaptureRatio: v.optional(v.number()),
+    // Excursion backfill (2026-10-08): legacy signal-exit rows that closed
+    // before leg-B parity never got mfeR/maeR. Same columns closeTrade
+    // writes — patch-only, never read by any gate.
+    mfeR: v.optional(v.number()),
+    maeR: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const updates: Record<string, any> = {};

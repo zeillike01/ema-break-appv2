@@ -28,6 +28,14 @@
  *     DELIBERATELY leaves the 4Y backtest's 13-coin evidence basis — coins
  *     outside it have no in-sample record, so the forward record is the
  *     only evidence for them. BTC excluded (user request).
+ *
+ * ENTRY ENRICHMENT (2026-10-08): entries carry the shared
+ * buildTradeEnrichment record (session, regime, vol/spread/funding,
+ * btcTrendAtEntry, htfTrend1h, imbalance, pairVsBtc1h, volRatioAtEntry) —
+ * the same columns the layer2 engine writes, so the trade miner can cut
+ * the Wolfe book by regime/session like every other book. dayOfWeek is
+ * auto-filled by insertTrade; durationBucket/mfeR/maeR land at close time
+ * via closeWolfeSignalExits and the shared 5-minute exit tick.
  */
 import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
@@ -35,6 +43,7 @@ import { fetchKlines } from "../lib/mexc/mexcFetchers";
 import { buildCache } from "../lib/luxphase2/engine";
 import type { Bars } from "../lib/luxphase2/indicators";
 import { S3 } from "../lib/luxphase2/strategies3";
+import { buildTradeEnrichment } from "./paperTrading";
 import { WOLFE_BOOK } from "../lib/books";
 import { atrPct, computeExcursion } from "../lib/exit-telemetry";
 import { LAYER1_PAIRS } from "../lib/tracked-pairs";
@@ -259,6 +268,23 @@ export const wolfeTick = action({
       const sizeCoin = notional / entry;
       const sl = wantLong ? entry - stopD : entry + stopD;
       const tp = wantLong ? entry + TARGET_R * stopD : entry - TARGET_R * stopD;
+      // ENTRY ENRICHMENT (2026-10-08): the trade miner buckets by session /
+      // regime / btcTrend / htfTrend / funding / spread / volRatio / atr, but
+      // Wolfe rows carried none of them — every Wolfe cut came back
+      // "unknown". Same buildTradeEnrichment the layer2 engine spreads into
+      // insertTrade, so column semantics match across books (regime = 4H
+      // EMA50 slope; session = UTC-hour bucket). Anchored at the signal-bar
+      // CLOSE (the true decision moment; the stored signalTime idempotency
+      // key stays the bar open). Fail-open: any fetch failure still books
+      // the trade, minus the enrichment. Bounded cost: entries are rare
+      // (~0.35/coin/day in the 4Y run), and this runs only on entry.
+      let enrich: Record<string, any> = {};
+      try {
+        const k15 = await fetchKlines(coin, "15m", 60).catch(() => []);
+        enrich = await buildTradeEnrichment(coin, k15, b.t[i] + 3_600_000);
+      } catch {
+        enrich = {};
+      }
       try {
         const ok: any = await ctx.runMutation(api.paperTrading.insertTrade, {
           coin,
@@ -270,8 +296,10 @@ export const wolfeTick = action({
           leverage: 1,
           entryTime: b.t[i],
           signalTime: b.t[i],
+          signalPrice: entry,
           variant: "wolfe-v1",
           book: WOLFE_BOOK,
+          ...enrich,
         });
         if (ok) {
           entered++;

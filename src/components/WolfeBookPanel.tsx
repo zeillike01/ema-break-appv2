@@ -10,10 +10,13 @@
  * Stats are derived from the closed ledger with the same maths as the A+
  * panel so cross-book reads stay comparable.
  */
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { FlaskConical, Waves } from "lucide-react";
+import { BarChart3, FlaskConical, ListOrdered, Waves } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { WolfeAdvancedView } from "@/components/WolfeAdvancedView";
+import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 
 type ClosedRow = {
   realizedR?: number;
@@ -67,6 +70,17 @@ function metrics(trades: ClosedRow[]): BookMetrics {
 
 const f2 = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : "—");
 
+/** Compact price format across magnitudes (BTC 5-fig vs sub-cent alts). */
+const fPx = (v: unknown) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "—";
+  const a = Math.abs(n);
+  if (a >= 1000) return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  if (a >= 100) return n.toFixed(2);
+  if (a >= 1) return n.toFixed(4);
+  return n.toFixed(6);
+};
+
 function Stat({ label, value, tone = "default" }: { label: string; value: string; tone?: "good" | "bad" | "default" }) {
   return (
     <div className="rounded-2xl border border-white/70 bg-white/45 px-4 py-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
@@ -83,7 +97,55 @@ function Stat({ label, value, tone = "default" }: { label: string; value: string
   );
 }
 
+const TABS = [
+  { key: "trades", label: "Trades", icon: ListOrdered },
+  { key: "data", label: "Advanced Data", icon: BarChart3 },
+] as const;
+
+type TabKey = (typeof TABS)[number]["key"];
+
 export function WolfeBookPanel() {
+  const [view, setView] = useState<TabKey>("trades");
+
+  return (
+    <div className="space-y-4">
+      {/* Segmented view switch — same styling as Layer2Panel */}
+      <div className="flex w-fit items-center gap-1.5 rounded-2xl border border-white/70 bg-white/40 p-1 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
+        {TABS.map(({ key, label, icon: Icon }) => {
+          const active = view === key;
+          return (
+            <button
+              key={key}
+              onClick={() => setView(key)}
+              className={cn(
+                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-all duration-200",
+                active
+                  ? "border border-white/80 bg-white/85 text-slate-900 shadow-[inset_0_1px_1px_rgba(255,255,255,1),0_2px_8px_-2px_rgba(15,23,42,0.08)]"
+                  : "border border-transparent text-slate-500 hover:text-slate-800 hover:bg-white/30",
+              )}
+            >
+              <Icon className="size-3.5" />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {view === "trades" && (
+        <InlineErrorBoundary label="Trades">
+          <WolfeTradesTab />
+        </InlineErrorBoundary>
+      )}
+      {view === "data" && (
+        <InlineErrorBoundary label="Advanced Data">
+          <WolfeAdvancedView />
+        </InlineErrorBoundary>
+      )}
+    </div>
+  );
+}
+
+function WolfeTradesTab() {
   const wolfeTrades = useQuery(api.paperTrading.getBookTrades, { book: "wolfe" });
   const account = useQuery(api.paperTrading.getWolfeAccount);
   const ensureStats = useMutation(api.paperTrading.ensureBookStats);
@@ -157,6 +219,8 @@ export function WolfeBookPanel() {
                 <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">
                   <th className="py-2 pr-4 font-semibold">Coin</th>
                   <th className="py-2 pr-4 font-semibold">Side</th>
+                  <th className="py-2 pr-4 font-semibold">Entry</th>
+                  <th className="py-2 pr-4 font-semibold">Exit px</th>
                   <th className="py-2 pr-4 font-semibold">Exit</th>
                   <th className="py-2 pr-4 font-semibold">R</th>
                   <th className="py-2 font-semibold">P&L $</th>
@@ -167,6 +231,8 @@ export function WolfeBookPanel() {
                   <tr key={idx} className="border-t border-slate-100">
                     <td className="py-2 pr-4 font-semibold">{String(t.coin ?? "—")}</td>
                     <td className="py-2 pr-4">{String(t.type ?? "—")}</td>
+                    <td className="py-2 pr-4 tabular-nums">{fPx(t.entryPrice)}</td>
+                    <td className="py-2 pr-4 tabular-nums">{fPx(t.exitPrice)}</td>
                     <td className="py-2 pr-4 text-slate-500">{String(t.reason ?? "—")}</td>
                     <td className="py-2 pr-4">{f2(Number(t.realizedR))}R</td>
                     <td className="py-2">${f2(Number(t.pnlUsd))}</td>
