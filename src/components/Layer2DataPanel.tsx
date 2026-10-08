@@ -69,7 +69,20 @@ interface TradeRow {
   churnTradedUsdAtEntry?: number;
 }
 
-export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | null; loading?: boolean }) {
+export function Layer2DataPanel({
+  trades,
+  loading = false,
+  // Wolfe book reuse (2026-10-08): Wolfe rows carry no longScore/shortScore,
+  // so the Score Correlation card would read "0 trades" — hide it there.
+  // Defaults keep the Layer 2 tab pixel-identical.
+  hideScores = false,
+  bookLabel = "Layer 2",
+}: {
+  trades: any[] | null;
+  loading?: boolean;
+  hideScores?: boolean;
+  bookLabel?: string;
+}) {
   // History is passed in from Layer2Panel's on-demand cache — this panel
   // no longer keeps its own full-book subscription (was a duplicate of the
   // panel's, re-reading 400+ rows on every trade change).
@@ -298,7 +311,7 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
       <GlassCard className="p-6 text-center">
         <Layers className="size-8 text-slate-300 mx-auto mb-2" />
         <p className="text-xs text-slate-400">
-          No closed Layer 2 trades to analyze yet.
+          No closed {bookLabel} trades to analyze yet.
         </p>
       </GlassCard>
     );
@@ -383,7 +396,8 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
         </div>
       </GlassCard>
 
-      {/* ── Score Correlation ── */}
+      {/* ── Score Correlation (hidden where rows carry no scores) ── */}
+      {!hideScores && (
       <GlassCard className="p-4">
         <div className="flex items-center gap-2 mb-3">
           <Shield className="size-4 text-indigo-500" />
@@ -406,6 +420,7 @@ export function Layer2DataPanel({ trades, loading = false }: { trades: any[] | n
           </div>
         </div>
       </GlassCard>
+      )}
 
       {/* ── Session Performance ── */}
       <GlassCard className="p-4">
