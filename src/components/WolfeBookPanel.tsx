@@ -2,7 +2,7 @@
  * WOLFE BOOK PANEL — the forward record for the wolfe-waves strategy.
  *
  * This book trades the luxphase2 `wolfe-waves` StratDef forward on 1H bars
- * (hourly wolfe tick, 13-coin frozen universe, 1xATR stop / 2R target /
+ * (hourly wolfe tick, Layer-1 universe ex-BTC, 1xATR stop / 2R target /
  * SMA20 signal exits). It is not a layer2 derivative and shares no signal
  * path with the other books — the only number that matters is whether the
  * forward record rhymes with the 4Y backtest (+177.5% avg/coin, Sharpe 1.55).
@@ -119,7 +119,7 @@ export function WolfeBookPanel() {
         </div>
         <p className="mt-2 max-w-3xl text-xs leading-relaxed text-slate-500">
           Trades the backtested <span className="font-semibold text-slate-700">wolfe-waves</span> pattern
-          forward on 1H bars (hourly tick, frozen 13-coin universe, 1xATR stop / 2R target / SMA20 exits).
+          forward on 1H bars (hourly tick, Layer-1 universe ex-BTC, 1xATR stop / 2R target / SMA20 exits).
           Backtest baseline: <span className="font-semibold text-slate-700">+177.5% avg/coin, Sharpe 1.55</span> over
           2022–2026. The live-book decision is gated on 1–2 weeks of the record below
           (WOLFE_BOOK_JOURNAL.md) — balance:{" "}

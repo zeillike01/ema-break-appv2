@@ -15,8 +15,11 @@ thing; the two cannot drift.
 
 ## Mechanics (deviations from the backtest are fenced here, not in the spec)
 
-- **Universe:** frozen 13 backtested coins (BTC, ETH, SOL, ADA, INJ, JASMY,
-  AVAX, DOT, DOGE, LINK, XRP, ZEC, SHIB). Never extend — the evidence basis.
+- **Universe (from 2026-10-08):** Layer-1 universe ex-BTC (30 coins,
+  derived from `LAYER1_PAIRS` — adds/removes flow through automatically).
+  Before: frozen 13 backtested coins incl. BTC. The expansion deliberately
+  leaves the 4Y evidence basis — non-backtested coins are judged on the
+  forward record alone. Ledger reset to empty + $150 on the same date.
 - **Bracket:** 1xATR(14) stop, 2R fixed target, 1% risk/trade, 2x-equity
   notional cap, leverage 1 — the backtest's own numbers.
 - **Entries:** signal-bar close, not next-bar-open (the tick runs :13 past
@@ -36,8 +39,8 @@ thing; the two cannot drift.
 
 Open the Wolfe Waves tab. Compare against the backtest baseline, not against
 zero: WR ~44%, PF ~1.2–1.4, R/trade ≈ +0.1–0.2R, expectancy positive across regimes.
-With ~4–5 signals/day stack-wide, two weeks ≈ 60–70 trades — enough to check
-the shape (win rate, exit mix, BTC behavior) but thin for PF. Red flags that
+With ~10 signals/day stack-wide on the 30-coin universe, two weeks ≈ 140
+trades — enough to check the shape (win rate, exit mix) but thin for PF. Red flags that
 abort the live decision: WR < 35%, signal exits > 60% of closes (would mean
 the SMA20 leg dominates live in a way it didn't in-sample), or any
 two consecutive stop-outs on the same coin (pattern-break regime).
