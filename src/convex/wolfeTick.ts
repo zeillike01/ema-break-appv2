@@ -36,6 +36,7 @@ import { buildCache } from "../lib/luxphase2/engine";
 import type { Bars } from "../lib/luxphase2/indicators";
 import { S3 } from "../lib/luxphase2/strategies3";
 import { WOLFE_BOOK } from "../lib/books";
+import { atrPct, computeExcursion } from "../lib/exit-telemetry";
 import { LAYER1_PAIRS } from "../lib/tracked-pairs";
 
 /**
@@ -76,6 +77,9 @@ export const wolfeTick = action({
     let signalClosed = 0;
     const skipped: string[] = [];
     const errors: string[] = [];
+    // L1 strategy-state cache for exit-time churn reads — filled lazily,
+    // only when a signal close actually fires (zero cost otherwise).
+    let l1ByCoin: Map<string, any> | null = null;
 
     for (const coin of WOLFE_COINS) {
       let klines: any[] = [];
@@ -122,9 +126,108 @@ export const wolfeTick = action({
           : WOLFE_DEF.exitShort(b, i, cache);
         if (exitHit) {
           try {
+            // Leg-B parity telemetry (tuning plan item 1): excursion + vol
+            // from the in-hand 1H bars (zero extra fetch — coarser than leg
+            // A's 15m walk; comparable via the shared helper, not identical
+            // resolution). BTC/ETH drift + L1 churn resolve lazily, only on
+            // a close, and fail open to undefined.
+            const bars1h = b.h.map((h, k) => ({
+              high: h,
+              low: b.l[k],
+              closeTime: b.t[k] + 3_600_000,
+            }));
+            const excursion = computeExcursion(
+              {
+                type: open.type,
+                entryPrice: open.entryPrice,
+                slPrice: open.slPrice,
+                entryTime: open.entryTime,
+              },
+              bars1h,
+            );
+            const volAtExit = atrPct(b.h, b.l, b.c);
+            let volAtEntry: number | undefined;
+            let volDelta: number | undefined;
+            const entryIdx = b.t.findIndex((t) => t === open.entryTime);
+            if (entryIdx >= 14) {
+              volAtEntry = atrPct(
+                b.h.slice(0, entryIdx + 1),
+                b.l.slice(0, entryIdx + 1),
+                b.c.slice(0, entryIdx + 1),
+              );
+              if (volAtEntry != null && volAtExit != null) {
+                volDelta = +(volAtExit - volAtEntry).toFixed(4);
+              }
+            }
+            let btcMoveDuringTrade: number | undefined;
+            let ethMoveDuringTrade: number | undefined;
+            try {
+              const tradeHours = Math.max(
+                2,
+                Math.ceil((b.t[i] - open.entryTime) / 3_600_000),
+              );
+              const n = Math.min(tradeHours + 2, 100);
+              const [btcK, ethK] = await Promise.all([
+                fetchKlines("BTC", "1h", n).catch(() => []),
+                fetchKlines("ETH", "1h", n).catch(() => []),
+              ]);
+              if (btcK.length >= 2) {
+                btcMoveDuringTrade = +(
+                  ((btcK[btcK.length - 1].close - btcK[0].close) /
+                    btcK[0].close) *
+                  100
+                ).toFixed(4);
+              }
+              if (ethK.length >= 2) {
+                ethMoveDuringTrade = +(
+                  ((ethK[ethK.length - 1].close - ethK[0].close) /
+                    ethK[0].close) *
+                  100
+                ).toFixed(4);
+              }
+            } catch {
+              /* fail-open: close still books without market context */
+            }
+            let churnPctAtExit: number | undefined;
+            let churnRatioAtExit: number | undefined;
+            let churnTradedUsdAtExit: number | undefined;
+            try {
+              if (!l1ByCoin) {
+                l1ByCoin = new Map<string, any>();
+                const states: any[] = await ctx.runQuery(
+                  api.strategyEngine.getAllStrategyStates,
+                  {},
+                );
+                for (const s of states) l1ByCoin.set(s.pair, s);
+              }
+              const l1 = l1ByCoin.get(coin);
+              churnPctAtExit = l1?.churnPct;
+              churnRatioAtExit = l1?.churnRatio;
+              churnTradedUsdAtExit = l1?.churnTradedUsd;
+            } catch {
+              /* fail-open: same rule as leg A */
+            }
             const r: any = await ctx.runMutation(api.paperTrading.closeWolfeSignalExits, {
               book: WOLFE_BOOK,
-              closes: [{ coin, exitPrice: b.c[i], exitTime: b.t[i] }],
+              closes: [
+                {
+                  coin,
+                  exitPrice: b.c[i],
+                  exitTime: b.t[i],
+                  mfeR: excursion.mfeR,
+                  maeR: excursion.maeR,
+                  timeToMfe: excursion.timeToMfe,
+                  timeToMae: excursion.timeToMae,
+                  volAtEntry,
+                  volAtExit,
+                  volDelta,
+                  btcMoveDuringTrade,
+                  ethMoveDuringTrade,
+                  churnPctAtExit,
+                  churnRatioAtExit,
+                  churnTradedUsdAtExit,
+                },
+              ],
             });
             signalClosed += r?.closed ?? 0;
             openByCoin.delete(coin);

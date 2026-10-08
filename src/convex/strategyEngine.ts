@@ -37,6 +37,14 @@ import { SCALE_OUT_POLICY, advanceShadowLive } from "../lib/shadow-book";
 import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
 import { clampRiskPct } from "../lib/costs";
 import {
+  computeExcursion,
+  snapshotExcursion,
+  closeFeesUsd,
+  fundingCostUsd as fundingCostFor,
+  holdProfile,
+  captureRatio,
+} from "../lib/exit-telemetry";
+import {
   DEFAULT_CONFIG,
   type SignalResult,
   type StrategyConfig,
@@ -2404,8 +2412,6 @@ export const resolveLayer2Exits = action({
     }
 
     const now = Date.now();
-    const TAKER_FEE = 0.0006; // 0.06% taker fee
-    const MAKER_FEE = 0.0002; // 0.02% maker fee
 
     // ── Shadow book advance ──
     // Pure state machine, priced off the SAME ticker map the real exits use.
@@ -2507,13 +2513,11 @@ export const resolveLayer2Exits = action({
       if (exitReason) {
         // True excursion profile over the trade's FULL life — bar-based, not
         // a ticker snapshot, and not a fixed ~30h window (long holds ran past
-        // it, clipping their early-life peaks). Deep klines are fetched ONCE
+        // it, clipping their early-life peaks). Shared helper
+        // (src/lib/exit-telemetry.ts) — the same function leg B uses, so
+        // MFE/MAE compare across exit legs. Deep klines are fetched ONCE
         // per pair, only now that a close is actually happening.
         const risk = Math.abs(trade.entryPrice - trade.slPrice);
-        let mfeR = 0;
-        let maeR = 0;
-        let timeToMfe: number | undefined;
-        let timeToMae: number | undefined;
         let k15 = deepKlineMap.get(trade.coin);
         if (risk > 0 && !k15) {
           let pending = deepFetching.get(trade.coin);
@@ -2532,47 +2536,38 @@ export const resolveLayer2Exits = action({
           k15 = await pending;
           if (k15.length > 0) deepKlineMap.set(trade.coin, k15);
         }
-        if (risk > 0 && k15 && k15.length > 0) {
-          let barIdx = 0;
-          for (const bar of k15) {
-            if (bar.closeTime <= trade.entryTime) continue;
-            const fav = isLong
-              ? (bar.high - trade.entryPrice) / risk
-              : (trade.entryPrice - bar.low) / risk;
-            const adv = isLong
-              ? (trade.entryPrice - bar.low) / risk
-              : (bar.high - trade.entryPrice) / risk;
-            if (fav > mfeR) {
-              mfeR = fav;
-              timeToMfe = barIdx;
-            }
-            if (adv > maeR) {
-              maeR = adv;
-              timeToMae = barIdx;
-            }
-            barIdx++;
-          }
-          mfeR = Math.max(0, mfeR);
-          maeR = Math.max(0, maeR);
-        } else if (risk > 0) {
-          // Fallback: snapshot excursion if full-life klines are unavailable
-          const favMove = isLong
-            ? (price - trade.entryPrice) / risk
-            : (trade.entryPrice - price) / risk;
-          const advMove = isLong
-            ? (trade.entryPrice - price) / risk
-            : (price - trade.entryPrice) / risk;
-          mfeR = Math.max(0, favMove);
-          maeR = Math.max(0, advMove);
-        }
+        const excursion =
+          risk > 0 && k15 && k15.length > 0
+            ? computeExcursion(
+                {
+                  type: trade.type,
+                  entryPrice: trade.entryPrice,
+                  slPrice: trade.slPrice,
+                  entryTime: trade.entryTime,
+                },
+                k15,
+              )
+            : risk > 0
+              ? snapshotExcursion(
+                  {
+                    type: trade.type,
+                    entryPrice: trade.entryPrice,
+                    slPrice: trade.slPrice,
+                    entryTime: trade.entryTime,
+                  },
+                  price,
+                )
+              : { mfeR: 0, maeR: 0 };
+        const { mfeR, maeR, timeToMfe, timeToMae } = excursion;
 
-        // Calculate PnL with fees
+        // Calculate PnL with fees (shared leg-A convention — see exit-telemetry).
         const side = isLong ? 1 : -1;
         const notional = trade.entryPrice * trade.sizeCoin;
-        const entryFee = notional * TAKER_FEE; // entry was market (taker)
-        const exitFeePct = exitReason === "Take Profit" ? MAKER_FEE : TAKER_FEE;
-        const exitFee = notional * exitFeePct;
-        const totalFees = entryFee + exitFee;
+        const totalFees = closeFeesUsd(
+          trade.entryPrice,
+          trade.sizeCoin,
+          exitReason === "Take Profit",
+        );
         const grossPnl = (exitPrice - trade.entryPrice) * trade.sizeCoin * side;
         const pnlUsd = grossPnl - totalFees;
         const marginUsd = notional / (trade.leverage || 50);
@@ -2581,11 +2576,10 @@ export const resolveLayer2Exits = action({
         // Compute realized R
         const move = isLong ? exitPrice - trade.entryPrice : trade.entryPrice - exitPrice;
         const realizedR = risk > 0 ? move / risk : 0;
-        const barsHeld = Math.round((now - trade.entryTime) / 900_000);
-        const durationBucket = barsHeld <= 4 ? "fast" : barsHeld <= 16 ? "medium" : "slow";
+        const { barsHeld, durationBucket } = holdProfile(trade.entryTime, now);
 
         // MFE capture ratio: how much of the max favorable move did we capture?
-        const mfeCaptureRatio = mfeR > 0 ? +(realizedR / mfeR).toFixed(4) : undefined;
+        const mfeCaptureRatio = captureRatio(realizedR, mfeR);
 
         // Entry slippage: difference between signal price and fill price
         const entrySlippageBps = trade.signalPrice && trade.signalPrice > 0
@@ -2628,10 +2622,13 @@ export const resolveLayer2Exits = action({
           if (ethK.length >= 2) ethMoveDuringTrade = +((ethK[ethK.length - 1].close - ethK[0].close) / ethK[0].close * 100).toFixed(4);
         } catch { /* optional */ }
 
-        // Funding cost (8h windows)
-        const held8hWindows = Math.floor((now - trade.entryTime) / (8 * 3_600_000));
-        const FUNDING_COST_PER_8H = 0.0001; // 0.01% per 8h
-        const fundingCostUsd = held8hWindows * FUNDING_COST_PER_8H * notional;
+        // Funding cost (8h windows) — shared helper, same convention.
+        const fundingCostUsd = fundingCostFor(
+          trade.entryPrice,
+          trade.sizeCoin,
+          trade.entryTime,
+          now,
+        );
 
         // Depth churn at the moment of exit. Pairs with churnPctAtEntry so
         // the delta across the trade's life is derivable — which is the
