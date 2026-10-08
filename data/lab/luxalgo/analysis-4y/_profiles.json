@@ -39,6 +39,16 @@
   "flag": "Fragile",
   "fam": "momentum"
  },
+ "orig-squeeze-expansion": {
+  "tot": -97.19546153846153,
+  "nt": 46599,
+  "dd": 99.938,
+  "sharpe": -2.4734615384615384,
+  "best": "ranging",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "original"
+ },
  "wave-trend-oscillator": {
   "tot": -75.78630769230769,
   "nt": 10836,
@@ -88,6 +98,16 @@
   "worst": "neutral",
   "flag": "Fragile",
   "fam": "patterns"
+ },
+ "orig-adx-donchian": {
+  "tot": -3.5874615384615396,
+  "nt": 546,
+  "dd": 59.179,
+  "sharpe": -0.6606923076923076,
+  "best": "trend_up",
+  "worst": "high_vol",
+  "flag": "Fragile",
+  "fam": "original"
  },
  "spring": {
   "tot": -9.612692307692306,
@@ -248,6 +268,16 @@
   "worst": "neutral",
   "flag": "Fragile",
   "fam": "levels"
+ },
+ "orig-range-fade": {
+  "tot": -81.46476923076924,
+  "nt": 11532,
+  "dd": 97.21,
+  "sharpe": -2.6043846153846153,
+  "best": "trend_up",
+  "worst": "neutral",
+  "flag": "Fragile",
+  "fam": "original"
  },
  "opening-range-and-orb": {
   "tot": -87.58546153846156,
@@ -509,6 +539,16 @@
   "flag": "Robust",
   "fam": "patterns"
  },
+ "orig-psar-chandelier": {
+  "tot": -53.568999999999996,
+  "nt": 21684,
+  "dd": 92.817,
+  "sharpe": -0.5861538461538462,
+  "best": "ranging",
+  "worst": "trend_down",
+  "flag": "Fragile",
+  "fam": "original"
+ },
  "connors-rsi": {
   "tot": -8.530076923076923,
   "nt": 1075,
@@ -538,6 +578,16 @@
   "worst": "neutral",
   "flag": "Fragile",
   "fam": "patterns"
+ },
+ "orig-harmonic-pullback": {
+  "tot": -95.46246153846154,
+  "nt": 37545,
+  "dd": 99.821,
+  "sharpe": -4.606692307692308,
+  "best": "trend_down",
+  "worst": "ranging",
+  "flag": "Fragile",
+  "fam": "original"
  },
  "supertrend": {
   "tot": 0,

@@ -7,6 +7,14 @@
   "avg_profit_factor": 0.753,
   "avg_num_trades": 1870.818
  },
+ "original": {
+  "runs": 65,
+  "avg_total_return_pct": -66.256,
+  "avg_max_drawdown_pct": 75.397,
+  "avg_win_rate_pct": 33.179,
+  "avg_profit_factor": 1.04,
+  "avg_num_trades": 1813.938
+ },
  "volatility": {
   "runs": 117,
   "avg_total_return_pct": -55.808,

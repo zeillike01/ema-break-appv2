@@ -1,6 +1,6 @@
 # LuxAlgo Strategy Specs
 
-85 backtest-ready specs extracted from the LuxAlgo Library MCP server (https://mcp.luxalgo.com/mcp).
+90 backtest-ready specs: 85 extracted from the LuxAlgo Library MCP server (https://mcp.luxalgo.com/mcp) + 5 original strategies designed from 4Y findings (Bonus §1, family `original`).
 
 | Filename | Strategy | Family | Tier | Direction | Confidence |
 |---|---|---|---|---|---|
@@ -89,3 +89,8 @@
 | wyckoff__spring.md | spring | wyckoff | Tier 1 | Both | explicit |
 | wyckoff__upthrust.md | upthrust | wyckoff | Tier 1 | Both | explicit |
 | wyckoff__wyckoff-accumulation-schematic.md | Wyckoff accumulation schematic | wyckoff | Tier 1 | Long | explicit |
+| original__orig-harmonic-pullback.md | Harmonic Pullback + RSI-2 Stretch | original | Tier 1 | Both | explicit |
+| original__orig-adx-donchian.md | ADX-Gated Donchian Breakout | original | Tier 1 | Both | explicit |
+| original__orig-range-fade.md | Ranging Bollinger Fade | original | Tier 1 | Both | explicit |
+| original__orig-squeeze-expansion.md | Squeeze Expansion Breakout | original | Tier 1 | Both | explicit |
+| original__orig-psar-chandelier.md | PSAR Entry, Chandelier Trail | original | Tier 1 | Both | explicit |

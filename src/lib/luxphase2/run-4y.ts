@@ -10,6 +10,7 @@ import { buildCache, classify, backtest, metrics, WARMUP, FEE, SLIP, RISK, type 
 import { S1 } from "./strategies1";
 import { S2 } from "./strategies2";
 import { S3 } from "./strategies3";
+import { S4 } from "./strategies4";
 
 const arg = (n: string) => {
   const h = process.argv.find((a) => a.startsWith(`--${n}=`));
@@ -26,7 +27,7 @@ const RESUME = process.argv.includes("--resume");
 const COINS4Y = ["BTC", "ETH", "SOL", "ADA", "INJ", "JASMY", "AVAX", "DOT", "DOGE", "LINK", "XRP", "ZEC", "SHIB"];
 fs.mkdirSync(RES, { recursive: true });
 fs.mkdirSync(REG, { recursive: true });
-const GROUPS: Record<string, any[]> = { s1: S1, s2: S2, s3: S3, all: [...S1, ...S2, ...S3] };
+const GROUPS: Record<string, any[]> = { s1: S1, s2: S2, s3: S3, s4: S4, orig: S4, all: [...S1, ...S2, ...S3] };
 
 function loadCoin(coin: string): Bars {
   const j = JSON.parse(fs.readFileSync(`${CACHE}/${coin}-1h.json`, "utf8"));

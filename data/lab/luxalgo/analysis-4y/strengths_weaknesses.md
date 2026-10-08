@@ -32,6 +32,13 @@ Window 2022-08-22T07:00:00.000Z -> 2026-10-07T19:00:00.000Z, 13 coins (BTC, ETH,
 - Strengths: survives high-volatility bars
 - Weaknesses: loses in both trend directions; bleeds in ranges; deep drawdowns (worst 76%)
 
+### orig-squeeze-expansion (original) — Fragile
+- Avg return/coin: -97.20% · trades: 46599 · worst-coin DD: 99.9% · avg Sharpe: -2.47
+- Best regime: ranging (ret 1254.8%, WR 27.3%, n=20463) · Worst: neutral (ret -232.5%, WR 28.0%, n=12717)
+- Best coin: SOL (Sharpe -1.565) · Worst: BTC (Sharpe -4.555)
+- Strengths: earns in trending-down markets; holds up while ranging; survives high-volatility bars
+- Weaknesses: deep drawdowns (worst 100%)
+
 ### wave-trend-oscillator (momentum) — Fragile
 - Avg return/coin: -75.79% · trades: 10836 · worst-coin DD: 92.7% · avg Sharpe: -1.98
 - Best regime: neutral (ret 389.3%, WR 48.5%, n=1531) · Worst: trend_down (ret -829.6%, WR 39.9%, n=4441)
@@ -66,6 +73,13 @@ Window 2022-08-22T07:00:00.000Z -> 2026-10-07T19:00:00.000Z, 13 coins (BTC, ETH,
 - Best coin: XRP (Sharpe 0) · Worst: DOT (Sharpe 0)
 - Strengths: contained drawdowns
 - Weaknesses: loses in both trend directions; bleeds in ranges; bleeds in high volatility; thin sample (0 trades stack-wide)
+
+### orig-adx-donchian (original) — Fragile
+- Avg return/coin: -3.59% · trades: 546 · worst-coin DD: 59.2% · avg Sharpe: -0.66
+- Best regime: trend_up (ret 492.6%, WR 1.7%, n=240) · Worst: high_vol (ret -309.8%, WR 0.0%, n=57)
+- Best coin: AVAX (Sharpe 0.454) · Worst: SOL (Sharpe -3.895)
+- Strengths: earns in trending-up markets
+- Weaknesses: bleeds in ranges; bleeds in high volatility; deep drawdowns (worst 59%)
 
 ### spring (wyckoff) — Regime-dependent
 - Avg return/coin: -9.61% · trades: 666 · worst-coin DD: 20.8% · avg Sharpe: -0.53
@@ -178,6 +192,13 @@ Window 2022-08-22T07:00:00.000Z -> 2026-10-07T19:00:00.000Z, 13 coins (BTC, ETH,
 - Best coin: DOT (Sharpe -0.882) · Worst: BTC (Sharpe -4.522)
 - Strengths: earns in trending-up markets; earns in trending-down markets; holds up while ranging; survives high-volatility bars
 - Weaknesses: deep drawdowns (worst 97%)
+
+### orig-range-fade (original) — Fragile
+- Avg return/coin: -81.46% · trades: 11532 · worst-coin DD: 97.2% · avg Sharpe: -2.60
+- Best regime: trend_up (ret 0.0%, WR —%, n=0) · Worst: neutral (ret -643.4%, WR 36.0%, n=1998)
+- Best coin: INJ (Sharpe -1.253) · Worst: BTC (Sharpe -4.836)
+- Strengths: none identified
+- Weaknesses: loses in both trend directions; bleeds in ranges; bleeds in high volatility; deep drawdowns (worst 97%)
 
 ### opening-range-and-orb (time-seasonality) — Fragile
 - Avg return/coin: -87.59% · trades: 16778 · worst-coin DD: 98.3% · avg Sharpe: -2.21
@@ -361,6 +382,13 @@ Window 2022-08-22T07:00:00.000Z -> 2026-10-07T19:00:00.000Z, 13 coins (BTC, ETH,
 - Strengths: earns in trending-up markets; earns in trending-down markets; holds up while ranging; survives high-volatility bars
 - Weaknesses: deep drawdowns (worst 31%)
 
+### orig-psar-chandelier (original) — Fragile
+- Avg return/coin: -53.57% · trades: 21684 · worst-coin DD: 92.8% · avg Sharpe: -0.59
+- Best regime: ranging (ret 859.5%, WR 29.3%, n=7462) · Worst: trend_down (ret -85.2%, WR 29.2%, n=3949)
+- Best coin: ETH (Sharpe 0.173) · Worst: BTC (Sharpe -1.645)
+- Strengths: earns in trending-up markets; holds up while ranging; survives high-volatility bars
+- Weaknesses: deep drawdowns (worst 93%)
+
 ### connors-rsi (momentum) — Regime-dependent
 - Avg return/coin: -8.53% · trades: 1075 · worst-coin DD: 27.8% · avg Sharpe: -0.35
 - Best regime: neutral (ret 150.2%, WR 44.2%, n=509) · Worst: trend_down (ret -39.2%, WR 28.4%, n=88)
@@ -381,6 +409,13 @@ Window 2022-08-22T07:00:00.000Z -> 2026-10-07T19:00:00.000Z, 13 coins (BTC, ETH,
 - Best coin: DOT (Sharpe -2.641) · Worst: BTC (Sharpe -7.33)
 - Strengths: holds up while ranging; survives high-volatility bars
 - Weaknesses: loses in both trend directions; deep drawdowns (worst 100%)
+
+### orig-harmonic-pullback (original) — Fragile
+- Avg return/coin: -95.46% · trades: 37545 · worst-coin DD: 99.8% · avg Sharpe: -4.61
+- Best regime: trend_down (ret 388.1%, WR 56.9%, n=6641) · Worst: ranging (ret -68.3%, WR 54.7%, n=13895)
+- Best coin: JASMY (Sharpe -2.398) · Worst: BTC (Sharpe -7.866)
+- Strengths: earns in trending-up markets; earns in trending-down markets; survives high-volatility bars
+- Weaknesses: bleeds in ranges; deep drawdowns (worst 100%)
 
 ### supertrend (trend) — Fragile
 - Avg return/coin: 0.00% · trades: 0 · worst-coin DD: 0.0% · avg Sharpe: 0.00
