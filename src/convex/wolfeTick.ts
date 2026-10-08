@@ -24,7 +24,10 @@
  *     dedupe make re-runs and overlapping ticks idempotent.
  *   - No cooldown tracker (layer2-only instrument); Wolfe signals are rare
  *     (~0.35/coin/day in the 4Y run) and one-position-per-coin suffices.
- *   - Universe frozen to the 13 backtested coins — the evidence basis.
+ *   - Universe mirrors Layer 1 minus BTC (user request 2026-10-08): this
+ *     DELIBERATELY leaves the 4Y backtest's 13-coin evidence basis — coins
+ *     outside it have no in-sample record, so the forward record is the
+ *     only evidence for them. BTC excluded (user request).
  */
 import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
@@ -33,12 +36,14 @@ import { buildCache } from "../lib/luxphase2/engine";
 import type { Bars } from "../lib/luxphase2/indicators";
 import { S3 } from "../lib/luxphase2/strategies3";
 import { WOLFE_BOOK } from "../lib/books";
+import { LAYER1_PAIRS } from "../lib/tracked-pairs";
 
-/** Frozen to the 4Y backtest universe — the evidence basis. Do not extend. */
-const WOLFE_COINS: readonly string[] = [
-  "BTC", "ETH", "SOL", "ADA", "INJ", "JASMY", "AVAX",
-  "DOT", "DOGE", "LINK", "XRP", "ZEC", "SHIB",
-];
+/**
+ * Layer-1 universe minus BTC — derived, so layer1 adds/removes flow through
+ * automatically (30 coins as of 2026-10-08). Stops/targets on delisted
+ * coins still resolve via the shared book-agnostic 5-minute exit tick.
+ */
+const WOLFE_COINS: readonly string[] = LAYER1_PAIRS.filter((c) => c !== "BTC");
 
 const KLINE_BARS = 400;
 const MIN_BARS = 260; // EMA200 + pivot lookback + margin
