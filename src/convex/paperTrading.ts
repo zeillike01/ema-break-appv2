@@ -24,7 +24,7 @@ import { excursionR } from "../lib/trade-analytics";
 import { fetchFundingRateHistory, fundingRateAtEntry } from "../lib/mexc/mexcFetchers";
 // Book identity lives in ONE place — see src/lib/books.ts for why a duplicated
 // literal is a silent-failure hazard rather than a style preference.
-import { A_PLUS_BOOK, LAYER2_BOOK, STATS_BOOKS } from "../lib/books";
+import { A_PLUS_BOOK, LAYER2_BOOK, STATS_BOOKS, WOLFE_BOOK } from "../lib/books";
 import { isAPlusSetup } from "../lib/a-plus-filter";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
@@ -1021,6 +1021,12 @@ export const ensureAplusAccount = mutation({
   handler: async (ctx) => ensureBookAccountRecord(ctx, A_PLUS_BOOK),
 });
 
+/** The Wolfe Waves paper book's own account (balance = start + its own closed P&L). */
+export const ensureWolfeAccount = mutation({
+  args: {},
+  handler: async (ctx) => ensureBookAccountRecord(ctx, WOLFE_BOOK),
+});
+
 /** The Layer 2 book's own account (balance = start + its own closed P&L). */
 export const getLayer2Account = query({
   args: {},
@@ -1039,6 +1045,91 @@ export const getAplusAccount = query({
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", A_PLUS_BOOK))
       .first(),
+});
+
+/** The Wolfe Waves paper book's own account. */
+export const getWolfeAccount = query({
+  args: {},
+  handler: async (ctx) =>
+    ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", WOLFE_BOOK))
+      .first(),
+});
+
+/**
+ * Close open Wolfe book positions on SMA20 signal exits, computed by the
+ * hourly wolfe tick (which already holds the closed 1H bars — mutations
+ * cannot fetch, so the tick decides and this only books).
+ *
+ * Accounting mirrors the shared exit path's conventions: realizedR is the
+ * gross price move in units of the trade's own stop distance (fees live in
+ * totalFeesUsd, never in R), pnlUsd is net of the backtest-identical 0.05%
+ * fee + 0.05% slippage per side. Balance is re-derived from the book's own
+ * closed ledger so a partial run can never leave it disagreeing.
+ */
+export const closeWolfeSignalExits = mutation({
+  args: {
+    book: v.string(),
+    closes: v.array(
+      v.object({
+        coin: v.string(),
+        exitPrice: v.number(),
+        exitTime: v.number(),
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    let closed = 0;
+    for (const c of args.closes) {
+      const row = await ctx.db
+        .query("paperTrades")
+        .withIndex("by_book_status_coin", (q) =>
+          q.eq("book", args.book).eq("status", "open").eq("coin", c.coin),
+        )
+        .first();
+      if (!row || !(c.exitPrice > 0)) continue;
+      const dir = row.type === "SHORT" ? -1 : 1;
+      const stopDist = Math.abs(row.entryPrice - row.slPrice);
+      if (!(stopDist > 0) || !(row.sizeCoin > 0)) continue;
+      const move = (c.exitPrice - row.entryPrice) * dir;
+      const realizedR = move / stopDist;
+      const gross = move * row.sizeCoin;
+      const fees = (row.entryPrice + c.exitPrice) * row.sizeCoin * 0.001;
+      const pnlUsd = gross - fees;
+      const margin = (row.sizeCoin * row.entryPrice) / (row.leverage || 1);
+      await ctx.db.patch(row._id, {
+        status: "closed",
+        exitTime: c.exitTime,
+        exitPrice: c.exitPrice,
+        reason: "signal",
+        pnlUsd,
+        pnlPercent: margin > 0 ? (pnlUsd / margin) * 100 : 0,
+        realizedR,
+        totalFeesUsd: fees,
+      });
+      await foldBookStats(ctx, args.book, { pnlUsd, totalFeesUsd: fees }, 1);
+      closed++;
+    }
+    if (closed > 0) {
+      const acct = await ctx.db
+        .query("paperAccount")
+        .withIndex("by_name", (q) => q.eq("name", args.book))
+        .first();
+      if (acct) {
+        const allClosed = await ctx.db
+          .query("paperTrades")
+          .withIndex("by_book_status", (q) =>
+            q.eq("book", args.book).eq("status", "closed"),
+          )
+          .collect();
+        await ctx.db.patch(acct._id, {
+          balance: bookSeedBalance(START_BALANCE, allClosed),
+        });
+      }
+    }
+    return { closed };
+  },
 });
 
 /** Refill the Layer 2 paper account (2026-09-09). Paper is the unfiltered

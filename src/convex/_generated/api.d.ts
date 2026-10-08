@@ -38,6 +38,7 @@ import type * as reset from "../reset.js";
 import type * as strategyEngine from "../strategyEngine.js";
 import type * as ubiCache from "../ubiCache.js";
 import type * as users from "../users.js";
+import type * as wolfeTick from "../wolfeTick.js";
 
 import type {
   ApiFromModules,
@@ -76,6 +77,7 @@ declare const fullApi: ApiFromModules<{
   strategyEngine: typeof strategyEngine;
   ubiCache: typeof ubiCache;
   users: typeof users;
+  wolfeTick: typeof wolfeTick;
 }>;
 
 /**

@@ -1,0 +1,179 @@
+/**
+ * WOLFE TICK — hourly forward test of the luxphase2 `wolfe-waves` strategy.
+ *
+ * Runs the EXACT backtested definition (S3 `wolfe-waves`: 5-pivot Wolfe
+ * pattern + 1-3 trendline break, SMA20-cross exits, 1xATR stop, 2R target)
+ * against closed 1H MEXC bars and books paper trades under the `wolfe` tag.
+ * Reusing the StratDef object (not a re-implementation) is the whole point:
+ * the forward record tests the thing the 4Y backtest measured, and any
+ * future change to the shared definition changes both together.
+ *
+ * Entry/exit split (mutations cannot fetch, so this action decides):
+ *   - SMA20 signal exits are evaluated here at the last closed bar and
+ *     booked via closeWolfeSignalExits (patched close + stats fold).
+ *   - Stops/targets resolve on the shared 5-minute exit tick, which is
+ *     book-agnostic (STATS_BOOKS) and needs no per-book logic. Wolfe rows
+ *     carry no trail fields, so the r-lock pass skips them and they keep
+ *     the backtest's fixed 2R bracket under ticker-sampled stops.
+ *
+ * DEVIATIONS FROM THE BACKTEST (all conservative, all documented):
+ *   - Entry price is the signal-bar close, not next-bar-open (the tick runs
+ *     :13 past the hour; the open is 13 minutes gone). Same fill for the
+ *     SMA20 exit leg.
+ *   - insertTrade's per-(book,coin) open lock + (book,coin,signalTime)
+ *     dedupe make re-runs and overlapping ticks idempotent.
+ *   - No cooldown tracker (layer2-only instrument); Wolfe signals are rare
+ *     (~0.35/coin/day in the 4Y run) and one-position-per-coin suffices.
+ *   - Universe frozen to the 13 backtested coins — the evidence basis.
+ */
+import { action } from "./_generated/server";
+import { api, internal } from "./_generated/api";
+import { fetchKlines } from "../lib/mexc/mexcFetchers";
+import { buildCache } from "../lib/luxphase2/engine";
+import type { Bars } from "../lib/luxphase2/indicators";
+import { S3 } from "../lib/luxphase2/strategies3";
+import { WOLFE_BOOK } from "../lib/books";
+
+/** Frozen to the 4Y backtest universe — the evidence basis. Do not extend. */
+const WOLFE_COINS: readonly string[] = [
+  "BTC", "ETH", "SOL", "ADA", "INJ", "JASMY", "AVAX",
+  "DOT", "DOGE", "LINK", "XRP", "ZEC", "SHIB",
+];
+
+const KLINE_BARS = 400;
+const MIN_BARS = 260; // EMA200 + pivot lookback + margin
+const RISK_PCT = 0.01;
+const STOP_ATRS = 1; // wolfe-waves stopAtrs
+const TARGET_R = 2; // wolfe-waves targetR
+// Costs (0.05% fee + 0.05% slippage/side, backtest-identical) are booked in
+// closeWolfeSignalExits and the shared exit tick — not here.
+
+const WOLFE_DEF = S3.find((s) => s.slug === "wolfe-waves");
+
+export const wolfeTick = action({
+  args: {},
+  handler: async (ctx) => {
+    await ctx.runMutation(internal.heartbeat.record, { job: "wolfe-tick" }).catch(() => {});
+    if (!WOLFE_DEF) return { scanned: 0, entered: 0, signalClosed: 0, error: "wolfe-waves def missing" };
+
+    const acct: any = await ctx
+      .runMutation(api.paperTrading.ensureWolfeAccount, {})
+      .catch(() => null);
+    const equity = acct && acct.balance > 0 ? acct.balance : 150;
+
+    const opens: any[] = await ctx
+      .runQuery(api.paperTrading.getOpenBookTrades, { book: WOLFE_BOOK })
+      .catch(() => []);
+    const openByCoin = new Map(opens.map((t: any) => [t.coin, t]));
+
+    let scanned = 0;
+    let entered = 0;
+    let signalClosed = 0;
+    const skipped: string[] = [];
+    const errors: string[] = [];
+
+    for (const coin of WOLFE_COINS) {
+      let klines: any[] = [];
+      try {
+        klines = await fetchKlines(coin, "1h", KLINE_BARS);
+      } catch (e) {
+        errors.push(`${coin}: klines ${e instanceof Error ? e.message : "fetch failed"}`);
+        continue;
+      }
+      if (klines.length < MIN_BARS) {
+        skipped.push(`${coin}: only ${klines.length}/${MIN_BARS} bars`);
+        continue;
+      }
+      const b: Bars = {
+        t: klines.map((k) => k.openTime),
+        o: klines.map((k) => k.open),
+        h: klines.map((k) => k.high),
+        l: klines.map((k) => k.low),
+        c: klines.map((k) => k.close),
+        v: klines.map((k) => k.volume ?? 0),
+      };
+      // fetchKlines excludes the live candle; the newest bar is closed.
+      const i = b.c.length - 1;
+      const ageMin = (Date.now() - b.t[i]) / 60_000;
+      if (ageMin > 120) {
+        skipped.push(`${coin}: newest bar ${ageMin.toFixed(0)}m old`);
+        continue;
+      }
+      scanned++;
+      let cache;
+      try {
+        cache = buildCache(b);
+      } catch (e) {
+        errors.push(`${coin}: cache ${e instanceof Error ? e.message : "failed"}`);
+        continue;
+      }
+
+      // Signal exits first (SMA20 cross at the closed bar, booked at its close).
+      const open = openByCoin.get(coin);
+      if (open) {
+        const dirLong = open.type !== "SHORT";
+        const exitHit = dirLong
+          ? WOLFE_DEF.exitLong(b, i, cache)
+          : WOLFE_DEF.exitShort(b, i, cache);
+        if (exitHit) {
+          try {
+            const r: any = await ctx.runMutation(api.paperTrading.closeWolfeSignalExits, {
+              book: WOLFE_BOOK,
+              closes: [{ coin, exitPrice: b.c[i], exitTime: b.t[i] }],
+            });
+            signalClosed += r?.closed ?? 0;
+            openByCoin.delete(coin);
+          } catch (e) {
+            errors.push(`${coin}: signal-close ${e instanceof Error ? e.message : "failed"}`);
+          }
+          continue;
+        }
+      }
+      if (openByCoin.has(coin)) continue; // one position per coin; stop/TP leg stays out
+
+      const wantLong = WOLFE_DEF.long(b, i, cache);
+      const wantShort = !wantLong && WOLFE_DEF.short(b, i, cache);
+      if (!wantLong && !wantShort) continue;
+
+      const atr = cache.atr14[i];
+      const entry = b.c[i];
+      if (!(atr > 0) || !(entry > 0) || !(equity > 0)) {
+        skipped.push(`${coin}: bad atr/price/equity`);
+        continue;
+      }
+      const stopD = STOP_ATRS * atr;
+      const risk = equity * RISK_PCT;
+      const notional = Math.min(risk / (stopD / entry), 2 * equity);
+      if (!(notional > 0)) {
+        skipped.push(`${coin}: zero notional`);
+        continue;
+      }
+      const sizeCoin = notional / entry;
+      const sl = wantLong ? entry - stopD : entry + stopD;
+      const tp = wantLong ? entry + TARGET_R * stopD : entry - TARGET_R * stopD;
+      try {
+        const ok: any = await ctx.runMutation(api.paperTrading.insertTrade, {
+          coin,
+          type: wantLong ? "LONG" : "SHORT",
+          entryPrice: entry,
+          slPrice: sl,
+          tpPrice: tp,
+          sizeCoin,
+          leverage: 1,
+          entryTime: b.t[i],
+          signalTime: b.t[i],
+          variant: "wolfe-v1",
+          book: WOLFE_BOOK,
+        });
+        if (ok) {
+          entered++;
+          openByCoin.set(coin, { type: wantLong ? "LONG" : "SHORT" });
+        }
+      } catch (e) {
+        errors.push(`${coin}: insert ${e instanceof Error ? e.message : "failed"}`);
+      }
+    }
+
+    return { scanned, entered, signalClosed, skipped, errors };
+  },
+});
