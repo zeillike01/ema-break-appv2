@@ -148,6 +148,7 @@ const schema = defineSchema(
       // ── Tier 1 enrichment (logged at entry for mining) ──
       volRatioAtEntry: v.optional(v.number()),   // volume spike magnitude (bar vol / 20-SMA)
       atrPctAtEntry: v.optional(v.number()),     // ATR(14) as % of price at entry (raw volatility)
+      adx14_1h: v.optional(v.number()),          // Wilder's ADX(14) on 1H at entry (trend strength)
       btcTrendAtEntry: v.optional(v.string()),   // "up" | "down" | "chop" — BTC 1h EMA slope
       btcChange1h: v.optional(v.number()),       // BTC 1h % change at entry time
       btcSlopeRaw: v.optional(v.number()),      // raw EMA20 slope (for re-deriving percentile buckets)
@@ -1307,6 +1308,60 @@ const schema = defineSchema(
       lastRunAt: v.number(),  // when that tick last STARTED, ms epoch
       runs: v.number(),       // total starts seen since the table was created
     }).index("by_job", ["job"]),
+
+    // ── WOLFE SIGNAL JOURNAL (2026-10-08) ───────────────────────────────
+    // One row per wolfe-waves signal the hourly tick EVALUATED, whether or
+    // not it became a trade. Entered signals join 1:1 to paperTrades on
+    // (book, coin, signalTime); blocked ones carry the block reason plus the
+    // same market-context vector an entry would have stored, so filter
+    // analysis prices the setups we skipped, not just the ones we took.
+    // Outcome (24h forward excursion) is filled by the tick's own sweeper;
+    // unresolved rows older than 36h are simply left for the next sweep.
+    wolfeSignals: defineTable({
+      book: v.string(),                    // "wolfe"
+      coin: v.string(),
+      type: v.string(),                    // "LONG" | "SHORT"
+      signalTime: v.number(),              // signal-bar OPEN (== trade signalTime key)
+      signalPrice: v.number(),             // signal-bar close (== fill when entered)
+      variant: v.string(),                 // strategy variant, e.g. "wolfe-v1"
+      codeVersion: v.string(),             // WOLFE_CODE_VERSION — bump on any strategy change
+      stopAtrs: v.number(),                // stop distance in ATR at signal time
+      targetR: v.number(),                 // target in R at signal time
+      riskPct: v.number(),                 // equity risk fraction at signal time
+      stopDist: v.number(),                // stop distance in price (R unit for outcomes)
+      universeSize: v.number(),            // coins scanned that tick
+      entered: v.boolean(),
+      blockReason: v.optional(v.string()), // why no trade: open-position | invalid-market | zero-notional | duplicate-or-open | insert-error
+      // Entry-time market context (same columns as paperTrades enrichment).
+      session: v.optional(v.string()),
+      regime: v.optional(v.string()),
+      volPct: v.optional(v.number()),
+      spreadPct: v.optional(v.number()),
+      fundingRate: v.optional(v.number()),
+      btcTrendAtEntry: v.optional(v.string()),
+      htfTrend1h: v.optional(v.string()),
+      atrPctAtEntry: v.optional(v.number()),
+      adx14_1h: v.optional(v.number()),
+      volRatioAtEntry: v.optional(v.number()),
+      // 24h forward outcome (sweeper-filled, R in signal-time stopDist units).
+      resolvedAt: v.optional(v.number()),
+      fwdReturn24hPct: v.optional(v.number()),
+      mfe24hR: v.optional(v.number()),
+      mae24hR: v.optional(v.number()),
+    }).index("by_book", ["book"]),
+
+    // ── WOLFE TICK RUNS (2026-10-08) ────────────────────────────────────
+    // One row per wolfe-tick fire: latency, coverage, and the full skip /
+    // error surface. 24 rows/day — the execution-and-health record (spec §4).
+    wolfeTickRuns: defineTable({
+      at: v.number(),                      // tick start, ms epoch
+      durationMs: v.number(),
+      scanned: v.number(),
+      entered: v.number(),
+      signalClosed: v.number(),
+      skipped: v.array(v.string()),
+      errors: v.array(v.string()),
+    }).index("by_at", ["at"]),
   },
   {
     schemaValidation: false,

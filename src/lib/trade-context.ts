@@ -71,6 +71,61 @@ export function atrPctOf(bars: Candle[]): number | undefined {
 }
 
 /**
+ * Wilder's ADX(14) — trend strength at the anchor bar, timeframe-agnostic
+ * (wolfe passes its in-hand 1H bars). Standard construction: Wilder-smoothed
+ * TR/+DM/−DM over 14, DX from the smoothed DIs, ADX as the 14-bar Wilder
+ * average of DX. Needs 28+ candles (14 to seed the smoothers + 14 DX
+ * values); undefined below that. Rounded to 2dp; NaN-safe (0/0 → 0 DX).
+ */
+export function adx14Of(bars: Candle[]): number | undefined {
+  if (bars.length < 28) return undefined;
+  const TR: number[] = [];
+  const pDM: number[] = [];
+  const mDM: number[] = [];
+  for (let i = 1; i < bars.length; i++) {
+    const up = bars[i].high - bars[i - 1].high;
+    const dn = bars[i - 1].low - bars[i].low;
+    pDM.push(up > dn && up > 0 ? up : 0);
+    mDM.push(dn > up && dn > 0 ? dn : 0);
+    TR.push(
+      Math.max(
+        bars[i].high - bars[i].low,
+        Math.abs(bars[i].high - bars[i - 1].close),
+        Math.abs(bars[i].low - bars[i - 1].close),
+      ),
+    );
+  }
+  const wilder = (xs: number[]): number[] => {
+    const out: number[] = [];
+    let acc = 0;
+    for (let i = 0; i < 14; i++) acc += xs[i];
+    out.push(acc);
+    for (let i = 14; i < xs.length; i++) out.push(out[out.length - 1] - out[out.length - 1] / 14 + xs[i]);
+    return out;
+  };
+  const sTR = wilder(TR);
+  const sP = wilder(pDM);
+  const sM = wilder(mDM);
+  const DX: number[] = [];
+  for (let i = 0; i < sTR.length; i++) {
+    const atr = sTR[i];
+    if (!(atr > 0)) {
+      DX.push(0);
+      continue;
+    }
+    const pdi = (100 * sP[i]) / atr;
+    const mdi = (100 * sM[i]) / atr;
+    const sum = pdi + mdi;
+    DX.push(sum > 0 ? (100 * Math.abs(pdi - mdi)) / sum : 0);
+  }
+  let adx = 0;
+  for (let i = 0; i < 14; i++) adx += DX[i];
+  adx /= 14;
+  for (let i = 14; i < DX.length; i++) adx = adx - adx / 14 + DX[i] / 14;
+  return Number.isFinite(adx) ? +adx.toFixed(2) : undefined;
+}
+
+/**
  * 4H EMA50 slope regime over bars that all CLOSED at/before the anchor
  * moment. Mirrors the engine's classifyRegime4h() exactly: slope of the EMA50
  * over the last 6 × 4h bars, ±0.3% thresholds, "unknown" when fewer than 60

@@ -22,6 +22,25 @@ type ClosedRow = {
   realizedR?: number;
   pnlUsd?: number;
   status: string;
+  exitTime?: number;
+};
+
+type SignalRow = {
+  coin?: unknown;
+  type?: unknown;
+  signalTime?: unknown;
+  signalPrice?: unknown;
+  entered?: unknown;
+  blockReason?: unknown;
+  codeVersion?: unknown;
+  fwdReturn24hPct?: unknown;
+  mfe24hR?: unknown;
+  resolvedAt?: unknown;
+};
+
+const dtLabel = (v: unknown) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? new Date(n).toISOString().slice(5, 16).replace("T", " ") : "—";
 };
 
 type BookMetrics = {
@@ -69,6 +88,14 @@ function metrics(trades: ClosedRow[]): BookMetrics {
 }
 
 const f2 = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : "—");
+
+/** Held time for an open row, e.g. "3.5h" (live clock, not a stored field). */
+const heldLabel = (v: unknown) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return "—";
+  const h = (Date.now() - n) / 3_600_000;
+  return h < 1 ? `${Math.max(1, Math.round(h * 60))}m` : `${h.toFixed(1)}h`;
+};
 
 /** Compact price format across magnitudes (BTC 5-fig vs sub-cent alts). */
 const fPx = (v: unknown) => {
@@ -148,6 +175,7 @@ export function WolfeBookPanel() {
 function WolfeTradesTab() {
   const wolfeTrades = useQuery(api.paperTrading.getBookTrades, { book: "wolfe" });
   const account = useQuery(api.paperTrading.getWolfeAccount);
+  const signals = useQuery(api.paperTrading.getWolfeSignals, { limit: 30 });
   const ensureStats = useMutation(api.paperTrading.ensureBookStats);
   const ensureAccount = useMutation(api.paperTrading.ensureWolfeAccount);
 
@@ -168,6 +196,22 @@ function WolfeTradesTab() {
         .slice(0, 20),
     [wolfeTrades],
   );
+  const open = useMemo(
+    () =>
+      ((wolfeTrades ?? []) as Array<Record<string, unknown>>).filter((t) => t.status === "open"),
+    [wolfeTrades],
+  );
+  // Spec §5: rolling windows over the same closed-ledger maths.
+  const roll7 = useMemo(() => {
+    const cut = Date.now() - 7 * 86_400_000;
+    return metrics(((wolfeTrades ?? []) as ClosedRow[]).filter((t) => Number(t.exitTime) > cut));
+  }, [wolfeTrades]);
+  const roll30 = useMemo(() => {
+    const cut = Date.now() - 30 * 86_400_000;
+    return metrics(((wolfeTrades ?? []) as ClosedRow[]).filter((t) => Number(t.exitTime) > cut));
+  }, [wolfeTrades]);
+  const sigRows = useMemo(() => ((signals ?? []) as SignalRow[]), [signals]);
+  const liveVersion = sigRows.find((s) => typeof s.codeVersion === "string")?.codeVersion as string | undefined;
 
   return (
     <div className="space-y-4">
@@ -177,6 +221,9 @@ function WolfeTradesTab() {
           <span className="text-sm font-semibold text-slate-900">Forward test — not live</span>
           <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-700">
             paper only
+          </span>
+          <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500" title="Strategy code version — bumped on any logic change (spec §6)">
+            {liveVersion ? `v${liveVersion}` : "version —"}
           </span>
         </div>
         <p className="mt-2 max-w-3xl text-xs leading-relaxed text-slate-500">
@@ -199,6 +246,62 @@ function WolfeTradesTab() {
         <Stat label="Net" value={`${f2(m.net)}R`} tone={m.net >= 0 ? "good" : "bad"} />
         <Stat label="R / trade" value={`${f2(m.rPerT)}R`} tone={m.rPerT >= 0 ? "good" : "bad"} />
         <Stat label="Max DD" value={`${f2(m.maxDD)}R`} />
+      </div>
+
+      <div className="rounded-2xl border border-white/70 bg-white/40 p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
+        <div className="mb-3 flex items-center gap-2">
+          <Waves className="size-4 text-sky-600" />
+          <h3 className="text-sm font-semibold text-slate-900">Rolling windows</h3>
+          <span className="text-[11px] text-slate-400">same ledger maths, trailing 7d / 30d</span>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          {[{ label: "Last 7d", m: roll7 }, { label: "Last 30d", m: roll30 }].map(({ label, m: rm }) => (
+            <div key={label} className="rounded-xl border border-slate-100 bg-white/50 px-3 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
+              <p className="mt-1 text-xs tabular-nums text-slate-700">
+                {rm.n} trades · WR {f2(rm.wr)}% · Net {f2(rm.net)}R
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-white/70 bg-white/40 p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
+        <div className="mb-3 flex items-center gap-2">
+          <Waves className="size-4 text-sky-600" />
+          <h3 className="text-sm font-semibold text-slate-900">Open positions</h3>
+          <span className="text-[11px] text-slate-400">live brackets, stop / target resolve on the 5-min tick</span>
+        </div>
+        {open.length === 0 ? (
+          <p className="text-xs text-slate-400">No open positions — the hourly tick opens the next confirmed Wolfe pattern.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs tabular-nums">
+              <thead>
+                <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">
+                  <th className="py-2 pr-4 font-semibold">Coin</th>
+                  <th className="py-2 pr-4 font-semibold">Side</th>
+                  <th className="py-2 pr-4 font-semibold">Entry</th>
+                  <th className="py-2 pr-4 font-semibold">Stop</th>
+                  <th className="py-2 pr-4 font-semibold">Target</th>
+                  <th className="py-2 font-semibold">Held</th>
+                </tr>
+              </thead>
+              <tbody>
+                {open.map((t, idx) => (
+                  <tr key={idx} className="border-t border-slate-100">
+                    <td className="py-2 pr-4 font-semibold">{String(t.coin ?? "—")}</td>
+                    <td className="py-2 pr-4">{String(t.type ?? "—")}</td>
+                    <td className="py-2 pr-4 tabular-nums">{fPx(t.entryPrice)}</td>
+                    <td className="py-2 pr-4 tabular-nums text-rose-600">{fPx(t.slPrice)}</td>
+                    <td className="py-2 pr-4 tabular-nums text-emerald-600">{fPx(t.tpPrice)}</td>
+                    <td className="py-2">{heldLabel(t.entryTime)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="rounded-2xl border border-white/70 bg-white/40 p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
@@ -236,6 +339,56 @@ function WolfeTradesTab() {
                     <td className="py-2 pr-4 text-slate-500">{String(t.reason ?? "—")}</td>
                     <td className="py-2 pr-4">{f2(Number(t.realizedR))}R</td>
                     <td className="py-2">${f2(Number(t.pnlUsd))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-white/70 bg-white/40 p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
+        <div className="mb-3 flex items-center gap-2">
+          <Waves className="size-4 text-sky-600" />
+          <h3 className="text-sm font-semibold text-slate-900">Signal journal</h3>
+          <span className="text-[11px] text-slate-400">every evaluated fire — entered or blocked, with 24h outcome</span>
+        </div>
+        {sigRows.length === 0 ? (
+          <p className="text-xs text-slate-400">
+            No signals journaled yet — rows appear from the next hourly tick (journaling started 2026-10-08; earlier fires predate it).
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs tabular-nums">
+              <thead>
+                <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">
+                  <th className="py-2 pr-4 font-semibold">Time</th>
+                  <th className="py-2 pr-4 font-semibold">Coin</th>
+                  <th className="py-2 pr-4 font-semibold">Side</th>
+                  <th className="py-2 pr-4 font-semibold">Price</th>
+                  <th className="py-2 pr-4 font-semibold">Fate</th>
+                  <th className="py-2 font-semibold">24h fwd</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sigRows.map((s, idx) => (
+                  <tr key={idx} className="border-t border-slate-100">
+                    <td className="py-2 pr-4 text-slate-500">{dtLabel(s.signalTime)}</td>
+                    <td className="py-2 pr-4 font-semibold">{String(s.coin ?? "—")}</td>
+                    <td className="py-2 pr-4">{String(s.type ?? "—")}</td>
+                    <td className="py-2 pr-4 tabular-nums">{fPx(s.signalPrice)}</td>
+                    <td className="py-2 pr-4">
+                      {s.entered ? (
+                        <span className="text-emerald-600">entered</span>
+                      ) : (
+                        <span className="text-slate-500">blocked · {String(s.blockReason ?? "?")}</span>
+                      )}
+                    </td>
+                    <td className="py-2">
+                      {s.resolvedAt
+                        ? `${Number(s.fwdReturn24hPct) >= 0 ? "+" : ""}${f2(Number(s.fwdReturn24hPct))}%`
+                        : <span className="text-slate-400">pending</span>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
