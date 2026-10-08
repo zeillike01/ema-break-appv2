@@ -1,0 +1,325 @@
+{
+ "margin": {
+  "n": 265,
+  "gapP50": 1.9621574072399852,
+  "gapP90": 73.36895414225938,
+  "ownP50": 10.981078703619993,
+  "ownP10": 10.171533807033875,
+  "pairs": [
+   [
+    "BTC",
+    36
+   ],
+   [
+    "ETH",
+    30
+   ],
+   [
+    "DOGE",
+    29
+   ],
+   [
+    "SHIB",
+    26
+   ],
+   [
+    "SOL",
+    26
+   ],
+   [
+    "HYPE",
+    22
+   ],
+   [
+    "TAO",
+    15
+   ],
+   [
+    "SUI",
+    14
+   ],
+   [
+    "APT",
+    14
+   ],
+   [
+    "PUMP",
+    14
+   ]
+  ]
+ },
+ "trendGate": {
+  "raw": 916,
+  "pairDays": 92
+ },
+ "advisorSubs": [
+  [
+   "4H RSI-Div(5/14) differential flipped up within 3 bars)",
+   619
+  ],
+  [
+   "4H RSI-Div(5/14) differential flipped down within 3 bars)",
+   273
+  ],
+  [
+   "1H A/D bullish divergence (price LL, A/D HL)",
+   269
+  ],
+  [
+   "1H OBV bullish divergence (price LL, OBV HL)",
+   260
+  ],
+  [
+   "1H StochRSI(8/8/3/3) %D bullish divergence (price LL, oscillator HL)",
+   220
+  ],
+  [
+   "4H MACD histogram flipped up within 3 bars",
+   214
+  ],
+  [
+   "1H CMF bullish divergence (price LL, CMF HL)",
+   200
+  ],
+  [
+   "4H CMF bearish divergence (price HH, CMF LH)",
+   190
+  ],
+  [
+   "1H MACD(6/14/10) bullish divergence (price LL, MACD line HL))",
+   174
+  ],
+  [
+   "4H A/D bullish divergence (price LL, A/D HL)",
+   148
+  ],
+  [
+   "4H CMF bullish divergence (price LL, CMF HL)",
+   132
+  ],
+  [
+   "4H MACD histogram flipped down within 3 bars",
+   132
+  ],
+  [
+   "Price in thin-volume zone near 4H highs",
+   123
+  ],
+  [
+   "4H OBV bullish divergence (price LL, OBV HL)",
+   107
+  ],
+  [
+   "4H MACD(6/14/10) bearish divergence (price HH, MACD line LH)",
+   103
+  ],
+  [
+   "4H OBV bearish divergence (price HH, OBV LH)",
+   90
+  ],
+  [
+   "4H A/D bearish divergence (price HH, A/D LH)",
+   80
+  ],
+  [
+   "4H RSI-Div(5/14) bearish divergence (price HH, differential LH)",
+   77
+  ],
+  [
+   "4H StochRSI(14/14/3/3) %D bearish divergence (price HH, oscillator LH)",
+   74
+  ],
+  [
+   "4H StochRSI(14/14/3/3) %D bullish divergence (price LL, oscillator HL)",
+   72
+  ],
+  [
+   "1H MACD histogram flipped up within 3 bars)",
+   72
+  ],
+  [
+   "1H CMF bullish divergence (price LL, CMF HL))",
+   69
+  ],
+  [
+   "4H RSI-Div(5/14) bullish divergence (price LL, differential HL)",
+   62
+  ],
+  [
+   "4H RSI-Div(5/14) bullish divergence (price LL, differential HL))",
+   53
+  ],
+  [
+   "1H StochRSI(8/8/3/3) %D bearish divergence (price HH, oscillator LH)",
+   38
+  ],
+  [
+   "1H OBV bearish divergence (price HH, OBV LH)",
+   38
+  ],
+  [
+   "1H A/D bearish divergence (price HH, A/D LH)",
+   38
+  ],
+  [
+   "1H CMF bearish divergence (price HH, CMF LH)",
+   38
+  ],
+  [
+   "4H RSI-Div(5/14) bearish divergence (price HH, differential LH))",
+   37
+  ],
+  [
+   "4H CMF bullish divergence (price LL, CMF HL))",
+   36
+  ],
+  [
+   "1H MACD(6/14/10) bearish divergence (price HH, MACD line LH)",
+   26
+  ],
+  [
+   "1H MACD histogram flipped down within 3 bars)",
+   26
+  ],
+  [
+   "4H StochRSI(14/14/3/3) %D bullish divergence (price LL, oscillator HL))",
+   24
+  ],
+  [
+   "Price in thin-volume zone near 4H highs)",
+   22
+  ],
+  [
+   "4H MACD(6/14/10) bullish divergence (price LL, MACD line HL)",
+   15
+  ],
+  [
+   "Stretched 4.9% below 4H VWAP with StochRSI(14/14/3/3) %D 8 & loading CMF)",
+   13
+  ],
+  [
+   "Stretched 10.0% below 4H VWAP with StochRSI(14/14/3/3) %D 16 & loading CMF)",
+   12
+  ],
+  [
+   "Stretched 7.7% below 4H VWAP with StochRSI(14/14/3/3) %D 20 & loading CMF)",
+   12
+  ],
+  [
+   "Stretched 3.1% below 4H VWAP with StochRSI(14/14/3/3) %D 11 & loading CMF)",
+   12
+  ],
+  [
+   "1H MACD(6/14/10) bearish divergence (price HH, MACD line LH))",
+   12
+  ],
+  [
+   "Stretched 3.6% below 4H VWAP with StochRSI(14/14/3/3) %D 12 & loading CMF)",
+   12
+  ],
+  [
+   "Stretched 5.5% below 4H VWAP with StochRSI(14/14/3/3) %D 13 & loading CMF)",
+   12
+  ],
+  [
+   "Stretched 6.7% below 4H VWAP with StochRSI(14/14/3/3) %D 0 & loading CMF)",
+   11
+  ],
+  [
+   "Stretched 4.2% below 4H VWAP with StochRSI(14/14/3/3) %D 5 & loading CMF)",
+   11
+  ],
+  [
+   "4H MACD(6/14/10) bearish divergence (price HH, MACD line LH))",
+   10
+  ],
+  [
+   "Stretched 7.1% below 4H VWAP with StochRSI(14/14/3/3) %D 4 & loading CMF)",
+   8
+  ],
+  [
+   "Stretched 8.5% above 4H VWAP with StochRSI(14/14/3/3) %D 87 & draining CMF",
+   8
+  ],
+  [
+   "Stretched 3.3% below 4H VWAP with StochRSI(14/14/3/3) %D 2 & loading CMF)",
+   8
+  ],
+  [
+   "Stretched 3.0% below 4H VWAP with StochRSI(14/14/3/3) %D 28 & loading CMF",
+   8
+  ],
+  [
+   "Stretched 3.1% below 4H VWAP with StochRSI(14/14/3/3) %D 8 & loading CMF)",
+   8
+  ],
+  [
+   "Stretched 7.8% below 4H VWAP with StochRSI(14/14/3/3) %D 11 & loading CMF)",
+   7
+  ],
+  [
+   "Stretched 3.7% below 4H VWAP with StochRSI(14/14/3/3) %D 26 & loading CMF)",
+   7
+  ],
+  [
+   "Stretched 8.2% above 4H VWAP with StochRSI(14/14/3/3) %D 98 & draining CMF)",
+   6
+  ],
+  [
+   "Stretched 5.7% below 4H VWAP with StochRSI(14/14/3/3) %D 2 & loading CMF)",
+   5
+  ],
+  [
+   "4H MACD(6/14/10) bullish divergence (price LL, MACD line HL))",
+   5
+  ],
+  [
+   "4H MACD histogram flipped down within 3 bars)",
+   5
+  ],
+  [
+   "Stretched 3.9% below 4H VWAP with StochRSI(14/14/3/3) %D 6 & loading CMF)",
+   3
+  ],
+  [
+   "Stretched 3.8% below 4H VWAP with StochRSI(14/14/3/3) %D 3 & loading CMF)",
+   3
+  ],
+  [
+   "Stretched 3.7% below 4H VWAP with StochRSI(14/14/3/3) %D 6 & loading CMF)",
+   3
+  ],
+  [
+   "Stretched 3.1% below 4H VWAP with StochRSI(14/14/3/3) %D 7 & loading CMF)",
+   2
+  ],
+  [
+   "Stretched 3.3% below 4H VWAP with StochRSI(14/14/3/3) %D 8 & loading CMF)",
+   2
+  ],
+  [
+   "4H MACD histogram flipped up within 3 bars)",
+   2
+  ],
+  [
+   "Stretched 3.1% below 4H VWAP with StochRSI(14/14/3/3) %D 5 & loading CMF)",
+   2
+  ],
+  [
+   "Stretched 3.2% below 4H VWAP with StochRSI(14/14/3/3) %D 0 & loading CMF)",
+   2
+  ],
+  [
+   "Stretched 4.5% below 4H VWAP with StochRSI(14/14/3/3) %D 4 & loading CMF)",
+   1
+  ],
+  [
+   "4H CMF bearish divergence (price HH, CMF LH))",
+   1
+  ],
+  [
+   "Stretched 5.1% below 4H VWAP with StochRSI(14/14/3/3) %D 4 & loading CMF)",
+   1
+  ]
+ ]
+}

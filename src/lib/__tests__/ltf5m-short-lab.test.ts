@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { pairedT, shortAgainst } from "../run-ltf5m-short-lab";
 import { ARMS } from "../run-ltf5m-short-sweep";
+import { to3m } from "../run-ltf3m-short-sweep";
 
 /**
  * LTF 5M SHORT-mirror helpers (2026-10-06).
@@ -26,6 +27,16 @@ describe("ltf5m short-mirror helpers", () => {
     const conj = ARMS.find((a) => a.name === "against+rising")!;
     expect(conj.pred(mk(true))).toBe(true);
     expect(conj.pred({ ...mk(true), slopeFrac: -0.002 })).toBe(false);
+  });
+
+  it("to3m aggregates 1m bars on aligned boundaries with OHLCV rollup", () => {
+    const m = (t: number, o: number, h: number, l: number, c: number, v: number) => ({ t, o, h, l, c, v });
+    const b0 = 1_700_000_000_000 - (1_700_000_000_000 % 180_000);
+    const bars = to3m([m(b0, 1, 2, 0.5, 1.5, 10), m(b0 + 60_000, 1.5, 3, 1, 2, 20), m(b0 + 120_000, 2, 2.5, 1.5, 1.8, 30)]);
+    expect(bars).toHaveLength(1);
+    expect(bars[0]).toEqual({ t: b0, c: 1.8, h: 3, l: 0.5, v: 60 });
+    // A bar from the next boundary opens a new 3m bar (no look-ahead merge).
+    expect(to3m([m(b0, 1, 1, 1, 1, 1), m(b0 + 180_000, 2, 2, 2, 2, 2)])).toHaveLength(2);
   });
 
   it("pairedT is positive when kept beats deleted per day", () => {

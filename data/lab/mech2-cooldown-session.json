@@ -1,0 +1,136 @@
+{
+  "generatedAt": "2026-10-03T02:41:24.896Z",
+  "source": "data/lab/mech1-short-gate.json ON-arm setups (shipped baseline, same window/outcomes)",
+  "cooldown": {
+    "KEEP": {
+      "name": "KEEP 1h cooldown",
+      "n": 5620,
+      "netR": 1144.1859826892698,
+      "rPerTrade": 0.20359181186641812,
+      "wr": 0.44483985765124556,
+      "maxDD": 247.74223314487483
+    },
+    "DROP": {
+      "name": "DROP cooldown (take all)",
+      "n": 7672,
+      "netR": 1542.9473587833447,
+      "rPerTrade": 0.2011140978601857,
+      "wr": 0.44525547445255476,
+      "maxDD": 324.485641834585
+    },
+    "blocked": {
+      "name": "cooldown-blocked",
+      "n": 2052,
+      "netR": 398.7613760940754,
+      "rPerTrade": 0.19432815599126482,
+      "wr": 0.44639376218323584,
+      "maxDD": 77.74340868971017
+    },
+    "dayPairedKeepMinusDrop": {
+      "blocks": 19,
+      "meanDiff": -0.002529585545762969,
+      "t": -0.3372401699643745
+    },
+    "afterWinTaken": {
+      "n": 903,
+      "rpt": 1.1211888333685438
+    },
+    "afterLossTaken": {
+      "n": 1149,
+      "rpt": -0.534092376360069
+    }
+  },
+  "session": {
+    "UNREST": {
+      "name": "UNRESTRICTED (paper [])",
+      "n": 7672,
+      "netR": 1542.9473587833447,
+      "rPerTrade": 0.2011140978601857,
+      "wr": 0.44525547445255476,
+      "maxDD": 324.485641834585
+    },
+    "LIVESESS": {
+      "name": "LIVE allowlist (no ldn-ny)",
+      "n": 6380,
+      "netR": 1413.7696281945018,
+      "rPerTrade": 0.22159398561042348,
+      "wr": 0.45282131661442004,
+      "maxDD": 272.485641834585
+    },
+    "ldnNy": {
+      "name": "ldn-ny",
+      "n": 1292,
+      "netR": 129.1777305888431,
+      "rPerTrade": 0.09998276361365566,
+      "wr": 0.40789473684210525,
+      "maxDD": 107.5
+    },
+    "table": {
+      "asia/LONG": {
+        "n": 1198,
+        "rpt": 0.2159,
+        "wr": 0.45,
+        "netR": 258.6
+      },
+      "asia/SHORT": {
+        "n": 1034,
+        "rpt": 0.1971,
+        "wr": 0.456,
+        "netR": 203.75
+      },
+      "london/LONG": {
+        "n": 1003,
+        "rpt": 0.3765,
+        "wr": 0.5,
+        "netR": 377.64
+      },
+      "london/SHORT": {
+        "n": 959,
+        "rpt": -0.0252,
+        "wr": 0.358,
+        "netR": -24.19
+      },
+      "ldn-ny/LONG": {
+        "n": 803,
+        "rpt": 0.2187,
+        "wr": 0.447,
+        "netR": 175.61
+      },
+      "ldn-ny/SHORT": {
+        "n": 489,
+        "rpt": -0.095,
+        "wr": 0.344,
+        "netR": -46.44
+      },
+      "ny/LONG": {
+        "n": 957,
+        "rpt": 0.2626,
+        "wr": 0.464,
+        "netR": 251.31
+      },
+      "ny/SHORT": {
+        "n": 592,
+        "rpt": 0.255,
+        "wr": 0.485,
+        "netR": 150.95
+      },
+      "late/LONG": {
+        "n": 309,
+        "rpt": 0.5592,
+        "wr": 0.557,
+        "netR": 172.78
+      },
+      "late/SHORT": {
+        "n": 328,
+        "rpt": 0.0699,
+        "wr": 0.399,
+        "netR": 22.93
+      }
+    },
+    "dayPairedLiveMinusUnrest": {
+      "blocks": 19,
+      "meanDiff": 0.018334269500041717,
+      "t": 1.6071290087833827
+    }
+  }
+}
