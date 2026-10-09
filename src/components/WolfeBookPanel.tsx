@@ -109,6 +109,65 @@ const fPx = (v: unknown) => {
   return n.toFixed(6);
 };
 
+/**
+ * Live spot prices for the open coins, from MEXC's PUBLIC all-symbols ticker
+ * (one call, no key — nothing private ever leaves the browser). Polled every
+ * 30s; fail-open to {} so a blocked request just hides the column values.
+ * Approximate: spot vs the perp fill can differ by the funding basis.
+ */
+function useLivePrices(symbols: string[]) {
+  const key = [...new Set(symbols)].sort().join(",");
+  const [prices, setPrices] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!key) return; // nothing open: table is hidden, stale prices unused
+    let stop = false;
+    const load = async () => {
+      try {
+        const res = await fetch("https://api.mexc.com/api/v3/ticker/price");
+        if (!res.ok) return;
+        const all = (await res.json()) as Array<{ symbol?: string; price?: string }>;
+        const map: Record<string, number> = {};
+        for (const row of all) {
+          if (typeof row.symbol === "string" && row.symbol.endsWith("USDT")) {
+            const px = Number(row.price);
+            if (Number.isFinite(px) && px > 0) map[row.symbol.slice(0, -4)] = px;
+          }
+        }
+        if (!stop) setPrices(map);
+      } catch {
+        /* offline / CORS-blocked: column shows "—" */
+      }
+    };
+    load();
+    const id = setInterval(load, 30_000);
+    return () => {
+      stop = true;
+      clearInterval(id);
+    };
+  }, [key]);
+  return prices;
+}
+
+/** Unrealized R from a live price; null when uncomputable. */
+function liveR(t: Record<string, unknown>, price: number | undefined): number | null {
+  const entry = Number(t.entryPrice);
+  const stopD = Math.abs(entry - Number(t.slPrice));
+  if (price == undefined || !(entry > 0) || !(stopD > 0)) return null;
+  const dir = String(t.type) === "SHORT" ? -1 : 1;
+  return ((price - entry) * dir) / stopD;
+}
+
+function LivePnl({ r }: { r: number | null }) {
+  if (r == undefined || !Number.isFinite(r)) return <span className="text-slate-400">—</span>;
+  if (Math.abs(r) < 0.02)
+    return <span className="font-semibold text-slate-500">flat {f2(r)}R</span>;
+  return r > 0 ? (
+    <span className="font-semibold text-emerald-600">winning +{f2(r)}R</span>
+  ) : (
+    <span className="font-semibold text-rose-600">losing {f2(r)}R</span>
+  );
+}
+
 function Stat({ label, value, tone = "default" }: { label: string; value: string; tone?: "good" | "bad" | "default" }) {
   return (
     <div className="rounded-2xl border border-white/70 bg-white/45 px-4 py-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
@@ -205,6 +264,9 @@ function WolfeTradesTab() {
     () =>
       ((wolfeTrades ?? []) as Array<Record<string, unknown>>).filter((t) => t.status === "open"),
     [wolfeTrades],
+  );
+  const livePrices = useLivePrices(
+    ((open ?? []) as Array<Record<string, unknown>>).map((t) => String(t.coin ?? "")),
   );
   // Spec §5: rolling windows over the same closed-ledger maths.
   const roll7 = useMemo(() => {
@@ -306,6 +368,7 @@ function WolfeTradesTab() {
                   <th className="py-2 pr-4 font-semibold">Entry</th>
                   <th className="py-2 pr-4 font-semibold">Stop</th>
                   <th className="py-2 pr-4 font-semibold">Target</th>
+                  <th className="py-2 pr-4 font-semibold">Live P&amp;L</th>
                   <th className="py-2 font-semibold">Held</th>
                 </tr>
               </thead>
@@ -317,6 +380,7 @@ function WolfeTradesTab() {
                     <td className="py-2 pr-4 tabular-nums">{fPx(t.entryPrice)}</td>
                     <td className="py-2 pr-4 tabular-nums text-rose-600">{fPx(t.slPrice)}</td>
                     <td className="py-2 pr-4 tabular-nums text-emerald-600">{fPx(t.tpPrice)}</td>
+                    <td className="py-2 pr-4"><LivePnl r={liveR(t, livePrices[String(t.coin ?? "")])} /></td>
                     <td className="py-2">{heldLabel(t.entryTime)}</td>
                   </tr>
                 ))}
