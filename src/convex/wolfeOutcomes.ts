@@ -4,7 +4,7 @@
  *
  *   wolfeOutcomeSync   hourly :31 — 24h/48h MFE/MAE for journaled signals, and
  *                      copies closed wolfe paper trades into `trades`.
- *   computeWolfeReport hourly :41 — per-configVersion report into `reports`.
+ *   computeWolfeReport every 6h — per-configVersion report into `reports`.
  */
 import { action, internalAction, type ActionCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
