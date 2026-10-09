@@ -347,6 +347,36 @@ export const latestReport = query({
  * carry codeVersion "fake-seed" so they are easy to delete.
  *   npx convex run wolfeLog:seedFakeWolfe '{"confirm":"FAKE","count":120}'
  */
+/**
+ * Deletes ONLY fake-seed rows (codeVersion "fake-seed"): trades, then signals,
+ * then reports, then the version rows. Real journal rows have a different
+ * codeVersion and are untouched. One-off cleanup, guarded by confirm literal.
+ *   npx convex run wolfeLog:deleteFakeSeed '{"confirm":"FAKE-DELETE"}'
+ */
+export const deleteFakeSeed = internalMutation({
+  args: { confirm: v.literal("FAKE-DELETE") },
+  handler: async (ctx) => {
+    const versions = await ctx.db.query("configVersions").collect();
+    const fake = new Set(
+      versions.filter((r) => r.codeVersion === "fake-seed").map((r) => r._id),
+    );
+    let trades = 0, signals = 0, reports = 0, versionRows = 0;
+    for (const t of await ctx.db.query("trades").collect()) {
+      if (fake.has(t.configVersionId)) { await ctx.db.delete(t._id); trades++; }
+    }
+    for (const s of await ctx.db.query("signals").collect()) {
+      if (fake.has(s.configVersionId)) { await ctx.db.delete(s._id); signals++; }
+    }
+    for (const r of await ctx.db.query("reports").collect()) {
+      if (r.configVersionId && fake.has(r.configVersionId)) { await ctx.db.delete(r._id); reports++; }
+    }
+    for (const v of versions) {
+      if (fake.has(v._id)) { await ctx.db.delete(v._id); versionRows++; }
+    }
+    return { trades, signals, reports, versions: versionRows };
+  },
+});
+
 export const seedFakeWolfe = internalMutation({
   args: { confirm: v.literal("FAKE"), count: v.number() },
   handler: async (ctx, args) => {
