@@ -2,7 +2,7 @@
  * WOLFE BOOK PANEL — the forward record for the wolfe-waves strategy.
  *
  * This book trades the luxphase2 `wolfe-waves` StratDef forward on 1H bars
- * (hourly wolfe tick, Layer-1 universe ex-BTC, 1xATR stop / 2R target /
+ * (hourly wolfe tick, Layer-1 ex-BTC + 10 Wolfe extras, 1xATR stop / 2R target /
  * SMA20 signal exits). It is not a layer2 derivative and shares no signal
  * path with the other books — the only number that matters is whether the
  * forward record rhymes with the 4Y backtest (+177.5% avg/coin, Sharpe 1.55).
@@ -13,10 +13,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { BarChart3, FlaskConical, ListOrdered, Waves } from "lucide-react";
+import { BarChart3, FlaskConical, ListOrdered, Radar, Waves } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { WolfeAdvancedView } from "@/components/WolfeAdvancedView";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
+import { WolfeAnalyticsPanel } from "./WolfeAnalyticsPanel";
 
 type ClosedRow = {
   realizedR?: number;
@@ -176,6 +177,10 @@ function WolfeTradesTab() {
   const wolfeTrades = useQuery(api.paperTrading.getBookTrades, { book: "wolfe" });
   const account = useQuery(api.paperTrading.getWolfeAccount);
   const signals = useQuery(api.paperTrading.getWolfeSignals, { limit: 30 });
+  const tickRuns = useQuery(api.paperTrading.getWolfeTickRuns, { limit: 1 });
+  const lastRun = (tickRuns ?? [])[0] as
+    | { at: number; scanned: number; entered: number; signalClosed: number; skipped: string[]; errors: string[] }
+    | undefined;
   const ensureStats = useMutation(api.paperTrading.ensureBookStats);
   const ensureAccount = useMutation(api.paperTrading.ensureWolfeAccount);
 
@@ -228,7 +233,7 @@ function WolfeTradesTab() {
         </div>
         <p className="mt-2 max-w-3xl text-xs leading-relaxed text-slate-500">
           Trades the backtested <span className="font-semibold text-slate-700">wolfe-waves</span> pattern
-          forward on 1H bars (hourly tick, Layer-1 universe ex-BTC, 1xATR stop / 2R target / SMA20 exits).
+          forward on 1H bars (hourly tick, Layer-1 ex-BTC + 10 Wolfe extras, 1xATR stop / 2R target / SMA20 exits).
           Backtest baseline: <span className="font-semibold text-slate-700">+177.5% avg/coin, Sharpe 1.55</span> over
           2022–2026. The live-book decision is gated on 1–2 weeks of the record below
           (WOLFE_BOOK_JOURNAL.md) — balance:{" "}
@@ -246,6 +251,23 @@ function WolfeTradesTab() {
         <Stat label="Net" value={`${f2(m.net)}R`} tone={m.net >= 0 ? "good" : "bad"} />
         <Stat label="R / trade" value={`${f2(m.rPerT)}R`} tone={m.rPerT >= 0 ? "good" : "bad"} />
         <Stat label="Max DD" value={`${f2(m.maxDD)}R`} />
+      </div>
+
+      <div className="rounded-2xl border border-white/70 bg-white/40 p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
+        <div className="mb-2 flex items-center gap-2">
+          <Radar className="size-4 text-sky-600" />
+          <h3 className="text-sm font-semibold text-slate-900">Last scan</h3>
+        </div>
+        {lastRun ? (
+          <p className="text-xs tabular-nums text-slate-500">
+            {new Date(lastRun.at).toISOString().replace("T", " ").slice(0, 16)} UTC · scanned{" "}
+            <span className="font-semibold text-slate-700">{lastRun.scanned}</span> · entries{" "}
+            {lastRun.entered} · signal exits {lastRun.signalClosed} · skipped {lastRun.skipped.length} · errors{" "}
+            <span className={lastRun.errors.length > 0 ? "font-semibold text-rose-600" : ""}>{lastRun.errors.length}</span>
+          </p>
+        ) : (
+          <p className="text-xs text-slate-400">No scan recorded yet — the first hourly tick after deploy writes this row.</p>
+        )}
       </div>
 
       <div className="rounded-2xl border border-white/70 bg-white/40 p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
@@ -396,6 +418,7 @@ function WolfeTradesTab() {
           </div>
         )}
       </div>
+      <WolfeAnalyticsPanel />
     </div>
   );
 }

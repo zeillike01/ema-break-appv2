@@ -10,7 +10,7 @@
  * book="main" / "fibonacci" / liveAccount / liveTrades data was purged.
  */
 import { v } from "convex/values";
-import { action, mutation, query } from "./_generated/server";
+import { action, internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import type { Kline } from "../lib/types";
@@ -1229,6 +1229,33 @@ export const logWolfeSignal = mutation({
     atrPctAtEntry: v.optional(v.number()),
     adx14_1h: v.optional(v.number()),
     volRatioAtEntry: v.optional(v.number()),
+    // Tuning-analysis extension (merged 2026-10-09): spread by the tick from
+    // extractSignalFeatures. All optional — old callers omit them.
+    configVersionId: v.optional(v.id("configVersions")),
+    paperTradeId: v.optional(v.id("paperTrades")),
+    p1: v.optional(v.object({ ts: v.number(), price: v.number() })),
+    p2: v.optional(v.object({ ts: v.number(), price: v.number() })),
+    p3: v.optional(v.object({ ts: v.number(), price: v.number() })),
+    p4: v.optional(v.object({ ts: v.number(), price: v.number() })),
+    p5: v.optional(v.object({ ts: v.number(), price: v.number() })),
+    waveBars: v.optional(v.array(v.number())),
+    waveSlopesAtr: v.optional(v.array(v.number())),
+    symmetryRatio: v.optional(v.number()),
+    channelWidthAtr: v.optional(v.number()),
+    overshootAtr: v.optional(v.number()),
+    sweetZone: v.optional(v.boolean()),
+    epaPrice: v.optional(v.number()),
+    entryToEpaAtr: v.optional(v.number()),
+    entryToEpaR: v.optional(v.number()),
+    projectedEtaBars: v.optional(v.number()),
+    confirmation: v.optional(v.string()),
+    barsP5ToEntry: v.optional(v.number()),
+    trend4h: v.optional(v.string()),
+    withTrend: v.optional(v.string()),
+    atrPercentile: v.optional(v.number()),
+    volVsAvg20: v.optional(v.number()),
+    distanceToKeyLevelAtr: v.optional(v.number()),
+    outcome48: v.optional(v.object({ mfeR: v.number(), maeR: v.number(), complete: v.boolean() })),
   },
   handler: async (ctx, args) => {
     const { book, coin, signalTime, ...rest } = args as any;
@@ -1244,6 +1271,17 @@ export const logWolfeSignal = mutation({
 
 /** Sweeper-filled 24h forward outcome for a signal row (spec §3: what price
  * did afterward). Patched by the tick's own sweep — never blocks entries. */
+/**
+ * Links a journaled signal to the paper trade it became. Internal-adjacent:
+ * called by the tick only. Fail-open at the call site.
+ */
+export const linkWolfeSignalTrade = internalMutation({
+  args: { signalId: v.id("wolfeSignals"), paperTradeId: v.id("paperTrades") },
+  handler: async (ctx, args) => {
+    await ctx.db.patch(args.signalId, { paperTradeId: args.paperTradeId });
+  },
+});
+
 export const patchWolfeSignalOutcome = mutation({
   args: {
     id: v.id("wolfeSignals"),
@@ -2591,4 +2629,5 @@ export const deleteSweepTrades = mutation({
     return { deleted, accountReset: acc ? true : false };
   },
 });
+
 

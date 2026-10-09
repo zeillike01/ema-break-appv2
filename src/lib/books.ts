@@ -45,7 +45,8 @@ export const A_PLUS_BOOK = "aplus";
  * (src/lib/luxphase2/strategies3.ts) traded forward on 1H bars.
  *
  * It is deliberately NOT a layer2 derivative: it runs its own entry scan
- * (src/convex/wolfeTick.ts, hourly) on its own frozen 13-coin universe with
+ * (src/convex/wolfeTick.ts, hourly) on its own universe (Layer-1 ex-BTC plus
+ * 10 Wolfe-only extras — src/lib/wolfe-universe.ts) with
  * the backtest's own bracket (1xATR stop, 2R target, SMA20 signal exits).
  * Exits come from two paths with no overlap: the shared 5-minute exit tick
  * resolves stops/targets (book-agnostic by STATS_BOOKS), and the hourly
