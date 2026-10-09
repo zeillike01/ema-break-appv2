@@ -65,7 +65,7 @@ function EquityCurve({ points }: { points: { entryTs: number; cumR: number }[] }
   const Y = (y: number) => pad + (1 - (y - lo) / span) * (h - 2 * pad);
   const d = points.map((p, k) => `${k ? "L" : "M"}${X(k).toFixed(1)},${Y(p.cumR).toFixed(1)}`).join(" ");
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="h-36 w-full rounded bg-slate-50" role="img" aria-label="Equity curve in R">
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-36 w-full rounded-xl bg-white/50" role="img" aria-label="Equity curve in R">
       <line x1={pad} x2={w - pad} y1={Y(0)} y2={Y(0)} stroke="#94a3b8" strokeDasharray="4 4" />
       <path d={d} fill="none" stroke="#0f766e" strokeWidth={2} />
     </svg>
@@ -144,12 +144,13 @@ export function WolfeAnalyticsPanel() {
   );
 
   return (
-    <section className="mt-6 space-y-4 rounded-lg border border-slate-200 bg-white p-4 text-sm">
-      <header className="flex flex-wrap items-center gap-3">
-        <h3 className="font-semibold">Wolfe analytics</h3>
+    <section className="rounded-2xl border border-white/70 bg-white/40 p-4 text-sm shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
+      <header className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold text-slate-900">Wolfe analytics</h3>
+        <span className="text-[11px] text-slate-400">tuning layer — read-only</span>
         <select
           aria-label="Config version"
-          className="rounded border border-slate-300 px-2 py-1 text-xs"
+          className="rounded-lg border border-white/70 bg-white/60 px-2 py-1 text-xs"
           value={versionId ?? ""}
           onChange={(e) => setPicked(e.target.value)}
         >
@@ -172,7 +173,7 @@ export function WolfeAnalyticsPanel() {
             {payload.warnings.map((w, k) => (
               <li
                 key={k}
-                className={`rounded px-2 py-1 text-xs ${w.startsWith("REVIEW") || w.startsWith("INSUFFICIENT") ? "bg-rose-50 text-rose-700" : "bg-slate-50 text-slate-600"}`}
+                className={`rounded px-2 py-1 text-xs ${w.startsWith("REVIEW") || w.startsWith("INSUFFICIENT") ? "bg-rose-50 text-rose-700" : "bg-white/50 text-slate-600"}`}
               >
                 {w}
               </li>
@@ -273,17 +274,17 @@ export function WolfeAnalyticsPanel() {
 
       <div>
         <div className="mb-2 flex flex-wrap gap-2 text-xs">
-          <select aria-label="Taken filter" className="rounded border px-2 py-1" value={taken} onChange={(e) => setTaken(e.target.value as typeof taken)}>
+          <select aria-label="Taken filter" className="rounded-lg border border-white/70 bg-white/60 px-2 py-1" value={taken} onChange={(e) => setTaken(e.target.value as typeof taken)}>
             <option value="all">All signals</option>
             <option value="taken">Entered</option>
             <option value="skipped">Blocked</option>
           </select>
-          <select aria-label="Direction filter" className="rounded border px-2 py-1" value={direction} onChange={(e) => setDirection(e.target.value)}>
+          <select aria-label="Direction filter" className="rounded-lg border border-white/70 bg-white/60 px-2 py-1" value={direction} onChange={(e) => setDirection(e.target.value)}>
             <option value="">Any side</option>
             <option value="long">Long</option>
             <option value="short">Short</option>
           </select>
-          <select aria-label="Confirmation filter" className="rounded border px-2 py-1" value={confirmation} onChange={(e) => setConfirmation(e.target.value)}>
+          <select aria-label="Confirmation filter" className="rounded-lg border border-white/70 bg-white/60 px-2 py-1" value={confirmation} onChange={(e) => setConfirmation(e.target.value)}>
             <option value="">Any confirmation</option>
             <option value="hammer">Hammer</option>
             <option value="engulfing">Engulfing</option>
