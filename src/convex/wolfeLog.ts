@@ -166,13 +166,24 @@ export const internalOutcomePending = internalQuery({
   },
 });
 
+/**
+ * Fetch journal rows by id, tolerating pre-merge links. Trades rows written
+ * before the 2026-10-09 merge point at the retired `signals` table, whose ids
+ * fail the v.id("wolfeSignals") validator — so ids arrive as strings and each
+ * get is attempted individually. Unresolvable ids are skipped; callers treat a
+ * missing signal as unknown-dims (close/report still book, never crash).
+ */
 export const internalSignalsByIds = internalQuery({
-  args: { ids: v.array(v.id("wolfeSignals")) },
+  args: { ids: v.array(v.string()) },
   handler: async (ctx, args) => {
     const out: Record<string, Doc<"wolfeSignals">> = {};
     for (const id of args.ids.slice(0, 500)) {
-      const row = await ctx.db.get(id);
-      if (row) out[id] = row;
+      try {
+        const row = await ctx.db.get(id as Id<"wolfeSignals">);
+        if (row) out[id] = row as Doc<"wolfeSignals">;
+      } catch {
+        /* wrong-table or orphaned-table id: skip, caller degrades */
+      }
     }
     return out;
   },

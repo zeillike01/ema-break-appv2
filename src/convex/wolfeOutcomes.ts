@@ -139,6 +139,40 @@ async function syncTradeExits(ctx: ActionCtx): Promise<number> {
   return closed;
 }
 
+/**
+ * Reads a journal row of either shape: current wolfeSignals, or a pre-merge
+ * `signals` row (symbol/direction/ts/taken). Missing rows degrade to unknown.
+ */
+function signalLite(s: Record<string, unknown> | undefined): {
+  taken: boolean;
+  direction: string;
+  signalTime: number;
+  outcome48?: { mfeR: number; maeR: number; complete: boolean };
+  dims: { symmetry: string; overshoot: string; trend: string; confirmation: string; atrRegime: string; session: string; regime?: string };
+  regime: string;
+} | null {
+  if (!s) return null;
+  const type = (s.type as string | undefined) ?? (s.direction as string | undefined) ?? "LONG";
+  const direction = type.toUpperCase() === "SHORT" ? "short" : "long";
+  const dims = dimsOf({
+    symmetryRatio: s.symmetryRatio as number | undefined,
+    overshootAtr: s.overshootAtr as number | undefined,
+    withTrend: (s.withTrend as string | undefined) ?? undefined,
+    confirmation: (s.confirmation as string | undefined) ?? "none",
+    atrPercentile: s.atrPercentile as number | undefined,
+    session: (s.session as string | undefined) ?? "unknown",
+    trend4h: (s.trend4h as string | undefined) ?? undefined,
+  });
+  return {
+    taken: (s.entered as boolean | undefined) ?? (s.taken as boolean | undefined) ?? false,
+    direction,
+    signalTime: (s.signalTime as number | undefined) ?? (s.ts as number | undefined) ?? 0,
+    outcome48: s.outcome48 as { mfeR: number; maeR: number; complete: boolean } | undefined,
+    dims,
+    regime: ((s.trend4h as string | undefined) ?? (s.regime as string | undefined) ?? "unknown") as string,
+  };
+}
+
 /** Reads every trade and signal of one configVersion, paging so no single query is unbounded. */
 async function gatherVersion(
   ctx: ActionCtx,
@@ -158,19 +192,19 @@ async function gatherVersion(
       ids: rows.map((t) => t.signalId),
     });
     for (const t of rows) {
+      const lite = signalLite(sigs[t.signalId] as unknown as Record<string, unknown> | undefined);
+      if (!lite || t.rMultiple == undefined) continue;
       const s = sigs[t.signalId];
-      if (!s || t.rMultiple == undefined) continue;
-      const dims = dimsOf(s);
       trades.push({
         entryTs: t.entryTs,
         realizedR: t.rMultiple,
         exitReason: asExitReason(t.exitReason ?? ""),
         barsHeld: t.barsHeld ?? undefined,
-        etaBars: s.projectedEtaBars ?? undefined,
+        etaBars: (s as { projectedEtaBars?: number } | undefined)?.projectedEtaBars ?? undefined,
         mfeR: t.mfeR ?? undefined,
         maeR: t.maeR ?? undefined,
         pctToEpa: t.pctToEpa ?? undefined,
-        dims,
+        dims: lite.dims,
       });
     }
     cursor = page.continueCursor;
@@ -184,13 +218,8 @@ async function gatherVersion(
       paginationOpts: { numItems: PAGE, cursor },
     });
     for (const s of page.page) {
-      signals.push({
-        taken: s.entered,
-        direction: s.type === "SHORT" ? "short" : "long",
-        outcome48: s.outcome48,
-        dims: dimsOf(s),
-        regime: s.trend4h ?? s.regime ?? "unknown",
-      });
+      const lite = signalLite(s as unknown as Record<string, unknown>);
+      if (lite) signals.push(lite);
     }
     cursor = page.continueCursor;
     isDone = page.isDone;
