@@ -1307,6 +1307,142 @@ const schema = defineSchema(
       lastRunAt: v.number(),  // when that tick last STARTED, ms epoch
       runs: v.number(),       // total starts seen since the table was created
     }).index("by_job", ["job"]),
+
+    // ── WOLFE SCAN LOG (2026-10-08) — one row per hourly wolfe tick. Lets the
+    // panel separate "scanned, no setup" from "coins skipped / fetch failed".
+    // Pruned to the newest 200 rows on insert.
+    wolfeRuns: defineTable({
+      at: v.number(),           // tick wall-clock ms
+      universe: v.number(),     // coins in the scan universe
+      scanned: v.number(),      // coins with usable bars this run
+      entered: v.number(),      // new wolfe entries opened
+      signalClosed: v.number(), // SMA20 signal exits booked
+      skippedCount: v.number(),
+      errorCount: v.number(),
+      detail: v.string(),       // first skip/error messages (truncated)
+    }).index("by_at", ["at"]),
+
+    // ── WOLFE LOGGING + TUNING LAYER (2026-10-09) ─────────────────────────
+    // Logging only: none of these tables feed an entry or exit decision.
+    // Field meanings and the tuning question each answers: WOLFE_ANALYTICS_README.md.
+    // Timestamps are UTC ms. Bar times are OPEN times (the bar the detector read).
+
+    // One row per distinct config+code fingerprint. A new row appears whenever a
+    // parameter or CODE_VERSION changes (createConfigVersion is idempotent on hash).
+    configVersions: defineTable({
+      configHash: v.string(),
+      codeVersion: v.string(),
+      gitCommit: v.string(),          // from WOLFE_GIT_COMMIT env, else "uncommitted"
+      swingLength: v.number(),
+      symmetryRule: v.string(),
+      stopRule: v.string(),
+      targetRule: v.string(),
+      exitRule: v.string(),
+      riskPerTrade: v.number(),
+      confirmationRule: v.string(),
+      backtestExpectancyR: v.number(),
+      startedAt: v.number(),
+    }).index("by_hash", ["configHash"]),
+
+    // Every Wolfe pattern the detector fires on, taken or skipped.
+    signals: defineTable({
+      symbol: v.string(),
+      direction: v.string(),          // "long" | "short"
+      configVersionId: v.id("configVersions"),
+      ts: v.number(),                 // signal bar open time
+      p1: v.object({ ts: v.number(), price: v.number() }),
+      p2: v.object({ ts: v.number(), price: v.number() }),
+      p3: v.object({ ts: v.number(), price: v.number() }),
+      p4: v.object({ ts: v.number(), price: v.number() }),
+      p5: v.object({ ts: v.number(), price: v.number() }),
+      waveBars: v.array(v.number()),
+      waveSlopesAtr: v.array(v.number()),
+      symmetryRatio: v.optional(v.number()),
+      channelWidthAtr: v.optional(v.number()),
+      overshootAtr: v.optional(v.number()),
+      sweetZone: v.boolean(),
+      epaPrice: v.optional(v.number()),
+      entryToEpaAtr: v.optional(v.number()),
+      entryToEpaR: v.optional(v.number()),
+      projectedEtaBars: v.optional(v.number()),
+      confirmation: v.string(),       // hammer | engulfing | pin | none
+      barsP5ToEntry: v.number(),
+      trend4h: v.optional(v.string()),   // up | down | flat
+      withTrend: v.optional(v.string()), // with | against | neutral
+      atr14: v.number(),
+      atrPercentile: v.optional(v.number()),
+      volVsAvg20: v.optional(v.number()),
+      session: v.string(),            // asia | europe | us | late
+      dayOfWeek: v.number(),
+      distanceToKeyLevelAtr: v.optional(v.number()),
+      entryPrice: v.number(),
+      atrPctAtEntry: v.number(),
+      taken: v.boolean(),
+      skipReason: v.optional(v.string()),
+      paperTradeId: v.optional(v.id("paperTrades")),
+      loggedAt: v.number(),
+      outcomePending: v.boolean(),    // true until outcome48 is written
+      outcome24: v.optional(v.object({ mfeR: v.number(), maeR: v.number(), complete: v.boolean() })),
+      outcome48: v.optional(v.object({ mfeR: v.number(), maeR: v.number(), complete: v.boolean() })),
+    })
+      .index("by_config_ts", ["configVersionId", "ts"])
+      .index("by_taken_ts", ["taken", "ts"])
+      .index("by_symbol_ts", ["symbol", "ts"])
+      .index("by_pending_ts", ["outcomePending", "ts"]),
+
+    // Linked to a signal; one per paper trade in the wolfe book.
+    trades: defineTable({
+      signalId: v.id("signals"),
+      paperTradeId: v.optional(v.id("paperTrades")), // absent only for seeded fake rows
+      isClosed: v.boolean(),
+      configVersionId: v.id("configVersions"),
+      symbol: v.string(),
+      direction: v.string(),
+      intendedEntry: v.number(),      // signal-bar close
+      actualEntry: v.number(),        // paper fill price
+      slippageBps: v.number(),        // positive = worse than intended
+      sizeCoin: v.number(),
+      sizeUsd: v.number(),
+      initialRiskUsd: v.number(),     // sizeCoin × stop distance
+      entryTs: v.number(),
+      exitTs: v.optional(v.number()),
+      exitPrice: v.optional(v.number()),
+      exitReason: v.optional(v.string()), // target | stop | time stop | invalidation | manual
+      rMultiple: v.optional(v.number()),
+      mfeR: v.optional(v.number()),
+      maeR: v.optional(v.number()),
+      barsHeld: v.optional(v.number()),
+      pctToEpa: v.optional(v.number()),
+      targetBeforeEta: v.optional(v.boolean()),
+      feesUsd: v.optional(v.number()),
+      fundingUsd: v.optional(v.number()),
+      // Execution health
+      decisionLatencyMs: v.number(),  // entry decision wall-clock minus signal bar close
+      rejectedOrders: v.number(),     // paper book: always 0
+      partialFills: v.number(),       // paper book: always 0
+      apiErrors: v.number(),          // fetch/insert errors for this symbol in the tick
+      missedCandles: v.number(),      // gaps in the 1H series at decision time
+    })
+      .index("by_config_entry", ["configVersionId", "entryTs"])
+      .index("by_exit_reason", ["exitReason"])
+      .index("by_open", ["isClosed", "entryTs"])
+      .index("by_paper", ["paperTradeId"]),
+
+    // Failures of the logging itself. Never thrown back into a trade path.
+    logErrors: defineTable({
+      ts: v.number(),
+      where: v.string(),
+      message: v.string(),
+      payload: v.optional(v.string()),
+    }).index("by_ts", ["ts"]),
+
+    // Precomputed analysis (written by the report action, read by the dashboard).
+    reports: defineTable({
+      configVersionId: v.optional(v.id("configVersions")), // absent = all versions
+      generatedAt: v.number(),
+      tradeCount: v.number(),
+      payload: v.string(),            // JSON
+    }).index("by_version_generated", ["configVersionId", "generatedAt"]),
   },
   {
     schemaValidation: false,

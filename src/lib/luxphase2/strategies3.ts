@@ -16,7 +16,7 @@ const crossUp = (a: number[], b: number[], i: number) => F(a[i]) && F(a[i - 1]) 
 const crossDn = (a: number[], b: number[], i: number) => F(a[i]) && F(a[i - 1]) && F(b[i]) && F(b[i - 1]) && a[i - 1] >= b[i - 1] && a[i] < b[i];
 // last 5 alternating fractal pivots (most recent last): [{i, px, dir}]
 type Piv = { i: number; px: number; dir: 1 | -1 };
-function lastPivots(b: B, c: C, i: number, n = 5): Piv[] {
+export function lastPivots(b: B, c: C, i: number, n = 5): Piv[] {
   const out: Piv[] = [];
   for (let k = i; k > Math.max(0, i - 120) && out.length < n; k--) {
     if (c.swHi[k] === 1) out.unshift({ i: k, px: b.h[k], dir: 1 });

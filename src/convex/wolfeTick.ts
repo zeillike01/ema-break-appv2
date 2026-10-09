@@ -24,27 +24,38 @@
  *     dedupe make re-runs and overlapping ticks idempotent.
  *   - No cooldown tracker (layer2-only instrument); Wolfe signals are rare
  *     (~0.35/coin/day in the 4Y run) and one-position-per-coin suffices.
- *   - Universe mirrors Layer 1 minus BTC (user request 2026-10-08): this
+ *   - Universe mirrors Layer 1 minus BTC, plus 10 Wolfe-only extras
+ *     (user request 2026-10-08): this
  *     DELIBERATELY leaves the 4Y backtest's 13-coin evidence basis — coins
  *     outside it have no in-sample record, so the forward record is the
  *     only evidence for them. BTC excluded (user request).
  */
-import { action } from "./_generated/server";
+import { action, type ActionCtx } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { fetchKlines } from "../lib/mexc/mexcFetchers";
 import { buildCache } from "../lib/luxphase2/engine";
 import type { Bars } from "../lib/luxphase2/indicators";
-import { S3 } from "../lib/luxphase2/strategies3";
+import { S3, lastPivots } from "../lib/luxphase2/strategies3";
+import type { Cache } from "../lib/luxphase2/engine";
+import type { Id } from "./_generated/dataModel";
+import {
+  WOLFE_CONFIG,
+  configHash,
+  countMissingBars,
+  extractSignalFeatures,
+} from "../lib/wolfe-analytics";
 import { WOLFE_BOOK } from "../lib/books";
 import { atrPct, computeExcursion } from "../lib/exit-telemetry";
 import { LAYER1_PAIRS } from "../lib/tracked-pairs";
+import { wolfeUniverse } from "../lib/wolfe-universe";
 
 /**
- * Layer-1 universe minus BTC — derived, so layer1 adds/removes flow through
- * automatically (30 coins as of 2026-10-08). Stops/targets on delisted
- * coins still resolve via the shared book-agnostic 5-minute exit tick.
+ * Layer-1 universe minus BTC, plus the Wolfe-only extra cohort
+ * (src/lib/wolfe-universe.ts). Derived, so layer1 adds/removes flow through
+ * automatically. Stops/targets on delisted coins still resolve via the shared
+ * book-agnostic 5-minute exit tick.
  */
-const WOLFE_COINS: readonly string[] = LAYER1_PAIRS.filter((c) => c !== "BTC");
+const WOLFE_COINS: readonly string[] = wolfeUniverse(LAYER1_PAIRS);
 
 const KLINE_BARS = 400;
 const MIN_BARS = 260; // EMA200 + pivot lookback + margin
@@ -55,12 +66,32 @@ const TARGET_R = 2; // wolfe-waves targetR
 // closeWolfeSignalExits and the shared exit tick — not here.
 
 const WOLFE_DEF = S3.find((s) => s.slug === "wolfe-waves");
+const HOUR_MS = 3_600_000;
+
+/** Logging failures are recorded and swallowed: they must never block a trade path. */
+async function logFailure(ctx: ActionCtx, where: string, e: unknown) {
+  const message = e instanceof Error ? e.message : String(e);
+  await ctx.runMutation(internal.wolfeLog.logError, { where, message }).catch(() => {});
+}
 
 export const wolfeTick = action({
   args: {},
   handler: async (ctx) => {
     await ctx.runMutation(internal.heartbeat.record, { job: "wolfe-tick" }).catch(() => {});
     if (!WOLFE_DEF) return { scanned: 0, entered: 0, signalClosed: 0, error: "wolfe-waves def missing" };
+
+    // Config fingerprint for the logging layer. A new row appears only when a
+    // parameter or CODE_VERSION changes (idempotent on hash). Logging-only.
+    const configVersionId: Id<"configVersions"> | null = await ctx
+      .runMutation(internal.wolfeLog.createConfigVersion, {
+        ...WOLFE_CONFIG,
+        configHash: configHash(WOLFE_CONFIG),
+        gitCommit: process.env.WOLFE_GIT_COMMIT ?? "uncommitted",
+      })
+      .catch(async (e: unknown) => {
+        await logFailure(ctx, "wolfe.createConfigVersion", e);
+        return null;
+      });
 
     const acct: any = await ctx
       .runMutation(api.paperTrading.ensureWolfeAccount, {})
@@ -80,6 +111,41 @@ export const wolfeTick = action({
     // L1 strategy-state cache for exit-time churn reads — filled lazily,
     // only when a signal close actually fires (zero cost otherwise).
     let l1ByCoin: Map<string, any> | null = null;
+
+    // Journals one detected pattern (taken or not). Logging only — the decision
+    // is made by the unchanged code around it.
+    const journal = async (
+      coin: string,
+      b: Bars,
+      i: number,
+      cache: Cache,
+      dir: "long" | "short",
+    ): Promise<Id<"signals"> | null> => {
+      if (!configVersionId) return null;
+      try {
+        const f = extractSignalFeatures({
+          bars: b,
+          cache,
+          i,
+          direction: dir,
+          pivots: lastPivots(b, cache, i, 5),
+        });
+        return await ctx.runMutation(internal.wolfeLog.logSignal, {
+          ...f,
+          symbol: coin,
+          configVersionId,
+        });
+      } catch (e) {
+        await logFailure(ctx, "wolfe.logSignal", e);
+        return null;
+      }
+    };
+    const markSkip = async (sigId: Id<"signals"> | null, reason: string) => {
+      if (!sigId) return;
+      await ctx
+        .runMutation(internal.wolfeLog.markSignalSkipped, { signalId: sigId, skipReason: reason })
+        .catch((e: unknown) => logFailure(ctx, "wolfe.markSignalSkipped", e));
+    };
 
     for (const coin of WOLFE_COINS) {
       let klines: any[] = [];
@@ -237,16 +303,28 @@ export const wolfeTick = action({
           continue;
         }
       }
-      if (openByCoin.has(coin)) continue; // one position per coin; stop/TP leg stays out
+      if (openByCoin.has(coin)) {
+        // Journal-only: the pattern fired while this coin is already held.
+        const onLong = WOLFE_DEF.long(b, i, cache);
+        const onShort = !onLong && WOLFE_DEF.short(b, i, cache);
+        if (onLong || onShort) {
+          const sid = await journal(coin, b, i, cache, onLong ? "long" : "short");
+          await markSkip(sid, "position open");
+        }
+        continue; // one position per coin; stop/TP leg stays out
+      }
 
       const wantLong = WOLFE_DEF.long(b, i, cache);
       const wantShort = !wantLong && WOLFE_DEF.short(b, i, cache);
       if (!wantLong && !wantShort) continue;
+      const sideDir: "long" | "short" = wantLong ? "long" : "short";
+      const sigId = await journal(coin, b, i, cache, sideDir);
 
       const atr = cache.atr14[i];
       const entry = b.c[i];
       if (!(atr > 0) || !(entry > 0) || !(equity > 0)) {
         skipped.push(`${coin}: bad atr/price/equity`);
+        await markSkip(sigId, "bad atr/price/equity");
         continue;
       }
       const stopD = STOP_ATRS * atr;
@@ -254,9 +332,17 @@ export const wolfeTick = action({
       const notional = Math.min(risk / (stopD / entry), 2 * equity);
       if (!(notional > 0)) {
         skipped.push(`${coin}: zero notional`);
+        await markSkip(sigId, "zero notional");
         continue;
       }
       const sizeCoin = notional / entry;
+      // Entry-time context (the other books record these; Wolfe must too).
+      // atrPctAtEntry / volRatioAtEntry use the same definitions as the shared
+      // entry logger, computed on this tick's closed 1H bars.
+      const atrPctAtEntry = (100 * atr) / entry;
+      const vols = b.v.slice(Math.max(0, i - 19), i + 1);
+      const volAvg = vols.reduce((a, x) => a + x, 0) / Math.max(1, vols.length);
+      const volRatioAtEntry = volAvg > 0 ? b.v[i] / volAvg : undefined;
       const sl = wantLong ? entry - stopD : entry + stopD;
       const tp = wantLong ? entry + TARGET_R * stopD : entry - TARGET_R * stopD;
       try {
@@ -270,18 +356,81 @@ export const wolfeTick = action({
           leverage: 1,
           entryTime: b.t[i],
           signalTime: b.t[i],
+          signalPrice: entry,
+          atrPctAtEntry,
+          volRatioAtEntry,
           variant: "wolfe-v1",
           book: WOLFE_BOOK,
         });
         if (ok) {
           entered++;
           openByCoin.set(coin, { type: wantLong ? "LONG" : "SHORT" });
+          // Link signal -> paper trade -> trades row. Fail-open.
+          if (sigId && configVersionId) {
+            try {
+              const paper = (
+                await ctx.runQuery(api.paperTrading.getOpenBookTrades, { book: WOLFE_BOOK })
+              ).find((t) => t.coin === coin);
+              if (paper) {
+                await ctx.runMutation(internal.wolfeLog.markSignalTaken, {
+                  signalId: sigId,
+                  paperTradeId: paper._id,
+                });
+                const sign = wantLong ? 1 : -1;
+                await ctx.runMutation(internal.wolfeLog.logTrade, {
+                  signalId: sigId,
+                  paperTradeId: paper._id,
+                  configVersionId,
+                  symbol: coin,
+                  direction: sideDir,
+                  intendedEntry: entry,
+                  actualEntry: paper.entryPrice,
+                  slippageBps: ((paper.entryPrice - entry) / entry) * 1e4 * sign,
+                  sizeCoin: paper.sizeCoin,
+                  sizeUsd: paper.sizeCoin * paper.entryPrice,
+                  initialRiskUsd: paper.sizeCoin * stopD,
+                  entryTs: b.t[i],
+                  decisionLatencyMs: Date.now() - (b.t[i] + HOUR_MS),
+                  apiErrors: errors.filter((e) => e.startsWith(`${coin}:`)).length,
+                  missedCandles: countMissingBars(b.t, HOUR_MS),
+                });
+              }
+            } catch (e) {
+              await logFailure(ctx, "wolfe.linkTrade", e);
+            }
+          }
+        } else {
+          await markSkip(sigId, "insert rejected (duplicate or locked)");
         }
       } catch (e) {
         errors.push(`${coin}: insert ${e instanceof Error ? e.message : "failed"}`);
+        await markSkip(sigId, "insert error");
       }
     }
 
-    return { scanned, entered, signalClosed, skipped, errors };
+    // Persist this run's diagnostics so the panel can tell "no setup" from
+    // "coin skipped / fetch failed". Fail-open: logging must never break a tick.
+    const result = {
+      universe: WOLFE_COINS.length,
+      scanned,
+      entered,
+      signalClosed,
+      skipped,
+      errors,
+    };
+    await ctx
+      .runMutation(api.paperTrading.recordWolfeRun, {
+        at: Date.now(),
+        universe: WOLFE_COINS.length,
+        scanned,
+        entered,
+        signalClosed,
+        skippedCount: skipped.length,
+        errorCount: errors.length,
+        detail: [...skipped, ...errors].slice(0, 40).join(" | ").slice(0, 2000),
+      })
+      .catch(() => {});
+
+    return result;
   },
 });

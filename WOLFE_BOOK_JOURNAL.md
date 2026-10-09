@@ -15,11 +15,18 @@ thing; the two cannot drift.
 
 ## Mechanics (deviations from the backtest are fenced here, not in the spec)
 
-- **Universe (from 2026-10-08):** Layer-1 universe ex-BTC (30 coins,
-  derived from `LAYER1_PAIRS` — adds/removes flow through automatically).
-  Before: frozen 13 backtested coins incl. BTC. The expansion deliberately
-  leaves the 4Y evidence basis — non-backtested coins are judged on the
-  forward record alone. Ledger reset to empty + $150 on the same date.
+- **Universe (from 2026-10-08):** 39 coins = Layer-1 ex-BTC (29, derived
+  from `LAYER1_PAIRS` — adds/removes flow through automatically) plus 10
+  Wolfe-only extras: BNB, QNT, JUP, UNI, HBAR, AAVE, XLM, LTC, CRV, ALGO
+  (`src/lib/wolfe-universe.ts`). Selection: active MEXC USDT perps, listed
+  ≥90 days, 24h turnover ≥$10m, normal 1H ATR%. The extras are NOT in
+  Layer 1 and are NOT backtested — judged on the forward record alone.
+  Before: frozen 13 backtested coins incl. BTC. Ledger reset to empty +
+  $150 on the same date.
+- **Scan log:** every hourly tick writes a `wolfeRuns` row (universe size,
+  scanned, entries, signal exits, skip/error counts + messages). The panel
+  shows the latest run, so "no setup" and "coin skipped/failed" are
+  distinguishable.
 - **Bracket:** 1xATR(14) stop, 2R fixed target, 1% risk/trade, 2x-equity
   notional cap, leverage 1 — the backtest's own numbers.
 - **Entries:** signal-bar close, not next-bar-open (the tick runs :13 past

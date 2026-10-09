@@ -2465,3 +2465,33 @@ export const deleteSweepTrades = mutation({
   },
 });
 
+/** Persist one hourly Wolfe scan's diagnostics; keeps the newest 200 runs. */
+export const recordWolfeRun = mutation({
+  args: {
+    at: v.number(),
+    universe: v.number(),
+    scanned: v.number(),
+    entered: v.number(),
+    signalClosed: v.number(),
+    skippedCount: v.number(),
+    errorCount: v.number(),
+    detail: v.string(),
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.insert("wolfeRuns", args);
+    const old = await ctx.db
+      .query("wolfeRuns")
+      .withIndex("by_at")
+      .order("desc")
+      .collect();
+    for (const row of old.slice(200)) await ctx.db.delete(row._id);
+    return true;
+  },
+});
+
+/** Newest Wolfe scan runs first (max 48 — two days of hourly ticks). */
+export const getWolfeRuns = query({
+  args: {},
+  handler: async (ctx) =>
+    await ctx.db.query("wolfeRuns").withIndex("by_at").order("desc").take(48),
+});
