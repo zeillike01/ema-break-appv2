@@ -12,6 +12,8 @@
 #      secret, name CONVEX_DEPLOY_KEY, value = the generated key
 #
 # Until the secret exists, this workflow fails fast with a message saying so.
+# It also fails fast if the secret's key targets some other deployment than
+# tacit-cow-15, so a wrong key can't look like a successful deploy.
 # Use "Run workflow" (workflow_dispatch) to deploy on demand, e.g. right
 # after adding the secret instead of waiting for the next push.
 
@@ -49,12 +51,20 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Require CONVEX_DEPLOY_KEY secret
+      - name: Validate CONVEX_DEPLOY_KEY secret
         run: |
           if [ -z "$CONVEX_DEPLOY_KEY" ]; then
             echo "::error title=Missing CONVEX_DEPLOY_KEY secret::Create a deploy key for the 'tacit-cow-15' Convex deployment and add it as a repository secret named CONVEX_DEPLOY_KEY (Settings -> Secrets and variables -> Actions)."
             exit 1
           fi
+          target="${CONVEX_DEPLOY_KEY%%|*}"   # e.g. "dev:tacit-cow-15"
+          target="${target##*:}"              # e.g. "tacit-cow-15"
+          target="$(printf '%s' "$target" | tr -d '[:space:]')"
+          if [ "$target" != "tacit-cow-15" ]; then
+            echo "::error title=Deploy key targets the wrong deployment::The CONVEX_DEPLOY_KEY secret targets '$target', but this workflow must push to 'tacit-cow-15'. Generate the key on that deployment's page (Settings -> Deploy keys) with the deployment:deploy permission."
+            exit 1
+          fi
+          echo "CONVEX_DEPLOY_KEY targets tacit-cow-15."
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
 
