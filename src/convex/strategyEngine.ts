@@ -17,6 +17,8 @@
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api, internal } from "./_generated/api";
+import { scheduleEntryRecordByKey, scheduleExecRecord } from "./executionRecord";
+import { recordConfigChangeFor, recordSystemEvent } from "./emaReports";
 import type { Kline } from "../lib/types";
 import {
   fetchKlines,
@@ -83,6 +85,20 @@ import { getNvctShadowCached } from "./nvctShadowCache";
 import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 // Resilient journal writes (2026-10-02) — see src/lib/resilient-batch-write.ts.
 import { bisectBatchWrite, writeErrorMessage } from "../lib/resilient-batch-write";
+// CANDIDATE LOG (2026-10-10, record-only) — pure decision-record builders.
+import {
+  allBlockers,
+  buildMetricSnapshot,
+  evaluatePostGates,
+  evaluateScoringGates,
+  firstBlocker,
+  markBlocked,
+  type CandidateRow,
+  type MetricSnapshot,
+  type StateSkip,
+  type TickContext,
+} from "../lib/ema-instrumentation";
+import { isAPlusSetup } from "../lib/a-plus-filter";
 
 // ── Constants ──
 
@@ -605,6 +621,9 @@ export const updateConfig = mutation({
     const { book, ...rest } = args;
     const name = CONFIG_BOOK_NAME(book);
     const existing = await readConfigRow(ctx, name);
+    // Who changed it (record-only; the panel is authenticated, a script is not).
+    const identity: any = await ctx.auth.getUserIdentity().catch(() => null);
+    const actorEmail: string | undefined = identity?.email ?? identity?.subject ?? "server";
 
     const updates: Record<string, any> = { updatedAt: Date.now() };
     for (const [key, val] of Object.entries(rest)) {
@@ -648,6 +667,15 @@ export const updateConfig = mutation({
         ...updates,
       });
     }
+    // CONFIG HISTORY (Stage 4, record-only, fail-open): every save is a new
+    // configVersion with the full hash, the actor and the keys that moved —
+    // rule 3 needs that list to catch a version that changed two things.
+    await recordConfigChangeFor(
+      ctx,
+      name === "live" ? "live" : "layer2",
+      candidate as Record<string, unknown>,
+      actorEmail,
+    );
     return { ok: true };
   },
 });
@@ -981,6 +1009,11 @@ function consecutiveStreakOf(recentClosed: any[], windowSize: number): number {
  * returned a tick-summary string and left NOTHING durable — the same silence
  * that hid the decision-record outage documented in logRejections.
  */
+/** Minimal candidate row for a plumbing skip: state only, no score vector. */
+function skipRow(m: MetricSnapshot, st: StateSkip[], ses?: string): CandidateRow {
+  return { sd: null, ls: 0, ss: 0, c: [], g: {}, fb: null, ab: [], m, st, tk: false, ...(ses ? { ses } : {}) };
+}
+
 function plumbingSkipRow(
   pair: string,
   metrics: any,
@@ -1032,7 +1065,7 @@ async function processPair(
     btcCloses: readonly { openTime: number; close: number }[];
   },
   /** Out-param: filled with the candidate's numbers when the scan did not enter it. */
-  sink: { rejection?: RejectionRow } = {},
+  sink: { rejection?: RejectionRow; row?: CandidateRow } = {},
   /**
    * Book state at entry (2026-10-06, record-only): rollingWr20 (percent, from
    * the breaker's window) + consecutiveStreak, stamped on every entry row.
@@ -1054,6 +1087,10 @@ async function processPair(
   aPlusBalance?: number,
 ): Promise<{ pair: string; result: string }> {
   try {
+    // CANDIDATE-LOG metric copy (2026-10-10, record-only): built once per pair
+    // so every return path — plumbing skip or full evaluation — can leave a
+    // durable row without re-reading anything.
+    const rowMetric = buildMetricSnapshot(metrics, metrics?.fetchedAt, now);
     // Check cooldown — was there a recent trade on this pair?
     const lastTradeTime = recentTrades.get(pair);
     if (lastTradeTime && now - lastTradeTime < COOLDOWN_MS) {
@@ -1069,6 +1106,7 @@ async function processPair(
         "plumbing: cooldown",
         now,
       );
+      sink.row = skipRow(rowMetric, [{ k: "cooldown", v: cooldownLeft }]);
       return { pair, result: `${pair}: cooldown (${cooldownLeft}m left)` };
     }
 
@@ -1089,6 +1127,7 @@ async function processPair(
         "plumbing: open position",
         now,
       );
+      sink.row = skipRow(rowMetric, [{ k: "openPos" }]);
       return { pair, result: `${pair}: skip — open position already exists (locked)` };
     }
 
@@ -1098,6 +1137,7 @@ async function processPair(
     // tick for pairs that can never trade. Checked with the other free
     // gates, before any MEXC I/O.
     if ((cfg.blocklist ?? []).includes(pair)) {
+      sink.row = skipRow(rowMetric, [{ k: "blocklist" }]);
       return {
         pair,
         result: `${pair}: blocked — on config blocklist (${(cfg.blocklist ?? []).join(", ")})`,
@@ -1117,6 +1157,7 @@ async function processPair(
         "plumbing: klines",
         now,
       );
+      sink.row = skipRow(rowMetric, [{ k: "klines", v: `${klines.length}/${EMA_MIN_BARS}` }]);
       return { pair, result: `${pair}: skip (only ${klines.length}/${EMA_MIN_BARS} candles)` };
     }
 
@@ -1136,6 +1177,7 @@ async function processPair(
         "plumbing: candle integrity",
         now,
       );
+      sink.row = skipRow(rowMetric, [{ k: "integrity", v: integrity.reason }]);
       return { pair, result: `${pair}: skip — bad candle data (${integrity.reason})` };
     }
 
@@ -1164,6 +1206,7 @@ async function processPair(
         "plumbing: no signal bar",
         now,
       );
+      sink.row = skipRow(rowMetric, [{ k: "signalBar" }]);
       return { pair, result: `${pair}: skip (no valid closed signal bar for idempotency key)` };
     }
     const entrySession = sessionOf(signalBarTime);
@@ -1287,6 +1330,59 @@ async function processPair(
       ...(lsi3h ? { lockstep3hAtDecision: lsi3h.value, lockstep3hComputedAt: lsi3h.computedAt } : {}),
     };
 
+    // ── CANDIDATE ROW (2026-10-10, record-only) ───────────────────────────
+    // The full decision surface for the candidate log, assembled from values
+    // already in hand. Every gate below is evaluated by the same pure function
+    // the engine itself calls; gates whose inputs this tick never fetched
+    // (HTF verdict, 4h chop closes, entry price) start as notFetched and are
+    // filled in if the run reaches them. Nothing here reads `sink` to decide.
+    const scoringTrace = evaluateScoringGates(signal, cfg);
+    const postTrace = signal.side
+      ? evaluatePostGates({
+          cfg,
+          pair,
+          side: signal.side,
+          flowBias: typeof metrics.flowBias === "number" ? metrics.flowBias : null,
+          flowValid: metrics.flowValid,
+          close: closes[closes.length - 1] ?? 0,
+          emaSlow: signal.emaSlow,
+          atrPct: metrics.atrPct,
+          rsi7: shadowRsi7,
+          h4: h4Shadow ?? null,
+          ubi:
+            ubiState?.value != null
+              ? { value: ubiState.value, pairs: ubiState.pairs ?? 0, computedAt: ubiState.computedAt }
+              : null,
+          closes5m,
+          advisor: advisor ?? null,
+          advisor1h: advisor1h ?? null,
+          btcRegime: btcRegime ?? null,
+          session: entrySession,
+          allowedSessions:
+            (signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions) ?? [],
+          ...(exposure && exposure.cap > 0
+            ? { exposureNet: exposure.net, exposureCap: exposure.cap }
+            : {}),
+        })
+      : {};
+    if (sink) {
+      sink.row = {
+        sd: signal.side,
+        ls: +signal.longScore.toFixed(3),
+        ss: +signal.shortScore.toFixed(3),
+        c: signal.components,
+        g: { ...scoringTrace, ...postTrace },
+        fb: null,
+        ab: [],
+        m: rowMetric,
+        st: [],
+        tk: false,
+        sb: signalBarTime,
+        ses: entrySession,
+      };
+      if (signal.side) sink.row.ap = isAPlusSetup(signal.side, signal.shortScore);
+    }
+
     // ── DECISION RECORD (2026-09-23) ──────────────────────────────────────
     // Capture the numeric vector HERE, the one place where the full score
     // vector is still alive. The tick fills in `veto` from the gate that ends
@@ -1366,6 +1462,16 @@ async function processPair(
         cfg: h4GateCfg,
       });
       if (gateBlock) {
+        if (sink.row) {
+          const key = /volume climax/i.test(gateBlock)
+            ? "h4v"
+            : /candle-size/i.test(gateBlock)
+              ? "h4p"
+              : /dead-candle/i.test(gateBlock)
+                ? "h4d"
+                : "rsiHeat";
+          markBlocked(sink.row.g, key, gateBlock);
+        }
         return {
           pair,
           result: `${pair}: ${signal.side} blocked — ${gateBlock}`,
@@ -1393,6 +1499,7 @@ async function processPair(
       cfg: { ubiGateEnabled: cfg.ubiGateEnabled, ubiLongMax: cfg.ubiLongMax },
     });
     if (ubiBlock) {
+      if (sink.row) markBlocked(sink.row.g, "ubi", ubiBlock);
       return { pair, result: `${pair}: ${signal.side} blocked — ${ubiBlock}` };
     }
 
@@ -1405,6 +1512,7 @@ async function processPair(
       cfg: { ltf5mGateEnabled: cfg.ltf5mGateEnabled },
     });
     if (ltf5mBlock) {
+      if (sink.row) markBlocked(sink.row.g, "ltf5m", ltf5mBlock);
       return { pair, result: `${pair}: ${signal.side} blocked — ${ltf5mBlock}` };
     }
 
@@ -1416,10 +1524,12 @@ async function processPair(
       // only matches the "<pair>: <SIDE> blocked — …" shape, so a manual
       // switch was recorded with an EMPTY veto and could not be counted.
       if (sink.rejection) sink.rejection.veto = "manual switch: long side disabled";
+      if (sink.row) markBlocked(sink.row.g, "side", "long side disabled");
       return { pair, result: `${pair}: no LONG entry — long side disabled (manual switch)` };
     }
     if (signal.side === "SHORT" && !cfg.allowShort) {
       if (sink.rejection) sink.rejection.veto = "manual switch: short side disabled";
+      if (sink.row) markBlocked(sink.row.g, "side", "short side disabled");
       return { pair, result: `${pair}: no SHORT entry — short side disabled (manual switch)` };
     }
 
@@ -1436,6 +1546,7 @@ async function processPair(
       // refusals kept whatever veto the capture assigned (usually ""). Same
       // counting, same behavior — now the veto journal and the decision row
       // both name the session.
+      if (sink.row) markBlocked(sink.row.g, "sess", `${entrySession} session (manual session filter)`);
       return {
         pair,
         result: `${pair}: ${signal.side} blocked — ${entrySession} session (manual session filter)`,
@@ -1465,6 +1576,7 @@ async function processPair(
         cfg.advisorMode ?? "both",
       );
       if (sideState.status === "veto") {
+        if (sink.row) markBlocked(sink.row.g, "adv4h", `${sideState.votes}/${sideThreshold} signals`);
         return {
           pair,
           result: `${pair}: ${signal.side} blocked — HTF advisor veto (${sideState.source === "btc" ? "BTC " : sideState.source === "pair+btc" ? "pair+BTC " : ""}${sideState.votes}/${sideThreshold} signals: ${sideState.reasons.join("; ")})`,
@@ -1499,6 +1611,7 @@ async function processPair(
         (cfg as any).advisor1hMode ?? cfg.advisorMode ?? "both",
       );
       if (sideState1h.status === "veto") {
+        if (sink.row) markBlocked(sink.row.g, "adv1h", `${sideState1h.votes}/${sideThreshold1h} signals`);
         return {
           pair,
           result: `${pair}: ${signal.side} blocked — 1H advisor veto (${sideState1h.source === "btc" ? "BTC " : sideState1h.source === "pair+btc" ? "pair+BTC " : ""}${sideState1h.votes}/${sideThreshold1h} signals: ${sideState1h.reasons.join("; ")})`,
@@ -1514,6 +1627,7 @@ async function processPair(
     // and passed in (btcRegime param) — fail-open on undefined (feed outage
     // must not freeze the book).
     if (btcRegime && btcRegimeBlocks(btcRegime.regime, signal.side)) {
+      if (sink.row) markBlocked(sink.row.g, "btc", `regime ${btcRegime.regime} slope ${btcRegime.slopePct.toFixed(2)}%`);
       return {
         pair,
         result: `${pair}: ${signal.side} blocked — BTC 4h regime ${btcRegime.regime} (slope ${btcRegime.slopePct.toFixed(2)}%)`,
@@ -1528,6 +1642,7 @@ async function processPair(
     // best (+28.5R era), so the proxy engine never reads this knob. Fails
     // open with the same undefined-verdict contract as above.
     if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
+      if (sink.row) markBlocked(sink.row.g, "dn", `regime ${btcRegime.regime}`);
       return {
         pair,
         result: `${pair}: ${signal.side} blocked — BTC 4h regime DOWN-BLOCK (slope ${btcRegime.slopePct.toFixed(2)}%)`,
@@ -1544,6 +1659,7 @@ async function processPair(
     // 0/undefined = off; fail-open when the regime verdict is missing.
     const longSlopeMin = (cfg as any).btcRegimeLongSlopeMin as number | undefined;
     if (longSlopeMin && longSlopeMin > 0 && btcRegime && signal.side === "LONG" && btcRegime.slopePct < longSlopeMin) {
+      if (sink.row) markBlocked(sink.row.g, "ls", `slope ${btcRegime.slopePct.toFixed(2)}% < ${longSlopeMin}%`);
       return {
         pair,
         result: `${pair}: LONG blocked — BTC 4h slope ${btcRegime.slopePct.toFixed(2)}% < +${longSlopeMin}% (long-slope minimum, paper experiment)`,
@@ -1569,6 +1685,13 @@ async function processPair(
       // blocks); the reason now names the real cause instead of implying that
       // sellers were absent when the truth is that they were never observed.
       const flowSilent = metrics.flowValid === false;
+      if (sink.row) {
+        markBlocked(
+          sink.row.g,
+          "flow",
+          flowSilent ? "empty 5s window (no reading)" : `flowBias ${f} >= 0`,
+        );
+      }
       return {
         pair,
         result: flowSilent
@@ -1632,6 +1755,15 @@ async function processPair(
         }
       }
       const tfLabel = htfTf === "1h" ? "1H" : "4H";
+      if (sink.row) {
+        const htfBlocked = (signal.side === "SHORT" && htf === "up") || (signal.side === "LONG" && htf === "down");
+        sink.row.g.htf =
+          htf === undefined
+            ? { s: "FO", v: null, n: "no HTF reading" }
+            : htfBlocked
+              ? { s: "B", v: htf }
+              : { s: "P", v: htf };
+      }
       if (signal.side === "SHORT" && htf === "up") {
         return {
           pair,
@@ -1675,6 +1807,11 @@ async function processPair(
           cfg,
           signal.side,
         );
+        if (sink.row) {
+          sink.row.g.chop = verdict.blocked
+            ? { s: "B", v: verdict.er ?? null, n: `floor ${verdict.floor}` }
+            : { s: "P", v: verdict.er ?? null };
+        }
         if (verdict.blocked) {
           return {
             pair,
@@ -1683,6 +1820,7 @@ async function processPair(
         }
       } catch {
         // fail-open: a kline fetch error must never silently freeze the book.
+        if (sink.row) sink.row.g.chop = { s: "FO", v: null, n: "4h fetch failed" };
       }
     }
 
@@ -1692,8 +1830,10 @@ async function processPair(
       // Same labelling rule as the manual switch above: this return shape does
       // not match the veto regex, so the row would otherwise be blank.
       if (sink.rejection) sink.rejection.veto = "plumbing: no entry price";
+      if (sink.row) sink.row.g.px = { s: "B", v: null, n: "no entry price" };
       return { pair, result: `${pair}: skip (no price)` };
     }
+    if (sink.row) sink.row.g.px = { s: "P", v: entryPrice };
 
     // FACTOR-EXPOSURE CAP (2026-09-23) — the paper twin of liveBroker's
     // gate. Runs BEFORE sizing/enrichment so a blocked candidate costs
@@ -1705,6 +1845,12 @@ async function processPair(
     if (exposure && exposure.cap > 0) {
       entryBeta = estimateBtcBeta(klines, exposure.btcCloses);
       const next = exposure.net + signedBeta(signal.side, entryBeta);
+      if (sink.row) {
+        sink.row.g.beta = {
+          s: "P",
+          v: `${exposure.net.toFixed(2)}→${next.toFixed(2)} cap ${exposure.cap}`,
+        };
+      }
       if (
         betaCapBlocks({
           net: exposure.net,
@@ -1713,6 +1859,7 @@ async function processPair(
           cap: exposure.cap,
         })
       ) {
+        if (sink.row) markBlocked(sink.row.g, "beta", `net ${exposure.net.toFixed(2)}→${next.toFixed(2)} > ${exposure.cap}`);
         return {
           pair,
           result:
@@ -1841,6 +1988,18 @@ async function processPair(
       shadowTags: entryShadowTags,
     });
 
+    // EXECUTION RECORD (2026-10-10, Stage 3 — record-only, fail-open). Separate
+    // scheduled mutation, keyed on the trade's natural key; a logging failure
+    // can never block, alter or roll back the entry above.
+    if (inserted) {
+      await scheduleEntryRecordByKey(ctx, {
+        table: "paperTrades",
+        book: "layer2",
+        coin: pair,
+        signalTime: signalBarTime,
+      });
+    }
+
     // Log the signal
     await ctx.runMutation(api.strategyEngine.logSignal, {
       pair,
@@ -1864,9 +2023,14 @@ async function processPair(
     });
 
     if (inserted) {
+      if (sink.row) {
+        sink.row.tk = true;
+        sink.row.g.dup = { s: "P", v: null };
+      }
       return { pair, result: `${pair}: ENTERED ${signal.side} @ ${entryPrice.toFixed(4)} (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})` };
     } else {
       if (sink.rejection) sink.rejection.veto = "plumbing: duplicate open trade";
+      if (sink.row) markBlocked(sink.row.g, "dup", "duplicate open trade");
       return { pair, result: `${pair}: blocked (duplicate open trade)` };
     }
   } catch (e: any) {
@@ -1937,6 +2101,10 @@ export const strategyTick = action({
     entries: number;
     results: string[];
   }> => {
+    // Tick identity for the candidate log (record-only): one doc per (tick,
+    // book), keyed by this wall-clock stamp so a retried tick upserts instead
+    // of duplicating.
+    const tickStart = Date.now();
     // Heartbeat, scheduler-only (src/lib/heartbeat.ts) — recorded before any
     // gate can early-return, so a disabled book still shows a live clock.
     if (args.cron) {
@@ -1950,6 +2118,47 @@ export const strategyTick = action({
     const vetoes: { pair: string; side: string; reason: string }[] = [];
     // Numeric decision record for candidates this tick does NOT take.
     const rejections: RejectionRow[] = [];
+    // CANDIDATE LOG (2026-10-10, record-only): per-pair decision surface +
+    // per-tick counts. Scheduled as its own mutation at the end of the tick;
+    // a logging failure can never touch the trades above it.
+    const tickRows: Record<string, any> = {};
+    const tickCounts = {
+      scanned: 0,
+      withSide: 0,
+      entered: 0,
+      blocked: 0,
+      nearMiss: 0,
+      stateSkips: 0,
+    };
+    const scheduleCandidateLog = async (opts: {
+      rows?: Record<string, any>;
+      notes?: string[];
+      counts?: any;
+      context?: TickContext;
+    }) => {
+      try {
+        await ctx.scheduler.runAfter(0, internal.candidateLog.writeTick, {
+          tickTs: tickStart,
+          book: "layer2",
+          barTs: newestClosedBarOpen(15 * 60_000, tickStart),
+          ctx: opts.context ?? {},
+          notes: (opts.notes ?? []).map((n) => n.slice(0, 220)).slice(0, 25),
+          counts: opts.counts ?? tickCounts,
+          rows: opts.rows ?? {},
+        });
+      } catch (e: unknown) {
+        // Fail SOFT but never SILENT: log the failure through the existing
+        // error journal; the tick's own result is untouched.
+        await ctx
+          .runMutation(api.strategyEngine.logEntryError, {
+            pair: "SYSTEM",
+            kind: "candidate-log-write",
+            message: writeErrorMessage(e),
+            timestamp: tickStart,
+          })
+          .catch(() => {});
+      }
+    };
 
     // One-time variant migration for the HTF gate era (idempotent; runs once
     // per variant bump). The user request wired the 4H timeframe on 09-13;
@@ -2008,12 +2217,23 @@ export const strategyTick = action({
       consecutiveStreak: consecutiveStreakOf(recentClosed, BREAKER_WINDOW),
     };
     if (breaker.paused) {
+      const note = `CIRCUIT BREAKER — entries paused: ${breaker.reasons.join(" | ")}`;
+      await scheduleCandidateLog({ notes: [note], counts: { ...tickCounts, breaker: 1 } });
+      // SYSTEM EVENT (Stage 4, record-only, fail-open): a trip is a fact about
+      // the system, not about a trade, and it only lands if the write succeeds.
+      await recordSystemEvent(ctx, {
+        kind: "breaker-trip",
+        severity: "warn",
+        book: "layer2",
+        detail: breaker.reasons.join(" | "),
+        value: breaker.wr20 ?? undefined,
+      });
       return {
         status: "circuit-breaker",
         scanned: 0,
         signals: 0,
         entries: 0,
-        results: [`CIRCUIT BREAKER — entries paused: ${breaker.reasons.join(" | ")}`],
+        results: [note],
       };
     }
 
@@ -2032,14 +2252,21 @@ export const strategyTick = action({
       leaseMs: TICK_LEASE_MS,
     });
     if (!lease.locked) {
+      const note =
+        "skip: another strategy tick is in flight — lease held (duplicate-entry race prevented)";
+      await scheduleCandidateLog({ notes: [note], counts: { ...tickCounts, lease: 1 } });
+      await recordSystemEvent(ctx, {
+        kind: "lease-collision",
+        severity: "info",
+        book: "layer2",
+        detail: note,
+      });
       return {
         status: "skip",
         scanned: 0,
         signals: 0,
         entries: 0,
-        results: [
-          "skip: another strategy tick is in flight — lease held (duplicate-entry race prevented)",
-        ],
+        results: [note],
       };
     }
 
@@ -2054,14 +2281,21 @@ export const strategyTick = action({
     // scan used to process zero pairs and report success — a silent no-op while
     // the marketData cron was down. Say so loudly instead.
     if (freshMetrics.length === 0) {
+      const note = `LAYER 1 METRICS STALE — no pair metrics newer than ${STALE_METRICS_MAX_AGE_MS / 60_000} min; scan skipped (check the marketData cron)`;
+      await scheduleCandidateLog({ notes: [note], counts: { ...tickCounts, stale: 1 } });
+      await recordSystemEvent(ctx, {
+        kind: "stale-metrics",
+        severity: "error",
+        book: "layer2",
+        detail: note,
+        value: STALE_METRICS_MAX_AGE_MS,
+      });
       return {
         status: "stale-metrics",
         scanned: 0,
         signals: 0,
         entries: 0,
-        results: [
-          `LAYER 1 METRICS STALE — no pair metrics newer than ${STALE_METRICS_MAX_AGE_MS / 60_000} min; scan skipped (check the marketData cron)`,
-        ],
+        results: [note],
       };
     }
 
@@ -2174,12 +2408,40 @@ export const strategyTick = action({
       btcCloses,
     };
 
+    // ── TICK CONTEXT (2026-10-10, record-only) ─────────────────────────────
+    // BTC's 4h read, the universe readings and the daily ATR-percentile cache,
+    // all values already in memory or one small read each. Nothing here gates.
+    const contextDoc: TickContext = {
+      sess: undefined,
+      h: new Date(tickStart).getUTCHours(),
+      dow: new Date(tickStart).getUTCDay(),
+    };
+    if (btcRegime) {
+      contextDoc.btcS = +btcRegime.slopePct.toFixed(3);
+      contextDoc.btcR = btcRegime.regime;
+    }
+    const btcHtf: any = await ctx
+      .runQuery(api.htfCache.getHtf, { coin: "BTC", tf: "4h", period: 75 })
+      .catch(() => null);
+    if (btcHtf && btcHtf.ema > 0) {
+      contextDoc.btcVs = +(((btcHtf.close - btcHtf.ema) / btcHtf.ema) * 100).toFixed(3);
+      contextDoc.btcEma = btcHtf.ema;
+    }
+    if (ubiState?.value != null) contextDoc.ubi = ubiState.value;
+    const lsiReading: any =
+      (ubiState as { lsi?: any } | null | undefined)?.lsi ?? null;
+    if (lsiReading?.value != null) contextDoc.lsi = lsiReading.value;
+    const ctxCache: any = await ctx.runQuery(internal.emaContext.getContext, {}).catch(() => null);
+    if (ctxCache?.dayKey) {
+      contextDoc.atrD = ctxCache.days;
+    }
+
     // Process pairs in parallel batches (max PARALLEL_BATCH_SIZE concurrent)
     for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
       const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
       // One sink per pair: processPair fills it in place with the candidate's
       // numbers when the scan does not enter it (see RejectionRow above).
-      const batchSinks: { rejection?: RejectionRow }[] = batch.map(() => ({}));
+      const batchSinks: { rejection?: RejectionRow; row?: CandidateRow }[] = batch.map(() => ({}));
       const batchResults = await Promise.all(
         batch.map((metrics: any, i: number) =>
           processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime, exposure, batchSinks[i], bookContext, ubiState)
@@ -2201,6 +2463,25 @@ export const strategyTick = action({
           if (rejections.length < MAX_REJECTION_ROWS_PER_TICK) {
             rejections.push(vm ? { ...rej, veto: vm[3] } : rej);
           }
+        }
+        // CANDIDATE LOG: finalize the pair's decision row. firstBlocker /
+        // allBlockers are derived here, after every runtime mark landed.
+        const row = batchSinks[i].row;
+        const pairKey = batch[i].pair;
+        if (row) {
+          row.fb = firstBlocker(row.g);
+          row.ab = allBlockers(row.g);
+          if (ctxCache?.atrPctile30d) {
+            const ap = ctxCache.atrPctile30d[pairKey];
+            if (typeof ap === "number" && Number.isFinite(ap)) row.m.atrP = ap;
+          }
+          if (typeof ctxCache?.days === "number") row.m.atrD = ctxCache.days;
+          tickRows[pairKey] = row;
+          if (row.sd) tickCounts.withSide++;
+          if (row.tk) tickCounts.entered++;
+          else if (row.fb) tickCounts.blocked++;
+          if (row.st.length > 0) tickCounts.stateSkips++;
+          if (!row.tk && row.sd && !row.fb) tickCounts.nearMiss++;
         }
       }
     }
@@ -2247,6 +2528,15 @@ export const strategyTick = action({
           .catch(() => {});
       }
     }
+
+    // CANDIDATE LOG — one scheduled doc per tick (record-only). Scheduled
+    // (not awaiting its write) so the journal can never delay or fail the tick.
+    tickCounts.scanned = freshMetrics.length;
+    await scheduleCandidateLog({
+      rows: tickRows,
+      context: contextDoc,
+      notes: results,
+    });
 
     // Release the run-guard lease so the next cron fire can proceed. (On a
     // hard crash mid-tick this is skipped; the lease auto-expires after
@@ -2663,6 +2953,10 @@ export const resolveLayer2Exits = action({
           churnRatioAtExit: exitChurn?.churnRatio,
           churnTradedUsdAtExit: exitChurn?.churnTradedUsd,
         });
+
+        // EXECUTION RECORD (Stage 3): stop trigger vs stop fill, liq level and
+        // the realized R from the ACTUAL fill. Scheduled, fail-open.
+        await scheduleExecRecord(ctx, { kind: "exit", ref: { table: "paperTrades", id: String(trade._id) } });
 
         closedCount++;
         results.push(`${trade.coin}: CLOSED ${exitReason} @ ${exitPrice.toFixed(4)} (PnL: $${pnlUsd.toFixed(2)}, R: ${realizedR.toFixed(2)}, MFE: ${mfeR.toFixed(1)}R, MAE: ${maeR.toFixed(1)}R)`);

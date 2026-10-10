@@ -34,6 +34,7 @@ Object.assign(api.liveEngine, {
 import { tryAcquireLease } from "../lib/strategy-utils";
 import { clampRiskPct, MAX_RISK_PCT_PER_TRADE } from "../lib/costs";
 import { detectAttributionAnomaly, planLiveExitRelabel } from "../lib/live-math";
+import { scheduleExecRecord } from "./executionRecord";
 // Shared pure analytics — the SAME helpers paperTrading uses, so live and
 // paper produce identical close-side numbers from identical bars.
 import {
@@ -1446,6 +1447,10 @@ export const markLiveClosed = internalMutation({
       exitOrderId: args.exitOrderId,
       attributionAnomaly,
     });
+    // EXECUTION RECORD (Stage 3, record-only, fail-open): stop trigger vs the
+    // exchange fill, liq level and realized R from the ACTUAL fill. Scheduled
+    // as its own mutation, so it can never affect the close above.
+    await scheduleExecRecord(ctx, { kind: "exit", ref: { table: "liveTrades", id: String(args.id) } });
     const acc = await ctx.db
       .query("liveAccount")
       .withIndex("by_name", (q) => q.eq("name", "live"))

@@ -945,6 +945,48 @@ export interface SignalResult {
   trendBlocked: boolean;   // hard EMA trend gate fired (either side)
   atrFloorBlocked: boolean; // 15m ATR% volatility floor fired (either side)
   streakBlocked: boolean;  // chase-streak veto fired (either side, 2026-10-03)
+  // ── DECISION-RECORD BREAKDOWN (2026-10-10, record-only) ────────────────
+  // The scoring pass already computes every component on its way to the two
+  // totals; these fields hand that arithmetic to the candidate log so a report
+  // can attribute a score to its parts WITHOUT re-deriving any rule. Purely
+  // additive: nothing reads them to decide, and the totals above are unchanged.
+  components: ScoreComponent[];
+  detail: SignalDetail;
+}
+
+/** One score term, with the exact points it added to each side's total. */
+export interface ScoreComponent {
+  k:
+    | "ema"      // EMA fast vs slow (+16 / -10 cross-term)
+    | "gap"      // separation bonus (+6 to the agreeing side)
+    | "book"     // order-book imbalance (imbalance x bookWeight)
+    | "flow"     // trade-flow bias (flowBias x flowWeight)
+    | "funding"  // funding bonus (bonus mode only; strict/off contribute 0)
+    | "spread"   // spread quality (+4 tight / -14 wide to BOTH sides)
+    | "atrSpike" // anti-chase spike penalty (-28 to both, when fired)
+    | "volume"   // missing-volume penalty (-20 to both, when fired)
+    | "rsiBand"; // RSI pullback bonus (agreeing side only)
+  /** Points added to the LONG total by this term. */
+  long: number;
+  /** Points added to the SHORT total by this term. */
+  short: number;
+  /** The underlying value (null = no reading). */
+  v: number | null;
+}
+
+/** Numeric values behind the scoring pass's vetoes, for the candidate log. */
+export interface SignalDetail {
+  emaGapPct: number;
+  longStretchPct: number;
+  shortStretchPct: number;
+  rsi7: number | null;
+  rsiPullback: number | null;
+  atrPct15m: number;
+  /** Consecutive same-direction closes at decision (per side). */
+  longStreak: number;
+  shortStreak: number;
+  /** The funding rate the scoring pass actually used (null = missing). */
+  fundingRate: number | null;
 }
 
 /**
@@ -963,8 +1005,9 @@ export interface SignalResult {
  */
 export const CHASE_STREAK_VETO_N = 4;
 
-export function streakVetoBlocks(closes: readonly number[], side: "LONG" | "SHORT" | null): boolean {
-  if (side !== "LONG" && side !== "SHORT") return false;
+/** Consecutive same-direction closes ending at the decision bar. 0 when unknown. */
+export function streakLength(closes: readonly number[], side: "LONG" | "SHORT" | null): number {
+  if (side !== "LONG" && side !== "SHORT") return 0;
   let run = 0;
   for (let k = closes.length - 1; k >= 1; k--) {
     const c = closes[k]!;
@@ -972,7 +1015,11 @@ export function streakVetoBlocks(closes: readonly number[], side: "LONG" | "SHOR
     if (side === "LONG" ? c > p : c < p) run++;
     else break;
   }
-  return run >= CHASE_STREAK_VETO_N;
+  return run;
+}
+
+export function streakVetoBlocks(closes: readonly number[], side: "LONG" | "SHORT" | null): boolean {
+  return streakLength(closes, side) >= CHASE_STREAK_VETO_N;
 }
 
 export function computeLayer2Signal(
@@ -999,6 +1046,10 @@ export function computeLayer2Signal(
   let shortScore = 0;
   const reasons: string[] = [];
   const blockers: string[] = [];
+  // DECISION-RECORD BREAKDOWN (2026-10-10): the exact per-term points that
+  // built the two totals above. Record-only — every push mirrors an existing
+  // score mutation on the line below it.
+  const components: ScoreComponent[] = [];
 
   // 1. EMA Momentum — computed on 15m closes
   const emaFastArr = ema(closes, cfg.emaFast);
@@ -1009,33 +1060,43 @@ export function computeLayer2Signal(
   if (emaFastVal > emaSlowVal) {
     longScore += 16;
     shortScore -= 10;
+    components.push({ k: "ema", long: 16, short: -10, v: emaFastVal - emaSlowVal });
     reasons.push(`EMA${cfg.emaFast} > EMA${cfg.emaSlow} (bullish momentum)`);
   } else if (emaFastVal < emaSlowVal) {
     shortScore += 16;
     longScore -= 10;
+    components.push({ k: "ema", long: -10, short: 16, v: emaFastVal - emaSlowVal });
     reasons.push(`EMA${cfg.emaFast} < EMA${cfg.emaSlow} (bearish momentum)`);
+  } else {
+    components.push({ k: "ema", long: 0, short: 0, v: 0 });
   }
 
   // Strong separation
   const emaGapPct = emaSlowVal > 0 ? ((emaFastVal - emaSlowVal) / emaSlowVal) * 100 : 0;
   if (emaGapPct > cfg.gapThreshold) {
     longScore += 6;
+    components.push({ k: "gap", long: 6, short: 0, v: emaGapPct });
     reasons.push(`Strong bullish EMA gap (${emaGapPct.toFixed(3)}%)`);
   } else if (emaGapPct < -cfg.gapThreshold) {
     shortScore += 6;
+    components.push({ k: "gap", long: 0, short: 6, v: emaGapPct });
     reasons.push(`Strong bearish EMA gap (${emaGapPct.toFixed(3)}%)`);
+  } else {
+    components.push({ k: "gap", long: 0, short: 0, v: emaGapPct });
   }
 
   // 2. Order Book Imbalance (from Layer 1)
   const imbScore = imbalance * cfg.bookWeight;
   longScore += imbScore;
   shortScore -= imbScore;
+  components.push({ k: "book", long: imbScore, short: -imbScore, v: imbalance });
   reasons.push(`Book imbalance: ${imbalance.toFixed(2)}`);
 
   // 3. Trade Flow Bias (from Layer 1)
   const flowScore = flowBias * cfg.flowWeight;
   longScore += flowScore;
   shortScore -= flowScore;
+  components.push({ k: "flow", long: flowScore, short: -flowScore, v: flowBias });
   reasons.push(`Flow bias: ${flowBias.toFixed(2)}`);
 
   // 4. Funding (from Layer 1). Three policies:
@@ -1053,6 +1114,7 @@ export function computeLayer2Signal(
       : undefined;
   if (cfg.fundingMode === "off") {
     // Funding parked (2026-09-08): ignored entirely — no veto, no bonus.
+    components.push({ k: "funding", long: 0, short: 0, v: rate ?? null });
   } else if (cfg.fundingMode === "strict") {
     if (rate == null) {
       longFundingBlocked = true;
@@ -1068,24 +1130,33 @@ export function computeLayer2Signal(
     } else {
       reasons.push("Funding is neutral (both sides allowed)");
     }
+    components.push({ k: "funding", long: 0, short: 0, v: rate ?? null });
   } else if (rate != null && rate <= -cfg.fundingBonusThreshold) {
     longScore += cfg.fundingWeight;
+    components.push({ k: "funding", long: cfg.fundingWeight, short: 0, v: rate });
     reasons.push(`Aligned LONG funding bonus (${rate.toFixed(5)})`);
   } else if (rate != null && rate >= cfg.fundingBonusThreshold) {
     shortScore += cfg.fundingWeight;
+    components.push({ k: "funding", long: 0, short: cfg.fundingWeight, v: rate });
     reasons.push(`Aligned SHORT funding bonus (${rate.toFixed(5)})`);
+  } else {
+    components.push({ k: "funding", long: 0, short: 0, v: rate ?? null });
   }
 
   // 5. Spread Quality (from Layer 1)
   if (spreadPct < cfg.spreadTight) {
     longScore += 4;
     shortScore += 4;
+    components.push({ k: "spread", long: 4, short: 4, v: spreadPct });
     reasons.push(`Tight spread (${spreadPct.toFixed(3)}%)`);
   } else if (spreadPct > cfg.spreadWide) {
     longScore -= 14;
     shortScore -= 14;
+    components.push({ k: "spread", long: -14, short: -14, v: spreadPct });
     blockers.push("Spread is wide");
     reasons.push(`Wide spread (${spreadPct.toFixed(3)}%)`);
+  } else {
+    components.push({ k: "spread", long: 0, short: 0, v: spreadPct });
   }
 
   // 6. ATR Spike / Anti-FOMO (from Layer 1)
@@ -1094,17 +1165,25 @@ export function computeLayer2Signal(
     if (spikeRatio > cfg.atrSpikeMult) {
       longScore -= 28;
       shortScore -= 28;
+      components.push({ k: "atrSpike", long: -28, short: -28, v: spikeRatio });
       blockers.push("Entry bar is an ATR spike — likely a chase");
       reasons.push(`ATR spike: candle ${candleRangePct.toFixed(2)}% vs ATR ${atrPct.toFixed(2)}% (ratio: ${spikeRatio.toFixed(1)}x)`);
+    } else {
+      components.push({ k: "atrSpike", long: 0, short: 0, v: spikeRatio });
     }
+  } else {
+    components.push({ k: "atrSpike", long: 0, short: 0, v: null });
   }
 
   // 7. Volume Check (from Layer 1)
   if (!vol24h || vol24h <= 0) {
     longScore -= 20;
     shortScore -= 20;
+    components.push({ k: "volume", long: -20, short: -20, v: vol24h || null });
     blockers.push("Missing 24h volume");
     reasons.push("No valid 24h volume data");
+  } else {
+    components.push({ k: "volume", long: 0, short: 0, v: vol24h });
   }
 
   // 7b. EMA-stretch veto (2026-09-09): price vs the fast EMA on the just-
@@ -1159,10 +1238,12 @@ export function computeLayer2Signal(
   if (cfg.rsiPullbackMode === "bonus" && cfg.rsiPullbackWeight !== 0 && rsiPb != null) {
     if (longInBand && emaFastVal > emaSlowVal) {
       longScore += cfg.rsiPullbackWeight;
+      components.push({ k: "rsiBand", long: cfg.rsiPullbackWeight, short: 0, v: rsiPb });
       reasons.push(`RSI(${rsiPbPeriod}) ${rsiPb.toFixed(1)} in pullback band [${cfg.rsiPullbackLongMin}-${cfg.rsiPullbackLongMax}] (+${cfg.rsiPullbackWeight})`);
     }
     if (shortInBand && emaFastVal < emaSlowVal) {
       shortScore += cfg.rsiPullbackWeight;
+      components.push({ k: "rsiBand", long: 0, short: cfg.rsiPullbackWeight, v: rsiPb });
       reasons.push(`RSI(${rsiPbPeriod}) ${rsiPb.toFixed(1)} in pullback band [${cfg.rsiPullbackShortMin}-${cfg.rsiPullbackShortMax}] (+${cfg.rsiPullbackWeight})`);
     }
   }
@@ -1254,6 +1335,21 @@ export function computeLayer2Signal(
     }
   }
 
+  // DECISION-RECORD DETAIL (2026-10-10): the raw values behind the flags
+  // above, captured where they were computed so the candidate log never has to
+  // re-derive a rule. Record-only.
+  const detail: SignalDetail = {
+    emaGapPct,
+    longStretchPct,
+    shortStretchPct,
+    rsi7,
+    rsiPullback: rsiPb,
+    atrPct15m,
+    longStreak: streakLength(closes, "LONG"),
+    shortStreak: streakLength(closes, "SHORT"),
+    fundingRate: rate ?? null,
+  };
+
   return {
     side,
     longScore,
@@ -1270,6 +1366,8 @@ export function computeLayer2Signal(
     trendBlocked,
     atrFloorBlocked,
     streakBlocked,
+    components,
+    detail,
   };
 }
 

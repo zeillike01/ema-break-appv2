@@ -244,6 +244,13 @@ const schema = defineSchema(
       // ride — its absence here cost the decision record 3 days (see the
       // logRejections note in strategyEngine.ts).
       d1StochK: v.optional(v.number()),
+      // ── Execution record (2026-10-10, Stage 3 — RECORD-ONLY) ────────────
+      // Intended vs filled price, liq level at entry, decision→order latency,
+      // rejects/partial fills, stop TRIGGER vs stop FILL, and the exit facts
+      // in R (realizedR measured from the ACTUAL fill, never an assumed -1).
+      // Written by convex/executionRecord.ts through the scheduler, fail-open.
+      // Shape + flags: src/lib/execution-record.ts.
+      exec: v.optional(v.any()),
     })
       .index("by_status", ["status"])
       .index("by_book", ["book"])
@@ -1057,6 +1064,11 @@ const schema = defineSchema(
       // ride — its absence here cost the decision record 3 days (see the
       // logRejections note in strategyEngine.ts).
       d1StochK: v.optional(v.number()),
+      // ── Execution record (2026-10-10, Stage 3 — RECORD-ONLY) ────────────
+      // Same shape as paperTrades.exec: intended vs fill, liq level at entry,
+      // decision→order latency, rejects/partials, stop trigger vs fill, and
+      // realized R from the ACTUAL fill. Fail-open writer: executionRecord.ts.
+      exec: v.optional(v.any()),
     })
       .index("by_status", ["status"])
       .index("by_status_entryTime", ["status", "entryTime"]) // closed list (desc)
@@ -1309,6 +1321,149 @@ const schema = defineSchema(
       runs: v.number(),       // total starts seen since the table was created
     }).index("by_job", ["job"]),
 
+    // ── EMA DAILY CONTEXT (2026-10-10) ──────────────────────────────────
+    // Daily per-pair median 1m ATR% (one row per UTC day) and the singleton
+    // trailing-30-day percentile cache the candidate log reads once per tick.
+    // RECORD-ONLY; built from layer1Ticks history with zero MEXC calls.
+    // See convex/emaContext.ts.
+    emaContextDaily: defineTable({
+      dayKey: v.string(),
+      dayStart: v.number(),
+      computedAt: v.number(),
+      ticks: v.number(),
+      atr: v.record(v.string(), v.number()),
+    }).index("by_day", ["dayKey"]),
+    emaContextCache: defineTable({
+      dayKey: v.string(),
+      generatedAt: v.number(),
+      days: v.number(),
+      atrPctile30d: v.record(v.string(), v.number()),
+      atrValue: v.record(v.string(), v.number()),
+    }),
+
+    // ── EMA CANDIDATE LOG (2026-10-10) ─────────────────────────────────
+    // One document per (tick, book) carrying the FULL decision surface for
+    // every pair the scan evaluated: score components, every gate's state and
+    // value, firstBlocker/allBlockers, a by-value copy of the L1 inputs, the
+    // tick context, and per-book state skips (cooldown / open position /
+    // breaker / stale / …) kept apart from signal skips. RECORD-ONLY: nothing
+    // reads it to trade. Written by candidateLog.writeTick through the
+    // scheduler, upserted on (tickTs, book) so retries are idempotent. Field
+    // meanings: EMA_ANALYTICS_README.md. Pruned at CANDIDATE_LOG_RETENTION_DAYS.
+    candidateLog: defineTable({
+      tickTs: v.number(),
+      book: v.string(), // "layer2" | "live" | "aplus"
+      barTs: v.optional(v.number()), // newest closed 15m bar the tick evaluated
+      writtenAt: v.number(),
+      ctx: v.any(), // TickContext snapshot (btc regime/slope, ubi, lsi, atr P?, …)
+      notes: v.optional(v.array(v.string())),
+      counts: v.any(), // per-tick rollup for cheap reads
+      rows: v.record(v.string(), v.any()), // pair → CandidateRow
+    })
+      .index("by_tick_book", ["tickTs", "book"])
+      .index("by_book_tick", ["book", "tickTs"]),
+
+    // ── EMA CANDIDATE OUTCOMES (2026-10-10) ─────────────────────────────
+    // One row per (candidate, book, exitVariant): what would have happened to
+    // a decision — TAKEN OR BLOCKED, same fee/funding model — had it been
+    // entered at the open of the first 1m bar after the decision and run
+    // through the SAME bracket + rLockExit functions the live path uses.
+    // Written by candidateOutcomes.backfillCandidates (daily, one kline batch
+    // per pair); upserted on the key below so a re-run replaces rather than
+    // duplicates. RECORD-ONLY: nothing reads it to trade.
+    candidateOutcomes: defineTable({
+      tickTs: v.number(), // decision time (candidateLog.tickTs)
+      book: v.string(), // "layer2" | "live" | "aplus"
+      pair: v.string(),
+      side: v.string(), // "LONG" | "SHORT"
+      variant: v.string(), // "rlock" | "fixed2R" | experiment label
+      taken: v.boolean(), // did the book actually enter this candidate
+      blockers: v.array(v.string()), // copied from the decision record
+      entryTime: v.number(),
+      entryPrice: v.number(),
+      slPrice: v.number(),
+      tpPrice: v.number(),
+      riskPx: v.number(), // frozen 1R in price
+      exitTime: v.number(),
+      exitPrice: v.number(),
+      exitReason: v.string(),
+      r: v.number(), // net R after fees + funding
+      grossR: v.number(),
+      costR: v.number(),
+      mfeR: v.number(),
+      maeR: v.number(),
+      barsHeld: v.number(),
+      ambiguousBars: v.number(), // bars that spanned stop AND target (stop booked)
+      horizonCapped: v.boolean(),
+      horizonMs: v.number(),
+      klineFrom: v.number(), // fetched window, for audit
+      klineTo: v.number(),
+      computedAt: v.number(),
+    })
+      .index("by_key", ["tickTs", "book", "pair", "variant"])
+      .index("by_book_tick", ["book", "tickTs"])
+      .index("by_pair_entry", ["pair", "entryTime"])
+      .index("by_variant_entry", ["variant", "entryTime"]),
+
+    // ── EMA REPLAY PARITY (2026-10-10) ──────────────────────────────────
+    // One row per RECORDED closed trade that was replayed: reproduces its exit
+    // at the book's own check interval (5m) and at 1m. reasonMatch5 = the
+    // replay reproduced the recorded exit; samplingErrorR = |r1m − r5m|, the
+    // exit-sampling error the spec asks to report. A mismatch (or a fail-open
+    // rate > 5%) excludes the gate from tuning until fixed — rule 11.
+    replayParity: defineTable({
+      book: v.string(),
+      tradeId: v.string(), // paperTrades._id as a string
+      pair: v.string(),
+      side: v.string(),
+      entryTime: v.number(),
+      recordedExitTime: v.number(),
+      recordedExitPrice: v.number(),
+      recordedReason: v.string(),
+      recordedR: v.number(),
+      replay5Reason: v.string(),
+      replay5R: v.number(),
+      replay1Reason: v.string(),
+      replay1R: v.number(),
+      reasonMatch5: v.boolean(),
+      reasonMatch1: v.boolean(),
+      // R landed within tolerance while the REASON differed. Reported, never
+      // merged into reasonMatch5 (rule 11 acts on any parity failure).
+      reasonClose5: v.optional(v.boolean()),
+      samplingErrorR: v.number(),
+      mismatch: v.boolean(),
+      bars5m: v.number(),
+      bars1m: v.number(),
+      checkedAt: v.number(),
+    })
+      .index("by_trade", ["tradeId"])
+      .index("by_book_checked", ["book", "checkedAt"])
+      .index("by_mismatch_checked", ["mismatch", "checkedAt"])
+      .index("by_checked", ["checkedAt"]),
+
+    // ── EMA REPLAY RUNS (2026-10-10) ────────────────────────────────────
+    // Observability for the two Stage 2 jobs: how many candidates/rows each
+    // run settled, which pairs it fetched, and the errors it swallowed. A
+    // logging-layer run must never fail a trade, so failures land here.
+    replayRuns: defineTable({
+      kind: v.string(), // "backfill" | "parity"
+      startedAt: v.number(),
+      finishedAt: v.optional(v.number()),
+      status: v.string(), // "ok" | "partial" | "error"
+      windowFrom: v.number(),
+      windowTo: v.number(),
+      pairs: v.array(v.string()),
+      barsFetched: v.number(),
+      decisions: v.number(), // candidates considered
+      resolved: v.number(), // candidates settled across all variants
+      skippedPending: v.number(), // horizon not yet inside the fetched window
+      written: v.number(), // outcome rows upserted
+      errors: v.array(v.string()),
+      notes: v.optional(v.array(v.string())),
+    })
+      .index("by_kind_started", ["kind", "startedAt"])
+      .index("by_started", ["startedAt"]),
+
     // ── WOLFE SIGNAL JOURNAL (2026-10-08) ───────────────────────────────
     // One row per wolfe-waves signal the hourly tick EVALUATED, whether or
     // not it became a trade. Entered signals join 1:1 to paperTrades on
@@ -1468,7 +1623,108 @@ const schema = defineSchema(
       generatedAt: v.number(),
       tradeCount: v.number(),
       payload: v.string(),            // JSON
-    }).index("by_version_generated", ["configVersionId", "generatedAt"]),
+      // ── EMA REPORT LAYER (2026-10-10, Stage 4) ────────────────────────
+      // The same table the Wolfe book writes to, keyed apart by `kind` so the
+      // two producers never overwrite each other: kind = "ema-daily",
+      // dayKey = UTC day, payload = the EmaReport JSON. The dashboard reads
+      // ONLY this row — a report is computed once by the daily action and
+      // never rebuilt per page view.
+      kind: v.optional(v.string()),
+      dayKey: v.optional(v.string()),
+      book: v.optional(v.string()),
+    })
+      .index("by_version_generated", ["configVersionId", "generatedAt"])
+      .index("by_kind_day", ["kind", "dayKey"]),
+
+    // ── EMA DAILY ROLLUPS (2026-10-10 audit) ──────────────────────────
+    // The incremental layer the daily report reads instead of rescanning 45
+    // days of fat candidateLog docs (~8,640 docs, ~300-400 MB) every day. One
+    // pass per day over ONE day's rows, stored compact and split at
+    // ROLLUP_PART_BYTES so no document approaches the 1 MB limit.
+    // See convex/emaRollups.ts.
+    emaRollup: defineTable({
+      kind: v.string(), // "decisions" | "outcomes"
+      dayKey: v.string(), // UTC day the rows' tickTs fell in
+      book: v.string(),
+      part: v.number(), // 0-based split index within (kind, dayKey, book)
+      n: v.number(), // rows in this part
+      payload: v.string(), // JSON of the compact EmaDecision[]/EmaOutcome[]
+      computedAt: v.number(),
+    })
+      .index("by_kind_day", ["kind", "dayKey", "book", "part"])
+      // Pruning walks the day, not the kind: a range on a non-prefix field is
+      // not a legal index range.
+      .index("by_day", ["dayKey"]),
+    // Singleton index of which days are fully rolled up: one small read tells
+    // the report exactly which days it still has to read live.
+    emaRollupState: defineTable({
+      name: v.string(), // "coverage"
+      days: v.array(v.string()),
+      updatedAt: v.number(),
+    }),
+
+    // ── EMA SYSTEM EVENTS (2026-10-10, Stage 4 — RECORD-ONLY) ───────────
+    // Breaker trips and resets, live loss pauses and their end, fail-open and
+    // fail-closed events with their gate, stale-metric ticks, MEXC error
+    // bursts, lease collisions, cron durations and config changes. Written
+    // through `emaReports.recordSystemEvent`, which never throws into its
+    // caller. Pruned with the other analytics tables.
+    systemEvents: defineTable({
+      ts: v.number(),
+      kind: v.string(),
+      severity: v.string(), // info | warn | error
+      book: v.optional(v.string()),
+      gate: v.optional(v.string()),
+      detail: v.string(),
+      value: v.optional(v.number()),
+    }).index("by_ts", ["ts"]),
+
+    // ── EMA CONFIG HISTORY (2026-10-10, Stage 4) ───────────────────────
+    // Every config change per book, with the full config hash, the git commit,
+    // the actor and the KEYS that actually moved. A new row starts a new
+    // configVersion (rule 3: one gate/parameter change per version — the
+    // changedKeys list is what a report uses to enforce it). Deliberately NOT
+    // `configVersions` (the Wolfe book's table): that one carries Wolfe-only
+    // required columns (swingLength, symmetryRule, …) and a different identity.
+    emaConfigHistory: defineTable({
+      book: v.string(),
+      configVersion: v.number(),
+      configHash: v.string(),
+      gitCommit: v.string(),
+      actor: v.string(),
+      changedAt: v.number(),
+      changedKeys: v.array(v.string()),
+      config: v.any(),
+      notes: v.optional(v.string()),
+    })
+      .index("by_book_version", ["book", "configVersion"])
+      .index("by_hash", ["configHash"]),
+
+    // ── EMA EXPERIMENTS (2026-10-10, Stage 4) ──────────────────────────
+    // One row per hypothesis: gate or parameter, universe, window, metric,
+    // n trades, distinct days, dR per trade, t, Holm-adjusted p, decision.
+    // FAILED TESTS STAY IN THE TABLE — that is the point of it; a tuning
+    // history that only keeps its successes cannot be audited.
+    experiments: defineTable({
+      key: v.string(),
+      hypothesis: v.string(),
+      kind: v.string(), // gate | parameter | exit-variant
+      universe: v.string(),
+      windowFrom: v.number(),
+      windowTo: v.number(),
+      metric: v.string(),
+      nTrades: v.number(),
+      distinctDays: v.number(),
+      dR: v.number(),
+      t: v.optional(v.number()),
+      pRaw: v.optional(v.number()),
+      pHolm: v.optional(v.number()),
+      decision: v.string(), // adopt | reject | pending | insufficient-data
+      decidedAt: v.number(),
+      notes: v.optional(v.string()),
+    })
+      .index("by_decided", ["decidedAt"])
+      .index("by_key", ["key"]),
 
   },
   {

@@ -406,6 +406,111 @@ if (CRONS_ENABLED) {
     {},
   );
 
+  // ── EMA LOGGING LAYER (2026-10-10) ────────────────────────────────────
+  // Daily context rollup: median 1m ATR% per pair for the day just ended,
+  // then the trailing-30-day percentile cache the candidate log reads. One
+  // range read of the day's layer1Ticks docs; zero MEXC calls. Runs at 00:10
+  // UTC, after the day is complete, before the first entry cluster.
+  crons.cron(
+    "ema-context-daily",
+    "10 0 * * *",
+    internal.emaContext.rollupDailyContext,
+    {},
+  );
+  // Candidate-log retention: 30 days, matching CANDIDATE_LOG_RETENTION_DAYS.
+  // WALL-CLOCK, not `interval({hours: 24})`. A 24h interval is anchored to the
+  // deploy instant, so every daily interval job in this file fires in the same
+  // second — one thundering herd of heavy mutations. Explicit minutes spread
+  // the daily work across the quiet hours instead.
+  crons.cron(
+    "cleanup-candidate-log",
+    "35 1 * * *",
+    internal.candidateLog.pruneOld,
+    {},
+  );
+
+  // ── EMA EXIT REPLAY + PARITY (2026-10-10) ─────────────────────────────
+  // Daily candidate backfill: ONE 1m kline batch per pair (the spec's only
+  // extra request), replaying every pending candidate — taken or blocked —
+  // through the same bracket + r-lock code the live path uses. Runs at 02:45
+  // UTC, after the day's candidates have closed their 48h horizon.
+  crons.cron(
+    "ema-outcome-backfill",
+    "45 2 * * *",
+    internal.candidateOutcomes.backfillCandidates,
+    {},
+  );
+  // Daily rollup catch-up: compacts the days the report would otherwise have to
+  // re-read live, oldest first, bounded per run. 03:40 is AFTER the backfill
+  // (02:45) on purpose — a decision's outcome needs its full 48h horizon plus a
+  // backfill run, so day D settles around D+3, and ROLLUP_LAG_DAYS keeps this
+  // away from days whose outcomes do not exist yet. Before the 04:10 report, so
+  // a newly settled day is covered by the same night's report.
+  crons.cron(
+    "ema-rollup-daily",
+    "40 3 * * *",
+    internal.emaRollups.rollupDaily,
+    {},
+  );
+  // Rollup retention (120 days; the report reads 45 days).
+  crons.cron(
+    "cleanup-ema-rollups",
+    "40 5 * * *",
+    internal.emaRollups.pruneRollups,
+    {},
+  );
+
+  // Exit-parity re-check: replays a couple of closed paper trades at the book's
+  // own 5m cadence and at 1m. Uses the same 1m klines (5m is aggregated), so it
+  // adds no MEXC requests.
+  crons.cron(
+    "ema-parity-check",
+    "20 3 * * *",
+    internal.candidateOutcomes.checkPaperParity,
+    {},
+  );
+  // Retention for the three replay tables (batched; see pruneReplayTables).
+  // Staggered off the candidate-log prune and off the report job.
+  crons.cron(
+    "cleanup-ema-replay",
+    "25 5 * * *",
+    internal.candidateOutcomes.pruneReplayTables,
+    {},
+  );
+
+  // ── EMA EXECUTION RECORD (2026-10-10, Stage 3) ────────────────────────
+  // Fill in the record for rows written before this instrumentation existed,
+  // and surface the one impossible combination (stop fill beyond liquidation).
+  // Both are bounded, read-only scans of rows already in the database — zero
+  // exchange calls.
+  // 01:05 — before the outcome backfill (02:45) and the report (04:10), so a
+  // freshly backfilled `exec` is already visible to the day's report.
+  crons.cron(
+    "ema-exec-backfill",
+    "5 1 * * *",
+    internal.executionRecord.backfillExecutionRecords,
+    {},
+  );
+  // 05:50 — after the report, independent of it: it only flags the impossible
+  // stop-beyond-liquidation combination.
+  crons.cron(
+    "ema-liq-anomaly-scan",
+    "50 5 * * *",
+    internal.executionRecord.scanLiquidationAnomalies,
+    {},
+  );
+
+  // ── EMA DAILY REPORT (2026-10-10, Stage 4) ────────────────────────────
+  // Runs the pure report builder over the decision record, the counterfactual
+  // outcomes and the parity rows, and stores one row on `reports`. The
+  // dashboard only reads that row. Zero exchange calls.
+  crons.cron(
+    "ema-daily-report",
+    "10 4 * * *",
+    internal.emaReports.buildDailyReport,
+    {},
+  );
+
   // ── DAILY DATA PRUNE ──
   // Convex has no TTL index, so history growth is bounded by an explicit
   // scheduled mutation: legacy layer1Ticks rows and other recurring tables

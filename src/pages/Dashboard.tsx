@@ -7,7 +7,8 @@ import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { cn } from "@/lib/utils";
 import { APlusBookPanel } from "@/components/APlusBookPanel";
-import { Brain, Sparkles, Target, Waves } from "lucide-react";
+import { EmaAnalyticsPanel } from "@/components/EmaAnalyticsPanel";
+import { Brain, LineChart, Sparkles, Target, Waves } from "lucide-react";
 
 /**
  * Dashboard — the paper workspace ("/dashboard", protected).
@@ -53,6 +54,14 @@ const BOOKS = [
     label: "Structure",
     hint: "Displacement test",
     icon: Target,
+  },
+  {
+    // Stage 5: read-only over the precomputed `reports` rows (candidate log,
+    // counterfactual outcomes, gate table, tuning rules). No trading logic.
+    key: "analytics",
+    label: "Analytics",
+    hint: "Gates, exits, tuning",
+    icon: LineChart,
   },
 ] as const;
 
@@ -116,6 +125,12 @@ export default function Dashboard() {
              rail would be noise on it, since the filter has no knobs. */
           <InlineErrorBoundary label="A+ book">
             <APlusBookPanel />
+          </InlineErrorBoundary>
+        ) : book === "analytics" ? (
+          /* Read-only analytics: the full stage — this surface has no config
+             knobs and must never grow one (spec §Stage 5). */
+          <InlineErrorBoundary label="EMA analytics">
+            <EmaAnalyticsPanel />
           </InlineErrorBoundary>
         ) : book === "displacement" ? (
           /* The diagnostics surface gets the full stage — the layer2 config
