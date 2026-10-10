@@ -16,6 +16,10 @@ export type StratDef = {
   exitShort: (b: Bars, i: number, c: Cache) => boolean;
   stopAtrs: number; targetR: number; timeExit: number; // timeExit 0 = none
   alwaysIn: boolean;
+  // Optional structure-based stop distance (price units) at entry. When it
+  // returns a finite positive number it replaces stopAtrs*ATR for sizing and
+  // the stop level (e.g. Wolfe sweet-zone extreme); otherwise ATR fallback.
+  stopFn?: (b: Bars, i: number, c: Cache, dir: 1 | -1, entryPx: number) => number | undefined;
 };
 export type Cache = {
   ema20: number[]; ema50: number[]; ema200: number[]; sma5: number[]; sma20: number[]; sma50: number[]; sma200: number[];
@@ -111,7 +115,11 @@ export function backtest(b: Bars, s: StratDef, regimes: Regime[], startIdx: numb
   const fire = (i: number, dir: 1 | -1, why: string) => {
     const px = b.o[i];
     const atr = c.atr14[i - 1] || px * 0.01;
-    const stopD = s.stopAtrs * atr;
+    let stopD = s.stopAtrs * atr;
+    try {
+      const custom = s.stopFn?.(b, i, c, dir, px);
+      if (custom != null && Number.isFinite(custom) && custom > 0) stopD = custom;
+    } catch { /* fall back to the ATR stop */ }
     const risk = equity * RISK;
     let notional = risk / (stopD / px);
     notional = Math.min(notional, equity * 2);

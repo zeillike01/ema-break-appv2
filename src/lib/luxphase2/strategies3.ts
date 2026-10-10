@@ -5,6 +5,7 @@ import type { Bars } from "./indicators";
 import { pivots } from "./indicators";
 import type { Cache, StratDef } from "./engine";
 import { bosUp, bosDn } from "./strategies2";
+import * as WL from "./wolfeLux";
 type B = Bars; type C = Cache;
 const F = (v: number) => Number.isFinite(v) && !Number.isNaN(v);
 const D = (slug: string, family: string, direction: "Long" | "Short" | "Both", p: Partial<StratDef>): StratDef => ({
@@ -364,28 +365,28 @@ export const S3: StratDef[] = [
     stopAtrs: 1, targetR: 2,
   }),
   D("wolfe-waves", "patterns", "Both", {
-    long: (b, i, c) => {
-      const p = lastPivots(b, c, i, 5);
-      if (p.length < 5) return false;
-      const [p1, p2, p3, p4, p5] = p;
-      if (!(p1.dir === -1 && p2.dir === 1 && p3.dir === -1 && p4.dir === 1 && p5.dir === -1)) return false;
-      if (!(p3.px < p1.px && p5.px > p3.px && p4.px < p2.px)) return false;
-      // break above 1-3 line
-      const t = p1.px + ((p3.px - p1.px) * (i - p1.i)) / Math.max(1, p3.i - p1.i);
-      return b.c[i] > t && bull(b, i);
+    // Faithful LuxAlgo Wolfe Wave Detector port (see wolfeLux.ts): multi-
+    // length zigzag, margin/angle symmetry, 1-3 break + close-back entry,
+    // 1-4 EPA touch exits, sweet-zone-extreme stop via stopFn.
+    // targetR 99 = runner (EPA is the objective); timeExit 400 = Pine's
+    // sf>400 pattern-kill horizon as a market-close proxy (documented
+    // assumption — the Detector itself holds to the EPA touch).
+    long: (b, i) => WL.entryAt(b, i, "bull") != null,
+    short: (b, i) => WL.entryAt(b, i, "bear") != null,
+    exitLong: (b, i) => {
+      const p = WL.latestCompleted(b, i, "bull");
+      return p != null && i > p.endBar + 2 && WL.epaTouchAt(b, i, p);
     },
-    short: (b, i, c) => {
-      const p = lastPivots(b, c, i, 5);
-      if (p.length < 5) return false;
-      const [p1, p2, p3, p4, p5] = p;
-      if (!(p1.dir === 1 && p2.dir === -1 && p3.dir === 1 && p4.dir === -1 && p5.dir === 1)) return false;
-      if (!(p3.px > p1.px && p5.px < p3.px && p4.px > p2.px)) return false;
-      const t = p1.px + ((p3.px - p1.px) * (i - p1.i)) / Math.max(1, p3.i - p1.i);
-      return b.c[i] < t && bear(b, i);
+    exitShort: (b, i) => {
+      const p = WL.latestCompleted(b, i, "bear");
+      return p != null && i > p.endBar + 2 && WL.epaTouchAt(b, i, p);
     },
-    exitLong: (b, i, c) => F(c.sma20[i]) && crossDn(b.c, c.sma20, i),
-    exitShort: (b, i, c) => F(c.sma20[i]) && crossUp(b.c, c.sma20, i),
-    stopAtrs: 1, targetR: 2,
+    stopAtrs: 1, targetR: 99, timeExit: 400,
+    stopFn: (b, i, _c, dir, px) => {
+      const p = WL.latestCompleted(b, i, dir === 1 ? "bull" : "bear");
+      if (!p || i - p.endBar > 3) return undefined; // entry must follow completion
+      return WL.stopDist(p, dir === 1 ? "bull" : "bear", px);
+    },
   }),
   // ---- Levels ----
   D("pivot-points", "levels", "Both", {

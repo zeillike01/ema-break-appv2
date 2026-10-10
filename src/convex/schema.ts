@@ -1565,7 +1565,7 @@ const schema = defineSchema(
       configHash: v.string(),
       codeVersion: v.string(),
       gitCommit: v.string(),          // from WOLFE_GIT_COMMIT env, else "uncommitted"
-      swingLength: v.number(),
+      swingLength: v.string(), // multi-length spec, e.g. 'zigzag 2-100'
       symmetryRule: v.string(),
       stopRule: v.string(),
       targetRule: v.string(),

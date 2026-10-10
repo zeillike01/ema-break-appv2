@@ -1,8 +1,10 @@
 /**
  * WOLFE TICK — hourly forward test of the luxphase2 `wolfe-waves` strategy.
  *
- * Runs the EXACT backtested definition (S3 `wolfe-waves`: 5-pivot Wolfe
- * pattern + 1-3 trendline break, SMA20-cross exits, 1xATR stop, 2R target)
+ * Runs the EXACT backtested definition (S3 `wolfe-waves`: faithful LuxAlgo
+ * Wolfe Wave Detector port — multi-length zigzag, margin/angle symmetry,
+ * 1-3 break + close-back entry, 1-4 EPA-touch exits, sweet-zone-extreme
+ * stop with ATR/2R fallback. See src/lib/luxphase2/wolfeLux.ts.)
  * against closed 1H MEXC bars and books paper trades under the `wolfe` tag.
  * Reusing the StratDef object (not a re-implementation) is the whole point:
  * the forward record tests the thing the 4Y backtest measured, and any
@@ -53,6 +55,7 @@ import { fetchKlines } from "../lib/mexc/mexcFetchers";
 import { buildCache } from "../lib/luxphase2/engine";
 import type { Bars } from "../lib/luxphase2/indicators";
 import { S3, lastPivots } from "../lib/luxphase2/strategies3";
+import { entryAt, epaValue, stopDist, type LuxPattern } from "../lib/luxphase2/wolfeLux";
 import { buildTradeEnrichment } from "./paperTrading";
 import type { Cache } from "../lib/luxphase2/engine";
 import type { Id } from "./_generated/dataModel";
@@ -79,13 +82,13 @@ const WOLFE_COINS: readonly string[] = wolfeUniverse(LAYER1_PAIRS);
 const KLINE_BARS = 400;
 const MIN_BARS = 260; // EMA200 + pivot lookback + margin
 const RISK_PCT = 0.01;
-const STOP_ATRS = 1; // wolfe-waves stopAtrs
-const TARGET_R = 2; // wolfe-waves targetR
+const STOP_ATRS = 1; // FALLBACK stop (ATR multiple) when no pattern extreme is usable
+const TARGET_R = 2; // FALLBACK target (R multiple) when the EPA line is unfavourable
 // Spec §6: bump on ANY strategy-logic change (pattern, exits, bracket,
 // universe rule). Logging/enrichment-only changes keep the version — the
 // params snapshot on each signal row already distinguishes those eras.
-const WOLFE_CODE_VERSION = "1.1";
-const VARIANT = "wolfe-v1";
+const WOLFE_CODE_VERSION = "1.2";
+const VARIANT = "wolfe-v2";
 // Costs (0.05% fee + 0.05% slippage/side, backtest-identical) are booked in
 // closeWolfeSignalExits and the shared exit tick — not here.
 
@@ -156,15 +159,23 @@ export const wolfeTick = action({
       i: number,
       cache: Cache,
       dir: "long" | "short",
+      pat: LuxPattern | null,
     ): Promise<Record<string, unknown>> => {
       if (!configVersionId) return {};
       try {
+        // Pattern pivots keep every feature honest: p5 is the recorded 1-3
+        // break (point 5), so overshootAtr and epaPrice (= 1-4 line) describe
+        // the actual LuxAlgo geometry. Falls back to fractal pivots only when
+        // the pattern object is unavailable (never on the entry path).
+        const pivots = pat
+          ? [pat.A, pat.B, pat.C, pat.D, { i: pat.breakIdx, px: pat.breakPrc, dir: (pat.dir === "bull" ? -1 : 1) as 1 | -1 }]
+          : lastPivots(b, cache, i, 5);
         const f = extractSignalFeatures({
           bars: b,
           cache,
           i,
           direction: dir,
-          pivots: lastPivots(b, cache, i, 5),
+          pivots,
         }) as unknown as Record<string, unknown>;
         const picked: Record<string, unknown> = { configVersionId };
         for (const k of TUNING_KEYS) picked[k] = f[k];
@@ -336,7 +347,10 @@ export const wolfeTick = action({
       const wantShort = !wantLong && WOLFE_DEF.short(b, i, cache);
       if (!wantLong && !wantShort) continue;
       const sideDir: "long" | "short" = wantLong ? "long" : "short";
-      const tuning = await tuningExtras(b, i, cache, sideDir);
+      // The pattern object behind the signal: same entryAt() the backtest
+      // definition uses, so the bracket below is the backtested geometry.
+      const pat = wantLong ? entryAt(b, i, "bull") : entryAt(b, i, "bear");
+      const tuning = await tuningExtras(b, i, cache, sideDir, pat);
 
       // Signal journal base (spec §3+§6): every evaluated fire is logged,
       // entered or not. Fail-open — the journal must never block an entry.
@@ -376,7 +390,17 @@ export const wolfeTick = action({
         await journal(false, { blockReason: "invalid-market", stopDist: 0 });
         continue;
       }
-      const stopD = STOP_ATRS * atr;
+      // LuxAlgo bracket: stop beyond the point-5 extreme (sweet-zone
+      // invalidation), target at the 1-4 EPA line value. ATR multiple / 2R
+      // are fallbacks for unusable geometry (kept in the journal snapshot).
+      let stopD = STOP_ATRS * atr;
+      let tpPat: number | null = null;
+      if (pat) {
+        const sd = stopDist(pat, wantLong ? "bull" : "bear", entry);
+        if (sd != null) stopD = sd;
+        const epa = epaValue(pat, i);
+        if (Number.isFinite(epa) && (wantLong ? epa > entry : epa < entry)) tpPat = epa;
+      }
       const risk = equity * RISK_PCT;
       const notional = Math.min(risk / (stopD / entry), 2 * equity);
       if (!(notional > 0)) {
@@ -386,7 +410,7 @@ export const wolfeTick = action({
       }
       const sizeCoin = notional / entry;
       const sl = wantLong ? entry - stopD : entry + stopD;
-      const tp = wantLong ? entry + TARGET_R * stopD : entry - TARGET_R * stopD;
+      const tp = tpPat ?? (wantLong ? entry + TARGET_R * stopD : entry - TARGET_R * stopD);
       // ENTRY ENRICHMENT (2026-10-08): the trade miner buckets by session /
       // regime / btcTrend / htfTrend / funding / spread / volRatio / atr, but
       // Wolfe rows carried none of them — every Wolfe cut came back

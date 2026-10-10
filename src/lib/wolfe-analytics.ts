@@ -18,15 +18,15 @@ import { ema } from "./luxphase2/indicators";
 import type { Bars } from "./luxphase2/indicators";
 import type { Cache } from "./luxphase2/engine";
 
-export const CODE_VERSION = "wolfe-analytics-v1";
+export const CODE_VERSION = "wolfe-analytics-v2";
 export const WOLFE_CONFIG = {
-  swingLength: 5, // 5-pivot Wolfe, pivots from the shared cache's swing flags
-  symmetryRule: "wave 1-3 / wave 2-4 length ratio, buckets <0.8 | 0.8-1.25 | >1.25",
-  stopRule: "1.0 x ATR(14) beyond entry",
-  targetRule: "2R (fixed bracket on the shared 5-min exit tick)",
-  exitRule: "SMA20 cross, booked at the signal-bar close",
+  swingLength: "multi-length zigzag 2-100 (LuxAlgo Detector default), right=1",
+  symmetryRule: "LuxAlgo margin 0.70 (leg-duration ratio) + angle 0.70 (channel)",
+  stopRule: "beyond the point-5 sweet-zone extreme (1xATR fallback)",
+  targetRule: "1-4 EPA line touch (2R fallback when EPA unfavourable)",
+  exitRule: "EPA touch at bar close (backtest) / shared 5-min exit tick on stored EPA bracket (live); 400-bar pattern-kill proxy",
   riskPerTrade: 0.01,
-  confirmationRule: "close beyond the 1-3 line with a bullish (long) / bearish (short) bar",
+  confirmationRule: "zone-end close back inside the 1-3 line after a recorded 1-3 break (point 5)",
   codeVersion: CODE_VERSION,
   backtestExpectancyR: 0.15, // WOLFE_BOOK_JOURNAL.md: R/trade ≈ +0.1–0.2R
 };
