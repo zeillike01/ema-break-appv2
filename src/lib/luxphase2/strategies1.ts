@@ -3,6 +3,7 @@
 // Approximations vs the prose spec are noted in METHOD_NOTES.md.
 import type { Bars } from "./indicators";
 import type { Cache, StratDef } from "./engine";
+import * as SR from "./supertrendRecovery";
 type B = Bars; type C = Cache;
 const F = (v: number) => Number.isFinite(v) && !Number.isNaN(v);
 const D = (slug: string, family: string, direction: "Long" | "Short" | "Both", p: Partial<StratDef>): StratDef => ({
@@ -19,6 +20,18 @@ export const S1: StratDef[] = [
     short: (b, i, c) => c.stDir[i - 1] === 1 && c.stDir[i] === -1,
     exitLong: (b, i, c) => c.stDir[i] === -1, exitShort: (b, i, c) => c.stDir[i] === 1,
     stopAtrs: 3, targetR: 99, alwaysIn: true,
+  }),
+  D("supertrend-recovery", "trend", "Both", {
+    // Faithful port of the "ST Recovery + Structure" strategy (CC BY-NC-SA
+    // 4.0, (c) LuxAlgo): SuperTrend Recovery core (atrLen 10, mult 3.0,
+    // alpha 5%, threshold 1xATR) + bias/structure/chart trend agreement
+    // (swingLen 5; 4H bias on a 1H chart). See supertrendRecovery.ts.
+    // Exits on the ST flip; 1.5xATR stop, 2R target (the pasted defaults).
+    long: (b, i) => SR.setupEdge(b, i, 1),
+    short: (b, i) => SR.setupEdge(b, i, -1),
+    exitLong: (b, i) => (SR.series(b).st.trend[i] ?? 1) === -1,
+    exitShort: (b, i) => (SR.series(b).st.trend[i] ?? 1) === 1,
+    stopAtrs: 1.5, targetR: 2,
   }),
   D("halftrend", "trend", "Both", {
     // HalfTrend approx: 2-bar high/low average +/- 2xATR(100); flip traded.
