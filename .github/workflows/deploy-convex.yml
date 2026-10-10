@@ -94,12 +94,24 @@ jobs:
         run: |
           set -u
           url="https://tacit-cow-15.convex.cloud/api/query"
-          for fn in emaReports:latestReport candidateOutcomes:paritySummary emaRollups:collectRollupRows; do
-            body=$(curl -fsS --max-time 30 -X POST "$url" \
-              -H 'Content-Type: application/json' \
-              -d "{\"path\":\"$fn\",\"args\":{},\"format\":\"json\"}" || true)
+          # Only PUBLIC functions are callable here. `internalQuery` /
+          # `internalMutation` are deliberately not exposed on the HTTP API, so
+          # probing one (emaRollups:collectRollupRows, say) reports "Could not
+          # find public function" on a perfect deploy and fails the run.
+          for fn in emaReports:latestReport candidateOutcomes:paritySummary \
+                    candidateLog:latest executionRecord:recentExecRecords; do
+            body=""
+            for attempt in 1 2 3; do
+              # A transient TLS reset must not read as "not deployed".
+              body=$(curl -fsS --max-time 30 -X POST "$url" \
+                -H 'Content-Type: application/json' \
+                -d "{\"path\":\"$fn\",\"args\":{},\"format\":\"json\"}" 2>/dev/null || true)
+              [ -n "$body" ] && break
+              echo "no response probing $fn (attempt $attempt) — retrying"
+              sleep 5
+            done
             if [ -z "$body" ]; then
-              echo "::error title=Deploy verification failed::no response probing $fn"
+              echo "::error title=Deploy verification failed::no response probing $fn after 3 attempts"
               exit 1
             fi
             case "$body" in
