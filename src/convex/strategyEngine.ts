@@ -431,6 +431,14 @@ export const updateConfig = mutation({
     rsiPullbackLongMax: v.optional(v.number()),
     rsiPullbackShortMin: v.optional(v.number()),
     rsiPullbackShortMax: v.optional(v.number()),
+    // SuperTrend score term (lab-only 2026-10-11, ships OFF): "off" (default)
+    // | "bonus" | "penalty" | "symmetric", magnitude stWeight.
+    stMode: v.optional(v.union(v.literal("off"), v.literal("bonus"), v.literal("penalty"), v.literal("symmetric"))),
+    stWeight: v.optional(v.number()),
+    // SuperTrend veto (2026-10-11, ships OFF): "off" | "shadow" | "on".
+    stVeto: v.optional(v.union(v.literal("off"), v.literal("shadow"), v.literal("on"))),
+    // EMA cross-term kill switch (lab-only 2026-10-11, default false).
+    noEmaTerm: v.optional(v.boolean()),
     // Circuit breaker (paper only, 2026-09-08)
     breakerEnabled: v.optional(v.boolean()),
     breakerMinWr: v.optional(v.number()),

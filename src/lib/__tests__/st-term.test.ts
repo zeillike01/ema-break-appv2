@@ -86,7 +86,7 @@ describe("stVeto gate", () => {
   });
   it("is inert without the ohl read (fail-off)", () => {
     const s = computeLayer2Signal(dn, -0.2, -0.3, 0.0001, 0.2, 0.8, 0.3, 0.02, 5_000_000, {
-      ...DEFAULT_CONFIG, stVeto: true,
+      ...DEFAULT_CONFIG, stVeto: "on",
     });
     expect(s.stVetoBlocked).toBe(false);
   });
@@ -103,17 +103,23 @@ describe("stVeto gate", () => {
     const off = computeLayer2Signal(...args, DEFAULT_CONFIG, { high: hh, low: ll });
     expect(off.side).toBe("LONG");
     expect(off.components.find((k) => k.k === "st")!.v).toBe(-1);
-    const on = computeLayer2Signal(...args, { ...DEFAULT_CONFIG, stVeto: true }, { high: hh, low: ll });
+    const on = computeLayer2Signal(...args, { ...DEFAULT_CONFIG, stVeto: "on" }, { high: hh, low: ll });
     expect(on.side).toBeNull();
     expect(on.stVetoBlocked).toBe(true);
     expect(on.reasons.join(" ")).toContain("ST-disagreement");
     // Scores untouched — a veto, not a term.
     expect(on.longScore).toBe(off.longScore);
     expect(on.shortScore).toBe(off.shortScore);
+    // Shadow mode tags the same trade without touching it.
+    const sh = computeLayer2Signal(...args, { ...DEFAULT_CONFIG, stVeto: "shadow" }, { high: hh, low: ll });
+    expect(sh.side).toBe("LONG");
+    expect(sh.stVetoBlocked).toBe(false);
+    expect(sh.stShadowHit).toBe(true);
+    expect(sh.reasons.join(" ")).toContain("shadow");
   });
 
   it("never touches an agreeing side", () => {
-    const s = sig({ ...DEFAULT_CONFIG, stVeto: true }, ohl);
+    const s = sig({ ...DEFAULT_CONFIG, stVeto: "on" }, ohl);
     const st = s.components.find((c) => c.k === "st")!;
     if (s.side === "LONG" && st.v === 1) expect(s.stVetoBlocked).toBe(false);
     if (s.side === "SHORT" && st.v === -1) expect(s.stVetoBlocked).toBe(false);

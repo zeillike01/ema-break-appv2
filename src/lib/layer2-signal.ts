@@ -307,14 +307,19 @@ export interface StrategyConfig {
   // pushed so attribution shape is stable). Production default false.
   noEmaTerm: boolean;
   // ── SUPERTREND VETO (2026-10-11, SHIPS OFF) ──
-  // Hard veto: block a side taken against the SuperTrend chart trend.
-  // Graduated from the join lab (run-luxlayer2-join-lab: ST-disagreement
-  // earns ~0R on 12% of taken trades, both sides, halves-consistent) and
-  // the tuning replay (stVeto +0.012 R/t, t=1.03 — below the ship bar, so
-  // this arms on the paper book first as the live A/B test arm). Runs LAST
-  // (after the vol floor) so its blocks are strictly incremental over every
-  // existing veto. Requires the ohl read; without it the flag is inert.
-  stVeto: boolean;
+  // SUPERTREND VETO (2026-10-11, SHIPS OFF) — three modes:
+  //   "off"    inert (default everywhere until the A/B says otherwise).
+  //   "shadow" MEASURE ONLY: a side taken against the SuperTrend chart trend
+  //            is still taken, but the decision is tagged (stShadowHit +
+  //            reason) so the forward read-out can price what enforcement
+  //            would have done — zero effect on the book.
+  //   "on"     ENFORCE: block the side (runs LAST, after the vol floor, so
+  //            its blocks are strictly incremental over every existing veto).
+  // Graduated from the join lab (ST-disagreement earns ~0R on 12% of taken
+  // trades, both sides, halves-consistent) and the tuning replay (+0.012 R/t,
+  // t=1.03 — below the ship bar, hence shadow-first). Requires the ohl read;
+  // without it every mode is inert.
+  stVeto: "off" | "shadow" | "on";
   shortTrendGate: boolean;
   // ── FACTOR-EXPOSURE CAP (2026-09-23, both books, SHIPS OFF) ──
   // Caps the SIGNED sum of per-position BTC-beta across open positions, i.e.
@@ -585,7 +590,7 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   stMode: "off",
   stWeight: 0,
   noEmaTerm: false,
-  stVeto: false,
+  stVeto: "off",
   shortTrendGate: true,
   shortTakeProfitPct: null, // null = shorts use takeProfitPct (2R); live set to 2.25 (1.5R) 2026-09-09
   // R-lock trailing exit (2026-09-20): start 1.5R, 0.25R ratchet, 8R full
@@ -772,7 +777,7 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     stMode: c.stMode === "bonus" || c.stMode === "penalty" || c.stMode === "symmetric" ? c.stMode : DEFAULT_CONFIG.stMode,
     stWeight: c.stWeight ?? DEFAULT_CONFIG.stWeight,
     noEmaTerm: c.noEmaTerm ?? DEFAULT_CONFIG.noEmaTerm,
-    stVeto: c.stVeto ?? DEFAULT_CONFIG.stVeto,
+    stVeto: c.stVeto === "on" || c.stVeto === true ? "on" : c.stVeto === "shadow" ? "shadow" : DEFAULT_CONFIG.stVeto,
     shortTrendGate: c.shortTrendGate ?? DEFAULT_CONFIG.shortTrendGate,
     shortTakeProfitPct: c.shortTakeProfitPct ?? DEFAULT_CONFIG.shortTakeProfitPct,
     // R-lock (2026-09-20): numbers pass through with 0-preservation so a row
@@ -981,6 +986,7 @@ export interface SignalResult {
   atrFloorBlocked: boolean; // 15m ATR% volatility floor fired (either side)
   streakBlocked: boolean;  // chase-streak veto fired (either side, 2026-10-03)
   stVetoBlocked: boolean;  // SuperTrend-disagreement veto fired (2026-10-11, off by default)
+  stShadowHit: boolean;   // shadow mode tagged a would-block (side still taken)
   // ── DECISION-RECORD BREAKDOWN (2026-10-10, record-only) ────────────────
   // The scoring pass already computes every component on its way to the two
   // totals; these fields hand that arithmetic to the candidate log so a report
@@ -1424,16 +1430,24 @@ export function computeLayer2Signal(
     }
   }
   // SUPERTREND VETO (ships OFF): runs after every other veto so a trade it
-  // blocks is one nothing else caught — the incrementality the A/B measures.
+  // touches is one nothing else caught — the incrementality the A/B measures.
   let stVetoBlocked = false;
-  if (side && cfg.stVeto && stTrendVeto !== null) {
+  let stShadowHit = false;
+  if (side && cfg.stVeto !== "off" && stTrendVeto !== null) {
     const want = side === "LONG" ? 1 : -1;
     if (stTrendVeto !== want) {
-      reasons.push(
-        `SuperTrend chart trend ${stTrendVeto === 1 ? "up" : "down"} opposes ${side} — ST-disagreement veto blocks entry`,
-      );
-      side = null;
-      stVetoBlocked = true;
+      if (cfg.stVeto === "on") {
+        reasons.push(
+          `SuperTrend chart trend ${stTrendVeto === 1 ? "up" : "down"} opposes ${side} — ST-disagreement veto blocks entry`,
+        );
+        side = null;
+        stVetoBlocked = true;
+      } else {
+        reasons.push(
+          `SuperTrend chart trend ${stTrendVeto === 1 ? "up" : "down"} opposes ${side} — ST shadow tags (side still taken)`,
+        );
+        stShadowHit = true;
+      }
     }
   }
 
@@ -1469,6 +1483,7 @@ export function computeLayer2Signal(
     atrFloorBlocked,
     streakBlocked,
     stVetoBlocked,
+    stShadowHit,
     components,
     detail,
   };
