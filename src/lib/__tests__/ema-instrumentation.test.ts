@@ -83,7 +83,7 @@ describe("computeLayer2Signal decision breakdown", () => {
     const s = signal();
     const keys = s.components.map((c) => c.k).sort();
     expect(keys).toEqual(
-      ["atrSpike", "book", "ema", "flow", "funding", "gap", "spread", "volume"].sort(),
+      ["atrSpike", "book", "ema", "flow", "funding", "gap", "spread", "st", "volume"].sort(),
     );
   });
 

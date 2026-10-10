@@ -21,6 +21,7 @@ import { UBI_GATE_LONG_MAX } from "./h4-shadow";
 import { clampRiskPct } from "./costs";
 import { volFloorBlocks } from "./vol-floor";
 import { wilderRsi } from "./wilder-rsi";
+import { stSeries } from "./luxphase2/supertrendRecovery";
 
 // Re-exported so every existing importer keeps resolving it from here.
 export { wilderRsi };
@@ -288,6 +289,23 @@ export interface StrategyConfig {
   // gate from the flow-score restructure (flowBias>0, flowScore>=20, imb>0,
   // extension<=1ATR) measured profit-NEGATIVE and was rejected.
   longTrendGate: boolean;
+  // ── SUPERTREND SCORE TERM (lab-only 2026-10-11, SHIPS OFF) ──
+  // Optional score term from the audited LuxAlgo SuperTrend Recovery port
+  // (src/lib/luxphase2/supertrendRecovery.ts): the chart-TF recovery trend
+  // read on the same closed bars. "off" (default) skips the computation
+  // entirely — production scoring is bit-identical with the default.
+  // "bonus" credits the agreeing side +stWeight; "penalty" charges the
+  // disagreeing side -stWeight; "symmetric" does both at half weight.
+  // The 4H-bias leg is deliberately NOT part of this term: the join lab
+  // (run-luxlayer2-join-lab) measured bias agreement as negative value on
+  // both sides (Welch -4.80/-3.50), so only the chart trend ships here.
+  stMode: "off" | "bonus" | "penalty" | "symmetric";
+  stWeight: number;
+  // ── EMA-TERM KILL SWITCH (lab-only 2026-10-11, default false) ──
+  // Ablation flag for the tuning lab's deletion study. true skips the
+  // hardcoded +16/-10 EMA cross-term (a zeros "ema" component is still
+  // pushed so attribution shape is stable). Production default false.
+  noEmaTerm: boolean;
   shortTrendGate: boolean;
   // ── FACTOR-EXPOSURE CAP (2026-09-23, both books, SHIPS OFF) ──
   // Caps the SIGNED sum of per-position BTC-beta across open positions, i.e.
@@ -555,6 +573,9 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // Hard EMA trend gates: ON by default (see interface comment) — both ship
   // enforced on both books via resolveConfig; stored rows can flip either.
   longTrendGate: true,
+  stMode: "off",
+  stWeight: 0,
+  noEmaTerm: false,
   shortTrendGate: true,
   shortTakeProfitPct: null, // null = shorts use takeProfitPct (2R); live set to 2.25 (1.5R) 2026-09-09
   // R-lock trailing exit (2026-09-20): start 1.5R, 0.25R ratchet, 8R full
@@ -738,6 +759,9 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
         : undefined,
     shortFlowGate: c.shortFlowGate ?? DEFAULT_CONFIG.shortFlowGate,
     longTrendGate: c.longTrendGate ?? DEFAULT_CONFIG.longTrendGate,
+    stMode: c.stMode === "bonus" || c.stMode === "penalty" || c.stMode === "symmetric" ? c.stMode : DEFAULT_CONFIG.stMode,
+    stWeight: c.stWeight ?? DEFAULT_CONFIG.stWeight,
+    noEmaTerm: c.noEmaTerm ?? DEFAULT_CONFIG.noEmaTerm,
     shortTrendGate: c.shortTrendGate ?? DEFAULT_CONFIG.shortTrendGate,
     shortTakeProfitPct: c.shortTakeProfitPct ?? DEFAULT_CONFIG.shortTakeProfitPct,
     // R-lock (2026-09-20): numbers pass through with 0-preservation so a row
@@ -965,7 +989,8 @@ export interface ScoreComponent {
     | "spread"   // spread quality (+4 tight / -14 wide to BOTH sides)
     | "atrSpike" // anti-chase spike penalty (-28 to both, when fired)
     | "volume"   // missing-volume penalty (-20 to both, when fired)
-    | "rsiBand"; // RSI pullback bonus (agreeing side only)
+    | "rsiBand" // RSI pullback bonus (agreeing side only)
+    | "st"; // SuperTrend chart-trend term (lab-only, off by default)
   /** Points added to the LONG total by this term. */
   long: number;
   /** Points added to the SHORT total by this term. */
@@ -1041,6 +1066,10 @@ export function computeLayer2Signal(
   spreadPct: number,
   vol24h: number,
   cfg: StrategyConfig,
+  // Optional aligned chart-TF highs/lows (same length/order as closes) for
+  // the lab-only SuperTrend term. Omitted by production callers; without it
+  // the term pushes zeros and scoring is unchanged.
+  ohl?: { high: number[]; low: number[] },
 ): SignalResult {
   let longScore = 0;
   let shortScore = 0;
@@ -1057,7 +1086,9 @@ export function computeLayer2Signal(
   const emaFastVal = emaFastArr[emaFastArr.length - 1] ?? 0;
   const emaSlowVal = emaSlowArr[emaSlowArr.length - 1] ?? 0;
 
-  if (emaFastVal > emaSlowVal) {
+  if (cfg.noEmaTerm) {
+    components.push({ k: "ema", long: 0, short: 0, v: emaFastVal - emaSlowVal });
+  } else if (emaFastVal > emaSlowVal) {
     longScore += 16;
     shortScore -= 10;
     components.push({ k: "ema", long: 16, short: -10, v: emaFastVal - emaSlowVal });
@@ -1069,6 +1100,48 @@ export function computeLayer2Signal(
     reasons.push(`EMA${cfg.emaFast} < EMA${cfg.emaSlow} (bearish momentum)`);
   } else {
     components.push({ k: "ema", long: 0, short: 0, v: 0 });
+  }
+
+  // 1b. SuperTrend chart-trend term (lab-only, off by default — see config).
+  // Computed on the SAME closed bars the scorer already sees (ohl must align
+  // 1:1 with closes); the 400-bar production window satisfies the ST ready
+  // gate internally. Always pushes exactly one "st" component (zeros when
+  // inactive) so attribution shape never depends on the flag.
+  {
+    const ohlOk =
+      cfg.stMode !== "off" &&
+      ohl != null &&
+      Array.isArray(ohl.high) &&
+      Array.isArray(ohl.low) &&
+      ohl.high.length === closes.length &&
+      ohl.low.length === closes.length &&
+      closes.length > 30;
+    let stTrend: number | null = null;
+    if (ohlOk) {
+      const st = stSeries({ t: [], o: [], h: ohl.high, l: ohl.low, c: closes });
+      stTrend = st.trend[st.trend.length - 1] ?? null;
+    }
+    const W = cfg.stWeight;
+    let stLong = 0;
+    let stShort = 0;
+    if (stTrend !== null && W !== 0) {
+      if (cfg.stMode === "bonus") {
+        if (stTrend === 1) stLong = W;
+        else if (stTrend === -1) stShort = W;
+      } else if (cfg.stMode === "penalty") {
+        if (stTrend === -1) stLong = -W;
+        else if (stTrend === 1) stShort = -W;
+      } else if (cfg.stMode === "symmetric") {
+        if (stTrend === 1) { stLong = W / 2; stShort = -W / 2; }
+        else if (stTrend === -1) { stLong = -W / 2; stShort = W / 2; }
+      }
+    }
+    longScore += stLong;
+    shortScore += stShort;
+    components.push({ k: "st", long: stLong, short: stShort, v: stTrend });
+    if (stLong !== 0 || stShort !== 0) {
+      reasons.push(`SuperTrend chart trend ${stTrend === 1 ? "up" : "down"} (${cfg.stMode} ${W})`);
+    }
   }
 
   // Strong separation
