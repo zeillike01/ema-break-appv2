@@ -8,7 +8,7 @@
 // concerns); every trading decision is ported 1:1 and cited below.
 //
 // PURE: no I/O, no clock, no node imports — safe to bundle into Convex
-// (wolfeTick.ts) and the backtest engine alike.
+// actions and the backtest engine alike.
 //
 // Pine variable map (their UDT `piv`: d=direction, x=bar index, y=price):
 //   A,B,C,D = points 1..4 (newest pivot is D). Point 5 is NOT a pivot — it
