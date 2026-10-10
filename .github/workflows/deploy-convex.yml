@@ -80,3 +80,34 @@ jobs:
         run: |
           echo "https://tacit-cow-15.convex.cloud/version ->"
           curl -fsS https://tacit-cow-15.convex.cloud/version || echo "(version endpoint unreachable)"
+
+      # The version endpoint cannot tell you whether YOUR functions are live, and
+      # the two steps above can both succeed while the deployment is unchanged
+      # (wrong key target, a stuck concurrency group, an out-of-date run). This
+      # probes a function that only exists in the instrumentation layer, so a
+      # green run can never again coexist with an undeployed backend.
+      #
+      # The probe expects a Convex error response — an unauthenticated call to
+      # auth-protected query returns "Authentication required", which is proof
+      # the function is REGISTERED. Only "Could not find public function" fails.
+      - name: Assert the deploy actually took effect
+        run: |
+          set -u
+          url="https://tacit-cow-15.convex.cloud/api/query"
+          for fn in emaReports:latestReport candidateOutcomes:paritySummary emaRollups:collectRollupRows; do
+            body=$(curl -fsS --max-time 30 -X POST "$url" \
+              -H 'Content-Type: application/json' \
+              -d "{\"path\":\"$fn\",\"args\":{},\"format\":\"json\"}" || true)
+            if [ -z "$body" ]; then
+              echo "::error title=Deploy verification failed::no response probing $fn"
+              exit 1
+            fi
+            case "$body" in
+              *"Could not find public function"*)
+                echo "::error title=Deploy did not take effect::$fn is missing after a reported-successful deploy"
+                exit 1
+                ;;
+            esac
+            echo "$fn -> registered"
+          done
+          echo "Verified: the instrumentation functions are live on tacit-cow-15."
