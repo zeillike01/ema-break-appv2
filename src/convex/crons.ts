@@ -452,11 +452,18 @@ if (CRONS_ENABLED) {
     internal.emaRollups.rollupDaily,
     {},
   );
-  // Rollup retention (120 days; the report reads 45 days).
+  // Rollup retention (120 days; the report reads 45 days) plus retention for the
+  // EMA rows on the shared `reports` table (kind-scoped).
   crons.cron(
     "cleanup-ema-rollups",
     "40 5 * * *",
     internal.emaRollups.pruneRollups,
+    {},
+  );
+  crons.cron(
+    "cleanup-ema-reports",
+    "45 5 * * *",
+    internal.emaReports.pruneEmaReports,
     {},
   );
 

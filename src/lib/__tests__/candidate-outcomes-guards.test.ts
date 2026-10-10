@@ -207,7 +207,7 @@ describe("incremental rollups — the report must not rescan 45 days of fat docs
   it("maps rows through the SAME functions the paged reader uses", () => {
     // If these diverge, the report changes the day the rollup starts covering.
     expect(rollups).toMatch(/import \{[\s\S]{0,120}decisionRowsFromDoc[\s\S]{0,120}\} from "\.\/emaReports"/);
-    expect(rollups).toContain("outcomeDocs.map(outcomeRowFromDoc)");
+    expect(rollups).toContain("outcomeRowFromDoc(row)");
     expect(reports).toContain("export function decisionRowsFromDoc");
     expect(reports).toContain("export function outcomeRowFromDoc");
     // One definition of each mapping, not two that could drift.
@@ -261,6 +261,66 @@ describe("parity matching is strict, and rules 4/5 are enforced", () => {
     expect(src).toContain("export function promotionCheck");
     expect(src).toMatch(/bothHalvesPositive && holdoutPass === true && sameSign === true/);
     expect(src).toContain("rules 4/5 BLOCK promotion");
+  });
+});
+
+describe("module graph and single sources of truth (2026-10-10 second pass)", () => {
+  it("emaReports and emaRollups do not import each other statically", () => {
+    // emaReports needed windowDayKeys and emaRollups needed
+    // decisionRowsFromDoc, which made the two Convex modules import each other.
+    // A cycle across function modules is fragile under bundling, so the day
+    // helpers moved to the pure lib.
+    const reports = convex("emaReports.ts");
+    const rollups = convex("emaRollups.ts");
+    expect(reports).not.toMatch(/import[\s\S]{0,200}from "\.\/emaRollups"/);
+    expect(rollups).toMatch(/from "\.\.\/lib\/ema-days"/);
+    expect(reports).toMatch(/from "\.\.\/lib\/ema-days"/);
+    expect(lib("ema-days.ts")).toContain("export function windowDayKeys");
+  });
+
+  it("a day that hits a per-day cap is NOT marked covered", () => {
+    const rollups = convex("emaRollups.ts");
+    expect(rollups).toContain("truncated");
+    expect(rollups).toMatch(/if \(res\?\.truncated\) \{[\s\S]{0,500}continue;/);
+    expect(rollups).toMatch(/MAX_OUTCOME_PAGES/);
+  });
+
+  it("one skip-row builder, shared by both books", () => {
+    const paper = convex("strategyEngine.ts");
+    const live = convex("liveBrokerRuntime.ts");
+    expect(paper).toContain("const skipRow = makeSkipRow");
+    expect(paper).toContain("makeSkipRow");
+    expect(live).toContain("makeSkipRow");
+    // No second, locally-written copy of the row literal.
+    expect(paper).not.toMatch(/function skipRow\(m: MetricSnapshot/);
+  });
+
+  it("the shared `reports` table keeps its EMA rows bounded, kind-scoped", () => {
+    const reports = convex("emaReports.ts");
+    const crons = convex("crons.ts");
+    // The EMA report is one row a day, forever, on the table the Wolfe book
+    // ALSO full-scans. Without retention both grow without bound.
+    expect(reports).toContain("pruneEmaReports");
+    expect(reports).toMatch(/q\.eq\("kind", "ema-daily"\)/);
+    // Must never be able to touch the Wolfe rows it shares the table with.
+    const at = reports.indexOf("export const pruneEmaReports");
+    const body = reports.slice(at, at + 1200);
+    expect(body).toContain('"ema-daily"');
+    expect(body).not.toMatch(/delete\(\)\)?\s*;\s*\/\/\s*all rows/);
+    expect(crons).toContain("cleanup-ema-reports");
+  });
+
+  it("the coverage singleton self-heals a duplicate", () => {
+    const rollups = convex("emaRollups.ts");
+    const at = rollups.indexOf("export const markCovered");
+    const body = rollups.slice(at, at + 1600);
+    expect(body).toMatch(/emaRollupState"\).take\(5\)/);
+    expect(body).toMatch(/docs\.slice\(1\)/);
+  });
+
+  it("the snapshot's flow bias respects flowValid", () => {
+    const inst = lib("ema-instrumentation.ts");
+    expect(inst).toMatch(/fb: rate\(metrics\?\.flowBias, metrics\?\.flowValid\)/);
   });
 });
 

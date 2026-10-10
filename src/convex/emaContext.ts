@@ -21,14 +21,15 @@
  */
 import { internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
+// Pure day helpers (moved out so emaReports/emaRollups do not import each
+// other — see src/lib/ema-days.ts). Re-exported for existing callers.
+import { dayKeyOf, utcDayStart } from "../lib/ema-days";
+
+export { dayKeyOf, utcDayStart };
+
 
 export const CONTEXT_WINDOW_DAYS = 30;
 const RETAIN_DAYS = 45;
-
-export function dayKeyOf(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
-}
 
 /** Median of a numeric list (0 when empty). */
 export function median(xs: number[]): number {
@@ -45,13 +46,6 @@ export function percentileRank(value: number, series: readonly number[]): number
   let below = 0;
   for (const x of usable) if (x <= value) below++;
   return +((below / usable.length) * 100).toFixed(1);
-}
-
-/** UTC start-of-day for a timestamp. */
-export function utcDayStart(ms: number): number {
-  const d = new Date(ms);
-  d.setUTCHours(0, 0, 0, 0);
-  return d.getTime();
 }
 
 /**

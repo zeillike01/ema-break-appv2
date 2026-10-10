@@ -101,7 +101,7 @@ The incremental layer the report reads instead of rescanning 45 days of fat
 
 | Table | Purpose |
 |---|---|
-| `reports` (shared, `kind: "ema-daily"`) | The built report. The dashboard reads only this row. |
+| `reports` (shared, `kind: "ema-daily"`) | The built report. The dashboard reads only this row. One row per day, pruned at 120 days by `pruneEmaReports` — kind-scoped, because `wolfeLog.ts` full-scans this shared table and unbounded EMA payloads would grow ITS cost too. |
 | `systemEvents` | breaker trips/resets, lease collisions, stale-metric ticks, config changes, fail-open/fail-closed, cron durations. |
 | `emaConfigHistory` | one row per config save: version, hash, git commit, actor, `changedKeys` (rule 3). |
 | `experiments` | one row per hypothesis **including the failures**: n, distinct days, dR, t, p, Holm-adjusted p, decision. |
@@ -119,6 +119,7 @@ The incremental layer the report reads instead of rescanning 45 days of fat
 | `ema-daily-report` | 04:10 | reads rollups (falling back to live for uncovered days) and stores one `reports` row. |
 | `cleanup-ema-replay` | 05:25 | retention for `candidateOutcomes` (180d), `replayParity` (120d), `replayRuns` (60d). Self-draining. |
 | `cleanup-ema-rollups` | 05:40 | rollup retention (120d). |
+| `cleanup-ema-reports` | 05:45 | retention for the EMA rows on the shared `reports` table (120d, `kind`-scoped so the Wolfe book's rows are never touched). |
 | `ema-liq-anomaly-scan` | 05:50 | flags stop fills beyond liquidation. |
 
 These are `crons.cron` on the **wall clock**, not `crons.interval({hours: 24})`.

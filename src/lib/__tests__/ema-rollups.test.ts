@@ -3,11 +3,8 @@
  * layer the report reads instead of rescanning 45 days of fat documents.
  */
 import { describe, expect, it } from "vitest";
-import {
-  ROLLUP_LAG_DAYS,
-  splitParts,
-  windowDayKeys,
-} from "../../convex/emaRollups";
+import { ROLLUP_LAG_DAYS, splitParts } from "../../convex/emaRollups";
+import { windowDayKeys } from "../ema-days";
 
 const DAY = 24 * 60 * 60_000;
 

@@ -29,7 +29,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { configHash } from "../lib/wolfe-analytics";
 import { SEP11_25_SNAPSHOT } from "../lib/tracked-pairs";
-import { windowDayKeys } from "./emaRollups";
+import { dayKeyOf, windowDayKeys } from "../lib/ema-days";
 import {
   buildEmaReport,
   configDelta,
@@ -570,6 +570,38 @@ export const reportDays = query({
         }
       })(),
     }));
+  },
+});
+
+/**
+ * Retention for the EMA rows on the SHARED `reports` table.
+ *
+ * The EMA report is one row per day, forever: `storeReport` upserts on
+ * (kind, dayKey), so nothing ever replaced an old row and nothing pruned one.
+ * The Wolfe book's own cleanup (`wolfeLog.ts`) full-scans this table
+ * (`query("reports").collect()`), so unbounded EMA payloads made ITS cost grow
+ * too. Kind-scoped on purpose — the Wolfe rows share this table and must never
+ * be touched by this mutation.
+ */
+export const REPORT_RETENTION_DAYS = 120;
+
+export const pruneEmaReports = internalMutation({
+  args: { now: v.optional(v.number()), keepDays: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const keepDays = args.keepDays ?? REPORT_RETENTION_DAYS;
+    const cutoffDay = dayKeyOf((args.now ?? Date.now()) - keepDays * DAY_MS);
+    // Ascending dayKey behind `eq(kind)`: the oldest EMA rows come first.
+    const rows = await ctx.db
+      .query("reports")
+      .withIndex("by_kind_day", (q) => q.eq("kind", "ema-daily"))
+      .take(400);
+    let deleted = 0;
+    for (const r of rows) {
+      if ((r.dayKey ?? "") >= cutoffDay) continue;
+      await ctx.db.delete(r._id);
+      deleted++;
+    }
+    return { deleted, cutoffDay, kept: rows.length - deleted };
   },
 });
 

@@ -26,13 +26,20 @@
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { dayKeyOf, utcDayStart } from "./emaContext";
+import { dayKeyOf, windowDayKeys } from "../lib/ema-days";
 import { decisionRowsFromDoc, outcomeRowFromDoc } from "./emaReports";
 import type { EmaDecision, EmaOutcome } from "../lib/ema-reports";
 
 const DAY_MS = 24 * 60 * 60_000;
 /** Rollup docs are split at this serialized size (~half the 1 MB doc limit). */
 const ROLLUP_PART_BYTES = 500_000;
+/** Caps per day so a pathological day cannot blow up the transaction. A day is
+ * ~192 candidate-log docs; a busy day runs ~600-2,400 outcome rows. Hitting a
+ * cap marks the day TRUNCATED, which stops it being marked covered. */
+const MAX_LOG_DOCS_PER_DAY = 1_000;
+const OUTCOME_PAGE = 1_000;
+const MAX_OUTCOME_PAGES = 5;
+
 /** Days of rollup history kept (the report reads 45; the rest is slack). */
 export const ROLLUP_RETENTION_DAYS = 120;
 /** Days rolled up per cron fire — catch-up is paced, never a bulk rescan. */
@@ -49,14 +56,6 @@ export const ROLLUP_LAG_DAYS = 3;
 const STATE_NAME = "coverage";
 
 // ── day helpers ─────────────────────────────────────────────────────────────
-
-/** UTC day keys for [now − days, now − 1]. */
-export function windowDayKeys(now: number, days: number): string[] {
-  const today = utcDayStart(now);
-  const out: string[] = [];
-  for (let i = days; i >= 1; i--) out.push(dayKeyOf(today - i * DAY_MS));
-  return out;
-}
 
 function dayBounds(dayKey: string): { from: number; to: number } {
   const from = Date.parse(`${dayKey}T00:00:00.000Z`);
@@ -76,15 +75,24 @@ export const coveredDays = internalQuery({
 export const markCovered = internalMutation({
   args: { dayKey: v.string(), keep: v.array(v.string()) },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.query("emaRollupState").first();
+    // Read them ALL, not `.first()`: two overlapping runs can both see no doc
+    // and both insert, and a duplicate picker would then hide half the covered
+    // days forever (the report would just re-read them live — correct, but not
+    // what the index claims). Merging into one and deleting the strays makes
+    // that self-healing instead of permanent.
+    const docs = await ctx.db.query("emaRollupState").take(5);
     const keep = new Set(args.keep);
-    const days = [...new Set([...(doc?.days ?? []), args.dayKey])]
-      .filter((d) => keep.has(d))
-      .sort();
+    const union = new Set<string>([args.dayKey]);
+    for (const d of docs) for (const day of d.days) union.add(day);
+    const days = [...union].filter((d) => keep.has(d)).sort();
     const next = { name: STATE_NAME, days, updatedAt: Date.now() };
-    if (doc) await ctx.db.replace(doc._id, next);
-    else await ctx.db.insert("emaRollupState", next);
-    return { days: days.length };
+    if (docs.length) {
+      await ctx.db.replace(docs[0]!._id, next);
+      for (const extra of docs.slice(1)) await ctx.db.delete(extra._id);
+    } else {
+      await ctx.db.insert("emaRollupState", next);
+    }
+    return { days: days.length, merged: docs.length };
   },
 });
 
@@ -119,18 +127,42 @@ export const rollupDay = internalMutation({
     const { from, to } = dayBounds(args.dayKey);
     const now = args.now ?? Date.now();
 
+    // A day is 2 books × 96 ticks = ~192 docs; the cap only exists so a
+    // pathological day cannot blow up the transaction — and if it is reached the
+    // day is reported as TRUNCATED rather than silently half-rolled.
     const logDocs = await ctx.db
       .query("candidateLog")
       .withIndex("by_tick_book", (q) => q.gte("tickTs", from).lt("tickTs", to))
-      .take(600);
+      .take(MAX_LOG_DOCS_PER_DAY + 1);
+    let truncated = logDocs.length > MAX_LOG_DOCS_PER_DAY;
     const decisionRows: EmaDecision[] = [];
-    for (const d of logDocs) decisionRows.push(...decisionRowsFromDoc(d));
+    for (const d of logDocs.slice(0, MAX_LOG_DOCS_PER_DAY)) decisionRows.push(...decisionRowsFromDoc(d));
 
-    const outcomeDocs = await ctx.db
-      .query("candidateOutcomes")
-      .withIndex("by_key", (q) => q.gte("tickTs", from).lt("tickTs", to))
-      .take(3000);
-    const outcomeRows: EmaOutcome[] = outcomeDocs.map(outcomeRowFromDoc);
+    // Outcome rows are paged: a busy day can approach MAX_OUTCOME_ROWS, and a
+    // bare `.take(3000)` (what this used to be) would have dropped the tail and
+    // still marked the day covered — the same silent-loss pattern the rollup
+    // layer exists to eliminate.
+    const outcomeRows: EmaOutcome[] = [];
+    const seenOutcomeIds = new Set<string>();
+    let outcomeCursor: number | null = null;
+    for (let page = 0; page < MAX_OUTCOME_PAGES; page++) {
+      const batch = await ctx.db
+        .query("candidateOutcomes")
+        .withIndex("by_key", (q) =>
+          outcomeCursor == null
+            ? q.gte("tickTs", from).lt("tickTs", to)
+            : q.gte("tickTs", outcomeCursor).lt("tickTs", to),
+        )
+        .take(OUTCOME_PAGE);
+      for (const row of batch) {
+        if (seenOutcomeIds.has(String(row._id))) continue;
+        seenOutcomeIds.add(String(row._id));
+        outcomeRows.push(outcomeRowFromDoc(row));
+      }
+      if (batch.length < OUTCOME_PAGE) break;
+      outcomeCursor = batch[batch.length - 1]!.tickTs;
+      if (page === MAX_OUTCOME_PAGES - 1) truncated = true;
+    }
 
     let written = 0;
     for (const kind of ["decisions", "outcomes"] as const) {
@@ -169,6 +201,7 @@ export const rollupDay = internalMutation({
       decisions: decisionRows.length,
       outcomes: outcomeRows.length,
       docsWritten: written,
+      truncated,
     };
   },
 });
@@ -205,7 +238,15 @@ export const rollupDaily = internalAction({
     let rolled = 0;
     for (const dayKey of missing.slice(0, ROLLUP_DAYS_PER_RUN)) {
       try {
-        await ctx.runMutation(internal.emaRollups.rollupDay, { dayKey, now });
+        const res = (await ctx.runMutation(internal.emaRollups.rollupDay, { dayKey, now })) as {
+          truncated?: boolean;
+        };
+        if (res?.truncated) {
+          // Do NOT mark it covered: the report reads it live instead. A day
+          // marked covered with a missing tail is silent data loss.
+          errors.push(`${dayKey}: hit a per-day cap (truncated) — left uncovered`);
+          continue;
+        }
         await ctx.runMutation(internal.emaRollups.markCovered, {
           dayKey,
           keep: windowDays,
@@ -244,7 +285,9 @@ export const collectRollupRows = internalQuery({
         .withIndex("by_kind_day", (q) =>
           q.eq("kind", kind).gte("dayKey", args.fromDay).lte("dayKey", args.toDay),
         )
-        .take(600);
+        // 45 days × 2 books × parts per kind; 900 leaves headroom so a busy
+        // window cannot silently drop the tail of the report's own input.
+        .take(900);
       for (const row of rows) {
         const parsed = JSON.parse(row.payload) as Array<EmaDecision | EmaOutcome>;
         if (kind === "decisions") decisions.push(...(parsed as EmaDecision[]));

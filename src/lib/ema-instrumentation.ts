@@ -19,9 +19,13 @@
  *   - Every gate is evaluated by calling the SAME pure function the engine
  *     calls (`h4GateBlocks`, `ubiGateBlocks`, `ltf5mGateBlocks`,
  *     `advisorVetoForMode`, `btcRegimeBlocks`, `chopGateVerdict`,
- *     `betaCapBlocks`, `volFloorBlocks`). The h4 family is evaluated one flag
- *     at a time through four single-flag calls, so the record shows all four
- *     gates instead of just the first one that fired.
+ *     `betaCapBlocks`). The h4 family is evaluated one flag at a time through
+ *     four single-flag calls, so the record shows all four gates instead of
+ *     just the first one that fired. The scoring-pass gates (`minScore`,
+ *     `minGap`, `funding`, `spread`, `atrSpike`, `volume`, `trend`, `streak`,
+ *     `stretch`, `rsiWick`, `rsiBand`, `volFloor`) are read from the
+ *     `SignalResult` the scorer returned — those flags ARE its verdicts, and
+ *     reading them avoids a second, divergent evaluation.
  *   - Gates whose input the tick never fetched are `NF` (notFetched) — never
  *     guessed. "Evaluated without short-circuiting" means: evaluate every gate
  *     whose inputs are already in hand, even those after the one that blocked.
@@ -44,7 +48,6 @@ import { ltf5mGateBlocks } from "./ltf5m";
 import { advisorVetoForMode } from "./htf-advisor";
 import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "./btc-regime";
 import { chopGateVerdict } from "./chop-gate";
-import { volFloorBlocks } from "./vol-floor";
 import { betaCapBlocks } from "./btc-beta";
 import type { SignalResult } from "./layer2-signal";
 
@@ -198,7 +201,12 @@ export function buildMetricSnapshot(metrics: any, fetchedAt?: number, now?: numb
   const m: MetricSnapshot = {
     sp: num(metrics?.spreadPct),
     ib: num(metrics?.imbalance),
-    fb: typeof metrics?.flowBias === "number" && Number.isFinite(metrics.flowBias) ? metrics.flowBias : null,
+    // `rate()` nulls an invalid funding reading; flowBias must get the same
+    // treatment. An empty 5s window carries flowValid === false and a nominal
+    // bias of 0, and storing that 0 made an unobserved flow look like a
+    // measured neutral one (the exact thing MetricSnapshot.fv is documented to
+    // prevent). `flowValid` is stored separately either way.
+    fb: rate(metrics?.flowBias, metrics?.flowValid),
     at: num(metrics?.atrPct),
     cr: num(metrics?.candleRangePct),
     v24: num(metrics?.vol24h),

@@ -304,12 +304,18 @@ export function mergeExec(prev: unknown, patch: unknown): ExecRecord | null {
   const base = normalizeExec(prev, p.side ?? "LONG", p.fillPrice ?? 0, p.stopTrigger ?? null);
   const merged: ExecRecord = { ...base };
   for (const [k, v] of Object.entries(p)) {
-    if (v === undefined) continue;
+    // `undefined` AND `null` both mean "this write did not measure the field".
+    // `buildEntryExec` returns every exit-side field as an explicit null, so
+    // applying nulls let an entry write — a delayed scheduler retry, a re-run —
+    // ERASE the exit half of an already-closed row's record: realizedR, maeR,
+    // mfeR, barsHeld and the exit reason all wiped by a log write. The whole
+    // contract of this function is that a log write can never destroy data.
+    if (v === undefined || v === null) continue;
     if (k === "flags") {
       merged.flags = [...new Set([...(base.flags ?? []), ...((v as string[]) ?? [])])];
       continue;
     }
-    if (v !== null && typeof v === "number" && !Number.isFinite(v)) return null;
+    if (typeof v === "number" && !Number.isFinite(v)) return null;
     (merged as any)[k] = v;
   }
   if (!(merged.fillPrice > 0)) return null;

@@ -168,6 +168,58 @@ describe("buildExitExec", () => {
   });
 });
 
+describe("mergeExec — a log write must never DESTROY a measured field", () => {
+  it("an entry write cannot erase the exit half of a closed row", () => {
+    // `buildEntryExec` returns every exit-side field as an explicit null, and
+    // mergeExec used to apply nulls. So an entry record landing after the exit —
+    // a delayed scheduler retry, a re-run — wiped realizedR, mfeR, maeR,
+    // barsHeld and the exit reason off a closed trade.
+    const exitRec = buildExitExec({
+      entry: null,
+      side: "LONG",
+      entryPrice: 100,
+      stopPrice: 98.5,
+      stopTrigger: 98.5,
+      stopFill: 98.45,
+      exitPrice: 98.45,
+      exitTime: 100 + 3 * 3_600_000,
+      entryTime: 100,
+      riskPx: 1.5,
+      reason: "Stop Loss",
+      feeUsd: 0.4,
+      fundingPaidUsd: 0.02,
+      mfeR: 0.8,
+      maeR: 1.02,
+    })!;
+    const entryWrite = buildEntryExec({
+      side: "LONG",
+      intendedPrice: 100,
+      fillPrice: 100.2,
+      stopPrice: 98.5,
+      leverage: 20,
+    })!;
+    expect(entryWrite.exitReason).toBeNull(); // the shape that caused the damage
+
+    const after = mergeExec(exitRec, entryWrite)!;
+    expect(after.exitReason).toBe(exitRec.exitReason);
+    expect(after.exitPrice).toBe(exitRec.exitPrice);
+    expect(after.exitTime).toBe(exitRec.exitTime);
+    expect(after.realizedR).toBe(exitRec.realizedR);
+    expect(after.mfeR).toBe(exitRec.mfeR);
+    expect(after.maeR).toBe(exitRec.maeR);
+    expect(after.barsHeld).toBe(exitRec.barsHeld);
+    expect(after.stopFill).toBe(exitRec.stopFill);
+    // ...while the entry half still updates.
+    expect(after.fillPrice).toBe(100.2);
+  });
+
+  it("still unions flags instead of replacing them", () => {
+    const base = mergeExec(null, { side: "LONG", fillPrice: 100, flags: ["a"] })!;
+    const merged = mergeExec(base, { flags: ["b"] })!;
+    expect(merged.flags.sort()).toEqual(["a", "b"]);
+  });
+});
+
 describe("mergeExec — the fail-open contract", () => {
   it("merges a valid patch and keeps earlier facts", () => {
     const entry = buildEntryExec({ side: "LONG", intendedPrice: 100, fillPrice: 100.2, stopPrice: 98.5, leverage: 20 })!;

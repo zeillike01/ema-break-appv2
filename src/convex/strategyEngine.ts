@@ -92,10 +92,9 @@ import {
   evaluatePostGates,
   evaluateScoringGates,
   firstBlocker,
+  makeSkipRow,
   markBlocked,
   type CandidateRow,
-  type MetricSnapshot,
-  type StateSkip,
   type TickContext,
 } from "../lib/ema-instrumentation";
 import { isAPlusSetup } from "../lib/a-plus-filter";
@@ -1009,10 +1008,13 @@ function consecutiveStreakOf(recentClosed: any[], windowSize: number): number {
  * returned a tick-summary string and left NOTHING durable — the same silence
  * that hid the decision-record outage documented in logRejections.
  */
-/** Minimal candidate row for a plumbing skip: state only, no score vector. */
-function skipRow(m: MetricSnapshot, st: StateSkip[], ses?: string): CandidateRow {
-  return { sd: null, ls: 0, ss: 0, c: [], g: {}, fb: null, ab: [], m, st, tk: false, ...(ses ? { ses } : {}) };
-}
+/**
+ * Minimal candidate row for a plumbing skip: state only, no score vector.
+ * A LOCAL copy of this lived here while the live book called
+ * `ema-instrumentation.makeSkipRow` — two builders for one row shape, which is
+ * how the paper and live logs drift apart. One implementation now.
+ */
+const skipRow = makeSkipRow;
 
 function plumbingSkipRow(
   pair: string,

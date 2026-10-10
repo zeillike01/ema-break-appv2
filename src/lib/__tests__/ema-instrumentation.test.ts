@@ -44,6 +44,41 @@ describe("computeLayer2Signal decision breakdown", () => {
     expect(shortSum).toBeCloseTo(s.shortScore, 6);
   });
 
+  it("sums exactly across many DIFFERENT input mixes (the additive contract)", () => {
+    // The report attributes a score to its parts, so "components are the exact
+    // points" must hold for every branch the scorer can take - not just the one
+    // fixture above. A missing `push` on any branch shows up here.
+    let a = 12345;
+    const rnd = () => ((a = (a * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const shapes: number[][] = [
+      Array.from({ length: 60 }, (_, i) => 100 + i * 0.3), // trending up
+      Array.from({ length: 60 }, (_, i) => 100 - i * 0.3), // trending down
+      Array.from({ length: 60 }, (_, i) => 100 + (i % 2 ? 0.4 : -0.4)), // chopping
+      Array.from({ length: 60 }, () => 100), // flat: EMA equal -> the zero branch
+    ];
+    for (const closes of shapes) {
+      for (let k = 0; k < 25; k++) {
+        const funding = rnd() < 0.25 ? null : (rnd() - 0.5) * 0.004;
+        const sig = computeLayer2Signal(
+          closes,
+          (rnd() - 0.5) * 2, // imbalance
+          (rnd() - 0.5) * 2, // flowBias
+          funding,
+          0.05 + rnd() * 1.5, // atrPct (1m)
+          0.05 + rnd() * 1.5, // atrPct15m
+          0.1 + rnd() * 3, // candleRangePct
+          rnd() * 0.4, // spreadPct — sparse (tight) to wide
+          rnd() * 20_000_000, // vol24h — includes the missing-volume case
+          DEFAULT_CONFIG,
+        );
+        const longSum = sig.components.reduce((x, c) => x + c.long, 0);
+        const shortSum = sig.components.reduce((x, c) => x + c.short, 0);
+        expect(longSum).toBeCloseTo(sig.longScore, 6);
+        expect(shortSum).toBeCloseTo(sig.shortScore, 6);
+      }
+    }
+  });
+
   it("records every score term the engine has", () => {
     const s = signal();
     const keys = s.components.map((c) => c.k).sort();
@@ -267,11 +302,41 @@ describe("trace assembly", () => {
   });
 });
 
-describe("buildMetricSnapshot", () => {
+describe("buildMetricSnapshot — invalid readings are MISSING, never a number", () => {
+  it("nulls flowBias when the 5s window was empty", () => {
+    // An empty window reports flowValid=false and a nominal bias of 0. Storing
+    // that 0 made an unobserved flow look like a measured neutral one.
+    const invalid = buildMetricSnapshot({ flowBias: 0, flowValid: false, fundingRate: 0.0001, fundingValid: true }, 1, 2);
+    expect(invalid.fb).toBeNull();
+    expect(invalid.fv).toBe(false);
+    // The valid reading is untouched.
+    const valid = buildMetricSnapshot({ flowBias: 0.42, flowValid: true }, 1, 2);
+    expect(valid.fb).toBe(0.42);
+  });
+
+  it("treats a genuine zero bias with flowValid=true as a measurement", () => {
+    const m = buildMetricSnapshot({ flowBias: 0, flowValid: true }, 1, 2);
+    expect(m.fb).toBe(0);
+  });
+
+  it("nulls an invalid funding rate the same way", () => {
+    const m = buildMetricSnapshot({ fundingRate: 0.0009, fundingValid: false }, 1, 2);
+    expect(m.fr).toBeNull();
+    expect(m.fvd).toBe(false);
+  });
+});
+
+describe("buildMetricSnapshot — the rest of the snapshot", () => {
   it("stores invalid flow/funding as missing, never zero", () => {
+    // This used to assert `fb === 0` with the comment "the reading exists (0) —
+    // validity is separate". It does not: MetricSnapshot documents
+    // `fv` as "false = 5s window was empty; bias 0 is NOT a measurement", and
+    // the spec requires an invalid flow to be stored as missing. A stored 0
+    // made an unobserved flow indistinguishable from a measured neutral one,
+    // and would have fed a phantom observation into the flow quintiles.
     const m = buildMetricSnapshot({ spreadPct: 0.02, imbalance: 0.1, flowBias: 0, flowValid: false, fundingRate: 0, fundingValid: false, atrPct: 0.2, candleRangePct: 0.1, vol24h: 5e6 });
-    expect(m.fb).toBe(0); // the reading exists (0) — validity is separate
-    expect(m.fv).toBe(false);
+    expect(m.fb).toBeNull(); // invalid flow is MISSING, not 0
+    expect(m.fv).toBe(false); // ...and the invalidity itself is still recorded
     expect(m.fr).toBeNull(); // invalid funding is MISSING, not 0
     expect(m.fvd).toBe(false);
   });
