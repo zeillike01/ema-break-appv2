@@ -555,3 +555,83 @@ describe("config history — one change per version (rules 3 & 4's record)", () 
     expect(schema).toContain("systemEvents: defineTable({");
   });
 });
+
+describe("third-pass audit fixes", () => {
+  it("gateTable tests its day-clustered t with DAY degrees of freedom", () => {
+    // 25 days x 8 trades per cohort = 200 blocked / 200 kept. The old code used
+    // min(blocked.length, kept.length) - 1 = 199 df for a statistic built from
+    // 25 daily differences; at t~2 that alone moves p from 0.057 to 0.047 and
+    // flips a verdict across Holm's alpha.
+    const base = (day: number, blocked: boolean, r: number) => ({
+      dayKey: "2026-01-01",
+      hourKey: 0,
+      book: "layer2",
+      pair: "BTC",
+      tickTs: Date.UTC(2026, 0, 1) + day * 86_400_000,
+      side: "LONG" as const,
+      score: 10,
+      components: {},
+      blockers: blocked ? ["g"] : [],
+      firstBlocker: blocked ? "g" : null,
+      regime: null,
+      taken: false,
+      entryTime: Date.UTC(2026, 0, 1) + day * 86_400_000 + 1_000,
+      r,
+      exitReason: "Stop Loss",
+    });
+    const rows = [];
+    for (let d = 0; d < 25; d++) {
+      const blockedR = ((d * 7) % 11) - 2; // varies by day, so the dispersion is between days
+      for (let i = 0; i < 8; i++) {
+        rows.push(base(d, true, blockedR));
+        rows.push(base(d, false, 0));
+      }
+    }
+    const blocked = rows.filter((r) => r.blockers.length > 0);
+    const kept = rows.filter((r) => r.blockers.length === 0);
+    const { t, blocks } = clusteredT(blocked, kept);
+    expect(blocks).toBe(25);
+
+    const [g] = gateTable(rows);
+    // The p-value must match the block df...
+    expect(g.pHolm).toBeCloseTo(+pValueTwoSidedT(t, blocks - 1).toFixed(6), 6);
+    // ...and must NOT match the trade-count df the bug used.
+    expect(g.pHolm).not.toBeCloseTo(+pValueTwoSidedT(t, 199).toFixed(6), 6);
+  });
+
+  it("buildEmaReport wires rule 3 from configChangeRows", () => {
+    const r = buildEmaReport({
+      decisions: [],
+      outcomes: [],
+      parityRows: [],
+      minScoreByBook: {},
+      targetRByBook: {},
+      components: [],
+      generatedAt: Date.UTC(2026, 9, 10),
+      windowFrom: Date.UTC(2026, 8, 1),
+      windowTo: Date.UTC(2026, 9, 10),
+      configChangeRows: [{ configVersion: 3, changedKeys: ["minScore", "minGap"] }],
+    });
+    expect(r.warnings.join("\n")).toContain("rule 3: configVersion 3 changed 2 parameters");
+  });
+
+  it("buildEmaReport wires rule 9 from the frozen thresholds", () => {
+    // No forward data past the freeze date: the warning must fire rather than
+    // the rule sitting dead (which is what happened — FROZEN_THRESHOLDS was
+    // referenced only by tests).
+    const r = buildEmaReport({
+      decisions: [],
+      outcomes: [],
+      parityRows: [],
+      minScoreByBook: {},
+      targetRByBook: {},
+      components: [],
+      generatedAt: Date.UTC(2026, 9, 10),
+      windowFrom: Date.UTC(2026, 8, 1),
+      windowTo: Date.UTC(2026, 9, 10),
+    });
+    const w = r.warnings.join("\n");
+    expect(w).toContain("rule 9: frozen threshold aplusScore");
+    expect(w).toContain("rule 9: frozen threshold chaseStreak");
+  });
+});

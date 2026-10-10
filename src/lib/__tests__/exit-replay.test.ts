@@ -460,3 +460,70 @@ describe("checkParity — starts where the trade started", () => {
     expect(Math.abs(res.replay1R - 0.02)).toBeLessThanOrEqual(REASON_TOLERANCE_R);
   });
 });
+
+describe("third-pass audit fixes", () => {
+  it("a series that stops BEFORE the recorded exit is silence, not a mismatch", () => {
+    // One bar, and the recorded exit is well past it. The replay may not have
+    // happened at all — its inert Horizon/0 defaults must not be held against
+    // the book, because ONE mismatch excludes every gate from tuning.
+    const res = checkParity({
+      side: "LONG",
+      entryPrice: 100,
+      slPrice: 98.5,
+      tpPrice: 103,
+      lock: null,
+      recordedExitTime: t0 + 300 * MIN, // far beyond the single fetched bar
+      recordedExitPrice: 102,
+      recordedReason: "Take Profit",
+      recordedR: 1.3,
+      bars5m: bars([[100, 100.2, 99.9, 100]]),
+      bars1m: bars([[100, 100.2, 99.9, 100]]),
+      entryTime: t0,
+    });
+    expect(res.complete5).toBe(false);
+    expect(res.evaluated).toBe(false);
+    expect(res.mismatch).toBe(false); // nothing was established
+  });
+
+  it("a series that COVERS the recorded exit and disagrees is still a mismatch", () => {
+    // The same wrong-reason case, but the bars span the exit moment — so the
+    // replay really did judge the trade.
+    const res = checkParity({
+      side: "LONG",
+      entryPrice: 100,
+      slPrice: 98.5,
+      tpPrice: 103,
+      lock: null,
+      recordedExitTime: t0 + 1 * MIN,
+      recordedExitPrice: 103,
+      recordedReason: "Take Profit",
+      recordedR: 2,
+      bars5m: bars([[100, 100.2, 99.9, 100]]),
+      bars1m: bars([[100, 100.2, 99.9, 100]]),
+      entryTime: t0,
+    });
+    expect(res.complete5).toBe(false); // the series still ran out early...
+    expect(res.mismatch).toBe(true); // ...but it covered the exit and disagreed
+  });
+
+  it("aggregateBars reads the source interval from the MODAL gap, not the first", () => {
+    // 1m bars with the candle at 12:01 missing: the first gap is 2 minutes.
+    // Inferring stepMs from bars[1]-bars[0] made every 5m bucket fail its
+    // "exactly f contiguous bars" test -> an EMPTY 5m series out of a good 1m
+    // one -> parity read "no bars" and reported a mismatch for every trade.
+    const start = Date.UTC(2026, 0, 1, 12, 0, 0);
+    const series = Array.from({ length: 15 }, (_, i) => ({
+      openTime: start + i * 60_000,
+      closeTime: start + (i + 1) * 60_000,
+      open: 100 + i,
+      high: 101 + i,
+      low: 99 + i,
+      close: 100.5 + i,
+    })).filter((b) => b.openTime !== start + 60_000); // drop 12:01
+    const five = aggregateBars(series, 5);
+    expect(five.length).toBeGreaterThan(0);
+    // Buckets are wall-clock aligned, so the first complete 5m window is 12:05.
+    expect(five[0]!.openTime).toBe(start + 5 * 60_000);
+    expect(five[0]!.open).toBe(105); // 12:05's open
+  });
+});

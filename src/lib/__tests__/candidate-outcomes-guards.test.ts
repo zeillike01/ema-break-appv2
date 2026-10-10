@@ -348,3 +348,100 @@ describe("planning helpers stay pure", () => {
     expect(src).not.toContain("ctx.");
   });
 });
+
+/**
+ * THIRD-PASS AUDIT GUARDS (2026-10-10). Each of these pins a defect that had no
+ * guard, and each failed against the pre-fix source.
+ */
+describe("third-pass audit — the reads and writes that silently lost coverage", () => {
+  const outcomes = convex("candidateOutcomes.ts");
+
+  it("outcomeSummary pages the window instead of taking the OLDEST `limit` rows", () => {
+    // `by_key` is (tickTs, book, pair, variant) — ascending — so a bare
+    // `.take(limit)` returned the oldest slice of a `sinceTs` window and a
+    // "14-day" summary was really the first ~3 days.
+    const at = outcomes.indexOf("export const outcomeSummary");
+    const body = outcomes.slice(at, outcomes.indexOf("export const paritySummary"));
+    // Match a CALL, not the explanatory comment that names the old pattern.
+    expect(body).not.toMatch(/\.take\(limit\)\s*;/);
+    expect(body).toContain("truncated");
+    expect(body).toContain("scanned");
+  });
+
+  it("storeParity persists whether the replay could evaluate the trade", () => {
+    expect(outcomes).toContain("complete5: res.complete5");
+    expect(outcomes).toContain("complete1: res.complete1");
+  });
+
+  it("paritySummary separates 'not evaluated' from 'not a mismatch'", () => {
+    expect(outcomes).toContain("notEvaluated:");
+    expect(outcomes).toMatch(/notEvaluated:[^\n]*complete5 === false/);
+  });
+
+  it("a multi-batch run accumulates instead of overwriting the previous batch", () => {
+    const at = outcomes.indexOf("export const finishRun");
+    const body = outcomes.slice(at, outcomes.indexOf("// ── the daily backfill"));
+    expect(body).toContain("prev?.errors");
+    expect(body).toContain("(prev?.barsFetched ?? 0) + args.barsFetched");
+    expect(body).toContain("(prev?.resolved ?? 0) + args.resolved");
+    // A clean final batch must not report "ok" over an earlier batch's errors.
+    expect(body).toContain('priorErrors.length > 0 || args.errors.length > 0 ? "partial"');
+  });
+
+  it("the three prunes fit inside one mutation's write budget", () => {
+    // Convex allows 16,000 documents written per mutation; all three drains run
+    // in the same one, so 5000+5000+5000 was a 6% margin.
+    const small = outcomes.match(/const PRUNE_CAP_SMALL = (\d+)/)?.[1];
+    const big = outcomes.match(/const PRUNE_CAP_OUTCOMES = (\d+)/)?.[1];
+    expect(Number(big) + 2 * Number(small)).toBeLessThanOrEqual(10_000);
+    expect((outcomes.match(/PRUNE_CAP_SMALL,/g) ?? []).length).toBe(2);
+  });
+});
+
+describe("third-pass audit — the execution backfill reaches the rows it exists for", () => {
+  it("scans the OLDEST closed trades first", () => {
+    const src = convex("executionRecord.ts");
+    const at = src.indexOf("export const backfillExecutionRecords");
+    const body = src.slice(at, src.indexOf("export const scanLiquidationAnomalies"));
+    // Rows written BEFORE the instrumentation are the oldest ones: a descending
+    // scan took the newest `limit` (almost all already backfilled) and never
+    // reached them.
+    expect(body).toContain('.order("asc")');
+    expect(body).not.toContain('.order("desc")');
+  });
+
+  it("recentExecRecords queries the book it was asked for", () => {
+    const src = convex("executionRecord.ts");
+    const at = src.indexOf("export const recentExecRecords");
+    const body = src.slice(at);
+    expect(body).toContain('book === "live"');
+    expect(body).toContain('query("liveTrades")');
+  });
+});
+
+describe("third-pass audit — a partially covered window can never look full", () => {
+  const reports = convex("emaReports.ts");
+
+  it("discloses days whose live read returned no rows", () => {
+    // candidateLog retains 30 days and the report window is 45, so the tail of
+    // the window simply does not exist yet during catch-up. Those days were
+    // counted as "read live" — a 30-day analysis wearing a 45-day label.
+    expect(reports).toContain("emptyDays");
+    expect(reports).toContain("COVERAGE GAP");
+    expect(reports).toContain("CANDIDATE_LOG_RETENTION_DAYS");
+  });
+
+  it("detects an empty day from the LIVE READS, not the shared array delta", () => {
+    // A truncated day already contributed rollup rows, so its live rows are all
+    // de-duplicated and a `decisions.length` delta would call it empty.
+    expect(reports).toContain("liveDocs += dec.docsRead");
+    expect(reports).toContain("liveDocs += out.docsRead");
+    expect(reports).toContain("if (liveDocs === 0) emptyDays.push(day)");
+  });
+
+  it("rule 9's forward sample is scoped to the gate the threshold governs", () => {
+    const libsrc = lib("ema-reports.ts");
+    expect(libsrc).toMatch(/name: "chaseStreak"[^}]*gate: "streak"/);
+    expect(libsrc).toContain("frozenSamples");
+  });
+});

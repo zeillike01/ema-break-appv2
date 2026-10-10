@@ -1431,6 +1431,11 @@ const schema = defineSchema(
       // merged into reasonMatch5 (rule 11 acts on any parity failure).
       reasonClose5: v.optional(v.boolean()),
       samplingErrorR: v.number(),
+      // false = the replay's bar series ran out before the exit, so the recorded
+      // reason/R are not a finding. Optional: rows written before this field
+      // existed read as `undefined` (unknown), never as a failed replay.
+      complete5: v.optional(v.boolean()),
+      complete1: v.optional(v.boolean()),
       mismatch: v.boolean(),
       bars5m: v.number(),
       bars1m: v.number(),

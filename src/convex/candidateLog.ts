@@ -96,7 +96,10 @@ export const latest = query({
   },
 });
 
-/** Oldest-first page of candidate-log docs for a book, for deep inspection. */
+/**
+ * Newest-first page for deep inspection; `beforeTick` walks backwards through
+ * history one page at a time.
+ */
 export const page = query({
   args: { book: v.string(), beforeTick: v.optional(v.number()), limit: v.optional(v.number()) },
   handler: async (ctx, args) => {

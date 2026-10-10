@@ -185,10 +185,15 @@ export const backfillExecutionRecords = internalMutation({
   handler: async (ctx, args) => {
     const limit = Math.min(Math.max(args.limit ?? 100, 1), 400);
     const out = { paper: 0, live: 0, flagged: 0, skipped: 0 };
+    // OLDEST FIRST. This job exists for rows written BEFORE the instrumentation
+    // existed — which are the oldest closed trades. Scanning `desc` took the
+    // newest `limit` rows and skipped every one that already had an `exec`
+    // (i.e. nearly all of them), so as soon as ~limit new trades accumulated the
+    // rows it was written for fell outside the window and were NEVER backfilled.
     const closed = await ctx.db
       .query("paperTrades")
       .withIndex("by_book_status", (q) => q.eq("book", "layer2").eq("status", "closed"))
-      .order("desc")
+      .order("asc")
       .take(limit);
     for (const row of closed) {
       if (row.exec) continue;
@@ -259,11 +264,18 @@ export const recentExecRecords = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Authentication required");
     const limit = Math.min(Math.max(args.limit ?? 25, 1), 100);
-    const rows = await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book_status", (q) => q.eq("book", args.book ?? "layer2").eq("status", "closed"))
-      .order("desc")
-      .take(limit);
+    const book = args.book ?? "layer2";
+    // This read paperTrades for ANY `book`, so asking for the live book matched
+    // no row and returned an empty list — the panel would show "no executions"
+    // for a book that has them. Branch on the table instead.
+    const rows =
+      book === "live"
+        ? await ctx.db.query("liveTrades").withIndex("by_status", (q) => q.eq("status", "closed")).order("desc").take(limit)
+        : await ctx.db
+            .query("paperTrades")
+            .withIndex("by_book_status", (q) => q.eq("book", book).eq("status", "closed"))
+            .order("desc")
+            .take(limit);
     return rows.map((r) => ({
       coin: r.coin,
       side: r.type,

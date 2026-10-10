@@ -237,6 +237,10 @@ export const storeParity = internalMutation({
         reasonMatch1: v.boolean(),
         reasonClose5: v.optional(v.boolean()),
         samplingErrorR: v.number(),
+        // `false` = the replay's bars ran out before the exit, so the recorded
+        // reason/R are not a finding. Optional so older rows stay valid.
+        complete5: v.optional(v.boolean()),
+        complete1: v.optional(v.boolean()),
         mismatch: v.boolean(),
         bars5m: v.number(),
         bars1m: v.number(),
@@ -304,16 +308,29 @@ export const finishRun = internalMutation({
     notes: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
+    // A backfill run is MANY batches (one mutation each, a scheduled follow-up
+    // per PAIRS_PER_RUN). This used to blind-patch, so every batch ERASED the
+    // previous one's counters and a clean final batch reported `status: "ok"`
+    // for a run whose earlier batches had errored — the run record is the only
+    // health signal these jobs have, and it was showing the last batch, not the
+    // run. Accumulate now: sums for per-batch counts, a union for pairs, and an
+    // error list that keeps earlier failures.
+    const prev = await ctx.db.get(args.runId);
+    const priorErrors = prev?.errors ?? [];
+    const errors = [...priorErrors, ...args.errors].slice(0, 20);
+    const pairs = [...new Set([...(prev?.pairs ?? []), ...args.pairs])];
     await ctx.db.patch(args.runId, {
-      status: args.status,
+      status: priorErrors.length > 0 || args.errors.length > 0 ? "partial" : args.status,
       finishedAt: Date.now(),
-      pairs: args.pairs,
-      barsFetched: args.barsFetched,
+      pairs,
+      barsFetched: (prev?.barsFetched ?? 0) + args.barsFetched,
+      // Per-batch INVARIANTS (every batch re-reads the same decision band) are
+      // overwritten, not summed — summing them would multiply by batch count.
       decisions: args.decisions,
-      resolved: args.resolved,
       skippedPending: args.skippedPending,
-      written: args.written,
-      errors: args.errors,
+      resolved: (prev?.resolved ?? 0) + args.resolved,
+      written: (prev?.written ?? 0) + args.written,
+      errors,
       ...(args.notes ? { notes: args.notes } : {}),
     });
     return { ok: true };
@@ -609,6 +626,8 @@ export const checkPaperParity = internalAction({
           reasonMatch1: res.reasonMatch1,
           reasonClose5: res.reasonClose5,
           samplingErrorR: res.samplingErrorR,
+          complete5: res.complete5,
+          complete1: res.complete1,
           mismatch: res.mismatch,
           bars5m: bars5m.length,
           bars1m: bars1m.length,
@@ -656,12 +675,43 @@ export const outcomeSummary = query({
     await requireUser(ctx);
     const since = args.sinceTs ?? Date.now() - 14 * 24 * 60 * 60_000;
     const limit = Math.min(Math.max(args.limit ?? 4000, 1), 8000);
-    const docs = await ctx.db
-      .query("candidateOutcomes")
-      .withIndex(args.book ? "by_book_tick" : "by_key", (q: any) =>
-        args.book ? q.eq("book", args.book).gte("tickTs", since) : q.gte("tickTs", since),
-      )
-      .take(limit);
+    // PAGED ASCENDING, not `.take(limit)`. `by_key` is (tickTs, book, pair,
+    // variant) — ascending — so a bare take returned the OLDEST `limit` rows of
+    // the window: a "14-day" summary was silently the first ~3 days while the
+    // caller had no way to tell. (Same defect that was fixed in the report
+    // readers.) Walking the window and disclosing the cap means a partial read
+    // can never again look like a complete one.
+    const PAGE = 1000;
+    const docs: Array<{ [k: string]: any }> = [];
+    const seen = new Set<string>();
+    let cursor: number | null = null;
+    let truncated = false;
+    while (docs.length < limit) {
+      const want = Math.min(PAGE, limit - docs.length);
+      const batch = await ctx.db
+        .query("candidateOutcomes")
+        .withIndex(args.book ? "by_book_tick" : "by_key", (q: any) =>
+          args.book
+            ? cursor == null
+              ? q.eq("book", args.book).gte("tickTs", since)
+              : q.eq("book", args.book).gte("tickTs", cursor)
+            : cursor == null
+              ? q.gte("tickTs", since)
+              : q.gte("tickTs", cursor),
+        )
+        .take(want);
+      for (const d of batch) {
+        const key = String(d._id);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        docs.push(d);
+      }
+      if (batch.length < want) break;
+      // Inclusive cursor: a page can end mid-tick, and rows sharing that tickTs
+      // are re-read — the id set is what keeps them counted once.
+      cursor = batch[batch.length - 1]!.tickTs;
+      if (docs.length >= limit) truncated = true;
+    }
 
     const groups = new Map<string, { n: number; sumR: number; wins: number; taken: number; ambiguous: number }>();
     for (const d of docs) {
@@ -674,7 +724,7 @@ export const outcomeSummary = query({
       if (d.ambiguousBars > 0) g.ambiguous++;
       groups.set(key, g);
     }
-    return [...groups.entries()].map(([key, g]) => {
+    const summary = [...groups.entries()].map(([key, g]) => {
       const [book, variant] = key.split("|");
       return {
         book,
@@ -687,6 +737,14 @@ export const outcomeSummary = query({
         ambiguousBars: g.ambiguous,
       };
     });
+    return {
+      groups: summary,
+      // Rows actually aggregated, and whether the cap cut the window short.
+      scanned: docs.length,
+      truncated,
+      sinceTs: since,
+      coveredToTs: docs.length ? docs[docs.length - 1]!.tickTs : since,
+    };
   },
 });
 
@@ -709,6 +767,14 @@ export const paritySummary = query({
       // Reason mismatches whose R still landed inside the tolerance — visible
       // here so a reader can tell "different exit, same money" from noise.
       closeOnly: rows.filter((r) => !r.reasonMatch5 && r.reasonClose5 === true).length,
+      // Rows whose replay could not reach the exit (short kline series). They are
+      // NOT mismatches — nothing was established about them — but a reader has to
+      // be able to see them, or "0 mismatches" would overstate the evidence.
+      // No mismatch AND the replay never reached an exit = nothing established
+      // either way. (A row that judged the trade and agreed is `mismatch: false`
+      // WITH complete5 true, or with complete5 false but coverage through the
+      // recorded exit — those are agreements, not gaps.)
+      notEvaluated: rows.filter((r) => r.mismatch === false && r.complete5 === false).length,
       parityOk: n === 0 ? null : mismatches.length === 0,
       meanSamplingErrorR: errs.length ? round4(errs.reduce((a, b) => a + b, 0) / errs.length) : 0,
       worst: mismatches.slice(0, 10).map((r) => ({
@@ -765,8 +831,19 @@ function round4(x: number): number {
 export const OUTCOME_RETENTION_DAYS = 180;
 /** Rows deleted per underlying read; the drain loops until it hits the cap. */
 const PRUNE_BATCH = 500;
-/** Hard cap per table per fire — comfortably above the daily inflow. */
+/**
+ * Hard cap per table per fire — comfortably above the daily inflow.
+ *
+ * ALL THREE DRAINS RUN IN ONE MUTATION, so the caps ADD UP against Convex's
+ * per-mutation limit of 16,000 documents written (docs.convex.dev/production/
+ * state/limits). 5000 + 5000 + 5000 = 15,000 was a 6% margin: one big backlog
+ * and the mutation would fail outright, freezing retention rather than draining
+ * it. Outcomes is the only table that really accumulates (~1,000-1,500 rows a
+ * day), so it keeps the large budget and the two small tables get a cap they
+ * will never reach anyway.
+ */
 const PRUNE_CAP_OUTCOMES = 5000;
+const PRUNE_CAP_SMALL = 1000;
 const PARITY_RETENTION_DAYS = 120;
 const RUN_RETENTION_DAYS = 60;
 
@@ -815,7 +892,7 @@ export const pruneReplayTables = internalMutation({
           .query("replayParity")
           .withIndex("by_checked", (q) => q.lt("checkedAt", cut.parity))
           .take(PRUNE_BATCH) as unknown as Promise<{ _id: any }[]>,
-      PRUNE_CAP_OUTCOMES,
+      PRUNE_CAP_SMALL,
     );
     const runs = await drainTable(
       () =>
@@ -823,7 +900,7 @@ export const pruneReplayTables = internalMutation({
           .query("replayRuns")
           .withIndex("by_started", (q) => q.lt("startedAt", cut.runs))
           .take(PRUNE_BATCH) as unknown as Promise<{ _id: any }[]>,
-      PRUNE_CAP_OUTCOMES,
+      PRUNE_CAP_SMALL,
     );
 
     return {

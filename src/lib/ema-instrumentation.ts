@@ -77,9 +77,17 @@ export interface GateEval {
 export type GateTrace = Record<string, GateEval>;
 
 /**
- * Evaluation order, exactly the shipped order in strategyEngine.processPair /
- * liveBrokerRuntime.processPairLive. `firstBlocker`/`allBlockers` are derived
- * from this order so a reader never has to reproduce it.
+ * CANONICAL evaluation order, and the order `firstBlocker`/`allBlockers` are
+ * reported in so a reader never has to reproduce it.
+ *
+ * This is `strategyEngine.processPair`'s order. It is NOT exactly
+ * `liveBrokerRuntime.processPairLive`'s: the live engine gates `flow` BEFORE
+ * `btc`/`dn`/`ls`, while the paper engine deliberately runs it after them (a
+ * short is first refused for sell-flow confirmation, then for regime). Both
+ * engines record EVERY gate whose rule fires — short-circuiting only stops the
+ * engine, not the record — so `ab` is a set of fired rules and this list only
+ * fixes the REPORTED order of it. `fb` on a live row can therefore name a gate
+ * later than the one the live engine returned at.
  */
 export const GATE_ORDER = [
   // scoring pass (layer2-signal.ts)

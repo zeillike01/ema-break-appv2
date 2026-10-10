@@ -328,6 +328,28 @@ export interface ParityResult {
   reasonClose5: boolean;
   /** |replay1R − replay5R| — the exit-sampling error the spec asks to report. */
   samplingErrorR: number;
+  /**
+   * The 5m replay's bars actually reached the exit (or the full horizon).
+   * `false` means the series ran out first: the replay knows nothing about this
+   * trade, and `replay5Reason`/`replay5R` are the inert defaults ("Horizon", 0),
+   * NOT findings.
+   */
+  complete5: boolean;
+  /** Same, for the 1m replay. */
+  complete1: boolean;
+  /** Both replays reached a real exit — only then is `samplingErrorR` meaningful. */
+  evaluated: boolean;
+  /**
+   * Rule 11's verdict for this trade.
+   *
+   * TRUE ONLY WHEN THE 5m REPLAY HAD THE DATA TO JUDGE AND DISAGREED. A series
+   * that stops before the recorded exit says nothing about the trade — but its
+   * inert defaults ("Horizon", r=0) never equal the recorded reason, so it used
+   * to read as a mismatch, and ONE mismatch excludes EVERY gate from tuning.
+   * A single short kline fetch could therefore disable the whole tuning pipeline
+   * and blame the book for it. `complete5` is disclosed instead
+   * (see paritySummary.notEvaluated).
+   */
   mismatch: boolean;
 }
 
@@ -359,6 +381,12 @@ export function checkParity(input: ParityInput): ParityResult {
   const five = replayExit({ ...common, bars: input.bars5m });
   const one = replayExit({ ...common, bars: input.bars1m });
   const rec = normalizeReason(input.recordedReason);
+  // `judged5` = the 5m replay either reached an exit, or held bars that span the
+  // moment the trade actually exited. Only then can its reason be held against
+  // the recorded one; anything earlier is silence, not disagreement.
+  const lastClose = (bs: readonly ReplayBar[]): number =>
+    bs.reduce((m, b) => (Number.isFinite(b.closeTime) && b.closeTime > m ? b.closeTime : m), 0);
+  const judged5 = five.complete || lastClose(input.bars5m) >= input.recordedExitTime;
   const reasonMatch5 = five.exitReason === rec;
   const reasonMatch1 = one.exitReason === rec;
   const reasonClose5 = !reasonMatch5 && Math.abs(five.r - input.recordedR) <= REASON_TOLERANCE_R;
@@ -371,7 +399,10 @@ export function checkParity(input: ParityInput): ParityResult {
     reasonMatch1,
     reasonClose5,
     samplingErrorR: +Math.abs(one.r - five.r).toFixed(4),
-    mismatch: !reasonMatch5,
+    complete5: five.complete,
+    complete1: one.complete,
+    evaluated: five.complete && one.complete,
+    mismatch: judged5 && !reasonMatch5,
   };
 }
 
@@ -424,10 +455,19 @@ export function aggregateBars(bars: readonly ReplayBar[], factor: number): Repla
   if (!(f > 1)) return [...bars];
   const ordered = [...bars].sort((a, b) => a.openTime - b.openTime);
   if (ordered.length === 0) return [];
-  const stepMs =
-    ordered.length > 1
-      ? Math.max(60_000, Math.round(ordered[1]!.openTime - ordered[0]!.openTime))
-      : 60_000;
+  // The source interval is the MODAL gap, not the first one. Reading it off
+  // `bars[1] - bars[0]` made a single missing candle at the head of the window
+  // redefine the step (60s -> 120s), which changed bucketMs, which made every
+  // bucket fail the "exactly f contiguous bars" test below — an EMPTY 5m series
+  // out of a perfectly good 1m one. Parity then read "no bars" and reported a
+  // mismatch for a trade it never evaluated (see checkParity).
+  const gaps = new Map<number, number>();
+  for (let i = 1; i < ordered.length; i++) {
+    const gap = Math.round(ordered[i]!.openTime - ordered[i - 1]!.openTime);
+    if (gap > 0) gaps.set(gap, (gaps.get(gap) ?? 0) + 1);
+  }
+  const commonest = [...gaps.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+  const stepMs = Math.max(60_000, commonest?.[0] ?? 60_000);
   const bucketMs = stepMs * f;
   const byBucket = new Map<number, ReplayBar[]>();
   for (const b of ordered) {
@@ -458,7 +498,7 @@ export function aggregateBars(bars: readonly ReplayBar[], factor: number): Repla
     const first = win[0]!;
     const last = win[win.length - 1]!;
     out.push({
-      openTime: openTime === first.openTime ? openTime : first.openTime,
+      openTime: first.openTime,
       closeTime: last.closeTime,
       open: first.open,
       high: Math.max(...win.map((b) => b.high)),

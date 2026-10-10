@@ -37,9 +37,21 @@ export const LEAVE_OUT_PAIRS = 3;
 export const HOLDOUT_MS = 21 * 24 * 60 * 60_000;
 
 /** Thresholds (re)set on the lab window: judged ONLY on data after their freeze. */
-export const FROZEN_THRESHOLDS: Array<{ name: string; value: number; freezeTs: number; note: string }> = [
+export const FROZEN_THRESHOLDS: Array<{
+  name: string;
+  value: number;
+  freezeTs: number;
+  note: string;
+  /**
+   * The gate whose forward data decides this threshold (rule 9). Rule 9's
+   * sample is the candidates that gate TOUCHED after the freeze — passing and
+   * blocking alike — so `gates[key]` presence is the test, not `blockers`.
+   * Omitted = the threshold is judged on every candidate after the freeze.
+   */
+  gate?: string;
+}> = [
   { name: "aplusScore", value: -28.38, freezeTs: Date.UTC(2026, 9, 8), note: "A+ gate threshold" },
-  { name: "chaseStreak", value: 4, freezeTs: Date.UTC(2026, 9, 8), note: "chase-streak guard" },
+  { name: "chaseStreak", value: 4, freezeTs: Date.UTC(2026, 9, 8), note: "chase-streak guard", gate: "streak" },
 ];
 
 export type Side = "LONG" | "SHORT";
@@ -91,6 +103,12 @@ export interface Unit {
   components: Record<string, number | null>;
   blockers: string[];
   firstBlocker: string | null;
+  /**
+   * The gate trace (state per gate). Carried so rule 9 can scope a threshold's
+   * forward sample to the candidates that gate actually touched; never
+   * persisted (the report's `units` output is {book, n}).
+   */
+  gates?: Record<string, { state: string; value?: number | string | null }>;
   regime: string | null;
   taken: boolean;
 }
@@ -249,6 +267,7 @@ export function firstPerHour(
       components: d.components ?? {},
       blockers: d.blockers,
       firstBlocker: d.firstBlocker,
+      gates: d.gates ?? {},
       regime: d.regime ?? null,
       taken: d.taken,
     });
@@ -353,8 +372,14 @@ export function gateTable(rows: Array<Unit & { r: number; entryTime: number }>):
     const kept = rows.filter((r) => r.blockers.length === 0);
     const blockedStats = sampleStats(blocked);
     const keptStats = sampleStats(kept);
-    const { t } = clusteredT(blocked, kept);
-    const df = Math.max(1, Math.min(blocked.length, kept.length) - 1);
+    const { t, blocks } = clusteredT(blocked, kept);
+    // Degrees of freedom belong to the TEST that produced t. `clusteredT` is a
+    // one-sample t over ONE difference per UTC day, so it has `blocks - 1` df —
+    // using the trade counts instead (what this did) overstated the sample,
+    // shrank every p-value and could push a gate across Holm's alpha on trade
+    // volume alone. At t=2.0, df=199 gives p=0.047 where the correct df=24 gives
+    // p=0.057: the wrong df alone flips a verdict.
+    const df = Math.max(1, blocks - 1);
     return {
       gate,
       blocked,
@@ -651,19 +676,35 @@ export function skipReport(decisions: EmaDecision[]): SkipReport[] {
 export interface ParityReport {
   checked: number;
   mismatches: number;
+  /** Replays that could not reach the exit: evidence, not a pass. */
+  notEvaluated: number;
   meanSamplingErrorR: number;
   reason: string;
 }
 
 /** Rule 11's input: any mismatch excludes the gates from tuning until fixed. */
-export function parityReport(rows: Array<{ mismatch: boolean; samplingErrorR: number }>): ParityReport {
+export function parityReport(
+  rows: Array<{ mismatch: boolean; samplingErrorR: number; evaluated?: boolean }>,
+): ParityReport {
   const checked = rows.length;
   const mismatches = rows.filter((r) => r.mismatch).length;
+  // Rows whose replay never reached the exit say nothing about parity. Counting
+  // them as checked would let "0 mismatches" read as "fully verified" when part
+  // of the evidence was simply unreadable.
+  const notEvaluated = rows.filter((r) => r.evaluated === false).length;
   return {
     checked,
     mismatches,
+    notEvaluated,
     meanSamplingErrorR: checked ? +mean(rows.map((r) => r.samplingErrorR)).toFixed(4) : 0,
-    reason: checked === 0 ? "no parity rows yet" : mismatches === 0 ? "all replayed exits reproduced" : "parity FAILED",
+    reason:
+      checked === 0
+        ? "no parity rows yet"
+        : mismatches === 0
+          ? notEvaluated === 0
+            ? "all replayed exits reproduced"
+            : `${notEvaluated} of ${checked} replays could not be evaluated (short bar series) — parity not established for those`
+          : "parity FAILED",
   };
 }
 
@@ -963,6 +1004,13 @@ export function buildEmaReport(input: {
   universe?: readonly string[];
   /** Rule 4 freeze date; defaults to the last HOLDOUT_MS of the window. */
   freezeTs?: number;
+  /**
+   * Config-history rows (version + which keys moved) for rule 3. Optional
+   * because the builder is pure: the caller supplies them from
+   * `emaConfigHistory`. Omitting them disables rule 3's warning rather than
+   * faking a pass — which is how this field sat unused and rule 3 never fired.
+   */
+  configChangeRows?: Array<{ configVersion: number; changedKeys: string[] }>;
 }): EmaReport {
   const units = firstQualifiedPerHour(input.decisions, input.minScoreByBook);
   const variant = pickVariant(input.outcomes);
@@ -987,6 +1035,18 @@ export function buildEmaReport(input: {
     ...(input.universe ? { universe: input.universe } : {}),
   });
   const regimes = [...new Set(units.map((u) => u.regime).filter((r): r is string => !!r))];
+
+  // Rule 9: how much FORWARD data stands behind each frozen threshold, scoped to
+  // the gate that threshold governs. Measured here so the warning fires from the
+  // report itself; the constant and its warning existed but nothing ever filled
+  // this in, so rule 9 could never fire.
+  const frozenSamples: Record<string, { n: number; expectancyR: number; days: number }> = {};
+  for (const t of FROZEN_THRESHOLDS) {
+    const forward = rows.filter((r) => r.entryTime > t.freezeTs && (t.gate == null || r.gates?.[t.gate] != null));
+    const stats = sampleStats(forward);
+    frozenSamples[t.name] = { n: stats.n, expectancyR: stats.expectancyR, days: stats.distinctDays };
+  }
+
   const warnings = tuningWarnings({
     books,
     gates,
@@ -997,6 +1057,8 @@ export function buildEmaReport(input: {
     skip: skips,
     regimes,
     promotion,
+    multiChangeVersions: multiChangeVersions(input.configChangeRows ?? []),
+    frozenSamples,
   });
 
   return {

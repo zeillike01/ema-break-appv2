@@ -30,6 +30,7 @@ import { internal } from "./_generated/api";
 import { configHash } from "../lib/wolfe-analytics";
 import { SEP11_25_SNAPSHOT } from "../lib/tracked-pairs";
 import { dayKeyOf, windowDayKeys } from "../lib/ema-days";
+import { CANDIDATE_LOG_RETENTION_DAYS } from "./candidateLog";
 import {
   buildEmaReport,
   configDelta,
@@ -191,7 +192,23 @@ export const collectParity = internalQuery({
       .query("replayParity")
       .withIndex("by_checked", (q) => q.gte("checkedAt", args.sinceTs))
       .take(Math.min(Math.max(args.limit ?? 500, 1), 2000));
-    return rows.map((r) => ({ mismatch: r.mismatch, samplingErrorR: r.samplingErrorR }));
+    // `evaluated` travels with the row: a replay whose bars ran out is evidence
+    // of nothing, and rule 11 must not read it as a disagreement.
+    return rows.map((r) => ({
+      mismatch: r.mismatch,
+      samplingErrorR: r.samplingErrorR,
+      evaluated: r.complete5 !== false,
+    }));
+  },
+});
+
+/** Config versions and which keys moved (rule 3's input). */
+export const configChangeRows = internalQuery({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(Math.max(args.limit ?? 200, 1), 500);
+    const rows = await ctx.db.query("emaConfigHistory").order("desc").take(limit);
+    return rows.map((r) => ({ configVersion: r.configVersion, changedKeys: r.changedKeys }));
   },
 });
 
@@ -391,6 +408,13 @@ export const buildDailyReport = internalAction({
     let fromLive = 0;
     let queries = 0;
     const uncoveredDays: string[] = [];
+    // Days the live fallback read that produced NO decision rows at all. A day
+    // like that is analysed as absent, not as zero-activity — and it is the
+    // expected shape during catch-up, because `candidateLog` retains 30 days
+    // (CANDIDATE_LOG_RETENTION_DAYS) while this window is 45, so the oldest 15
+    // days of the window simply do not exist yet. Counting them as "read live"
+    // made a 30-day analysis look like a 45-day one.
+    const emptyDays: string[] = [];
 
     const addDecisions = (rows: EmaDecision[]) => {
       for (const d of rows) {
@@ -429,6 +453,11 @@ export const buildDailyReport = internalAction({
       }
       const dayStart = Date.parse(`${day}T00:00:00.000Z`);
       const dayEnd = dayStart + DAY_MS;
+      // Count what the LIVE READ returned, not the size delta of the shared
+      // arrays: a day that is rolled up but not marked covered (truncated, or a
+      // run that died before markCovered) already contributed its rows, so its
+      // live rows are all de-duplicated and a size delta would read as "empty".
+      let liveDocs = 0;
       let cursor: number | null = null;
       for (let page = 0; page < MAX_PAGES_PER_DAY; page++) {
         if (cursor == null && page > 0) break;
@@ -441,6 +470,7 @@ export const buildDailyReport = internalAction({
         queries++;
         addDecisions(dec.decisions);
         docsRead += dec.docsRead;
+        liveDocs += dec.docsRead;
         cursor = dec.nextCursor;
         if (cursor == null) break;
       }
@@ -457,15 +487,18 @@ export const buildDailyReport = internalAction({
         queries++;
         addOutcomes(out.outcomes);
         docsRead += out.docsRead;
+        liveDocs += out.docsRead;
         ocursor = out.nextCursor;
         if (ocursor == null) break;
       }
       fromLive++;
+      if (liveDocs === 0) emptyDays.push(day);
     }
 
-    const [parityRows, cfg] = await Promise.all([
+    const [parityRows, cfg, changeRows] = await Promise.all([
       ctx.runQuery(internal.emaReports.collectParity, { sinceTs: generatedAt - 30 * DAY_MS }),
       ctx.runQuery(internal.emaReports.reportConfig, {}),
+      ctx.runQuery(internal.emaReports.configChangeRows, {}),
     ]);
 
     const report = buildEmaReport({
@@ -483,6 +516,8 @@ export const buildDailyReport = internalAction({
       windowTo: generatedAt,
       // Rule 5's same-sign test needs the reference universe.
       universe: SEP11_25_SNAPSHOT,
+      // Rule 3: one change per version.
+      configChangeRows: changeRows,
     });
 
     // Coverage is part of the payload: a reader must be able to tell a
@@ -495,8 +530,15 @@ export const buildDailyReport = internalAction({
       daysFromRollup: fromRollup,
       daysReadLive: fromLive,
       daysUncovered: uncoveredDays,
+      daysEmpty: emptyDays.slice(0, 15),
+      emptyDayCount: emptyDays.length,
       candidateDocsRead: docsRead,
     };
+    if (emptyDays.length) {
+      report.warnings.unshift(
+        `COVERAGE GAP: ${emptyDays.length} of ${days} days in the window produced NO decision rows (oldest ${emptyDays[0]}) — they are analysed as absent, not as quiet. candidateLog retains ${CANDIDATE_LOG_RETENTION_DAYS} days while the window is ${days}, so the tail of the window only becomes available as emaRollups covers it.`,
+      );
+    }
     if (uncoveredDays.length) {
       report.warnings.unshift(
         `COVERAGE INCOMPLETE: ${uncoveredDays.length} of ${days} days are not rolled up yet and were not read (budget ${MAX_FALLBACK_QUERIES} queries) — raise the budget or wait for emaRollups.rollupDaily to catch up`,
