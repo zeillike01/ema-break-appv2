@@ -1227,6 +1227,9 @@ async function processPair(
       metrics.spreadPct,
       metrics.vol24h,
       cfg,
+      // Chart-TF highs/lows for the lab-only ST term / stVeto read (both
+      // default-off; without this the "st" component records v=null).
+      { high: klines.map((k) => k.high), low: klines.map((k) => k.low) },
     );
 
     // ── H4 SHADOW CONTEXT (2026-09-23, record-only — src/lib/h4-shadow.ts) ──

@@ -65,3 +65,57 @@ describe("SuperTrend score term", () => {
     expect(longSum).toBeCloseTo(s.longScore, 6);
   });
 });
+
+describe("stVeto gate", () => {
+  // Downtrend fixture: closes falling; ST recovery trend should read down.
+  const dn = Array.from({ length: N }, (_, i) => 100 - i * 0.2);
+  const dnH = dn.map((c) => c * 1.001);
+  const dnL = dn.map((c) => c * 0.999);
+  const ohl = { high, low }; // uptrend arrays from above
+  const ohlDn = { high: dnH, low: dnL };
+  function sigDn(cfg: any) {
+    return computeLayer2Signal(dn, -0.2, -0.3, 0.0001, 0.2, 0.8, 0.3, 0.02, 5_000_000, cfg, ohlDn);
+  }
+  it("measures the trend into the component even with everything off", () => {
+    const s = sigDn(DEFAULT_CONFIG);
+    const st = s.components.find((c) => c.k === "st")!;
+    expect(st.v).toBe(-1);
+    expect(st.long).toBe(0);
+    expect(st.short).toBe(0);
+    expect(s.stVetoBlocked).toBe(false);
+  });
+  it("is inert without the ohl read (fail-off)", () => {
+    const s = computeLayer2Signal(dn, -0.2, -0.3, 0.0001, 0.2, 0.8, 0.3, 0.02, 5_000_000, {
+      ...DEFAULT_CONFIG, stVeto: true,
+    });
+    expect(s.stVetoBlocked).toBe(false);
+  });
+  it("blocks a side taken against the ST trend and reports its cause", () => {
+    // Long climb then a 6-bar -0.4% dump: EMA7/30 still up (LONG offered)
+    // but the recovery ST has flipped down — the exact conflict the veto
+    // exists for. Deterministic: LONG offered with stVeto off.
+    const c: number[] = [];
+    for (let i = 0; i < 100; i++) c.push(100 + i * 0.3);
+    for (let i = 0; i < 6; i++) c.push(c[c.length - 1]! * 0.996);
+    const hh = c.map((x) => x * 1.001);
+    const ll = c.map((x) => x * 0.999);
+    const args = [c, 0.5, 0.5, 0.0001, 0.2, 0.8, 0.3, 0.02, 5_000_000] as const;
+    const off = computeLayer2Signal(...args, DEFAULT_CONFIG, { high: hh, low: ll });
+    expect(off.side).toBe("LONG");
+    expect(off.components.find((k) => k.k === "st")!.v).toBe(-1);
+    const on = computeLayer2Signal(...args, { ...DEFAULT_CONFIG, stVeto: true }, { high: hh, low: ll });
+    expect(on.side).toBeNull();
+    expect(on.stVetoBlocked).toBe(true);
+    expect(on.reasons.join(" ")).toContain("ST-disagreement");
+    // Scores untouched — a veto, not a term.
+    expect(on.longScore).toBe(off.longScore);
+    expect(on.shortScore).toBe(off.shortScore);
+  });
+
+  it("never touches an agreeing side", () => {
+    const s = sig({ ...DEFAULT_CONFIG, stVeto: true }, ohl);
+    const st = s.components.find((c) => c.k === "st")!;
+    if (s.side === "LONG" && st.v === 1) expect(s.stVetoBlocked).toBe(false);
+    if (s.side === "SHORT" && st.v === -1) expect(s.stVetoBlocked).toBe(false);
+  });
+});

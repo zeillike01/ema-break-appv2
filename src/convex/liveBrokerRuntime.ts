@@ -1633,7 +1633,7 @@ async function processPairLive(
       return { pair, result: `${pair}: skip (no closed bar)`, entered: false };
     }
     const entrySession = sessionOf(signalBarTime);
-    const signal = computeLayer2Signal(closes, metrics.imbalance, metrics.flowBias, resolveFundingRate(metrics.fundingRate, metrics.fundingValid), metrics.atrPct, computeAtrPct(klines, 14), metrics.candleRangePct, metrics.spreadPct, metrics.vol24h, cfg);
+    const signal = computeLayer2Signal(closes, metrics.imbalance, metrics.flowBias, resolveFundingRate(metrics.fundingRate, metrics.fundingValid), metrics.atrPct, computeAtrPct(klines, 14), metrics.candleRangePct, metrics.spreadPct, metrics.vol24h, cfg, { high: klines.map((k: any) => k.high), low: klines.map((k: any) => k.low) });
     if (!signal.side) {
       if (sink) {
         sink.row = {
@@ -2249,6 +2249,7 @@ async function recordPendingAnchor(
     metrics.spreadPct,
     metrics.vol24h,
     cfg,
+    { high: klines.map((k: any) => k.high), low: klines.map((k: any) => k.low) },
   );
   if (!signal.side) {
     return {

@@ -306,6 +306,15 @@ export interface StrategyConfig {
   // hardcoded +16/-10 EMA cross-term (a zeros "ema" component is still
   // pushed so attribution shape is stable). Production default false.
   noEmaTerm: boolean;
+  // ── SUPERTREND VETO (2026-10-11, SHIPS OFF) ──
+  // Hard veto: block a side taken against the SuperTrend chart trend.
+  // Graduated from the join lab (run-luxlayer2-join-lab: ST-disagreement
+  // earns ~0R on 12% of taken trades, both sides, halves-consistent) and
+  // the tuning replay (stVeto +0.012 R/t, t=1.03 — below the ship bar, so
+  // this arms on the paper book first as the live A/B test arm). Runs LAST
+  // (after the vol floor) so its blocks are strictly incremental over every
+  // existing veto. Requires the ohl read; without it the flag is inert.
+  stVeto: boolean;
   shortTrendGate: boolean;
   // ── FACTOR-EXPOSURE CAP (2026-09-23, both books, SHIPS OFF) ──
   // Caps the SIGNED sum of per-position BTC-beta across open positions, i.e.
@@ -576,6 +585,7 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   stMode: "off",
   stWeight: 0,
   noEmaTerm: false,
+  stVeto: false,
   shortTrendGate: true,
   shortTakeProfitPct: null, // null = shorts use takeProfitPct (2R); live set to 2.25 (1.5R) 2026-09-09
   // R-lock trailing exit (2026-09-20): start 1.5R, 0.25R ratchet, 8R full
@@ -762,6 +772,7 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     stMode: c.stMode === "bonus" || c.stMode === "penalty" || c.stMode === "symmetric" ? c.stMode : DEFAULT_CONFIG.stMode,
     stWeight: c.stWeight ?? DEFAULT_CONFIG.stWeight,
     noEmaTerm: c.noEmaTerm ?? DEFAULT_CONFIG.noEmaTerm,
+    stVeto: c.stVeto ?? DEFAULT_CONFIG.stVeto,
     shortTrendGate: c.shortTrendGate ?? DEFAULT_CONFIG.shortTrendGate,
     shortTakeProfitPct: c.shortTakeProfitPct ?? DEFAULT_CONFIG.shortTakeProfitPct,
     // R-lock (2026-09-20): numbers pass through with 0-preservation so a row
@@ -969,6 +980,7 @@ export interface SignalResult {
   trendBlocked: boolean;   // hard EMA trend gate fired (either side)
   atrFloorBlocked: boolean; // 15m ATR% volatility floor fired (either side)
   streakBlocked: boolean;  // chase-streak veto fired (either side, 2026-10-03)
+  stVetoBlocked: boolean;  // SuperTrend-disagreement veto fired (2026-10-11, off by default)
   // ── DECISION-RECORD BREAKDOWN (2026-10-10, record-only) ────────────────
   // The scoring pass already computes every component on its way to the two
   // totals; these fields hand that arithmetic to the candidate log so a report
@@ -1107,9 +1119,12 @@ export function computeLayer2Signal(
   // 1:1 with closes); the 400-bar production window satisfies the ST ready
   // gate internally. Always pushes exactly one "st" component (zeros when
   // inactive) so attribution shape never depends on the flag.
+  // Hoisted for the stVeto gate below: the trend is MEASURED whenever the
+  // read exists (record-only via the "st" component), APPLIED to the score
+  // only under stMode/stWeight, and ENFORCED only under stVeto.
+  let stTrendVeto: number | null = null;
   {
     const ohlOk =
-      cfg.stMode !== "off" &&
       ohl != null &&
       Array.isArray(ohl.high) &&
       Array.isArray(ohl.low) &&
@@ -1120,6 +1135,7 @@ export function computeLayer2Signal(
     if (ohlOk) {
       const st = stSeries({ t: [], o: [], h: ohl.high, l: ohl.low, c: closes });
       stTrend = st.trend[st.trend.length - 1] ?? null;
+      stTrendVeto = stTrend;
     }
     const W = cfg.stWeight;
     let stLong = 0;
@@ -1407,6 +1423,19 @@ export function computeLayer2Signal(
       atrFloorBlocked = true;
     }
   }
+  // SUPERTREND VETO (ships OFF): runs after every other veto so a trade it
+  // blocks is one nothing else caught — the incrementality the A/B measures.
+  let stVetoBlocked = false;
+  if (side && cfg.stVeto && stTrendVeto !== null) {
+    const want = side === "LONG" ? 1 : -1;
+    if (stTrendVeto !== want) {
+      reasons.push(
+        `SuperTrend chart trend ${stTrendVeto === 1 ? "up" : "down"} opposes ${side} — ST-disagreement veto blocks entry`,
+      );
+      side = null;
+      stVetoBlocked = true;
+    }
+  }
 
   // DECISION-RECORD DETAIL (2026-10-10): the raw values behind the flags
   // above, captured where they were computed so the candidate log never has to
@@ -1439,6 +1468,7 @@ export function computeLayer2Signal(
     trendBlocked,
     atrFloorBlocked,
     streakBlocked,
+    stVetoBlocked,
     components,
     detail,
   };
