@@ -1469,176 +1469,21 @@ const schema = defineSchema(
       .index("by_kind_started", ["kind", "startedAt"])
       .index("by_started", ["startedAt"]),
 
-    // ── WOLFE SIGNAL JOURNAL (2026-10-08) ───────────────────────────────
-    // One row per wolfe-waves signal the hourly tick EVALUATED, whether or
-    // not it became a trade. Entered signals join 1:1 to paperTrades on
-    // (book, coin, signalTime); blocked ones carry the block reason plus the
-    // same market-context vector an entry would have stored, so filter
-    // analysis prices the setups we skipped, not just the ones we took.
-    // Outcome (24h forward excursion) is filled by the tick's own sweeper;
-    // unresolved rows older than 36h are simply left for the next sweep.
-    wolfeSignals: defineTable({
-      book: v.string(),                    // "wolfe"
-      coin: v.string(),
-      type: v.string(),                    // "LONG" | "SHORT"
-      signalTime: v.number(),              // signal-bar OPEN (== trade signalTime key)
-      signalPrice: v.number(),             // signal-bar close (== fill when entered)
-      variant: v.string(),                 // strategy variant, e.g. "wolfe-v1"
-      codeVersion: v.string(),             // WOLFE_CODE_VERSION — bump on any strategy change
-      stopAtrs: v.number(),                // stop distance in ATR at signal time
-      targetR: v.number(),                 // target in R at signal time
-      riskPct: v.number(),                 // equity risk fraction at signal time
-      stopDist: v.number(),                // stop distance in price (R unit for outcomes)
-      universeSize: v.number(),            // coins scanned that tick
-      entered: v.boolean(),
-      blockReason: v.optional(v.string()), // why no trade: open-position | invalid-market | zero-notional | duplicate-or-open | insert-error
-      // Entry-time market context (same columns as paperTrades enrichment).
-      session: v.optional(v.string()),
-      regime: v.optional(v.string()),
-      volPct: v.optional(v.number()),
-      spreadPct: v.optional(v.number()),
-      fundingRate: v.optional(v.number()),
-      btcTrendAtEntry: v.optional(v.string()),
-      htfTrend1h: v.optional(v.string()),
-      atrPctAtEntry: v.optional(v.number()),
-      adx14_1h: v.optional(v.number()),
-      volRatioAtEntry: v.optional(v.number()),
-      // 24h forward outcome (sweeper-filled, R in signal-time stopDist units).
-      resolvedAt: v.optional(v.number()),
-      fwdReturn24hPct: v.optional(v.number()),
-      mfe24hR: v.optional(v.number()),
-      mae24hR: v.optional(v.number()),
-      // ── TUNING-ANALYSIS EXTENSION (merged 2026-10-09) ──────────────────
-      // All optional: old rows and the 24h sweeper never touch them. Meanings:
-      // WOLFE_ANALYTICS_README.md. Bar times are OPEN times.
-      configVersionId: v.optional(v.id("configVersions")),
-      paperTradeId: v.optional(v.id("paperTrades")),
-      p1: v.optional(v.object({ ts: v.number(), price: v.number() })),
-      p2: v.optional(v.object({ ts: v.number(), price: v.number() })),
-      p3: v.optional(v.object({ ts: v.number(), price: v.number() })),
-      p4: v.optional(v.object({ ts: v.number(), price: v.number() })),
-      p5: v.optional(v.object({ ts: v.number(), price: v.number() })),
-      waveBars: v.optional(v.array(v.number())),
-      waveSlopesAtr: v.optional(v.array(v.number())),
-      symmetryRatio: v.optional(v.number()),
-      channelWidthAtr: v.optional(v.number()),
-      overshootAtr: v.optional(v.number()),
-      sweetZone: v.optional(v.boolean()),
-      epaPrice: v.optional(v.number()),
-      entryToEpaAtr: v.optional(v.number()),
-      entryToEpaR: v.optional(v.number()),
-      projectedEtaBars: v.optional(v.number()),
-      confirmation: v.optional(v.string()),
-      barsP5ToEntry: v.optional(v.number()),
-      trend4h: v.optional(v.string()),
-      withTrend: v.optional(v.string()),
-      atrPercentile: v.optional(v.number()),
-      volVsAvg20: v.optional(v.number()),
-      distanceToKeyLevelAtr: v.optional(v.number()),
-      outcome48: v.optional(v.object({ mfeR: v.number(), maeR: v.number(), complete: v.boolean() })),
-    }).index("by_book", ["book"])
-      .index("by_book_coin_signalTime", ["book", "coin", "signalTime"])
-      .index("by_config", ["configVersionId"]),
-
-    // ── WOLFE TICK RUNS (2026-10-08) ────────────────────────────────────
-    // One row per wolfe-tick fire: latency, coverage, and the full skip /
-    // error surface. 24 rows/day — the execution-and-health record (spec §4).
-    wolfeTickRuns: defineTable({
-      at: v.number(),                      // tick start, ms epoch
-      durationMs: v.number(),
-      scanned: v.number(),
-      entered: v.number(),
-      signalClosed: v.number(),
-      skipped: v.array(v.string()),
-      errors: v.array(v.string()),
-    }).index("by_at", ["at"]),
-    // ── WOLFE LOGGING + TUNING LAYER (2026-10-09, merged onto main 2026-10-09) ──
-    // Logging only: none of these tables feed an entry or exit decision.
-    // Detection journal is main's wolfeSignals (extended with tuning fields
-    // above); run log is main's wolfeTickRuns. These tables add config
-    // versioning, per-trade tuning records, the logging error log, and
-    // precomputed reports. Field meanings: WOLFE_ANALYTICS_README.md.
-
-    // One row per distinct config+code fingerprint. A new row appears whenever a
-    // parameter or CODE_VERSION changes (createConfigVersion is idempotent on hash).
-    configVersions: defineTable({
-      configHash: v.string(),
-      codeVersion: v.string(),
-      gitCommit: v.string(),          // from WOLFE_GIT_COMMIT env, else "uncommitted"
-      swingLength: v.string(), // multi-length spec, e.g. 'zigzag 2-100'
-      symmetryRule: v.string(),
-      stopRule: v.string(),
-      targetRule: v.string(),
-      exitRule: v.string(),
-      riskPerTrade: v.number(),
-      confirmationRule: v.string(),
-      backtestExpectancyR: v.number(),
-      startedAt: v.number(),
-    }).index("by_hash", ["configHash"]),
-
-    // Linked to a signal; one per paper trade in the wolfe book.
-    trades: defineTable({
-      signalId: v.id("wolfeSignals"),
-      paperTradeId: v.optional(v.id("paperTrades")), // absent only for seeded fake rows
-      isClosed: v.boolean(),
-      configVersionId: v.id("configVersions"),
-      symbol: v.string(),
-      direction: v.string(),
-      intendedEntry: v.number(),      // signal-bar close
-      actualEntry: v.number(),        // paper fill price
-      slippageBps: v.number(),        // positive = worse than intended
-      sizeCoin: v.number(),
-      sizeUsd: v.number(),
-      initialRiskUsd: v.number(),     // sizeCoin × stop distance
-      entryTs: v.number(),
-      exitTs: v.optional(v.number()),
-      exitPrice: v.optional(v.number()),
-      exitReason: v.optional(v.string()), // target | stop | time stop | invalidation | manual
-      rMultiple: v.optional(v.number()),
-      mfeR: v.optional(v.number()),
-      maeR: v.optional(v.number()),
-      barsHeld: v.optional(v.number()),
-      pctToEpa: v.optional(v.number()),
-      targetBeforeEta: v.optional(v.boolean()),
-      feesUsd: v.optional(v.number()),
-      fundingUsd: v.optional(v.number()),
-      // Execution health
-      decisionLatencyMs: v.number(),  // entry decision wall-clock minus signal bar close
-      rejectedOrders: v.number(),     // paper book: always 0
-      partialFills: v.number(),       // paper book: always 0
-      apiErrors: v.number(),          // fetch/insert errors for this symbol in the tick
-      missedCandles: v.number(),      // gaps in the 1H series at decision time
-    })
-      .index("by_config_entry", ["configVersionId", "entryTs"])
-      .index("by_exit_reason", ["exitReason"])
-      .index("by_open", ["isClosed", "entryTs"])
-      .index("by_paper", ["paperTradeId"]),
-
-    // Failures of the logging itself. Never thrown back into a trade path.
-    logErrors: defineTable({
-      ts: v.number(),
-      where: v.string(),
-      message: v.string(),
-      payload: v.optional(v.string()),
-    }).index("by_ts", ["ts"]),
 
     // Precomputed analysis (written by the report action, read by the dashboard).
     reports: defineTable({
-      configVersionId: v.optional(v.id("configVersions")), // absent = all versions
       generatedAt: v.number(),
       tradeCount: v.number(),
       payload: v.string(),            // JSON
       // ── EMA REPORT LAYER (2026-10-10, Stage 4) ────────────────────────
-      // The same table the Wolfe book writes to, keyed apart by `kind` so the
-      // two producers never overwrite each other: kind = "ema-daily",
-      // dayKey = UTC day, payload = the EmaReport JSON. The dashboard reads
-      // ONLY this row — a report is computed once by the daily action and
-      // never rebuilt per page view.
+      // kind = "ema-daily", dayKey = UTC day, payload = the EmaReport JSON.
+      // The dashboard reads ONLY this row — a report is computed once by the
+      // daily action and never rebuilt per page view. (A retired Wolfe book
+      // once shared this table under kind = "wolfe"; those rows are inert.)
       kind: v.optional(v.string()),
       dayKey: v.optional(v.string()),
       book: v.optional(v.string()),
     })
-      .index("by_version_generated", ["configVersionId", "generatedAt"])
       .index("by_kind_day", ["kind", "dayKey"]),
 
     // ── EMA DAILY ROLLUPS (2026-10-10 audit) ──────────────────────────
@@ -1688,9 +1533,8 @@ const schema = defineSchema(
     // Every config change per book, with the full config hash, the git commit,
     // the actor and the KEYS that actually moved. A new row starts a new
     // configVersion (rule 3: one gate/parameter change per version — the
-    // changedKeys list is what a report uses to enforce it). Deliberately NOT
-    // `configVersions` (the Wolfe book's table): that one carries Wolfe-only
-    // required columns (swingLength, symmetryRule, …) and a different identity.
+    // changedKeys list is what a report uses to enforce it). Rows are keyed
+    // by (book, configVersion) — no shared version table.
     emaConfigHistory: defineTable({
       book: v.string(),
       configVersion: v.number(),

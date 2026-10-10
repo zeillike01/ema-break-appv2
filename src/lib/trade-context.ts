@@ -72,7 +72,7 @@ export function atrPctOf(bars: Candle[]): number | undefined {
 
 /**
  * Wilder's ADX(14) — trend strength at the anchor bar, timeframe-agnostic
- * (wolfe passes its in-hand 1H bars). Standard construction: Wilder-smoothed
+ * Standard construction: Wilder-smoothed
  * TR/+DM/−DM over 14, DX from the smoothed DIs, ADX as the 14-bar Wilder
  * average of DX. Needs 28+ candles (14 to seed the smoothers + 14 DX
  * values); undefined below that. Rounded to 2dp; NaN-safe (0/0 → 0 DX).

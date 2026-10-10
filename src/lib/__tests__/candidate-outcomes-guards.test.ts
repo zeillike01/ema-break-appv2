@@ -298,11 +298,11 @@ describe("module graph and single sources of truth (2026-10-10 second pass)", ()
   it("the shared `reports` table keeps its EMA rows bounded, kind-scoped", () => {
     const reports = convex("emaReports.ts");
     const crons = convex("crons.ts");
-    // The EMA report is one row a day, forever, on the table the Wolfe book
-    // ALSO full-scans. Without retention both grow without bound.
+    // The EMA report is one row a day, forever. Without retention the table
+    // grows without bound.
     expect(reports).toContain("pruneEmaReports");
     expect(reports).toMatch(/q\.eq\("kind", "ema-daily"\)/);
-    // Must never be able to touch the Wolfe rows it shares the table with.
+    // Must never be able to touch rows of other kinds sharing the table.
     const at = reports.indexOf("export const pruneEmaReports");
     const body = reports.slice(at, at + 1200);
     expect(body).toContain('"ema-daily"');

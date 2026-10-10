@@ -2,11 +2,11 @@
  * EXIT TELEMETRY — one shared implementation for both paper-book exit legs.
  *
  * Leg A (stops/targets) resolves in strategyEngine.resolveLayer2Exits;
- * Leg B (SMA20 signal exits) resolves in paperTrading.closeWolfeSignalExits.
+ * Leg B (signal exits) is booked by each book's own signal-close mutation.
  * Both legs used to compute excursion/fees/hold-time inline with DIFFERENT
  * conventions (leg B charged 0.1%/side vs leg A's 6bps/2bps, and recorded no
- * MFE/MAE at all), which made exit-mix P&L incomparable and left ~35% of
- * wolfe closes unminable. Everything here is pure math over caller-supplied
+ * MFE/MAE at all), which made exit-mix P&L incomparable. Everything here is
+ * pure math over caller-supplied
  * bars — no fetching — so it is importable from Convex actions AND
  * mutations (which cannot fetch) AND unit-testable with vitest.
  *
@@ -167,8 +167,8 @@ export function captureRatio(
 /**
  * ATR as % of price — simple mean of true ranges, matching leg A's volAtExit
  * computation (which averages TR over 14 on 15m bars). Callers choose the
- * timeframe; wolfe passes its in-hand 1H bars, so volAtExit/Entry/Delta are
- * 1H-ATR% (documented at the call site, not mixed with 15m-ATR% rows).
+ * timeframe; callers document which bar spec volAtExit/Entry/Delta use
+ * (never mix 15m-ATR% rows with 1H-ATR% rows).
  */
 export function atrPct(
   highs: readonly number[],

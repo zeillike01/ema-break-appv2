@@ -20,12 +20,12 @@ import { LAYER1_PAIRS } from "../tracked-pairs";
 
 const ALL = [...S1, ...S2, ...S3];
 const defs = Object.fromEntries(ALL.map((s) => [s.slug, s]));
-const POOL = ["moving-average-crossovers", "donchian-trend-rules", "band-walk", "elder-safezone-stop", "wolfe-waves"];
+const POOL = ["moving-average-crossovers", "donchian-trend-rules", "band-walk", "elder-safezone-stop"];
 // Frozen in-sample mapping (hybrid/hybrid_spec.md — do NOT recompute on OOS data).
 const MAPPING: Record<string, string[]> = {
   trend_up: ["donchian-trend-rules", "band-walk", "elder-safezone-stop"],
-  trend_down: ["moving-average-crossovers", "wolfe-waves", "elder-safezone-stop"],
-  ranging: ["moving-average-crossovers", "elder-safezone-stop", "wolfe-waves"],
+  trend_down: ["moving-average-crossovers", "elder-safezone-stop"],
+  ranging: ["moving-average-crossovers", "elder-safezone-stop"],
   high_vol: ["band-walk", "donchian-trend-rules", "moving-average-crossovers"],
 };
 const HY = "data/lab/luxalgo/hybrid";

@@ -11,10 +11,10 @@
  * Nothing here can change a config; it prints warnings, and the rules are
  * enforced as `verdict` fields rather than left as prose (spec §Stage 4).
  *
- * WHY ITS OWN METRIC HELPERS. `wolfe-analytics.computeMetrics` is bound to that
+ * WHY ITS OWN METRIC HELPERS. A trade ledger's metrics are bound to that
  * book's TradeLike (signalId/dims/…); the EMA unit here is a CANDIDATE, not a
  * trade. Conventions are identical on purpose (R-based, entry-time ordered, a
- * 30/50-trade floor, the 10R drawdown flag) so the two books stay comparable,
+ * 30/50-trade floor, the 10R drawdown flag) so books stay comparable,
  * but the record shapes are not the same and a cast would hide that.
  */
 // NO IMPORTS FROM THE LAB MODULES. `lab-replay.ts` (and `l1-archive.ts`,

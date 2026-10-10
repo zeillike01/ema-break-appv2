@@ -10,7 +10,7 @@ import { S3 } from "./strategies3";
 const ALL = [...S1, ...S2, ...S3];
 // Optional argv overrides for re-runs on other datasets (defaults = Phase 2).
 // Usage: hybrid.ts [poolCsv] [resultsDir] [hybridDir] [engineConfig] [klineDir] [dedupNote]
-const POOL = (process.argv[2] ?? "moving-average-crossovers,donchian-trend-rules,band-walk,elder-safezone-stop,wolfe-waves").split(",").filter(Boolean);
+const POOL = (process.argv[2] ?? "moving-average-crossovers,donchian-trend-rules,band-walk,elder-safezone-stop").split(",").filter(Boolean);
 const CORE: Regime[] = ["trend_up", "trend_down", "ranging", "high_vol"];
 const RES = process.argv[3] ?? "data/lab/luxalgo/results";
 const HY = process.argv[4] ?? "data/lab/luxalgo/hybrid";

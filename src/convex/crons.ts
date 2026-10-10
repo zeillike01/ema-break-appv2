@@ -215,39 +215,6 @@ if (CRONS_ENABLED) {
     {},
   );
 
-  // ── WOLFE BOOK (2026-10-08) ────────────────────────────────────────────
-  // Forward-tests the luxphase2 wolfe-waves strategy on 1H bars under the
-  // `wolfe` paper tag (src/convex/wolfeTick.ts). Hourly at :13 — a 1H signal
-  // only changes on the hour, so 24 fires/day is the full resolution; :13
-  // sits clear of the :03/:18/:33/:48 entry cluster, the :02/:07/… exit
-  // phase, and the :08/:23/:38/:53 mirror. Stops/targets resolve on the
-  // existing 5-minute exit tick (book-agnostic); SMA20 signal exits are
-  // booked by the tick itself. Paper only — the live-book decision is gated
-  // on 1–2 weeks of this record (WOLFE_BOOK_JOURNAL.md).
-  crons.cron(
-    "wolfe-tick",
-    "13 * * * *",
-    api.wolfeTick.wolfeTick,
-    {},
-  );
-
-  // WOLFE LOGGING (2026-10-09): :31 fills 24h/48h outcomes for journaled signals
-  // and copies closed wolfe paper trades into the `trades` table; the report runs every 6h. Both are logging-only and run after the :13 tick.
-  crons.cron(
-    "wolfe-outcome-sync",
-    "31 * * * *",
-    internal.wolfeOutcomes.wolfeOutcomeSync,
-    {},
-  );
-  // Every 6h, not hourly: it re-reads every trade and signal of every version,
-  // and the inputs only change when a trade closes or an outcome fills.
-  crons.interval(
-    "wolfe-report",
-    { hours: 6 },
-    internal.wolfeOutcomes.computeWolfeReport,
-    {},
-  );
-
   // Layer 2 Exit Scanner — checks SL/TP for all open Layer 2 trades every 5 min
   // strategyTick enters; this exits. Prices now come from ONE batched universe
   // request (fetchAllTickers) instead of one per-pair ticker per open pair

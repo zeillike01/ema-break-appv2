@@ -40,25 +40,5 @@ export const LAYER2_BOOK = "layer2";
  */
 export const A_PLUS_BOOK = "aplus";
 
-/**
- * The Wolfe Waves paper book — the luxphase2 `wolfe-waves` StratDef
- * (src/lib/luxphase2/strategies3.ts) traded forward on 1H bars.
- *
- * It is deliberately NOT a layer2 derivative: it runs its own entry scan
- * (src/convex/wolfeTick.ts, hourly) on its own universe (Layer-1 ex-BTC plus
- * 10 Wolfe-only extras — src/lib/wolfe-universe.ts) with
- * the backtest's own bracket (1xATR stop, 2R target, SMA20 signal exits).
- * Exits come from two paths with no overlap: the shared 5-minute exit tick
- * resolves stops/targets (book-agnostic by STATS_BOOKS), and the hourly
- * wolfe tick closes SMA20 signal exits itself — so no per-book logic was
- * added to the shared exit path and it cannot drift.
- *
- * It exists to FORWARD-TEST the 4Y run's strongest single strategy
- * (+177.5% avg/coin, Sharpe 1.55 — data/lab/luxalgo/MEGA_4Y_REPORT.md).
- * Paper only until 1–2 weeks of forward record exist; the live-book
- * decision is gated on that record (WOLFE_BOOK_JOURNAL.md).
- */
-export const WOLFE_BOOK = "wolfe";
-
 /** Every book that maintains its own bookStats doc (see foldBookStats). */
-export const STATS_BOOKS: readonly string[] = [LAYER2_BOOK, A_PLUS_BOOK, WOLFE_BOOK];
+export const STATS_BOOKS: readonly string[] = [LAYER2_BOOK, A_PLUS_BOOK];

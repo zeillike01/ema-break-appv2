@@ -12,11 +12,9 @@
  *     happened to the system, and every hypothesis that was tested — including
  *     the ones that FAILED, which is the whole point of the table.
  *
- * EXTENDED, NOT DUPLICATED: the Wolfe book already ships `configVersions`
- * (wolfe-specific columns: swingLength, symmetryRule, …) and `reports`
- * (generic payload). This module writes EMA config history to its OWN table
- * because the shape genuinely differs, and writes reports to the SHARED
- * `reports` table via the `kind`/`dayKey` columns added alongside.
+ * EXTENDED, NOT DUPLICATED: EMA config history lives in its OWN table
+ * (`emaConfigHistory`) because the shape genuinely differs, and reports go
+ * to the SHARED `reports` table via the `kind`/`dayKey` columns.
  *
  * NOTHING HERE CAN CHANGE A TRADE. Every writer is analytics-only; the only
  * hooks in the trading path (config change, breaker trip, stale metrics, lease
@@ -27,7 +25,6 @@ import { internalAction, internalMutation, internalQuery, query, type MutationCt
 import type { ActionCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { configHash } from "../lib/wolfe-analytics";
 import { SEP11_25_SNAPSHOT } from "../lib/tracked-pairs";
 import { dayKeyOf, windowDayKeys } from "../lib/ema-days";
 import { CANDIDATE_LOG_RETENTION_DAYS } from "./candidateLog";
@@ -225,11 +222,22 @@ export const reportConfig = internalQuery({
       const stop = Number(r.stopLossPct ?? 0);
       targetRByBook[book] = stop > 0 ? Number(r.takeProfitPct ?? 2) / stop : 2;
     }
-    // Books sharing the paper config (aplus/wolfe overlays) read the same floors.
-    for (const alias of ["aplus", "wolfe"]) if (minScoreByBook.layer2 != null) minScoreByBook[alias] = minScoreByBook.layer2!;
+    // Books sharing the paper config (the aplus overlay) read the same floors.
+    for (const alias of ["aplus"]) if (minScoreByBook.layer2 != null) minScoreByBook[alias] = minScoreByBook.layer2!;
     return { minScoreByBook, targetRByBook };
   },
 });
+
+/** Deterministic FNV-1a hash of a JSON object with sorted keys. */
+function configHash(obj: Record<string, unknown>): string {
+  const canon = JSON.stringify(obj, Object.keys(obj).sort());
+  let h = 0x811c9dc5;
+  for (let k = 0; k < canon.length; k++) {
+    h ^= canon.charCodeAt(k);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
 
 // ── writes ──────────────────────────────────────────────────────────────────
 
@@ -620,10 +628,8 @@ export const reportDays = query({
  *
  * The EMA report is one row per day, forever: `storeReport` upserts on
  * (kind, dayKey), so nothing ever replaced an old row and nothing pruned one.
- * The Wolfe book's own cleanup (`wolfeLog.ts`) full-scans this table
- * (`query("reports").collect()`), so unbounded EMA payloads made ITS cost grow
- * too. Kind-scoped on purpose — the Wolfe rows share this table and must never
- * be touched by this mutation.
+ * Kind-scoped to "ema-daily" on purpose — legacy rows of other kinds are
+ * never touched by this mutation.
  */
 export const REPORT_RETENTION_DAYS = 120;
 

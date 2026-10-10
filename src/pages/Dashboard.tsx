@@ -1,14 +1,13 @@
 import { useState } from "react";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
-import { WolfeBookPanel } from "@/components/WolfeBookPanel";
 import { DisplacementBoard } from "@/components/DisplacementBoard";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { cn } from "@/lib/utils";
 import { APlusBookPanel } from "@/components/APlusBookPanel";
 import { EmaAnalyticsPanel } from "@/components/EmaAnalyticsPanel";
-import { Brain, LineChart, Sparkles, Target, Waves } from "lucide-react";
+import { Brain, LineChart, Sparkles, Target } from "lucide-react";
 
 /**
  * Dashboard — the paper workspace ("/dashboard", protected).
@@ -21,9 +20,6 @@ import { Brain, LineChart, Sparkles, Target, Waves } from "lucide-react";
  *     one setup (src/lib/a-plus-filter.ts). Own account and ledger, identical
  *     entry/exit mechanics, so the two books are a controlled A/B on the
  *     filter alone. Paper only until its own sample is deep enough;
- *   - "wolfe"    — the wolfe-waves forward test: its own 1H scan on a frozen
- *     13-coin universe with the backtest's own bracket. Paper only until 1–2
- *     weeks of record exist (WOLFE_BOOK_JOURNAL.md);
  *   - "displacement" — a structure diagnostic board, not an engine.
  *
  * All simulated orders on real MEXC futures prices — nothing touches real
@@ -42,12 +38,6 @@ const BOOKS = [
     label: "A+ Setup",
     hint: "Filtered layer2",
     icon: Sparkles,
-  },
-  {
-    key: "wolfe",
-    label: "Wolfe Waves",
-    hint: "Harmonic forward test",
-    icon: Waves,
   },
   {
     key: "displacement",
@@ -114,13 +104,7 @@ export default function Dashboard() {
           })}
         </div>
 
-        {book === "wolfe" ? (
-          /* The Wolfe Waves forward test — own 1H scan, own ledger, paper only
-             until 1–2 weeks of record exist (WOLFE_BOOK_JOURNAL.md). */
-          <InlineErrorBoundary label="Wolfe book">
-            <WolfeBookPanel />
-          </InlineErrorBoundary>
-        ) : book === "aplus" ? (
+        {book === "aplus" ? (
           /* The A+ book is a self-contained A/B surface — the shared config
              rail would be noise on it, since the filter has no knobs. */
           <InlineErrorBoundary label="A+ book">
