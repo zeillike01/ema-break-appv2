@@ -17,7 +17,12 @@
  * 30/50-trade floor, the 10R drawdown flag) so the two books stay comparable,
  * but the record shapes are not the same and a cast would hide that.
  */
-import { dayPairedT } from "./lab-replay";
+// NO IMPORTS FROM THE LAB MODULES. `lab-replay.ts` (and `l1-archive.ts`,
+// `kline-cache.ts` behind it) pulls `node:fs` / `node:path` /
+// `node:child_process`. This module is bundled INTO the Convex functions
+// (convex/emaReports.ts and convex/emaRollups.ts both import it), and Convex
+// functions run in a V8 isolate with no Node built-ins — that import FAILED THE
+// DEPLOY. Helpers used here are inlined below and stay dependency-free.
 
 // ── spec thresholds (rules 1, 2, 12) ────────────────────────────────────────
 export const MIN_TRADES = 50;
@@ -156,7 +161,41 @@ export function pairedT(deltas: number[]): number {
   return m / se;
 }
 
-/** Day-clustered t between two cohorts (the labs' shared day-paired helper). */
+/**
+ * Day-clustered paired t: one difference per UTC day, then a one-sample t over
+ * those differences.
+ *
+ * INLINED from `lab-replay.dayPairedT` (2026-10-10). It is ~20 lines of pure
+ * arithmetic; importing it dragged `node:fs`/`node:child_process` into the
+ * Convex bundle and broke `convex deploy`. `mean`/`sd` here are the same
+ * sample-standard-deviation definitions the lab used, so the t values are
+ * bit-identical to what the labs produced.
+ */
+export function dayPairedT(
+  a: Array<{ day: string; r: number }>,
+  b: Array<{ day: string; r: number }>,
+): { t: number; blocks: number } {
+  const byDay = new Map<string, { a: number[]; b: number[] }>();
+  for (const e of a) {
+    const rec = byDay.get(e.day) ?? { a: [], b: [] };
+    rec.a.push(e.r);
+    byDay.set(e.day, rec);
+  }
+  for (const e of b) {
+    const rec = byDay.get(e.day) ?? { a: [], b: [] };
+    rec.b.push(e.r);
+    byDay.set(e.day, rec);
+  }
+  const diffs: number[] = [];
+  for (const rec of byDay.values()) {
+    if (rec.a.length > 0 && rec.b.length > 0) diffs.push(mean(rec.a) - mean(rec.b));
+  }
+  if (diffs.length < 2) return { t: Number.NaN, blocks: diffs.length };
+  const se = sd(diffs) / Math.sqrt(diffs.length);
+  return { t: se === 0 ? 0 : mean(diffs) / se, blocks: diffs.length };
+}
+
+/** Day-clustered t between two cohorts. */
 export function clusteredT(
   a: Array<{ entryTime: number; r: number }>,
   b: Array<{ entryTime: number; r: number }>,
