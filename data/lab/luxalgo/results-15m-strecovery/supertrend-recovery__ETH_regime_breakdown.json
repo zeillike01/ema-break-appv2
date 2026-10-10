@@ -1,0 +1,32 @@
+{
+ "trend_up": {
+  "trades": 56,
+  "win_rate_pct": 33.93,
+  "profit_factor": 0.619
+ },
+ "trend_down": {
+  "trades": 54,
+  "win_rate_pct": 38.89,
+  "profit_factor": 0.897
+ },
+ "ranging": {
+  "trades": 104,
+  "win_rate_pct": 30.77,
+  "profit_factor": 0.512
+ },
+ "high_vol": {
+  "trades": 33,
+  "win_rate_pct": 30.3,
+  "profit_factor": 0.697
+ },
+ "low_vol": {
+  "trades": 0,
+  "win_rate_pct": 0,
+  "profit_factor": 0
+ },
+ "neutral": {
+  "trades": 92,
+  "win_rate_pct": 29.35,
+  "profit_factor": 0.587
+ }
+}

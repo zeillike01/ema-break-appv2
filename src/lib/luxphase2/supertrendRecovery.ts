@@ -17,7 +17,8 @@
 //   f_get_trend(len)       -> pivotTrend() (identical latch logic; strict
 //                             extremes, mirroring ta.pivot no-tie behaviour)
 //   chart BOS/CHoCH        -> chartTrend() (consumable pivots, same breaks)
-//   security(·,t[1],lookahead_on) -> biasAt(): previous CLOSED 4H block
+//   security(·,t[1],lookahead_on) -> htfAt(): previous CLOSED HTF block
+//                             (absolute ms: bias 240m, struct 60m)
 //                             (structTF == chart TF goes direct with 1-lag)
 //   edge trigger           -> setupEdge() (setup && !setup[1])
 //   strategy.exit loss/profit ticks -> engine stopAtrs/targetR (same
@@ -34,8 +35,12 @@ export const STR_BASE_MULT = 3.0;
 export const STR_ALPHA = 0.05; // 5.0% / 100
 export const STR_THR_ATR = 1.0;
 export const STR_SWING_LEN = 5;
-export const STR_BIAS_BLOCK = 4; // 240m bias TF on a 1H chart
 export const STR_READY_EXTRA = 5; // bar_index > atrLen + swingLen*2 + 5
+// HTF mapping is chart-relative (Pine timeframes are absolute):
+//   15m chart -> biasTF 240m = 16 bars, structTF 60m = 4 bars (authored habitat)
+//   1H chart  -> biasTF 240m = 4 bars, structTF 60m = 1 bar (direct + 1-lag)
+export const STR_BIAS_BLOCK_15M = 16;
+export const STR_STRUCT_BLOCK_15M = 4;
 
 export type BarsLike = { t: number[]; o: number[]; h: number[]; l: number[]; c: number[] };
 export type STOpts = { atrLen?: number; baseMult?: number; alpha?: number; thrAtr?: number };
@@ -171,7 +176,12 @@ export function chartTrend(h: number[], l: number[], c: number[], len: number): 
   return out;
 }
 
-type Cache = { st?: { trend: number[]; band: number[] }; piv?: number[]; chart?: number[]; bias?: number[] };
+type Cache = {
+  st?: { trend: number[]; band: number[] };
+  piv?: number[];
+  chart?: number[];
+  htf?: Map<string, number[]>;
+};
 const memo = new WeakMap<object, Cache>();
 function mc(b: BarsLike): Cache {
   let m = memo.get(b as object);
@@ -183,13 +193,19 @@ function mc(b: BarsLike): Cache {
 }
 
 /**
- * Bias-TF trend at bar i: f_get_trend over 4H blocks (UTC-epoch aligned),
- * read as of the previous CLOSED block — the t[1] + lookahead_on semantic.
+ * HTF trend at bar i: f_get_trend over blocks of blockMs milliseconds
+ * (UTC-epoch aligned; Pine timeframes are absolute: bias 240m, struct 60m),
+ * read as of the previous CLOSED block — Pine's t[1] with lookahead_on.
+ * blockMs <= 0 evaluates the chart series directly with the same 1-bar lag
+ * (the structTF == chart-TF case: Pine still reads t[1] via security).
  */
-export function biasAt(b: BarsLike, i: number, blockBars = STR_BIAS_BLOCK, len = STR_SWING_LEN): number {
+export function htfAt(b: BarsLike, i: number, blockMs: number, len = STR_SWING_LEN): number {
   const m = mc(b);
-  if (!m.bias) {
-    const BLOCK = 3_600_000 * blockBars;
+  if (!m.htf) m.htf = new Map();
+  const key = `${blockMs}:${len}`;
+  let per = m.htf.get(key);
+  if (!per) {
+    const BLOCK = blockMs;
     const starts: number[] = [];
     const H: number[] = [];
     const L: number[] = [];
@@ -210,18 +226,30 @@ export function biasAt(b: BarsLike, i: number, blockBars = STR_BIAS_BLOCK, len =
       }
     }
     const tr = pivotTrend(H, L, C, len);
-    // Per-1H-bar value: trend of the previous closed block. The block
+    // Per-bar value: trend of the previous closed block. The block
     // containing bar k is incomplete there, so value = tr[blockIdx-1].
     // Block index per bar, tracked in one pass (starts[] is ascending).
-    const per = new Array(b.c.length).fill(1);
-    let bi = 0;
-    for (let k = 0; k < b.c.length; k++) {
-      while (bi + 1 < starts.length && starts[bi + 1]! <= k) bi++;
-      per[k] = bi > 0 ? tr[bi - 1]! : 1;
+    // blockMs <= 0: chart TF itself; Pine still reads t[1] through
+    // request.security, so lag one bar behind the forming bar.
+    per = new Array(b.c.length).fill(1);
+    if (BLOCK <= 0) {
+      const tr0 = pivotTrend(b.h, b.l, b.c, len);
+      for (let k = 0; k < b.c.length; k++) per[k] = k > 0 ? tr0[k - 1]! : 1;
+    } else {
+      let bi = 0;
+      for (let k = 0; k < b.c.length; k++) {
+        while (bi + 1 < starts.length && starts[bi + 1]! <= k) bi++;
+        per![k] = bi > 0 ? tr[bi - 1]! : 1;
+      }
     }
-    m.bias = per;
+    m.htf.set(key, per);
   }
-  return m.bias[Math.min(i, m.bias.length - 1)]!;
+  return per[Math.min(i, per.length - 1)]!;
+}
+
+/** HTF bias on an hourly chart (240m = 4 hourly bars). */
+export function biasAt(b: BarsLike, i: number, blockBars = 4, len = STR_SWING_LEN): number {
+  return htfAt(b, i, blockBars * 3_600_000, len);
 }
 
 export type SetupOpts = {
@@ -230,7 +258,15 @@ export type SetupOpts = {
   useChart?: boolean;
   atrLen?: number;
   swingLen?: number;
+  /** Chart bar size in ms (default 15m = authored habitat). */
+  chartMs?: number;
+  /** Absolute HTF timeframes in ms (Pine inputs; defaults = pasted 240/60). */
+  biasMs?: number;
+  structMs?: number;
 };
+export const STR_CHART_MS = 900_000;
+export const STR_BIAS_MS = 14_400_000;
+export const STR_STRUCT_MS = 3_600_000;
 
 /** Memoized ST + pivot + chart series for one bar array. */
 export function series(b: BarsLike, o?: SetupOpts) {
@@ -248,11 +284,17 @@ export function setupAt(b: BarsLike, i: number, dir: 1 | -1, o?: SetupOpts): boo
   if (!(i > atrLen + swingLen * 2 + STR_READY_EXTRA)) return false; // ready
   const s = series(b, o);
   if ((s.st.trend[i] ?? 1) !== dir) return false;
+  const chartMs = o?.chartMs ?? STR_CHART_MS;
+  const biasMs = o?.biasMs ?? STR_BIAS_MS;
+  const structMs = o?.structMs ?? STR_STRUCT_MS;
+  const swingLen2 = o?.swingLen ?? STR_SWING_LEN;
   if (o?.useBias ?? true) {
-    if (biasAt(b, i) !== dir) return false;
+    if (htfAt(b, i, biasMs, swingLen2) !== dir) return false;
   }
   if (o?.useStruct ?? true) {
-    const ps = i - 1 >= 0 ? s.piv[i - 1]! : 1; // f_trend_prev: t[1]
+    // structTF == chart TF collapses to the chart series with Pine's t[1]
+    // lag; otherwise the struct TF is resampled like the bias TF.
+    const ps = structMs <= chartMs && i > 0 ? s.piv[i - 1]! : htfAt(b, i, structMs, swingLen2);
     if (ps !== dir) return false;
   }
   if (o?.useChart ?? true) {

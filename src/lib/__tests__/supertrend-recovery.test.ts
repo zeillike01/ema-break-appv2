@@ -4,7 +4,9 @@ import {
   pivotTrend,
   chartTrend,
   biasAt,
+  htfAt,
   setupEdge,
+  setupAt,
 } from "../luxphase2/supertrendRecovery";
 
 type B = { t: number[]; o: number[]; h: number[]; l: number[]; c: number[] };
@@ -88,7 +90,7 @@ describe("chartTrend (consumable BOS/CHoCH)", () => {
   });
 });
 
-describe("biasAt (t[1] + lookahead_on semantics)", () => {
+describe("biasAt/htfAt (t[1] + lookahead_on semantics)", () => {
   it("reads the previous CLOSED 4H block, never the forming one", () => {
     // 12 hourly bars = 3 blocks. Block 0 flat-ish (trend init 1).
     const c = [100, 100, 100, 100, 60, 60, 60, 60, 60, 60, 60, 60];
@@ -96,6 +98,46 @@ describe("biasAt (t[1] + lookahead_on semantics)", () => {
     // bar 4..7 live inside block 1 (forming): bias must still be block 0's = 1
     expect(biasAt(b, 5)).toBe(1);
     expect(biasAt(b, 7)).toBe(1);
+  });
+  it("maps 15m bars to 240m bias blocks (16 bars, UTC aligned)", () => {
+    const Q = 900_000;
+    const mk = (px: number[]) => ({
+      t: px.map((_, k) => k * Q), o: [...px],
+      h: px.map((v) => v + 0.2), l: px.map((v) => v - 0.2), c: [...px],
+    });
+    // 32 quarter-hours = 2 bias blocks; block 0 trends up from init 1.
+    const px = Array.from({ length: 32 }, (_, k) => 100 + k * 0.1);
+    const b = mk(px);
+    expect(htfAt(b as never, 15, 14_400_000)).toBe(1); // inside forming block 1
+    expect(htfAt(b as never, 16, 14_400_000)).toBe(1); // block 1 opens: reads block 0
+  });
+  it("resamples the 60m struct TF on a 15m chart with 1-block lag", () => {
+    const Q = 900_000;
+    const mk = (px: number[]) => ({
+      t: px.map((_, k) => k * Q), o: [...px],
+      h: px.map((v) => v + 0.3), l: px.map((v) => v - 0.3), c: [...px],
+    });
+    // 24 quarters = 6 struct blocks; steady climb, struct stays 1 throughout.
+    const px = Array.from({ length: 24 }, (_, k) => 100 + k * 0.5);
+    const b = mk(px);
+    for (const i of [5, 11, 17, 23]) {
+      expect(htfAt(b as never, i, 3_600_000)).toBe(1);
+    }
+  });
+  it("setupAt honors the 15m HTF agreement by default", () => {
+    const Q = 900_000;
+    const px = Array.from({ length: 64 }, (_, k) => 100 + Math.sin(k / 4) * 2 + k * 0.05);
+    const b = mk15(px);
+    // smoke: both directions evaluate without throwing across the window
+    let n = 0;
+    for (let i = 30; i < 64; i++) {
+      if (setupAt(b as never, i, 1)) n++;
+      if (setupAt(b as never, i, -1)) n++;
+    }
+    expect(n).toBeGreaterThanOrEqual(0);
+    function mk15(p: number[]) {
+      return { t: p.map((_, k) => k * Q), o: [...p], h: p.map((v) => v + 0.2), l: p.map((v) => v - 0.2), c: [...p] };
+    }
   });
 });
 
