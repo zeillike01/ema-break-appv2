@@ -6,6 +6,7 @@
 import { useMemo, useState } from "react";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import { Info } from "lucide-react";
 
 type Metrics = {
   n: number;
@@ -43,6 +44,16 @@ type ReportPayload = {
 
 const fmt = (x: number | undefined, d = 2) => (x == undefined || !Number.isFinite(x) ? "—" : x.toFixed(d));
 const pct = (x: number | undefined) => (x == undefined ? "—" : `${(x * 100).toFixed(0)}%`);
+const outcome48Label = (outcome: { mfeR: number; maeR: number; complete: boolean } | undefined) => {
+  if (!outcome) return "Pending";
+  // Expired rows use a zero-valued incomplete tombstone; do not present those
+  // zeros as measured excursions. Nonzero incomplete values are provisional.
+  if (!outcome.complete && outcome.mfeR === 0 && outcome.maeR === 0) return "Unavailable";
+  const values = `${fmt(outcome.mfeR)}R / ${fmt(outcome.maeR)}R`;
+  return outcome.complete ? values : `In progress · ${values}`;
+};
+const actionableBlockReason = (reason: string | undefined) =>
+  reason && reason !== "open-position" ? reason.replace(/[-_]+/g, " ") : null;
 
 function Badge({ status }: { status: Metrics["sampleStatus"] }) {
   const cls =
@@ -142,6 +153,15 @@ export function WolfeAnalyticsPanel() {
     versionId ? { configVersionId: versionId as never } : "skip",
     { initialNumItems: 25 },
   );
+  const signalResults = signals.results;
+  const signalGroups = useMemo(() => {
+    const groups: Record<string, typeof signalResults> = {};
+    for (const signal of signalResults) {
+      const date = new Date(signal.signalTime).toISOString().slice(0, 10);
+      (groups[date] ??= []).push(signal);
+    }
+    return Object.entries(groups);
+  }, [signalResults]);
 
   return (
     <section className="rounded-2xl border border-white/70 bg-white/40 p-4 text-sm shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
@@ -292,30 +312,52 @@ export function WolfeAnalyticsPanel() {
             <option value="none">None</option>
           </select>
         </div>
-        <p className="mb-1 text-xs font-semibold uppercase text-slate-500">Signal journal</p>
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="text-left text-slate-500">
-              <th className="py-1 pr-2">Time (UTC)</th><th className="py-1 pr-2">Coin</th><th className="py-1 pr-2">Side</th>
-              <th className="py-1 pr-2">Confirm</th><th className="py-1 pr-2">Overshoot</th><th className="py-1 pr-2">Taken</th>
-              <th className="py-1 pr-2">Skip reason</th><th className="py-1">48h MFE / MAE</th>
-            </tr>
-          </thead>
-          <tbody>
-            {signals.results.map((s) => (
-              <tr key={s._id} className="border-t border-slate-100">
-                <td className="py-1 pr-2">{new Date(s.signalTime).toISOString().replace("T", " ").slice(0, 16)}</td>
-                <td className="py-1 pr-2">{s.coin}</td>
-                <td className="py-1 pr-2">{s.type}</td>
-                <td className="py-1 pr-2">{s.confirmation ?? "—"}</td>
-                <td className="py-1 pr-2">{fmt(s.overshootAtr)}</td>
-                <td className="py-1 pr-2">{s.entered ? "yes" : "no"}</td>
-                <td className="py-1 pr-2 text-slate-500">{s.blockReason ?? "—"}</td>
-                <td className="py-1">{s.outcome48 ? `${fmt(s.outcome48.mfeR)} / ${fmt(s.outcome48.maeR)}R` : "pending"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="mb-2 flex items-center gap-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Signal journal</p>
+          <span className="text-[10px] text-slate-400">{signals.results.length} shown</span>
+        </div>
+        <div className="space-y-4 md:hidden">
+          {signalGroups.map(([date, rows]) => (
+            <section key={date} aria-label={`Signals on ${date}`}>
+              <h4 className="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                <span>{date}</span><span className="h-px flex-1 bg-slate-300/60 dark:bg-slate-700/70" />
+              </h4>
+              <div className="space-y-2">
+                {rows.map((s) => (
+                  <article key={s._id} className="rounded-xl border border-slate-200/70 bg-slate-50/65 p-3 dark:border-slate-700/60 dark:bg-slate-900/30">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900 dark:text-slate-100">{s.coin}</span>
+                          <span className={`text-[11px] font-semibold uppercase ${s.type.toLowerCase() === "long" ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>{s.type}</span>
+                          <span className="text-xs tabular-nums text-slate-500">{new Date(s.signalTime).toISOString().slice(11, 16)} UTC</span>
+                        </div>
+                      </div>
+                      <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${s.entered ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-slate-500/10 text-slate-600 dark:text-slate-300"}`}>{s.entered ? "Taken" : "Skipped"}</span>
+                    </div>
+                    <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-3 border-t border-slate-200/70 pt-3 dark:border-slate-700/60">
+                      <div><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Confirm</p><p className="mt-1 text-xs font-medium text-slate-700 dark:text-slate-200">{s.confirmation ?? "—"}</p></div>
+                      <div className="text-right"><p className="flex items-center justify-end gap-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Overshoot <abbr tabIndex={0} title="Overshoot from the projected Wolfe target, measured in ATR units." aria-label="Overshoot in ATR units" className="cursor-help rounded-sm no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500"><Info className="size-3" aria-hidden="true" /></abbr></p><p className="mt-1 font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">{fmt(s.overshootAtr)} ATR</p></div>
+                      <div><p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">MFE / MAE <abbr tabIndex={0} title="Maximum favorable / adverse move over the 48-hour observation window, in R." aria-label="Maximum favorable and adverse excursion" className="cursor-help rounded-sm no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500"><Info className="size-3" aria-hidden="true" /></abbr></p><p className="mt-1 font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">{outcome48Label(s.outcome48)}</p></div>
+                      <div className="text-right"><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Price</p><p className="mt-1 font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">{fmt(s.signalPrice, 6)}</p></div>
+                    </div>
+                    {!s.entered && actionableBlockReason(s.blockReason) && <p className="mt-3 border-t border-slate-200/70 pt-2 text-xs leading-relaxed text-slate-500 dark:border-slate-700/60">Skipped: {actionableBlockReason(s.blockReason)}</p>}
+                  </article>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+        <div className="hidden overflow-x-auto md:block">
+          <table className="w-full min-w-[780px] border-separate border-spacing-0 text-xs tabular-nums">
+            <thead><tr className="bg-slate-100/80 text-[10px] uppercase tracking-wider text-slate-500 dark:bg-slate-800/70 dark:text-slate-400">
+              <th className="whitespace-nowrap rounded-l-lg px-3 py-2 text-left font-semibold">Time</th><th className="px-3 py-2 text-left font-semibold">Coin</th><th className="px-3 py-2 text-left font-semibold">Side</th><th className="px-3 py-2 text-left font-semibold">Confirm</th><th className="whitespace-nowrap px-3 py-2 text-right font-semibold"><span className="inline-flex items-center gap-1">Overshoot <abbr tabIndex={0} title="Overshoot from the projected Wolfe target, measured in ATR units" aria-label="Overshoot in ATR units" className="cursor-help rounded-sm no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500"><Info className="size-3" aria-hidden="true" /></abbr></span></th><th className="px-3 py-2 text-left font-semibold">Taken</th><th className="px-3 py-2 text-left font-semibold">Skip reason</th><th className="whitespace-nowrap rounded-r-lg px-3 py-2 text-right font-semibold"><span className="inline-flex items-center gap-1">MFE / MAE <abbr tabIndex={0} title="Maximum favorable / adverse move over 48 hours, in R" aria-label="Maximum favorable and adverse excursion" className="cursor-help rounded-sm no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500"><Info className="size-3" aria-hidden="true" /></abbr></span></th>
+            </tr></thead>
+            <tbody>{signals.results.map((s, idx) => <tr key={s._id} className={idx % 2 ? "bg-slate-500/[0.035] dark:bg-slate-700/[0.12]" : ""}>
+              <td className="whitespace-nowrap border-b border-slate-200/70 px-3 py-3 text-slate-500 dark:border-slate-700/60">{new Date(s.signalTime).toISOString().slice(0, 16).replace("T", " ")}</td><td className="border-b border-slate-200/70 px-3 py-3 text-sm font-bold dark:border-slate-700/60">{s.coin}</td><td className="border-b border-slate-200/70 px-3 py-3 dark:border-slate-700/60"><span className={`font-semibold uppercase ${s.type.toLowerCase() === "long" ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>{s.type}</span></td><td className="border-b border-slate-200/70 px-3 py-3 dark:border-slate-700/60">{s.confirmation ?? "—"}</td><td className="border-b border-slate-200/70 px-3 py-3 text-right font-mono dark:border-slate-700/60">{fmt(s.overshootAtr)} ATR</td><td className="border-b border-slate-200/70 px-3 py-3 dark:border-slate-700/60"><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${s.entered ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-slate-500/10 text-slate-600 dark:text-slate-300"}`}>{s.entered ? "Yes" : "No"}</span></td><td className="border-b border-slate-200/70 px-3 py-3 text-slate-500 dark:border-slate-700/60">{s.blockReason && s.blockReason !== "open-position" ? String(s.blockReason).replace(/[-_]+/g, " ") : "—"}</td><td className="border-b border-slate-200/70 px-3 py-3 text-right font-mono dark:border-slate-700/60">{s.outcome48 ? outcome48Label(s.outcome48) : <span className="text-slate-400">Pending</span>}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
         {signals.status === "CanLoadMore" && (
           <button type="button" className="mt-2 text-xs text-sky-700 underline" onClick={() => signals.loadMore(25)}>
             Load more signals

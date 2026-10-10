@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { BarChart3, FlaskConical, ListOrdered, Radar, Waves } from "lucide-react";
+import { BarChart3, ChevronDown, FlaskConical, ListOrdered, Radar, Waves } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { WolfeAdvancedView } from "@/components/WolfeAdvancedView";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
@@ -107,6 +107,41 @@ const fPx = (v: unknown) => {
   if (a >= 100) return n.toFixed(2);
   if (a >= 1) return n.toFixed(4);
   return n.toFixed(6);
+};
+
+function SideLabel({ value }: { value: unknown }) {
+  const side = String(value ?? "—").toUpperCase();
+  const tone = side === "LONG" ? "text-emerald-600 dark:text-emerald-400" : side === "SHORT" ? "text-rose-600 dark:text-rose-400" : "text-slate-500";
+  return <span className={`font-semibold ${tone}`}>{side}</span>;
+}
+
+function ExitLabel({ value }: { value: unknown }) {
+  const reason = String(value ?? "—");
+  const normalized = reason.toLowerCase().replace(/[ _-]+/g, " ");
+  const tone = normalized.includes("profit") || normalized.includes("target")
+    ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+    : normalized.includes("stop")
+      ? "border-rose-500/20 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+      : "border-slate-500/20 bg-slate-500/10 text-slate-600 dark:text-slate-300";
+  return <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${tone}`}>{reason}</span>;
+}
+
+function RLabel({ value }: { value: unknown }) {
+  const r = Number(value);
+  const tone = !Number.isFinite(r) || r === 0 ? "text-slate-500" : r > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400";
+  return <span className={`font-semibold tabular-nums ${tone}`}>{f2(r)}R</span>;
+}
+
+const signalTime = (value: unknown) => {
+  const time = Number(value);
+  return Number.isFinite(time) ? new Date(time).toISOString().slice(11, 16) : "—";
+};
+const displaySkipReason = (value: unknown) => {
+  const reason = String(value ?? "");
+  // This is a routine state, not an actionable explanation; suppress it to
+  // avoid repeating the same message on most rows.
+  if (!reason || reason === "open-position") return null;
+  return reason.replace(/[-_]+/g, " ");
 };
 
 /**
@@ -278,6 +313,15 @@ function WolfeTradesTab() {
     return metrics(((wolfeTrades ?? []) as ClosedRow[]).filter((t) => Number(t.exitTime) > cut));
   }, [wolfeTrades]);
   const sigRows = useMemo(() => ((signals ?? []) as SignalRow[]), [signals]);
+  const signalGroups = useMemo(() => {
+    const groups: Record<string, SignalRow[]> = {};
+    for (const signal of sigRows) {
+      const time = Number(signal.signalTime);
+      const date = Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : "Unknown date";
+      (groups[date] ??= []).push(signal);
+    }
+    return Object.entries(groups);
+  }, [sigRows]);
   const liveVersion = sigRows.find((s) => typeof s.codeVersion === "string")?.codeVersion as string | undefined;
 
   return (
@@ -390,98 +434,128 @@ function WolfeTradesTab() {
         )}
       </div>
 
-      <div className="rounded-2xl border border-white/70 bg-white/40 p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
-        <div className="mb-3 flex items-center gap-2">
+      <section className="rounded-2xl border border-white/70 bg-white/40 p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
           <Waves className="size-4 text-sky-600" />
           <h3 className="text-sm font-semibold text-slate-900">Recent closed trades</h3>
-          <span className="text-[11px] text-slate-400">newest first, max 20</span>
+          <span className="text-[11px] text-slate-400">newest first · max 20</span>
         </div>
         {recent.length === 0 ? (
-          <p className="text-xs text-slate-400">
-            No closed trades yet — the hourly tick books the first signal when a Wolfe pattern confirms on 1H
-            (≈0.35 signals/coin/day in the backtest, so the first days may be quiet).
-          </p>
+          <p className="text-xs text-slate-400">No closed trades yet — the hourly tick books the first confirmed Wolfe pattern.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs tabular-nums">
-              <thead>
-                <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">
-                  <th className="py-2 pr-4 font-semibold">Coin</th>
-                  <th className="py-2 pr-4 font-semibold">Side</th>
-                  <th className="py-2 pr-4 font-semibold">Entry</th>
-                  <th className="py-2 pr-4 font-semibold">Exit px</th>
-                  <th className="py-2 pr-4 font-semibold">Exit</th>
-                  <th className="py-2 pr-4 font-semibold">R</th>
-                  <th className="py-2 font-semibold">P&L $</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recent.map((t, idx) => (
-                  <tr key={idx} className="border-t border-slate-100">
-                    <td className="py-2 pr-4 font-semibold">{String(t.coin ?? "—")}</td>
-                    <td className="py-2 pr-4">{String(t.type ?? "—")}</td>
-                    <td className="py-2 pr-4 tabular-nums">{fPx(t.entryPrice)}</td>
-                    <td className="py-2 pr-4 tabular-nums">{fPx(t.exitPrice)}</td>
-                    <td className="py-2 pr-4 text-slate-500">{String(t.reason ?? "—")}</td>
-                    <td className="py-2 pr-4">{f2(Number(t.realizedR))}R</td>
-                    <td className="py-2">${f2(Number(t.pnlUsd))}</td>
+          <>
+            <div className="space-y-2 md:hidden">
+              {recent.map((t, idx) => (
+                <details key={String(t._id ?? idx)} className="group rounded-xl border border-slate-200/70 bg-slate-50/60 open:bg-white/70 dark:border-slate-700/60 dark:bg-slate-900/30 dark:open:bg-slate-800/55">
+                  <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 px-3 py-2.5 [&::-webkit-details-marker]:hidden">
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2">
+                        <span className="text-sm font-bold tracking-wide text-slate-900 dark:text-slate-100">{String(t.coin ?? "—")}</span>
+                        <SideLabel value={t.type} />
+                      </span>
+                      <span className="mt-1 block"><ExitLabel value={t.reason} /></span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">R</span>
+                      <RLabel value={t.realizedR} />
+                    </span>
+                    <ChevronDown className="ml-1 size-4 shrink-0 text-slate-400 transition-transform group-open:rotate-180" aria-hidden="true" />
+                  </summary>
+                  <div className="grid grid-cols-3 gap-2 border-t border-slate-200/70 px-3 py-3 text-xs dark:border-slate-700/60">
+                    <div><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Entry</p><p className="mt-1 font-mono tabular-nums text-slate-700 dark:text-slate-200">{fPx(t.entryPrice)}</p></div>
+                    <div><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Exit px</p><p className="mt-1 font-mono tabular-nums text-slate-700 dark:text-slate-200">{fPx(t.exitPrice)}</p></div>
+                    <div><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">P&amp;L</p><p className={`mt-1 font-mono font-semibold tabular-nums ${Number(t.pnlUsd) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>${f2(Number(t.pnlUsd))}</p></div>
+                  </div>
+                </details>
+              ))}
+            </div>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[680px] border-separate border-spacing-0 text-xs tabular-nums">
+                <thead>
+                  <tr className="bg-slate-100/80 text-[10px] uppercase tracking-wider text-slate-500 dark:bg-slate-800/70 dark:text-slate-400">
+                    <th className="rounded-l-lg px-3 py-2 text-left font-semibold">Coin</th>
+                    <th className="px-3 py-2 text-left font-semibold">Side</th>
+                    <th className="px-3 py-2 text-right font-semibold">Entry</th>
+                    <th className="px-3 py-2 text-right font-semibold">Exit px</th>
+                    <th className="px-3 py-2 text-left font-semibold">Exit</th>
+                    <th className="px-3 py-2 text-right font-semibold">R</th>
+                    <th className="rounded-r-lg px-3 py-2 text-right font-semibold">P&amp;L $</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {recent.map((t, idx) => (
+                    <tr key={String(t._id ?? idx)} className="group">
+                      <td className={`border-b border-slate-200/70 px-3 py-3 text-sm font-bold text-slate-900 dark:border-slate-700/60 dark:text-slate-100 ${idx % 2 ? "bg-slate-500/[0.035] dark:bg-slate-700/[0.12]" : ""}`}>{String(t.coin ?? "—")}</td>
+                      <td className={`border-b border-slate-200/70 px-3 py-3 dark:border-slate-700/60 ${idx % 2 ? "bg-slate-500/[0.035] dark:bg-slate-700/[0.12]" : ""}`}><SideLabel value={t.type} /></td>
+                      <td className={`border-b border-slate-200/70 px-3 py-3 text-right font-mono dark:border-slate-700/60 ${idx % 2 ? "bg-slate-500/[0.035] dark:bg-slate-700/[0.12]" : ""}`}>{fPx(t.entryPrice)}</td>
+                      <td className={`border-b border-slate-200/70 px-3 py-3 text-right font-mono dark:border-slate-700/60 ${idx % 2 ? "bg-slate-500/[0.035] dark:bg-slate-700/[0.12]" : ""}`}>{fPx(t.exitPrice)}</td>
+                      <td className={`border-b border-slate-200/70 px-3 py-3 dark:border-slate-700/60 ${idx % 2 ? "bg-slate-500/[0.035] dark:bg-slate-700/[0.12]" : ""}`}><ExitLabel value={t.reason} /></td>
+                      <td className={`border-b border-slate-200/70 px-3 py-3 text-right dark:border-slate-700/60 ${idx % 2 ? "bg-slate-500/[0.035] dark:bg-slate-700/[0.12]" : ""}`}><RLabel value={t.realizedR} /></td>
+                      <td className={`border-b border-slate-200/70 px-3 py-3 text-right font-mono dark:border-slate-700/60 ${idx % 2 ? "bg-slate-500/[0.035] dark:bg-slate-700/[0.12]" : ""}`}><span className={Number(t.pnlUsd) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}>${f2(Number(t.pnlUsd))}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
-      </div>
+      </section>
 
-      <div className="rounded-2xl border border-white/70 bg-white/40 p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
-        <div className="mb-3 flex items-center gap-2">
+      <section className="rounded-2xl border border-white/70 bg-white/40 p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
           <Waves className="size-4 text-sky-600" />
           <h3 className="text-sm font-semibold text-slate-900">Signal journal</h3>
-          <span className="text-[11px] text-slate-400">every evaluated fire — entered or blocked, with 24h outcome</span>
+          <span className="text-[11px] text-slate-400">recent fires · 24h outcome</span>
         </div>
         {sigRows.length === 0 ? (
-          <p className="text-xs text-slate-400">
-            No signals journaled yet — rows appear from the next hourly tick (journaling started 2026-10-08; earlier fires predate it).
-          </p>
+          <p className="text-xs text-slate-400">No signals journaled yet — rows appear from the next hourly tick (journaling started 2026-10-08).</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs tabular-nums">
-              <thead>
-                <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">
-                  <th className="py-2 pr-4 font-semibold">Time</th>
-                  <th className="py-2 pr-4 font-semibold">Coin</th>
-                  <th className="py-2 pr-4 font-semibold">Side</th>
-                  <th className="py-2 pr-4 font-semibold">Price</th>
-                  <th className="py-2 pr-4 font-semibold">Fate</th>
-                  <th className="py-2 font-semibold">24h fwd</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sigRows.map((s, idx) => (
-                  <tr key={idx} className="border-t border-slate-100">
-                    <td className="py-2 pr-4 text-slate-500">{dtLabel(s.signalTime)}</td>
-                    <td className="py-2 pr-4 font-semibold">{String(s.coin ?? "—")}</td>
-                    <td className="py-2 pr-4">{String(s.type ?? "—")}</td>
-                    <td className="py-2 pr-4 tabular-nums">{fPx(s.signalPrice)}</td>
-                    <td className="py-2 pr-4">
-                      {s.entered ? (
-                        <span className="text-emerald-600">entered</span>
-                      ) : (
-                        <span className="text-slate-500">blocked · {String(s.blockReason ?? "?")}</span>
-                      )}
-                    </td>
-                    <td className="py-2">
-                      {s.resolvedAt
-                        ? `${Number(s.fwdReturn24hPct) >= 0 ? "+" : ""}${f2(Number(s.fwdReturn24hPct))}%`
-                        : <span className="text-slate-400">pending</span>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <div className="space-y-4 md:hidden">
+              {signalGroups.map(([date, rows]) => (
+                <section key={date} aria-label={`Signals on ${date}`}>
+                  <h4 className="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400"><span>{date}</span><span className="h-px flex-1 bg-slate-300/60 dark:bg-slate-700/70" /></h4>
+                  <div className="space-y-2">
+              {rows.map((s, idx) => (
+                <article key={String((s as Record<string, unknown>)._id ?? idx)} className="rounded-xl border border-slate-200/70 bg-slate-50/60 p-3 dark:border-slate-700/60 dark:bg-slate-900/30">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="text-sm font-bold text-slate-900 dark:text-slate-100">{String(s.coin ?? "—")}</span>
+                        <SideLabel value={s.type} />
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${s.entered ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-slate-500/10 text-slate-600 dark:text-slate-300"}`}>{s.entered ? "Taken" : "Skipped"}</span>
+                      </div>
+                      <p className="mt-1 text-xs tabular-nums text-slate-500">{signalTime(s.signalTime)} UTC</p>
+                    </div>
+                    <span className="shrink-0 text-right">
+                      <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">24h</span>
+                      <span className="font-mono text-sm font-semibold tabular-nums text-slate-700 dark:text-slate-200">{s.resolvedAt ? `${Number(s.fwdReturn24hPct) >= 0 ? "+" : ""}${f2(Number(s.fwdReturn24hPct))}%` : "pending"}</span>
+                    </span>
+                  </div>
+                  {!s.entered && displaySkipReason(s.blockReason) && <p className="mt-2 border-t border-slate-200/70 pt-2 text-xs text-slate-500 dark:border-slate-700/60">{displaySkipReason(s.blockReason)}</p>}
+                  <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-200/70 pt-2 text-xs dark:border-slate-700/60">
+                    <div><span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Confirm</span><span className="ml-2 text-slate-700 dark:text-slate-200">{String((s as Record<string, unknown>).confirmation ?? "—")}</span></div>
+                    <div className="text-right"><span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Price</span><span className="ml-2 font-mono tabular-nums text-slate-700 dark:text-slate-200">{fPx(s.signalPrice)}</span></div>
+                  </div>
+                </article>
+              ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[650px] border-separate border-spacing-0 text-xs tabular-nums">
+                <thead><tr className="bg-slate-100/80 text-[10px] uppercase tracking-wider text-slate-500 dark:bg-slate-800/70 dark:text-slate-400">
+                  <th className="rounded-l-lg px-3 py-2 text-left font-semibold">Time (UTC)</th><th className="px-3 py-2 text-left font-semibold">Coin</th><th className="px-3 py-2 text-left font-semibold">Side</th><th className="px-3 py-2 text-right font-semibold">Price</th><th className="px-3 py-2 text-left font-semibold">Taken</th><th className="rounded-r-lg px-3 py-2 text-right font-semibold">24h return</th>
+                </tr></thead>
+                <tbody>{sigRows.map((s, idx) => <tr key={String((s as Record<string, unknown>)._id ?? idx)} className={idx % 2 ? "bg-slate-500/[0.035] dark:bg-slate-700/[0.12]" : ""}>
+                  <td className="border-b border-slate-200/70 px-3 py-3 text-slate-500 dark:border-slate-700/60">{dtLabel(s.signalTime)}</td><td className="border-b border-slate-200/70 px-3 py-3 text-sm font-bold dark:border-slate-700/60">{String(s.coin ?? "—")}</td><td className="border-b border-slate-200/70 px-3 py-3 dark:border-slate-700/60"><SideLabel value={s.type} /></td><td className="border-b border-slate-200/70 px-3 py-3 text-right font-mono dark:border-slate-700/60">{fPx(s.signalPrice)}</td><td className="border-b border-slate-200/70 px-3 py-3 dark:border-slate-700/60"><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${s.entered ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-slate-500/10 text-slate-600 dark:text-slate-300"}`}>{s.entered ? "Taken" : "Skipped"}</span></td><td className="border-b border-slate-200/70 px-3 py-3 text-right font-mono dark:border-slate-700/60">{s.resolvedAt ? `${Number(s.fwdReturn24hPct) >= 0 ? "+" : ""}${f2(Number(s.fwdReturn24hPct))}%` : <span className="text-slate-400">pending</span>}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+          </>
         )}
-      </div>
+      </section>
       <WolfeAnalyticsPanel />
     </div>
   );
