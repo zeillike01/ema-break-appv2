@@ -23,6 +23,7 @@ import {
   shortMrExpectedRsiBarClose,
   shortMrNeedsRsiRefresh,
   shortMrCircuitBreaker,
+  shortMrMaxOpenPositions,
   shortMrEntrySize,
   shortMrUtcDayKey,
   shortMrExitReason,
@@ -152,12 +153,13 @@ export const shortMeanReversionTick = action({
           entries: 0,
           results: ["Open position mark missing; fail-closed on new entries"],
         };
-      if (open.length >= 3)
+      const maxOpen = shortMrMaxOpenPositions(account.shortMrMaxOpenPositions);
+      if (open.length >= maxOpen)
         return {
           status: "position-limit",
           scanned: 0,
           entries: 0,
-          results: ["Maximum three open positions already reached"],
+          results: [`Maximum ${maxOpen} open positions already reached`],
         };
 
       const recentClosed: any[] = await ctx.runQuery(
@@ -243,7 +245,7 @@ export const shortMeanReversionTick = action({
         let offset = 0;
         offset < LAYER1_PAIRS.length &&
         entries < MAX_ENTRIES_PER_TICK &&
-        open.length + entries < 3;
+        open.length + entries < maxOpen;
         offset += 4
       ) {
         const batch = LAYER1_PAIRS.slice(offset, offset + 4);
@@ -257,8 +259,6 @@ export const shortMeanReversionTick = action({
               return { coin, skip: "missing/stale market metrics" };
             if (!btcRegimeAvailable)
               return { coin, skip: "BTC regime data unavailable" };
-            if (Number(m.vol24h ?? 0) < thresholds.turnover)
-              return { coin, skip: "24h turnover below floor" };
             if (Number(m.spreadPct ?? Infinity) > thresholds.spread)
               return { coin, skip: "spread above limit" };
             if (bullRegime) return { coin, skip: "BTC extreme-bull regime" };
@@ -378,7 +378,10 @@ export const shortMeanReversionTick = action({
         );
 
         for (const row of evaluated) {
-          if (open.length + entries >= 3 || entries >= MAX_ENTRIES_PER_TICK)
+          if (
+            open.length + entries >= maxOpen ||
+            entries >= MAX_ENTRIES_PER_TICK
+          )
             break;
           scanned++;
           if ("skip" in row) {

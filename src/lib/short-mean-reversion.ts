@@ -68,6 +68,18 @@ export function shortMrDailyPnlAfterClose(
     : priorClosedPnl + tradePnl;
 }
 
+/** Concurrent-position cap for the short book. Default 3 (the original policy).
+ * The ceiling is the tracked universe size (30 coins), so one position per coin. */
+export const SHORT_MR_DEFAULT_MAX_OPEN = 3;
+export const SHORT_MR_MAX_OPEN_LIMIT = 30;
+
+export function shortMrMaxOpenPositions(value: unknown): number {
+  if (value == null || value === "") return SHORT_MR_DEFAULT_MAX_OPEN;
+  const n = Number(value);
+  if (!Number.isInteger(n)) return SHORT_MR_DEFAULT_MAX_OPEN;
+  return Math.min(SHORT_MR_MAX_OPEN_LIMIT, Math.max(1, n));
+}
+
 /** Rolling circuit breaker: trips only on a recent, sufficiently large sample.
  * The window is time-based so a halt cannot become permanent: with no entries
  * there are no new closes, and old losses must be able to age out. */
@@ -139,7 +151,6 @@ export function shortMrThresholds(coin: string) {
       pump1h: 3.5,
       pump4h: 6,
       volume: 1.3,
-      turnover: 100_000_000,
       spread: 0.03,
       maxStopPct: 1.5,
       cooldownHours: 2,
@@ -153,7 +164,6 @@ export function shortMrThresholds(coin: string) {
       pump1h: 4.5,
       pump4h: 8,
       volume: 1.3,
-      turnover: 50_000_000,
       spread: 0.04,
       maxStopPct: 2,
       cooldownHours: 2,
@@ -166,7 +176,6 @@ export function shortMrThresholds(coin: string) {
     pump1h: 10,
     pump4h: 15,
     volume: 1.5,
-    turnover: 10_000_000,
     spread: 0.08,
     maxStopPct: 4,
     cooldownHours: 4,

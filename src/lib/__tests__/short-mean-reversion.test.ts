@@ -13,6 +13,8 @@ import {
   shortMrAccumulateDailyPnl,
   shortMrDailyPnlAfterClose,
   shortMrCircuitBreaker,
+  shortMrMaxOpenPositions,
+  SHORT_MR_MAX_OPEN_LIMIT,
   shortMrFeesUsd,
   shortMrExitFill,
   shortMrFundingCashflow,
@@ -22,6 +24,7 @@ import {
   shortMrThresholds,
 } from "../short-mean-reversion";
 import type { Kline } from "../types";
+import { LAYER1_PAIRS } from "../tracked-pairs";
 
 function candlesFrom(closes: number[]): Kline[] {
   return closes.map((close, i) => ({
@@ -117,6 +120,21 @@ describe("short-only mean reversion rules", () => {
       wins: 0,
       sample: 0,
     });
+  });
+
+  it("clamps the short-book position cap to a whole number from 1 to 30, default 3", () => {
+    expect(shortMrMaxOpenPositions(undefined)).toBe(3);
+    expect(shortMrMaxOpenPositions(null)).toBe(3);
+    expect(shortMrMaxOpenPositions(NaN)).toBe(3);
+    expect(shortMrMaxOpenPositions(2.5)).toBe(3);
+    expect(shortMrMaxOpenPositions(0)).toBe(1);
+    expect(shortMrMaxOpenPositions(-4)).toBe(1);
+    expect(shortMrMaxOpenPositions(5)).toBe(5);
+    expect(shortMrMaxOpenPositions(10)).toBe(10);
+    expect(shortMrMaxOpenPositions(30)).toBe(30);
+    expect(shortMrMaxOpenPositions(99)).toBe(SHORT_MR_MAX_OPEN_LIMIT);
+    // One position per coin is the hard ceiling.
+    expect(SHORT_MR_MAX_OPEN_LIMIT).toBeLessThanOrEqual(LAYER1_PAIRS.length);
   });
 
   it("uses stricter thresholds and wider stop allowance for alts", () => {

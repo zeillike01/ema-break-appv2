@@ -50,6 +50,8 @@ const schema = defineSchema(
       shortMrRsiValue: v.optional(v.record(v.string(), v.number())),
       shortMrDailyPnlDay: v.optional(v.string()),
       shortMrDailyRealizedPnl: v.optional(v.number()),
+      // Short book only: concurrent-position cap (1..10, default 3).
+      shortMrMaxOpenPositions: v.optional(v.number()),
       lastScanTime: v.optional(v.number()),
       lastScanResult: v.optional(v.string()),
       totalScans: v.optional(v.number()),

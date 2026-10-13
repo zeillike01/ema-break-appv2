@@ -42,6 +42,7 @@ import {
 import { LAYER1_PAIRS } from "../lib/tracked-pairs";
 import {
   shortMrDailyPnlAfterClose,
+  SHORT_MR_MAX_OPEN_LIMIT,
   shortMrUtcDayKey,
   shortMrAllowsSide,
   shortMrCooldownHours,
@@ -1008,6 +1009,26 @@ export const setShortMeanReversionEnabled = mutation({
       throw new Error("Short mean-reversion account has not been initialized");
     await ctx.db.patch(account._id, { enabled: args.enabled });
     return { enabled: args.enabled };
+  },
+});
+
+/** Set the short book\'s concurrent-position cap. Validated here, not just in the UI. */
+export const setShortMeanReversionMaxOpen = mutation({
+  args: { maxOpenPositions: v.number() },
+  handler: async (ctx, args) => {
+    const n = args.maxOpenPositions;
+    if (!Number.isInteger(n) || n < 1 || n > SHORT_MR_MAX_OPEN_LIMIT)
+      throw new Error(
+        `Max open positions must be a whole number from 1 to ${SHORT_MR_MAX_OPEN_LIMIT}`,
+      );
+    const account: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+      .first();
+    if (!account)
+      throw new Error("Short mean-reversion account has not been initialized");
+    await ctx.db.patch(account._id, { shortMrMaxOpenPositions: n });
+    return { maxOpenPositions: n };
   },
 });
 

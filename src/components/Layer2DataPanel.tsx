@@ -9,8 +9,16 @@ import { BtcRegimeCard } from "@/components/BtcRegimeCard";
 import { summarizeBook } from "@/lib/book-summary";
 import { cn } from "@/lib/utils";
 import {
-  BarChart3, TrendingUp, TrendingDown, Clock, Flame,
-  Target, Shield, Zap, Layers, Loader2,
+  BarChart3,
+  TrendingUp,
+  TrendingDown,
+  Clock,
+  Flame,
+  Target,
+  Shield,
+  Zap,
+  Layers,
+  Loader2,
 } from "lucide-react";
 
 const phtOf = (ms: number) =>
@@ -84,9 +92,9 @@ export function Layer2DataPanel({
   // trades === null means "not loaded yet" — never render the empty state
   // for it, or a slow fetch looks exactly like wiped history.
   const closed = useMemo(() => {
-    return ((trades ?? []).filter(
+    return (trades ?? []).filter(
       (t: any) => t.status === "closed" && t.pnlUsd != null,
-    )) as TradeRow[];
+    ) as TradeRow[];
   }, [trades]);
 
   const data = useMemo(() => {
@@ -143,7 +151,16 @@ export function Layer2DataPanel({
 
     const longs = closed.filter((t) => t.type === "LONG");
     const shorts = closed.filter((t) => t.type === "SHORT");
-    const sideStats = (side: TradeRow[], base: { trades: number; wins: number; winRate: number; pnl: number; avgR: number }) => ({
+    const sideStats = (
+      side: TradeRow[],
+      base: {
+        trades: number;
+        wins: number;
+        winRate: number;
+        pnl: number;
+        avgR: number;
+      },
+    ) => ({
       ...base,
       count: base.trades,
       avgMfe: avg(side.map((t) => t.mfeR ?? 0)),
@@ -179,11 +196,37 @@ export function Layer2DataPanel({
     // flicker / spoof-style repainting). Bands calibrate as the journal
     // fills; "no reading" = pre-gauge trades or pairs without two
     // consecutive L1 snapshots yet.
-    const churnBands: { label: string; hint: string; test: (t: TradeRow) => boolean }[] = [
-      { label: "Calm", hint: "ratio < 2", test: (t) => (t.churnRatioAtEntry ?? Infinity) < 2 },
-      { label: "Normal", hint: "2 ≤ ratio < 5", test: (t) => { const r = t.churnRatioAtEntry; return r != null && r >= 2 && r < 5; } },
-      { label: "Elevated", hint: "5 ≤ ratio < 15", test: (t) => { const r = t.churnRatioAtEntry; return r != null && r >= 5 && r < 15; } },
-      { label: "Theater", hint: "ratio ≥ 15", test: (t) => (t.churnRatioAtEntry ?? -1) >= 15 },
+    const churnBands: {
+      label: string;
+      hint: string;
+      test: (t: TradeRow) => boolean;
+    }[] = [
+      {
+        label: "Calm",
+        hint: "ratio < 2",
+        test: (t) => (t.churnRatioAtEntry ?? Infinity) < 2,
+      },
+      {
+        label: "Normal",
+        hint: "2 ≤ ratio < 5",
+        test: (t) => {
+          const r = t.churnRatioAtEntry;
+          return r != null && r >= 2 && r < 5;
+        },
+      },
+      {
+        label: "Elevated",
+        hint: "5 ≤ ratio < 15",
+        test: (t) => {
+          const r = t.churnRatioAtEntry;
+          return r != null && r >= 5 && r < 15;
+        },
+      },
+      {
+        label: "Theater",
+        hint: "ratio ≥ 15",
+        test: (t) => (t.churnRatioAtEntry ?? -1) >= 15,
+      },
     ];
     const perChurn = churnBands.map((b) => {
       const ts = closed.filter((t) => t.churnRatioAtEntry != null && b.test(t));
@@ -198,7 +241,9 @@ export function Layer2DataPanel({
         avgChurnPct: avg(ts.map((t) => t.churnPctAtEntry ?? 0)),
       };
     });
-    const churnCoverage = closed.filter((t) => t.churnRatioAtEntry != null).length;
+    const churnCoverage = closed.filter(
+      (t) => t.churnRatioAtEntry != null,
+    ).length;
 
     const perDuration = [...durMap.entries()].map(([bucket, ts]) => ({
       bucket,
@@ -218,18 +263,23 @@ export function Layer2DataPanel({
 
     // Score correlation — does higher score = better results?
     const withScores = closed.filter(
-      (t) => typeof t.longScore === "number" || typeof t.shortScore === "number",
+      (t) =>
+        typeof t.longScore === "number" || typeof t.shortScore === "number",
     );
     const highScore = withScores.filter(
-      (t) => Math.abs((t.type === "LONG" ? t.longScore : t.shortScore) ?? 0) > 20,
+      (t) =>
+        Math.abs((t.type === "LONG" ? t.longScore : t.shortScore) ?? 0) > 20,
     );
     const lowScore = withScores.filter(
-      (t) => Math.abs((t.type === "LONG" ? t.longScore : t.shortScore) ?? 0) <= 20,
+      (t) =>
+        Math.abs((t.type === "LONG" ? t.longScore : t.shortScore) ?? 0) <= 20,
     );
 
     // Enrichment coverage
     const hasMfe = closed.filter((t) => t.mfeR != null && t.mfeR !== 0).length;
-    const hasFees = closed.filter((t) => t.totalFeesUsd != null && t.totalFeesUsd > 0).length;
+    const hasFees = closed.filter(
+      (t) => t.totalFeesUsd != null && t.totalFeesUsd > 0,
+    ).length;
     const hasFunding = closed.filter(
       (t) => t.fundingCostUsd != null && t.fundingCostUsd !== 0,
     ).length;
@@ -263,7 +313,9 @@ export function Layer2DataPanel({
       highScore: {
         count: highScore.length,
         winRate: highScore.length
-          ? (highScore.filter((t) => (t.pnlUsd ?? 0) > 0).length / highScore.length) * 100
+          ? (highScore.filter((t) => (t.pnlUsd ?? 0) > 0).length /
+              highScore.length) *
+            100
           : 0,
         pnl: sum(highScore.map((t) => t.pnlUsd)),
         avgR: avg(highScore.map((t) => t.realizedR)),
@@ -271,7 +323,9 @@ export function Layer2DataPanel({
       lowScore: {
         count: lowScore.length,
         winRate: lowScore.length
-          ? (lowScore.filter((t) => (t.pnlUsd ?? 0) > 0).length / lowScore.length) * 100
+          ? (lowScore.filter((t) => (t.pnlUsd ?? 0) > 0).length /
+              lowScore.length) *
+            100
           : 0,
         pnl: sum(lowScore.map((t) => t.pnlUsd)),
         avgR: avg(lowScore.map((t) => t.realizedR)),
@@ -294,9 +348,7 @@ export function Layer2DataPanel({
     return (
       <GlassCard className="p-6 text-center">
         <Loader2 className="size-6 text-slate-300 mx-auto mb-2 animate-spin" />
-        <p className="text-xs text-slate-400">
-          Loading Layer 2 history…
-        </p>
+        <p className="text-xs text-slate-400">Loading {bookLabel} history…</p>
       </GlassCard>
     );
   }
@@ -318,7 +370,9 @@ export function Layer2DataPanel({
       <GlassCard className="p-4">
         <div className="flex items-center gap-2 mb-3">
           <BarChart3 className="size-4 text-violet-500" />
-          <p className="text-xs font-medium text-slate-600">Overall Performance</p>
+          <p className="text-xs font-medium text-slate-600">
+            Overall Performance
+          </p>
         </div>
         <div className="grid grid-cols-4 md:grid-cols-8 gap-2">
           <Stat label="Trades" value={`${data.total}`} />
@@ -334,16 +388,42 @@ export function Layer2DataPanel({
           />
           <Stat
             label="Profit Factor"
-            value={data.profitFactor === Infinity ? "∞" : data.profitFactor.toFixed(2)}
-            color={data.profitFactor >= 1.5 ? "green" : data.profitFactor >= 1 ? "amber" : "red"}
+            value={
+              data.profitFactor === Infinity
+                ? "∞"
+                : data.profitFactor.toFixed(2)
+            }
+            color={
+              data.profitFactor >= 1.5
+                ? "green"
+                : data.profitFactor >= 1
+                  ? "amber"
+                  : "red"
+            }
           />
-          <Stat label="Avg R" value={`${data.avgR >= 0 ? "+" : ""}${data.avgR.toFixed(2)}`} color={data.avgR >= 0 ? "green" : "red"} />
-          <Stat label="Total Fees" value={`$${data.totalFees.toFixed(2)}`} color="slate" />
-          <Stat label="Funding Cost" value={`$${data.totalFunding.toFixed(2)}`} color="slate" />
+          <Stat
+            label="Avg R"
+            value={`${data.avgR >= 0 ? "+" : ""}${data.avgR.toFixed(2)}`}
+            color={data.avgR >= 0 ? "green" : "red"}
+          />
+          <Stat
+            label="Total Fees"
+            value={`$${data.totalFees.toFixed(2)}`}
+            color="slate"
+          />
+          <Stat
+            label="Funding Cost"
+            value={`$${data.totalFunding.toFixed(2)}`}
+            color="slate"
+          />
           <Stat
             label="Net (fees)"
-            value={`${(data.totalPnl - data.totalFees - data.totalFunding) >= 0 ? "+" : "−"}$${Math.abs(data.totalPnl - data.totalFees - data.totalFunding).toFixed(2)}`}
-            color={data.totalPnl - data.totalFees - data.totalFunding >= 0 ? "green" : "red"}
+            value={`${data.totalPnl - data.totalFees - data.totalFunding >= 0 ? "+" : "−"}$${Math.abs(data.totalPnl - data.totalFees - data.totalFunding).toFixed(2)}`}
+            color={
+              data.totalPnl - data.totalFees - data.totalFunding >= 0
+                ? "green"
+                : "red"
+            }
           />
         </div>
       </GlassCard>
@@ -355,25 +435,57 @@ export function Layer2DataPanel({
       <GlassCard className="p-4">
         <div className="flex items-center gap-2 mb-3">
           <Target className="size-4 text-sky-500" />
-          <p className="text-xs font-medium text-slate-600">Trade Quality (MFE / MAE / Capture)</p>
+          <p className="text-xs font-medium text-slate-600">
+            Trade Quality (MFE / MAE / Capture)
+          </p>
         </div>
         <div className="grid grid-cols-4 gap-2">
-          <Stat label="Avg MFE" value={`${data.avgMfe.toFixed(2)}R`} color="green" />
-          <Stat label="Avg MAE" value={`${data.avgMae.toFixed(2)}R`} color="red" />
-          <Stat label="Avg Capture" value={`${(data.avgCapture * 100).toFixed(1)}%`} color={data.avgCapture >= 0.5 ? "green" : "amber"} />
-          <Stat label="Avg Entry Slippage" value={`${data.avgSlippage.toFixed(1)} bps`} color="slate" />
+          <Stat
+            label="Avg MFE"
+            value={`${data.avgMfe.toFixed(2)}R`}
+            color="green"
+          />
+          <Stat
+            label="Avg MAE"
+            value={`${data.avgMae.toFixed(2)}R`}
+            color="red"
+          />
+          <Stat
+            label="Avg Capture"
+            value={`${(data.avgCapture * 100).toFixed(1)}%`}
+            color={data.avgCapture >= 0.5 ? "green" : "amber"}
+          />
+          <Stat
+            label="Avg Entry Slippage"
+            value={`${data.avgSlippage.toFixed(1)} bps`}
+            color="slate"
+          />
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2">
           <div className="rounded-lg bg-emerald-50/50 border border-emerald-200/40 px-3 py-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600">Avg Win MFE</p>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600">
+              Avg Win MFE
+            </p>
             <p className="text-sm font-bold text-emerald-700">
-              {avg(closed.filter((t) => (t.pnlUsd ?? 0) > 0).map((t) => t.mfeR ?? 0)).toFixed(2)}R
+              {avg(
+                closed
+                  .filter((t) => (t.pnlUsd ?? 0) > 0)
+                  .map((t) => t.mfeR ?? 0),
+              ).toFixed(2)}
+              R
             </p>
           </div>
           <div className="rounded-lg bg-red-50/50 border border-red-200/40 px-3 py-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-red-500">Avg Loss MAE</p>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-red-500">
+              Avg Loss MAE
+            </p>
             <p className="text-sm font-bold text-red-600">
-              {avg(closed.filter((t) => (t.pnlUsd ?? 0) <= 0).map((t) => t.maeR ?? 0)).toFixed(2)}R
+              {avg(
+                closed
+                  .filter((t) => (t.pnlUsd ?? 0) <= 0)
+                  .map((t) => t.maeR ?? 0),
+              ).toFixed(2)}
+              R
             </p>
           </div>
         </div>
@@ -383,7 +495,9 @@ export function Layer2DataPanel({
       <GlassCard className="p-4">
         <div className="flex items-center gap-2 mb-3">
           <Zap className="size-4 text-amber-500" />
-          <p className="text-xs font-medium text-slate-600">Long vs Short Breakdown</p>
+          <p className="text-xs font-medium text-slate-600">
+            Long vs Short Breakdown
+          </p>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <SideCard label="LONG" stats={data.longs} color="emerald" />
@@ -393,35 +507,53 @@ export function Layer2DataPanel({
 
       {/* ── Score Correlation ── */}
       <>
-      <GlassCard className="p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <Shield className="size-4 text-indigo-500" />
-          <p className="text-xs font-medium text-slate-600">Score Correlation</p>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="rounded-lg bg-violet-50/50 border border-violet-200/40 px-3 py-2">
-            <p className="text-[9px] text-violet-500 uppercase mb-1">High Score (&gt;20)</p>
-            <p className="text-lg font-bold text-violet-700">{data.highScore.count} trades</p>
-            <p className="text-[10px] text-violet-500">
-              WR: {data.highScore.winRate.toFixed(0)}% · PnL: {data.highScore.pnl >= 0 ? "+" : ""}${data.highScore.pnl.toFixed(2)} · Avg R: {data.highScore.avgR.toFixed(2)}
+        <GlassCard className="p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <Shield className="size-4 text-indigo-500" />
+            <p className="text-xs font-medium text-slate-600">
+              Score Correlation
             </p>
           </div>
-          <div className="rounded-lg bg-slate-50/50 border border-slate-200/40 px-3 py-2">
-            <p className="text-[9px] text-slate-400 uppercase mb-1">Low Score (≤20)</p>
-            <p className="text-lg font-bold text-slate-600">{data.lowScore.count} trades</p>
-            <p className="text-[10px] text-slate-500">
-              WR: {data.lowScore.winRate.toFixed(0)}% · PnL: {data.lowScore.pnl >= 0 ? "+" : ""}${data.lowScore.pnl.toFixed(2)} · Avg R: {data.lowScore.avgR.toFixed(2)}
-            </p>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-lg bg-violet-50/50 border border-violet-200/40 px-3 py-2">
+              <p className="text-[9px] text-violet-500 uppercase mb-1">
+                High Score (&gt;20)
+              </p>
+              <p className="text-lg font-bold text-violet-700">
+                {data.highScore.count} trades
+              </p>
+              <p className="text-[10px] text-violet-500">
+                WR: {data.highScore.winRate.toFixed(0)}% · PnL:{" "}
+                {data.highScore.pnl >= 0 ? "+" : ""}$
+                {data.highScore.pnl.toFixed(2)} · Avg R:{" "}
+                {data.highScore.avgR.toFixed(2)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50/50 border border-slate-200/40 px-3 py-2">
+              <p className="text-[9px] text-slate-400 uppercase mb-1">
+                Low Score (≤20)
+              </p>
+              <p className="text-lg font-bold text-slate-600">
+                {data.lowScore.count} trades
+              </p>
+              <p className="text-[10px] text-slate-500">
+                WR: {data.lowScore.winRate.toFixed(0)}% · PnL:{" "}
+                {data.lowScore.pnl >= 0 ? "+" : ""}$
+                {data.lowScore.pnl.toFixed(2)} · Avg R:{" "}
+                {data.lowScore.avgR.toFixed(2)}
+              </p>
+            </div>
           </div>
-        </div>
-      </GlassCard>
+        </GlassCard>
       </>
 
       {/* ── Session Performance ── */}
       <GlassCard className="p-4">
         <div className="flex items-center gap-2 mb-3">
           <Clock className="size-4 text-teal-500" />
-          <p className="text-xs font-medium text-slate-600">Session Breakdown</p>
+          <p className="text-xs font-medium text-slate-600">
+            Session Breakdown
+          </p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-[11px]">
@@ -437,19 +569,37 @@ export function Layer2DataPanel({
             <tbody>
               {data.perSession.map((s) => (
                 <tr key={s.session} className="border-b border-white/20">
-                  <td className="py-1 pr-2 font-medium text-slate-700 capitalize">{s.session}</td>
+                  <td className="py-1 pr-2 font-medium text-slate-700 capitalize">
+                    {s.session}
+                  </td>
                   <td className="py-1 pr-2">{s.trades}</td>
                   <td className="py-1 pr-2">
-                    <span className={cn("font-medium", s.winRate >= 50 ? "text-emerald-600" : "text-red-500")}>
+                    <span
+                      className={cn(
+                        "font-medium",
+                        s.winRate >= 50 ? "text-emerald-600" : "text-red-500",
+                      )}
+                    >
                       {s.winRate.toFixed(0)}%
                     </span>
                   </td>
-                  <td className={cn("py-1 pr-2 font-medium", s.pnl >= 0 ? "text-emerald-600" : "text-red-500")}>
+                  <td
+                    className={cn(
+                      "py-1 pr-2 font-medium",
+                      s.pnl >= 0 ? "text-emerald-600" : "text-red-500",
+                    )}
+                  >
                     {s.pnl >= 0 ? "+" : ""}${s.pnl.toFixed(2)}
                   </td>
                   <td className="py-1">
-                    <span className={cn("font-medium", s.avgR >= 0 ? "text-emerald-600" : "text-red-500")}>
-                      {s.avgR >= 0 ? "+" : ""}{s.avgR.toFixed(2)}
+                    <span
+                      className={cn(
+                        "font-medium",
+                        s.avgR >= 0 ? "text-emerald-600" : "text-red-500",
+                      )}
+                    >
+                      {s.avgR >= 0 ? "+" : ""}
+                      {s.avgR.toFixed(2)}
                     </span>
                   </td>
                 </tr>
@@ -463,13 +613,15 @@ export function Layer2DataPanel({
       <GlassCard className="p-4">
         <div className="flex items-center gap-2 mb-3">
           <Flame className="size-4 text-red-500" />
-          <p className="text-xs font-medium text-slate-600">Worst Performer — Session × Direction</p>
+          <p className="text-xs font-medium text-slate-600">
+            Worst Performer — Session × Direction
+          </p>
         </div>
         {data.worstSessionDir.length > 0 ? (
           <>
             <p className="text-[11px] text-slate-500 mb-2">
-              The cells below lose money — every other session × side cell is net positive.
-              Worst first.
+              The cells below lose money — every other session × side cell is
+              net positive. Worst first.
             </p>
             <div className="overflow-x-auto">
               <table className="w-full text-[11px]">
@@ -487,25 +639,36 @@ export function Layer2DataPanel({
                   {data.worstSessionDir.map((c, i) => (
                     <tr
                       key={c.session + c.side}
-                      className={"border-b border-white/20" + (i === 0 ? " bg-red-50/60" : "")}
+                      className={
+                        "border-b border-white/20" +
+                        (i === 0 ? " bg-red-50/60" : "")
+                      }
                     >
-                      <td className="py-1 pr-2 font-medium text-slate-700 capitalize">{c.session}</td>
+                      <td className="py-1 pr-2 font-medium text-slate-700 capitalize">
+                        {c.session}
+                      </td>
                       <td className="py-1 pr-2">
                         <span
                           className={cn(
                             "rounded px-1.5 py-0.5 text-[10px] font-bold",
-                            c.side === "LONG" ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700",
+                            c.side === "LONG"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : "bg-rose-100 text-rose-700",
                           )}
                         >
                           {c.side}
                         </span>
                       </td>
                       <td className="py-1 pr-2">{c.trades}</td>
-                      <td className="py-1 pr-2 font-medium text-red-500">{c.winRate.toFixed(0)}%</td>
+                      <td className="py-1 pr-2 font-medium text-red-500">
+                        {c.winRate.toFixed(0)}%
+                      </td>
                       <td className="py-1 pr-2 font-bold text-red-600">
                         {c.pnl >= 0 ? "+" : "−"}${Math.abs(c.pnl).toFixed(2)}
                       </td>
-                      <td className="py-1 font-medium text-red-500">{c.avgR.toFixed(2)}R</td>
+                      <td className="py-1 font-medium text-red-500">
+                        {c.avgR.toFixed(2)}R
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -516,10 +679,11 @@ export function Layer2DataPanel({
           <p className="text-[11px] text-emerald-600">
             No session × side cell is net-negative — the worst cell is{" "}
             <span className="font-semibold capitalize">
-              {data.perSessionDirection[0]?.session} {data.perSessionDirection[0]?.side}
+              {data.perSessionDirection[0]?.session}{" "}
+              {data.perSessionDirection[0]?.side}
             </span>{" "}
-            at {data.perSessionDirection[0]?.pnl >= 0 ? "+" : "−"}
-            ${Math.abs(data.perSessionDirection[0]?.pnl ?? 0).toFixed(2)}.
+            at {data.perSessionDirection[0]?.pnl >= 0 ? "+" : "−"}$
+            {Math.abs(data.perSessionDirection[0]?.pnl ?? 0).toFixed(2)}.
           </p>
         )}
       </GlassCard>
@@ -528,7 +692,9 @@ export function Layer2DataPanel({
       <GlassCard className="p-4">
         <div className="flex items-center gap-2 mb-3">
           <TrendingDown className="size-4 text-rose-500" />
-          <p className="text-xs font-medium text-slate-600">Worst Trades — Top {data.worstTrades.length} Losers</p>
+          <p className="text-xs font-medium text-slate-600">
+            Worst Trades — Top {data.worstTrades.length} Losers
+          </p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-[11px]">
@@ -546,23 +712,33 @@ export function Layer2DataPanel({
             <tbody>
               {data.worstTrades.map((t) => (
                 <tr key={String(t._id)} className="border-b border-white/20">
-                  <td className="py-1 pr-2 font-semibold text-slate-700">{t.coin}</td>
+                  <td className="py-1 pr-2 font-semibold text-slate-700">
+                    {t.coin}
+                  </td>
                   <td className="py-1 pr-2">
                     <span
                       className={cn(
                         "rounded px-1.5 py-0.5 text-[10px] font-bold",
-                        t.type === "LONG" ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700",
+                        t.type === "LONG"
+                          ? "bg-emerald-100 text-emerald-700"
+                          : "bg-rose-100 text-rose-700",
                       )}
                     >
                       {t.type}
                     </span>
                   </td>
-                  <td className="py-1 pr-2 text-slate-500 capitalize">{t.session || "?"}</td>
+                  <td className="py-1 pr-2 text-slate-500 capitalize">
+                    {t.session || "?"}
+                  </td>
                   <td className="py-1 pr-2 font-medium text-red-500">
                     {(t.realizedR ?? 0).toFixed(2)}R
                   </td>
-                  <td className="py-1 pr-2 font-bold text-red-600">−${Math.abs(t.pnlUsd).toFixed(2)}</td>
-                  <td className="py-1 pr-2 text-slate-500">{phtOf(t.entryTime)}</td>
+                  <td className="py-1 pr-2 font-bold text-red-600">
+                    −${Math.abs(t.pnlUsd).toFixed(2)}
+                  </td>
+                  <td className="py-1 pr-2 text-slate-500">
+                    {phtOf(t.entryTime)}
+                  </td>
                   <td className="py-1 text-slate-500">{t.reason || "—"}</td>
                 </tr>
               ))}
@@ -575,7 +751,9 @@ export function Layer2DataPanel({
       <GlassCard className="p-4">
         <div className="flex items-center gap-2 mb-3">
           <TrendingUp className="size-4 text-emerald-500" />
-          <p className="text-xs font-medium text-slate-600">Per-Pair Performance ({data.perPair.length} pairs)</p>
+          <p className="text-xs font-medium text-slate-600">
+            Per-Pair Performance ({data.perPair.length} pairs)
+          </p>
         </div>
         <div className="overflow-x-auto max-h-72 overflow-y-auto">
           <table className="w-full text-[11px]">
@@ -595,7 +773,9 @@ export function Layer2DataPanel({
             <tbody>
               {data.perPair.map((p) => (
                 <tr key={p.coin} className="border-b border-white/20">
-                  <td className="py-1 pr-2 font-semibold text-slate-700">{p.coin}</td>
+                  <td className="py-1 pr-2 font-semibold text-slate-700">
+                    {p.coin}
+                  </td>
                   <td className="py-1 pr-2">{p.trades}</td>
                   <td className="py-1 pr-2">
                     <span className="text-emerald-600">{p.wins}</span>
@@ -603,21 +783,43 @@ export function Layer2DataPanel({
                     <span className="text-red-500">{p.losses}</span>
                   </td>
                   <td className="py-1 pr-2">
-                    <span className={cn("font-medium", p.winRate >= 50 ? "text-emerald-600" : "text-red-500")}>
+                    <span
+                      className={cn(
+                        "font-medium",
+                        p.winRate >= 50 ? "text-emerald-600" : "text-red-500",
+                      )}
+                    >
                       {p.winRate.toFixed(0)}%
                     </span>
                   </td>
-                  <td className={cn("py-1 pr-2 font-medium", p.pnl >= 0 ? "text-emerald-600" : "text-red-500")}>
+                  <td
+                    className={cn(
+                      "py-1 pr-2 font-medium",
+                      p.pnl >= 0 ? "text-emerald-600" : "text-red-500",
+                    )}
+                  >
                     {p.pnl >= 0 ? "+" : ""}${p.pnl.toFixed(2)}
                   </td>
                   <td className="py-1 pr-2">
-                    <span className={cn("font-medium", p.avgR >= 0 ? "text-emerald-600" : "text-red-500")}>
-                      {p.avgR >= 0 ? "+" : ""}{p.avgR.toFixed(2)}
+                    <span
+                      className={cn(
+                        "font-medium",
+                        p.avgR >= 0 ? "text-emerald-600" : "text-red-500",
+                      )}
+                    >
+                      {p.avgR >= 0 ? "+" : ""}
+                      {p.avgR.toFixed(2)}
                     </span>
                   </td>
-                  <td className="py-1 pr-2 text-emerald-600">{p.avgMfe.toFixed(1)}R</td>
-                  <td className="py-1 pr-2 text-slate-500">{p.avgBars.toFixed(0)}b</td>
-                  <td className="py-1 text-slate-500">{p.avgSpread.toFixed(3)}%</td>
+                  <td className="py-1 pr-2 text-emerald-600">
+                    {p.avgMfe.toFixed(1)}R
+                  </td>
+                  <td className="py-1 pr-2 text-slate-500">
+                    {p.avgBars.toFixed(0)}b
+                  </td>
+                  <td className="py-1 text-slate-500">
+                    {p.avgSpread.toFixed(3)}%
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -629,7 +831,9 @@ export function Layer2DataPanel({
       <GlassCard className="p-4">
         <div className="flex items-center gap-2 mb-3">
           <TrendingDown className="size-4 text-red-500" />
-          <p className="text-xs font-medium text-slate-600">Exit Reason Breakdown</p>
+          <p className="text-xs font-medium text-slate-600">
+            Exit Reason Breakdown
+          </p>
         </div>
         <div className="grid grid-cols-3 gap-2">
           {data.perReason.map((r) => (
@@ -637,17 +841,22 @@ export function Layer2DataPanel({
               key={r.reason}
               className={cn(
                 "rounded-lg border px-3 py-2",
-                r.reason === "Take Profit" || r.reason === "Trail Lock" || r.reason === "R-Lock Max"
+                r.reason === "Take Profit" ||
+                  r.reason === "Trail Lock" ||
+                  r.reason === "R-Lock Max"
                   ? "bg-emerald-50/50 border-emerald-200/40"
                   : r.reason === "Stop Loss"
-                  ? "bg-red-50/50 border-red-200/40"
-                  : "bg-slate-50/50 border-slate-200/40",
+                    ? "bg-red-50/50 border-red-200/40"
+                    : "bg-slate-50/50 border-slate-200/40",
               )}
             >
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{r.reason}</p>
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                {r.reason}
+              </p>
               <p className="text-lg font-bold text-slate-700">{r.count}</p>
               <p className="text-[10px] text-slate-500">
-                WR: {r.winRate.toFixed(0)}% · PnL: {r.pnl >= 0 ? "+" : ""}${r.pnl.toFixed(2)} · Avg R: {r.avgR.toFixed(2)}
+                WR: {r.winRate.toFixed(0)}% · PnL: {r.pnl >= 0 ? "+" : ""}$
+                {r.pnl.toFixed(2)} · Avg R: {r.avgR.toFixed(2)}
               </p>
             </div>
           ))}
@@ -657,14 +866,24 @@ export function Layer2DataPanel({
       {/* ── Duration Buckets ── */}
       {data.perDuration.length > 0 && (
         <GlassCard className="p-4">
-          <p className="text-xs font-medium text-slate-600 mb-2">Duration Distribution</p>
+          <p className="text-xs font-medium text-slate-600 mb-2">
+            Duration Distribution
+          </p>
           <div className="grid grid-cols-3 gap-2">
             {data.perDuration.map((d) => (
-              <div key={d.bucket} className="rounded-lg bg-white/40 border border-white/50 px-3 py-2">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{d.bucket}</p>
-                <p className="text-lg font-bold text-slate-700">{d.count} trades</p>
+              <div
+                key={d.bucket}
+                className="rounded-lg bg-white/40 border border-white/50 px-3 py-2"
+              >
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  {d.bucket}
+                </p>
+                <p className="text-lg font-bold text-slate-700">
+                  {d.count} trades
+                </p>
                 <p className="text-[10px] text-slate-500">
-                  WR: {d.winRate.toFixed(0)}% · PnL: {d.pnl >= 0 ? "+" : ""}${d.pnl.toFixed(2)}
+                  WR: {d.winRate.toFixed(0)}% · PnL: {d.pnl >= 0 ? "+" : ""}$
+                  {d.pnl.toFixed(2)}
                 </p>
               </div>
             ))}
@@ -676,10 +895,14 @@ export function Layer2DataPanel({
       <GlassCard className="p-4">
         <div className="flex items-center gap-2 mb-1">
           <Flame className="size-4 text-amber-500" />
-          <p className="text-xs font-medium text-slate-600">Depth Churn at Entry</p>
+          <p className="text-xs font-medium text-slate-600">
+            Depth Churn at Entry
+          </p>
         </div>
         <p className="text-[10px] text-slate-400 mb-3">
-          Cancel-to-trade stress gauge on the visible book. Low ratio = book exists to trade; high ratio = book exists to be seen (quote flicker / spoof-style repainting).
+          Cancel-to-trade stress gauge on the visible book. Low ratio = book
+          exists to trade; high ratio = book exists to be seen (quote flicker /
+          spoof-style repainting).
         </p>
         <div className="overflow-x-auto">
           <table className="w-full text-[11px]">
@@ -697,18 +920,46 @@ export function Layer2DataPanel({
               {data.perChurn.map((c) => (
                 <tr key={c.label} className="border-b border-white/20">
                   <td className="py-1 pr-2">
-                    <span className="font-semibold text-slate-700">{c.label}</span>
+                    <span className="font-semibold text-slate-700">
+                      {c.label}
+                    </span>
                     <span className="ml-1 text-slate-400">({c.hint})</span>
                   </td>
                   <td className="py-1 pr-2 text-slate-600">{c.count}</td>
-                  <td className="py-1 pr-2 text-slate-600">{c.count ? `${c.winRate.toFixed(0)}%` : "—"}</td>
-                  <td className={cn("py-1 pr-2 font-medium", c.count === 0 ? "text-slate-400" : c.pnl >= 0 ? "text-emerald-600" : "text-red-500")}>
-                    {c.count === 0 ? "—" : `${c.pnl >= 0 ? "+" : "−"}$${Math.abs(c.pnl).toFixed(2)}`}
+                  <td className="py-1 pr-2 text-slate-600">
+                    {c.count ? `${c.winRate.toFixed(0)}%` : "—"}
                   </td>
-                  <td className={cn("py-1 pr-2", c.count === 0 ? "text-slate-400" : c.avgR >= 0 ? "text-emerald-600" : "text-red-500")}>
-                    {c.count === 0 ? "—" : `${c.avgR >= 0 ? "+" : ""}${c.avgR.toFixed(2)}R`}
+                  <td
+                    className={cn(
+                      "py-1 pr-2 font-medium",
+                      c.count === 0
+                        ? "text-slate-400"
+                        : c.pnl >= 0
+                          ? "text-emerald-600"
+                          : "text-red-500",
+                    )}
+                  >
+                    {c.count === 0
+                      ? "—"
+                      : `${c.pnl >= 0 ? "+" : "−"}$${Math.abs(c.pnl).toFixed(2)}`}
                   </td>
-                  <td className="py-1 text-slate-500">{c.count ? `${(c.avgChurnPct * 100).toFixed(0)}%` : "—"}</td>
+                  <td
+                    className={cn(
+                      "py-1 pr-2",
+                      c.count === 0
+                        ? "text-slate-400"
+                        : c.avgR >= 0
+                          ? "text-emerald-600"
+                          : "text-red-500",
+                    )}
+                  >
+                    {c.count === 0
+                      ? "—"
+                      : `${c.avgR >= 0 ? "+" : ""}${c.avgR.toFixed(2)}R`}
+                  </td>
+                  <td className="py-1 text-slate-500">
+                    {c.count ? `${(c.avgChurnPct * 100).toFixed(0)}%` : "—"}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -718,13 +969,35 @@ export function Layer2DataPanel({
 
       {/* ── Enrichment Coverage ── */}
       <GlassCard className="p-4">
-        <p className="text-xs font-medium text-slate-600 mb-2">Enrichment Data Coverage</p>
+        <p className="text-xs font-medium text-slate-600 mb-2">
+          Enrichment Data Coverage
+        </p>
         <div className="grid grid-cols-5 gap-2">
-          <CoverageBar label="MFE/MAE" have={data.enrichmentCoverage.mfe} total={data.enrichmentCoverage.total} />
-          <CoverageBar label="Fees" have={data.enrichmentCoverage.fees} total={data.enrichmentCoverage.total} />
-          <CoverageBar label="Funding" have={data.enrichmentCoverage.funding} total={data.enrichmentCoverage.total} />
-          <CoverageBar label="BTC Move" have={data.enrichmentCoverage.btc} total={data.enrichmentCoverage.total} />
-          <CoverageBar label="Churn" have={data.enrichmentCoverage.churn} total={data.enrichmentCoverage.total} />
+          <CoverageBar
+            label="MFE/MAE"
+            have={data.enrichmentCoverage.mfe}
+            total={data.enrichmentCoverage.total}
+          />
+          <CoverageBar
+            label="Fees"
+            have={data.enrichmentCoverage.fees}
+            total={data.enrichmentCoverage.total}
+          />
+          <CoverageBar
+            label="Funding"
+            have={data.enrichmentCoverage.funding}
+            total={data.enrichmentCoverage.total}
+          />
+          <CoverageBar
+            label="BTC Move"
+            have={data.enrichmentCoverage.btc}
+            total={data.enrichmentCoverage.total}
+          />
+          <CoverageBar
+            label="Churn"
+            have={data.enrichmentCoverage.churn}
+            total={data.enrichmentCoverage.total}
+          />
         </div>
       </GlassCard>
     </div>
@@ -746,15 +1019,17 @@ function Stat({
     color === "green"
       ? "text-emerald-600"
       : color === "red"
-      ? "text-red-500"
-      : color === "amber"
-      ? "text-amber-600"
-      : color === "slate"
-      ? "text-slate-500"
-      : "text-slate-700";
+        ? "text-red-500"
+        : color === "amber"
+          ? "text-amber-600"
+          : color === "slate"
+            ? "text-slate-500"
+            : "text-slate-700";
   return (
     <div className="rounded-lg bg-white/40 border border-white/50 px-2 py-1.5">
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+        {label}
+      </p>
       <p className={cn("text-sm font-bold", colorClass)}>{value}</p>
     </div>
   );
@@ -777,7 +1052,10 @@ function SideCard({
   };
   color: "emerald" | "rose";
 }) {
-  const bg = color === "emerald" ? "bg-emerald-50/50 border-emerald-200/40" : "bg-rose-50/50 border-rose-200/40";
+  const bg =
+    color === "emerald"
+      ? "bg-emerald-50/50 border-emerald-200/40"
+      : "bg-rose-50/50 border-rose-200/40";
   const txt = color === "emerald" ? "text-emerald-700" : "text-rose-600";
   return (
     <div className={cn("rounded-lg border px-3 py-2", bg)}>
@@ -785,8 +1063,14 @@ function SideCard({
       <p className="text-[10px] text-slate-500">
         {stats.count} trades · WR: {stats.winRate.toFixed(0)}%
       </p>
-      <p className={cn("text-sm font-bold", stats.pnl >= 0 ? "text-emerald-600" : "text-red-500")}>
-        {stats.pnl >= 0 ? "+" : ""}${stats.pnl.toFixed(2)} · Avg R: {stats.avgR.toFixed(2)}
+      <p
+        className={cn(
+          "text-sm font-bold",
+          stats.pnl >= 0 ? "text-emerald-600" : "text-red-500",
+        )}
+      >
+        {stats.pnl >= 0 ? "+" : ""}${stats.pnl.toFixed(2)} · Avg R:{" "}
+        {stats.avgR.toFixed(2)}
       </p>
       <p className="text-[10px] text-slate-500">
         MFE: {stats.avgMfe.toFixed(1)}R · MAE: {stats.avgMae.toFixed(1)}R
@@ -807,11 +1091,22 @@ function CoverageBar({
   const pct = total > 0 ? (have / total) * 100 : 0;
   return (
     <div className="rounded-lg bg-white/40 border border-white/50 px-3 py-2">
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
-      <p className="text-sm font-bold text-slate-700">{have}/{total}</p>
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+        {label}
+      </p>
+      <p className="text-sm font-bold text-slate-700">
+        {have}/{total}
+      </p>
       <div className="mt-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
         <div
-          className={cn("h-full rounded-full transition-all", pct >= 80 ? "bg-emerald-400" : pct >= 50 ? "bg-amber-400" : "bg-red-400")}
+          className={cn(
+            "h-full rounded-full transition-all",
+            pct >= 80
+              ? "bg-emerald-400"
+              : pct >= 50
+                ? "bg-amber-400"
+                : "bg-red-400",
+          )}
           style={{ width: `${pct}%` }}
         />
       </div>
