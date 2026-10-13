@@ -28,6 +28,7 @@ import {
   shortMrUtcDayKey,
   shortMrExitReason,
   shortMrFundingCashflow,
+  shortMrStopBreach,
   shortMrNetRewardRisk,
   shortMrStopPct,
   shortMrThresholds,
@@ -592,21 +593,41 @@ export const resolveShortMeanReversionExits = action({
           /* stop/target/time checks below still apply; retry next poll */
         }
       }
-      const reason = shortMrExitReason({
+      // A short's stop is hit by upward spikes, which a 5-minute spot poll can
+      // miss. Use the highest high of the last two closed 5m bars (the gap since
+      // the previous poll) so a wick through the stop is caught, and fill at that
+      // high (the worse, conservative price) instead of the polled price.
+      let recentHighs: number[] = [];
+      try {
+        const recent5m = await fetchKlines(trade.coin, "5m", 2, now);
+        recentHighs = recent5m.map((bar) => Number(bar.high));
+      } catch {
+        /* polled price alone still checks the stop; retry next poll */
+      }
+      const breach = shortMrStopBreach({
         price,
+        recentHighs,
         stopPrice: trade.slPrice,
-        targetPrice: trade.tpPrice,
-        rsi7,
-        entryTime: trade.entryTime,
-        now,
-        coin: trade.coin,
       });
+      const stopHit = breach.hit;
+      const stopBreachPrice = breach.fillPrice;
+      const reason = stopHit
+        ? "Stop Loss"
+        : shortMrExitReason({
+            price,
+            stopPrice: trade.slPrice,
+            targetPrice: trade.tpPrice,
+            rsi7,
+            entryTime: trade.entryTime,
+            now,
+            coin: trade.coin,
+          });
       if (!reason) continue;
       const didClose = await ctx.runAction(
         internal.paperTrading.closeShortMeanReversionBookTrade,
         {
           id: trade._id,
-          exitPrice: price,
+          exitPrice: stopHit ? stopBreachPrice : price,
           exitTime: now,
           reason,
         },

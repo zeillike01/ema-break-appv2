@@ -20,6 +20,7 @@ import {
   shortMrFundingCashflow,
   shortMrExitReason,
   shortMrNetRewardRisk,
+  shortMrStopBreach,
   shortMrStopPct,
   shortMrThresholds,
 } from "../short-mean-reversion";
@@ -212,6 +213,43 @@ describe("short-only mean reversion rules", () => {
   it("applies cost-aware reward/risk and 0.5% risk / 3x notional cap", () => {
     expect(shortMrNetRewardRisk(100, 96.8, 2, 5)).toBeGreaterThan(1.25);
     expect(shortMrNetRewardRisk(100, 99, 2, 15)).toBeLessThan(1.25);
+    // Exit slippage is counted once (5 bps = 0.05%). The entry price already
+    // includes entry slippage, so it must not be subtracted again.
+    const rrNoSlip = shortMrNetRewardRisk(100, 96.8, 2, 0);
+    const rrSlip = shortMrNetRewardRisk(100, 96.8, 2, 5);
+    expect(rrNoSlip).toBeGreaterThan(rrSlip);
+    expect(rrNoSlip - rrSlip).toBeLessThan(0.2);
+  });
+
+  it("catches a stop breached by an upward wick between polls", () => {
+    // Polled price is safely below the 102 stop, but a 5m bar wicked to 102.5.
+    const wick = shortMrStopBreach({
+      price: 100,
+      recentHighs: [101, 102.5],
+      stopPrice: 102,
+    });
+    expect(wick.hit).toBe(true);
+    expect(wick.fillPrice).toBe(102.5);
+    // No wick and polled price below stop: no breach, fill is the polled price.
+    const calm = shortMrStopBreach({
+      price: 100,
+      recentHighs: [100.5, 101],
+      stopPrice: 102,
+    });
+    expect(calm.hit).toBe(false);
+    expect(calm.fillPrice).toBe(101);
+    // Polled price above stop is a breach even with no kline data.
+    expect(
+      shortMrStopBreach({ price: 102.2, recentHighs: [], stopPrice: 102 }).hit,
+    ).toBe(true);
+    // Non-finite highs are ignored.
+    expect(
+      shortMrStopBreach({
+        price: 100,
+        recentHighs: [Number.NaN],
+        stopPrice: 102,
+      }).hit,
+    ).toBe(false);
     const qty = shortMrEntrySize(1000, 100, 1);
     expect(qty * 100).toBeLessThanOrEqual(3000);
     expect(qty * 100 * 0.01).toBeLessThanOrEqual(5);

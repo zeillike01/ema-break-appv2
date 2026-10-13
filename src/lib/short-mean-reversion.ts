@@ -386,7 +386,11 @@ export function shortMrExitFill(
   return rawPrice > 0 ? rawPrice * (exitIsMaker ? 1 : 1 + 5 / 10_000) : 0;
 }
 
-/** Negative funding cashflow is income to the short; positive is a cost. */
+/**
+ * Returns the funding COST to the short (subtract it from PnL). Positive funding
+ * (longs pay shorts) gives a negative cost, i.e. income to the short; negative
+ * funding is a positive cost.
+ */
 export function shortMrFundingCashflow(input: {
   notional: number;
   entryRate: number;
@@ -408,15 +412,19 @@ export function shortMrFundingCashflow(input: {
   return -input.entryRate * input.notional * windows;
 }
 
+/**
+ * `entry` is already the slippage-adjusted fill, so only the exit-side slippage
+ * is charged here (not again on entry).
+ */
 export function shortMrNetRewardRisk(
   entry: number,
   target: number,
   stopPct: number,
-  slippageBps: number,
+  exitSlippageBps: number,
 ): number {
   if (!(entry > target) || !(stopPct > 0)) return 0;
   const roundTripFrictionPct =
-    2 * SHORT_MR_DEFAULTS.feePctPerSide + (2 * slippageBps) / 100;
+    2 * SHORT_MR_DEFAULTS.feePctPerSide + exitSlippageBps / 100;
   const netRewardPct = ((entry - target) / entry) * 100 - roundTripFrictionPct;
   const riskPct = stopPct + roundTripFrictionPct;
   return riskPct > 0 ? netRewardPct / riskPct : 0;
@@ -435,6 +443,23 @@ export function shortMrEntrySize(
     (balance * SHORT_MR_DEFAULTS.riskPct) / ((entry * riskCostPct) / 100);
   const maxNotionalSized = (balance * SHORT_MR_DEFAULTS.maxLeverage) / entry;
   return Math.min(riskSized, maxNotionalSized);
+}
+
+/**
+ * Stop check for a short. Upward spikes between polls can breach the stop
+ * without the polled price showing it, so the worst (highest) of the polled
+ * price and recent bar highs decides the breach, and that high is the fill.
+ */
+export function shortMrStopBreach(input: {
+  price: number;
+  recentHighs: number[];
+  stopPrice: number;
+}): { hit: boolean; fillPrice: number } {
+  const worst = Math.max(
+    input.price,
+    ...input.recentHighs.filter((h) => Number.isFinite(h) && h > 0),
+  );
+  return { hit: worst >= input.stopPrice, fillPrice: worst };
 }
 
 export function shortMrExitReason(input: {
