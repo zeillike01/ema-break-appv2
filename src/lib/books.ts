@@ -40,5 +40,8 @@ export const LAYER2_BOOK = "layer2";
  */
 export const A_PLUS_BOOK = "aplus";
 
+/** Independent paper-only MEXC pump-reversal short book. */
+export const SHORT_MEAN_REVERSION_BOOK = "short-mean-reversion";
+
 /** Every book that maintains its own bookStats doc (see foldBookStats). */
-export const STATS_BOOKS: readonly string[] = [LAYER2_BOOK, A_PLUS_BOOK];
+export const STATS_BOOKS: readonly string[] = [LAYER2_BOOK, A_PLUS_BOOK, SHORT_MEAN_REVERSION_BOOK];

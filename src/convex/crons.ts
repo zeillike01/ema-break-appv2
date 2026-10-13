@@ -222,6 +222,22 @@ if (CRONS_ENABLED) {
     {},
   );
 
+  // Independent short-only mean-reversion paper book: separate ledger/account,
+  // same tracked coin universe, and own 15m entry + 5m exit loops. It is paused
+  // by default and never places exchange orders.
+  crons.cron(
+    "short-mean-reversion-paper",
+    "6,21,36,51 * * * *",
+    api.shortMeanReversion.shortMeanReversionTick,
+    { cron: true },
+  );
+  crons.cron(
+    "short-mean-reversion-exit",
+    "2,7,12,17,22,27,32,37,42,47,52,57 * * * *",
+    api.shortMeanReversion.resolveShortMeanReversionExits,
+    { cron: true },
+  );
+
   // ── HTF ADVISOR (2026-09-08) ──
   // 4H divergence / volume-exhaustion layer read by strategyTick. Bar-
   // ALIGNED to the 4H close (1 min after 00/04/08/12/16/20 UTC) — every

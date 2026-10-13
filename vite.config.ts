@@ -4,6 +4,8 @@ import react from "@vitejs/plugin-react";
 import path from "path";
 import { defineConfig } from "vite";
 
+const PREVIEW_HOST = "pv-755967619231-dec099b8-cb0e-4263-b30a-70e6c35a0a81.style.dev";
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), vlyPlugin(), tailwindcss()],
@@ -94,5 +96,16 @@ export default defineConfig({
     port: 5173,
     // HMR must stay disabled (Freebuff managed preview).
     hmr: false,
+    // Allow the exact persistent preview hostname only; do not open a blanket
+    // allowlist via true or a broad style.dev wildcard.
+    allowedHosts: [PREVIEW_HOST],
+  },
+  // Serve the already-built app from dist through the persistent preview.
+  preview: {
+    host: true,
+    port: 3000,
+    strictPort: true,
+    // Preview mode has its own host-validation middleware.
+    allowedHosts: [PREVIEW_HOST],
   },
 });

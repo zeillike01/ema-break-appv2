@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
+import { ShortMeanReversionPanel } from "@/components/ShortMeanReversionPanel";
 import { DisplacementBoard } from "@/components/DisplacementBoard";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { cn } from "@/lib/utils";
-import { Brain, Target } from "lucide-react";
+import { Brain, Target, TrendingDown } from "lucide-react";
 
 /**
  * Dashboard — the paper workspace ("/dashboard", protected).
@@ -26,6 +27,12 @@ const BOOKS = [
     label: "Layer 2",
     hint: "EMA momentum + flow",
     icon: Brain,
+  },
+  {
+    key: "short-mr",
+    label: "Short Reversion",
+    hint: "Pump reversal · short only",
+    icon: TrendingDown,
   },
   {
     key: "displacement",
@@ -53,7 +60,7 @@ export default function Dashboard() {
         <WorkspaceHeader
           accent="paper"
           title="Paper Workspace"
-          subtitle="Two independent simulated books on real MEXC futures prices — no funds at risk"
+          subtitle="Independent simulated strategy books on live MEXC futures prices — no exchange orders"
         />
 
         {/* Book switcher — both books run side by side on the backend; this only
@@ -84,7 +91,11 @@ export default function Dashboard() {
           })}
         </div>
 
-        {book === "displacement" ? (
+        {book === "short-mr" ? (
+          <InlineErrorBoundary label="Short mean-reversion paper book">
+            <ShortMeanReversionPanel />
+          </InlineErrorBoundary>
+        ) : book === "displacement" ? (
           /* The diagnostics surface gets the full stage — the layer2 config
              rail would be noise on it, and it is not wired into an engine. */
           <InlineErrorBoundary label="Displacement board">

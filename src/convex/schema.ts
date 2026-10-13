@@ -34,26 +34,36 @@ const schema = defineSchema(
 
     // Paper trading account (MEXC live data, simulated funds — single shared record)
     paperAccount: defineTable({
-      name: v.string(),            // "main"
-      balance: v.number(),         // realized balance, starts at 300
-      startBalance: v.number(),    // 300
-      enabled: v.boolean(),        // scan loop on/off
+      name: v.string(), // "main"
+      balance: v.number(), // realized balance, starts at 300
+      startBalance: v.number(), // 300
+      enabled: v.boolean(), // scan loop on/off
       pairs: v.optional(v.array(v.string())),
       lastSignalTimes: v.optional(v.record(v.string(), v.number())),
+      cooldownUntil: v.optional(v.record(v.string(), v.number())),
+      // Short mean-reversion's BTC bull filter is stable for a closed 4h bar;
+      // cache its decision on this book's account to avoid re-fetching 240 bars every 15m.
+      shortMrBtcRegimeBarClose: v.optional(v.number()),
+      shortMrBtcExtremeBull: v.optional(v.boolean()),
+      // Last completed 15m candle whose RSI exit check ran, keyed by coin.
+      shortMrRsiBarClose: v.optional(v.record(v.string(), v.number())),
+      shortMrRsiValue: v.optional(v.record(v.string(), v.number())),
+      shortMrDailyPnlDay: v.optional(v.string()),
+      shortMrDailyRealizedPnl: v.optional(v.number()),
       lastScanTime: v.optional(v.number()),
       lastScanResult: v.optional(v.string()),
       totalScans: v.optional(v.number()),
       lastScanBarClose: v.optional(v.number()), // closeTime of newest 15m bar the main scan has processed (bar-gated scanning)
-      scansToday: v.optional(v.number()),       // usage meter: scans since scansDate (UTC day)
-      scansDate: v.optional(v.string()),        // usage meter: "2026-08-26" style day key
-      fastScanUntil: v.optional(v.number()),   // scan every tick while a signal awaits confirmation
+      scansToday: v.optional(v.number()), // usage meter: scans since scansDate (UTC day)
+      scansDate: v.optional(v.string()), // usage meter: "2026-08-26" style day key
+      fastScanUntil: v.optional(v.number()), // scan every tick while a signal awaits confirmation
       pendingSignals: v.optional(v.record(v.string(), v.number())), // pair → signal time awaiting 3m EMA 31 break
       pendingDirections: v.optional(v.record(v.string(), v.string())), // pair → LONG/SHORT direction of pending signal
-      scanLockUntil: v.optional(v.number()),   // prevents overlapping scans (cron tick + manual button)
-      enabledSince: v.optional(v.number()),    // when the current run started (ms epoch)
-      totalEnabledMs: v.optional(v.number()),  // accumulated bot runtime across all runs
-      firstEnabledAt: v.optional(v.number()),  // very first time the bot was started
-      strategyVersion: v.optional(v.string()),  // "reversal-v1" = new config active
+      scanLockUntil: v.optional(v.number()), // prevents overlapping scans (cron tick + manual button)
+      enabledSince: v.optional(v.number()), // when the current run started (ms epoch)
+      totalEnabledMs: v.optional(v.number()), // accumulated bot runtime across all runs
+      firstEnabledAt: v.optional(v.number()), // very first time the bot was started
+      strategyVersion: v.optional(v.string()), // "reversal-v1" = new config active
       // RSI wick-guard (2026-09-09, longs only): block LONG when 15m RSI(7)
       // on the signal candle exceeds maxRsiLong. See layer2-signal.ts.
       rsiLongGuard: v.optional(v.boolean()),
@@ -69,7 +79,7 @@ const schema = defineSchema(
     // were removed 2026-09; their rows were purged via mining.purgeRemovedBooks.
     paperTrades: defineTable({
       coin: v.string(),
-      type: v.string(),            // "LONG" | "SHORT"
+      type: v.string(), // "LONG" | "SHORT"
       // Decision-time momentum scores (2026-09-26: declared properly). These
       // have been written on every entry since the scores existed, but were
       // never declared here — so they persisted untyped and every read needed
@@ -87,10 +97,10 @@ const schema = defineSchema(
       // takeProfitPct) so the exit tick never needs a config read and a trade
       // always closes under the policy it was opened with. `trailStartR`
       // undefined/<= 0 = no lock (fixed TP, previous behaviour).
-      trailStartR: v.optional(v.number()),    // R multiple where locking starts
-      trailStepR: v.optional(v.number()),     // ratchet step in R
-      trailMaxR: v.optional(v.number()),      // full-exit level in R
-      trailPeakR: v.optional(v.number()),     // best R multiple reached since entry
+      trailStartR: v.optional(v.number()), // R multiple where locking starts
+      trailStepR: v.optional(v.number()), // ratchet step in R
+      trailMaxR: v.optional(v.number()), // full-exit level in R
+      trailPeakR: v.optional(v.number()), // best R multiple reached since entry
       trailLockPrice: v.optional(v.number()), // current locked exit price (0 = not locked yet)
       // Newest closed 5m bar incorporated by the paper R-lock replay.
       trailReplayCursor: v.optional(v.number()),
@@ -102,7 +112,7 @@ const schema = defineSchema(
       // The numbers are NOT altered — this only makes the impossibility visible
       // at the moment it happens. See detectAttributionAnomaly in live-math.ts.
       attributionAnomaly: v.optional(v.string()),
-      status: v.string(),          // "open" | "closed"
+      status: v.string(), // "open" | "closed"
       entryTime: v.number(),
       // Signal timeline (delay audit):
       //   signalTime  = 15m break-bar close (when the reversal signal fired)
@@ -110,23 +120,23 @@ const schema = defineSchema(
       //   confirmedAt = wall-clock ms when the bot actually placed the trade
       //   delay       = confirmedAt - signalTime (0 if confirmed on first scan)
       signalTime: v.optional(v.number()),
-      signalPrice: v.optional(v.number()),   // price at signal time (for slippage calc)
+      signalPrice: v.optional(v.number()), // price at signal time (for slippage calc)
       confirmedAt: v.optional(v.number()),
-      variant: v.optional(v.string()),   // e.g. "reversal-v1" | "sweep-v1"
-      book: v.optional(v.string()),      // "layer2" — the EMA momentum strategy book
+      variant: v.optional(v.string()), // e.g. "reversal-v1" | "sweep-v1"
+      book: v.optional(v.string()), // "layer2" — the EMA momentum strategy book
       exitPrice: v.optional(v.number()),
       exitTime: v.optional(v.number()),
       pnlUsd: v.optional(v.number()),
       pnlPercent: v.optional(v.number()),
       reason: v.optional(v.string()), // "Take Profit" | "Stop Loss"
       // ── Regime/context tags for live-data tuning (captured at entry) ──
-      session: v.optional(v.string()),   // "asia" | "london" | "ldn-ny" | "ny" | "late"
-      regime: v.optional(v.string()),    // "trend-up" | "trend-down" | "chop" (4H EMA50 slope)
-      volPct: v.optional(v.number()),    // 15m ATR(14) as % of price at signal
+      session: v.optional(v.string()), // "asia" | "london" | "ldn-ny" | "ny" | "late"
+      regime: v.optional(v.string()), // "trend-up" | "trend-down" | "chop" (4H EMA50 slope)
+      volPct: v.optional(v.number()), // 15m ATR(14) as % of price at signal
       spreadPct: v.optional(v.number()), // MEXC bid/ask spread % at entry fill
       // Excursion profile at close (retrace tuning data):
-      mfeR: v.optional(v.number()),      // max favorable excursion in R (best R reached)
-      maeR: v.optional(v.number()),      // max adverse excursion in R (worst pullback)
+      mfeR: v.optional(v.number()), // max favorable excursion in R (best R reached)
+      maeR: v.optional(v.number()), // max adverse excursion in R (worst pullback)
       // ── Shadow leg (alternative EXIT policy, tracked on this same row) ──
       // The live book runs one fixed bracket. A shadow leg replays a different
       // exit policy over the SAME entry so the two can be compared without a
@@ -139,44 +149,50 @@ const schema = defineSchema(
       // the real TP, so a leg legitimately outlives the position it shadows).
       // Convex omits docs lacking an indexed field, which is what makes the
       // index double as the "pending" filter. See lib/shadow-book.ts.
-      shadowOpen: v.optional(v.number()),          // 1 while pending; removed on resolution
-      shadowTp1At: v.optional(v.number()),         // ms the first target filled
-      shadowBankedR: v.optional(v.number()),       // R banked by the scaled-out portion
+      shadowOpen: v.optional(v.number()), // 1 while pending; removed on resolution
+      shadowTp1At: v.optional(v.number()), // ms the first target filled
+      shadowBankedR: v.optional(v.number()), // R banked by the scaled-out portion
       shadowResolvedAt: v.optional(v.number()),
-      shadowExitReason: v.optional(v.string()),    // see ShadowExitReason
-      shadowR: v.optional(v.number()),             // final total R for the policy
+      shadowExitReason: v.optional(v.string()), // see ShadowExitReason
+      shadowR: v.optional(v.number()), // final total R for the policy
       // ── Tier 1 enrichment (logged at entry for mining) ──
-      volRatioAtEntry: v.optional(v.number()),   // volume spike magnitude (bar vol / 20-SMA)
-      atrPctAtEntry: v.optional(v.number()),     // ATR(14) as % of price at entry (raw volatility)
-      adx14_1h: v.optional(v.number()),          // Wilder's ADX(14) on 1H at entry (trend strength)
-      btcTrendAtEntry: v.optional(v.string()),   // "up" | "down" | "chop" — BTC 1h EMA slope
-      btcChange1h: v.optional(v.number()),       // BTC 1h % change at entry time
-      btcSlopeRaw: v.optional(v.number()),      // raw EMA20 slope (for re-deriving percentile buckets)
-      dayOfWeek: v.optional(v.number()),          // 0=Sun … 6=Sat (UTC)
+      volRatioAtEntry: v.optional(v.number()), // volume spike magnitude (bar vol / 20-SMA)
+      atrPctAtEntry: v.optional(v.number()), // ATR(14) as % of price at entry (raw volatility)
+      adx14_1h: v.optional(v.number()), // Wilder's ADX(14) on 1H at entry (trend strength)
+      btcTrendAtEntry: v.optional(v.string()), // "up" | "down" | "chop" — BTC 1h EMA slope
+      btcChange1h: v.optional(v.number()), // BTC 1h % change at entry time
+      btcSlopeRaw: v.optional(v.number()), // raw EMA20 slope (for re-deriving percentile buckets)
+      dayOfWeek: v.optional(v.number()), // 0=Sun … 6=Sat (UTC)
       // ── Tier 1 enrichment (logged at close) ──
-      realizedR: v.optional(v.number()),          // actual R-multiple at exit
-      barsHeld: v.optional(v.number()),           // 15m bars held before exit
+      realizedR: v.optional(v.number()), // actual R-multiple at exit
+      barsHeld: v.optional(v.number()), // 15m bars held before exit
       // ── Tier 1b: execution quality (logged at close) ──
-      entrySlippageBps: v.optional(v.number()),  // entry price vs signal price in bps
-      timeToMfe: v.optional(v.number()),          // bars to reach peak favorable excursion
-      timeToMae: v.optional(v.number()),          // bars to reach peak adverse excursion
-      totalFeesUsd: v.optional(v.number()),       // total trading fees in USD
-      fundingCostUsd: v.optional(v.number()),     // funding cost paid in USD
+      entrySlippageBps: v.optional(v.number()), // entry price vs signal price in bps
+      timeToMfe: v.optional(v.number()), // bars to reach peak favorable excursion
+      timeToMae: v.optional(v.number()), // bars to reach peak adverse excursion
+      totalFeesUsd: v.optional(v.number()), // total trading fees in USD
+      fundingCostUsd: v.optional(v.number()), // funding cost paid in USD
       // ── Tier 2: multi-timeframe confluence (logged at entry) ──
-      htfEma20_4h: v.optional(v.number()),       // 4H EMA20 value at entry
-      htfEma50_4h: v.optional(v.number()),       // 4H EMA50 value at entry
-      htfTrend1h: v.optional(v.string()),         // "up" | "down" | "flat" — 1H EMA slope
-      htfVol4h: v.optional(v.number()),           // 4H volume at entry bar
-      htfVol4hAvg: v.optional(v.number()),        // 4H 20-bar volume average
-      distToSwingSr: v.optional(v.number()),      // distance % to nearest swing S/R level
+      htfEma20_4h: v.optional(v.number()), // 4H EMA20 value at entry
+      htfEma50_4h: v.optional(v.number()), // 4H EMA50 value at entry
+      htfTrend1h: v.optional(v.string()), // "up" | "down" | "flat" — 1H EMA slope
+      htfVol4h: v.optional(v.number()), // 4H volume at entry bar
+      htfVol4hAvg: v.optional(v.number()), // 4H 20-bar volume average
+      distToSwingSr: v.optional(v.number()), // distance % to nearest swing S/R level
       // ── Tier 3: market microstructure (logged at entry) ──
-      fundingRate: v.optional(v.number()),        // perpetual funding rate at entry
+      fundingRate: v.optional(v.number()), // perpetual funding rate at entry
+      // Decision-time short mean-reversion indicators (only this variant writes them).
+      shortMrRsi7: v.optional(v.number()),
+      shortMrRsi14: v.optional(v.number()),
+      shortMrUpperBand: v.optional(v.number()),
+      shortMrMiddleBand: v.optional(v.number()),
+      shortMrVolumeRatio: v.optional(v.number()),
       // OI (2026-09-09): openInterestDelta = true % change vs the Layer-1
       // tick ~4h ago (from the tick OI series); oiAtEntry = raw holdVol.
       openInterestDelta: v.optional(v.number()),
       oiAtEntry: v.optional(v.number()),
-      bidAskImbalance: v.optional(v.number()),    // bid volume / (bid+ask) ratio 0-1
-      liquidationProx: v.optional(v.number()),    // distance % to nearest liquidation cluster
+      bidAskImbalance: v.optional(v.number()), // bid volume / (bid+ask) ratio 0-1
+      liquidationProx: v.optional(v.number()), // distance % to nearest liquidation cluster
       // DEPTH CHURN at entry (2026-09-16, cancel-to-trade stress gauge):
       // book rewritten-fraction + churned÷traded in the ~5-min window before
       // the entry, and the traded notional that window (context: thin-tape
@@ -196,20 +212,20 @@ const schema = defineSchema(
       churnRatioAtExit: v.optional(v.number()),
       churnTradedUsdAtExit: v.optional(v.number()),
       // ── Tier 4: portfolio risk (logged at entry) ──
-      consecutiveStreak: v.optional(v.number()),  // +N = N consecutive wins, -N = N losses
-      drawdownPct: v.optional(v.number()),        // current drawdown % from equity peak
-      portfolioHeat: v.optional(v.number()),      // concurrent open positions at entry
-      rollingWr20: v.optional(v.number()),        // win rate over last 20 closed trades
+      consecutiveStreak: v.optional(v.number()), // +N = N consecutive wins, -N = N losses
+      drawdownPct: v.optional(v.number()), // current drawdown % from equity peak
+      portfolioHeat: v.optional(v.number()), // concurrent open positions at entry
+      rollingWr20: v.optional(v.number()), // win rate over last 20 closed trades
       // ── Tier 5: strategy-agnostic analytics (logged at close) ──
-      durationBucket: v.optional(v.string()),    // "fast" (<4 bars) | "medium" (4-16) | "slow" (>16)
-      volAtEntry: v.optional(v.number()),        // ATR(14) at entry as % of price
-      volAtExit: v.optional(v.number()),         // ATR(14) at exit as % of price
-      volDelta: v.optional(v.number()),          // volAtExit - volAtEntry (expansion > 0)
-      mfeCaptureRatio: v.optional(v.number()),   // realizedR / mfeR (how much of the move captured)
+      durationBucket: v.optional(v.string()), // "fast" (<4 bars) | "medium" (4-16) | "slow" (>16)
+      volAtEntry: v.optional(v.number()), // ATR(14) at entry as % of price
+      volAtExit: v.optional(v.number()), // ATR(14) at exit as % of price
+      volDelta: v.optional(v.number()), // volAtExit - volAtEntry (expansion > 0)
+      mfeCaptureRatio: v.optional(v.number()), // realizedR / mfeR (how much of the move captured)
       // ── Tier 6: cross-asset signals (logged at close) ──
       btcMoveDuringTrade: v.optional(v.number()), // BTC % change from entry to exit
       ethMoveDuringTrade: v.optional(v.number()), // ETH % change from entry to exit
-      pairVsBtc1h: v.optional(v.number()),        // pair return vs BTC return over 1H at entry
+      pairVsBtc1h: v.optional(v.number()), // pair return vs BTC return over 1H at entry
       // ── Factor-exposure cap (2026-09-23) ──
       // The pair's estimated BTC beta at this entry (OLS of its 15m returns on
       // BTC's over the same closed bars; 1.0 when it could not be fit) and the
@@ -283,16 +299,16 @@ const schema = defineSchema(
     // dropped lastPrice/bestBid/bestAsk/depths/5s-volumes/klineCount — they
     // were ~25% of every doc read+write and never consumed downstream).
     marketMetrics: defineTable({
-      pair: v.string(),                          // "SOL", "ETH", etc.
-      spreadPct: v.number(),                     // (ask - bid) / mid * 100
-      imbalance: v.number(),                     // (bid - ask) / (bid + ask) → -1 to +1
-      flowBias: v.number(),                      // (buy - sell) / (buy + sell) → -1 to +1
-      fundingRate: v.number(),                   // perpetual funding rate
-      fundingValid: v.optional(v.boolean()),     // true only when MEXC returned a valid rate
-      atrPct: v.number(),                        // ATR(14) as % of price on 1m candles
-      candleRangePct: v.number(),                // current candle range as % of price
-      vol24h: v.number(),                        // 24h quote volume
-      fetchedAt: v.number(),                     // wall-clock ms when this snapshot was built
+      pair: v.string(), // "SOL", "ETH", etc.
+      spreadPct: v.number(), // (ask - bid) / mid * 100
+      imbalance: v.number(), // (bid - ask) / (bid + ask) → -1 to +1
+      flowBias: v.number(), // (buy - sell) / (buy + sell) → -1 to +1
+      fundingRate: v.number(), // perpetual funding rate
+      fundingValid: v.optional(v.boolean()), // true only when MEXC returned a valid rate
+      atrPct: v.number(), // ATR(14) as % of price on 1m candles
+      candleRangePct: v.number(), // current candle range as % of price
+      vol24h: v.number(), // 24h quote volume
+      fetchedAt: v.number(), // wall-clock ms when this snapshot was built
     }).index("by_pair", ["pair"]),
 
     // ── Layer 1 batched tick (I/O optimization, 2026-09) ──
@@ -301,7 +317,7 @@ const schema = defineSchema(
     // and indexes into .metrics[pair]. Old marketMetrics rows stay readable
     // during the transition and are pruned daily.
     layer1Ticks: defineTable({
-      timestamp: v.number(),              // wall-clock ms of the tick
+      timestamp: v.number(), // wall-clock ms of the tick
       metrics: v.record(
         v.string(),
         v.object({
@@ -426,8 +442,8 @@ const schema = defineSchema(
     // convex/htfCache.ts for the contract and the worst-case guarantee.
     htfCache: defineTable({
       coin: v.string(),
-      tf: v.string(),          // "1h" | "4h"
-      period: v.number(),      // EMA period the stored values were computed with
+      tf: v.string(), // "1h" | "4h"
+      period: v.number(), // EMA period the stored values were computed with
       barOpenTime: v.number(), // newest CLOSED HTF bar the values came from
       ema: v.number(),
       close: v.number(),
@@ -446,9 +462,9 @@ const schema = defineSchema(
     // verdict — the value comes from the same shared btcRegimeFromKlines).
     btcRegimeCache: defineTable({
       barOpenTime: v.number(), // newest CLOSED 4h bar at fetch time (cache-validity key)
-      ema: v.number(),         // BTC 4h EMA75 at that bar
-      slopePct: v.number(),    // EMA75 slope over 18 bars (%)
-      regime: v.string(),      // "up" | "down" | "chop"
+      ema: v.number(), // BTC 4h EMA75 at that bar
+      slopePct: v.number(), // EMA75 slope over 18 bars (%)
+      regime: v.string(), // "up" | "down" | "chop"
       fetchedAt: v.number(),
     }),
 
@@ -460,10 +476,12 @@ const schema = defineSchema(
     h4ShadowCache: defineTable({
       pair: v.string(),
       barOpenTime: v.number(), // newest CLOSED 4h bar at fetch time (validity key)
-      rangePct: v.number(),    // bar range as % of its close
-      volLog2: v.number(),     // log2(volume / prior-20 median)
+      rangePct: v.number(), // bar range as % of its close
+      volLog2: v.number(), // log2(volume / prior-20 median)
       fetchedAt: v.number(),
-    }).index("by_pair", ["pair"]).index("by_fetched", ["fetchedAt"]),
+    })
+      .index("by_pair", ["pair"])
+      .index("by_fetched", ["fetchedAt"]),
 
     // ── NVCT SHADOW CACHE (2026-09-25) ──
     // One reading per pair / 4h bar / NVCT config. The config key is part of
@@ -489,9 +507,9 @@ const schema = defineSchema(
     d1ShadowCache: defineTable({
       pair: v.string(),
       barOpenTime: v.number(), // newest CLOSED 1d bar (validity key)
-      upWickPct: v.number(),   // upper wick as % of the bar's range
-      r5Pct: v.number(),       // 5-day return of the daily closes
-      highSweep: v.boolean(),  // day exceeded prior 20d high, closed back below
+      upWickPct: v.number(), // upper wick as % of the bar's range
+      r5Pct: v.number(), // 5-day return of the daily closes
+      highSweep: v.boolean(), // day exceeded prior 20d high, closed back below
       lowReclaim: v.boolean(), // day pierced prior 20d low, closed back above
       dStochK: v.optional(v.number()), // daily StochRSI %K (14/14/3/3), 2026-09-28
       fetchedAt: v.number(),
@@ -508,11 +526,11 @@ const schema = defineSchema(
       // Optional as of 2026-09-24: one bucket can carry either reading alone
       // (UBI needs a 60-bar EMA history, LSI a 16-bar window — a fresh
       // universe can satisfy either, both, or neither; fail-open either way).
-      value: v.optional(v.number()),        // UBI in [-1, +1]
-      pairs: v.optional(v.number()),        // pairs contributing to UBI
-      lockstep: v.optional(v.number()),     // LSI in [-1, +1] (src/lib/lockstep.ts)
-      lockstepPairs: v.optional(v.number()),// pairs contributing to LSI
-      lockstep3h: v.optional(v.number()),   // candidate 3h LSI in [-1, +1]
+      value: v.optional(v.number()), // UBI in [-1, +1]
+      pairs: v.optional(v.number()), // pairs contributing to UBI
+      lockstep: v.optional(v.number()), // LSI in [-1, +1] (src/lib/lockstep.ts)
+      lockstepPairs: v.optional(v.number()), // pairs contributing to LSI
+      lockstep3h: v.optional(v.number()), // candidate 3h LSI in [-1, +1]
       lockstep3hPairs: v.optional(v.number()), // pairs contributing to 3h LSI
       computedAt: v.number(),
     }).index("by_computedAt", ["computedAt"]),
@@ -538,42 +556,42 @@ const schema = defineSchema(
     // closes. Deep analytics still reads full history on demand (Advanced
     // Data tab), so this table never needs to be large.
     bookStats: defineTable({
-      book: v.string(),          // "layer2"
+      book: v.string(), // "layer2"
       closedCount: v.number(),
       wins: v.number(),
-      realizedPnl: v.number(),   // sum of closed pnlUsd
+      realizedPnl: v.number(), // sum of closed pnlUsd
       totalFeesUsd: v.number(),
       updatedAt: v.number(),
     }).index("by_book", ["book"]),
 
     // ── Layer 2: Configurable Strategy Parameters ──
     strategyConfig: defineTable({
-      name: v.string(),                          // "ema-momentum" (single record)
+      name: v.string(), // "ema-momentum" (single record)
       // EMA settings
-      emaFast: v.number(),                       // fast EMA period (default 7)
-      emaSlow: v.number(),                       // slow EMA period (default 30)
-      gapThreshold: v.number(),                  // EMA gap % to trigger bonus (default 0.02)
+      emaFast: v.number(), // fast EMA period (default 7)
+      emaSlow: v.number(), // slow EMA period (default 30)
+      gapThreshold: v.number(), // EMA gap % to trigger bonus (default 0.02)
       // Scoring thresholds
-      minScore: v.number(),                      // minimum score to qualify (default 8 for EMA-only)
-      minGap: v.number(),                        // minimum gap between LONG and SHORT scores (default 2)
+      minScore: v.number(), // minimum score to qualify (default 8 for EMA-only)
+      minGap: v.number(), // minimum gap between LONG and SHORT scores (default 2)
       // Risk management
-      stopLossPct: v.number(),                   // stop loss % (default 1.5)
-      takeProfitPct: v.number(),                 // take profit % (default 2.0)
+      stopLossPct: v.number(), // stop loss % (default 1.5)
+      takeProfitPct: v.number(), // take profit % (default 2.0)
       // Filters
-      spreadTight: v.number(),                   // spread % below which = tight (default 0.04)
-      spreadWide: v.number(),                    // spread % above which = wide blocker (default 0.12)
-      atrSpikeMult: v.number(),                  // candle range / ATR threshold for spike blocker (default 2.0)
-      feePct: v.number(),                        // total fee % per trade (default 0.06)
+      spreadTight: v.number(), // spread % below which = tight (default 0.04)
+      spreadWide: v.number(), // spread % above which = wide blocker (default 0.12)
+      atrSpikeMult: v.number(), // candle range / ATR threshold for spike blocker (default 2.0)
+      feePct: v.number(), // total fee % per trade (default 0.06)
       // Side kill switches — manual front-end control. When false the engine
       // never ENTERS that side (open positions of that side still resolve
       // normally through the exit cron). Missing on legacy rows = allowed.
       allowLong: v.optional(v.boolean()),
       allowShort: v.optional(v.boolean()),
       // Book weight bonuses (added when Layer 1 data available)
-      bookWeight: v.number(),                    // max order book imbalance score (default 22)
-      flowWeight: v.number(),                    // max trade flow bias score (default 22)
-      fundingWeight: v.number(),                 // max funding rate score (default 2)
-      fundingMode: v.optional(v.string()),       // "bonus" (live default), "strict", or "off" (paper, 2026-09-08)
+      bookWeight: v.number(), // max order book imbalance score (default 22)
+      flowWeight: v.number(), // max trade flow bias score (default 22)
+      fundingWeight: v.number(), // max funding rate score (default 2)
+      fundingMode: v.optional(v.string()), // "bonus" (live default), "strict", or "off" (paper, 2026-09-08)
       fundingBonusThreshold: v.optional(v.number()), // meaningful rate threshold, decimal
       // Circuit breaker (paper only, 2026-09-08): pause entries on low
       // rolling WR (breakerMinWr over last 20 closes) or heavy daily loss
@@ -592,7 +610,9 @@ const schema = defineSchema(
       advisorEnabled: v.optional(v.boolean()),
       // Advisor input mode (2026-09-09): "pair" | "btc" | "both" — which
       // 4H verdicts gate entries. Defaults to "both" via DEFAULT_CONFIG.
-      advisorMode: v.optional(v.union(v.literal("pair"), v.literal("btc"), v.literal("both"))),
+      advisorMode: v.optional(
+        v.union(v.literal("pair"), v.literal("btc"), v.literal("both")),
+      ),
       advisorVetoThreshold: v.optional(v.number()),
       // Per-side overrides (2026-09-08): SHORT=1 blocks shorts on any single
       // flag (every flagged short lost in the replay); LONG stays 2. Unset =
@@ -682,7 +702,9 @@ const schema = defineSchema(
       // over the pair-only 4H book), which the single shared advisorMode
       // knob could not express. The gate resolves it as
       // `advisor1hMode ?? advisorMode ?? "both"`.
-      advisor1hMode: v.optional(v.union(v.literal("pair"), v.literal("btc"), v.literal("both"))),
+      advisor1hMode: v.optional(
+        v.union(v.literal("pair"), v.literal("btc"), v.literal("both")),
+      ),
       advisorStochRsiRsiPeriod: v.optional(v.number()),
       advisorStochRsiStochPeriod: v.optional(v.number()),
       advisorStochRsiKSmooth: v.optional(v.number()),
@@ -727,8 +749,8 @@ const schema = defineSchema(
       advisorStrongWeight: v.optional(v.number()),
       advisorWeakWeight: v.optional(v.number()),
       // Metadata
-      updatedAt: v.number(),                     // last update timestamp
-      updatedBy: v.optional(v.string()),         // who updated it
+      updatedAt: v.number(), // last update timestamp
+      updatedBy: v.optional(v.string()), // who updated it
     }).index("by_name", ["name"]),
     // ────────────────────────────────────────────────────────────────────────
     // ── LIVE TRADING (separate page/route, 2026-09) ──
@@ -746,17 +768,17 @@ const schema = defineSchema(
     // diagnostics). Real balance is always read from the exchange on each
     // tick and snapshotted here for the UI.
     liveAccount: defineTable({
-      name: v.string(),                     // "live"
+      name: v.string(), // "live"
       // INERT legacy fields (2026-09-25): the single-user ownership lock was
       // removed, so nothing reads or writes these. Existing rows keep their
       // stored values; new rows leave them undefined.
       ownerSubject: v.optional(v.string()),
       ownerKey: v.optional(v.string()),
-      enabled: v.boolean(),                 // button on/off (start/stop)
-      leverage: v.number(),                 // exchange leverage on new entries (default 50, editable in UI)
-      riskPct: v.number(),                  // % of live USDT equity risked per trade (default 1 — or the saved liveDefaults doc; editable in Risk settings)
+      enabled: v.boolean(), // button on/off (start/stop)
+      leverage: v.number(), // exchange leverage on new entries (default 50, editable in UI)
+      riskPct: v.number(), // % of live USDT equity risked per trade (default 1 — or the saved liveDefaults doc; editable in Risk settings)
       maxOpenPositions: v.optional(v.number()), // concurrent live-position cap (default 3 — raised in Risk settings when more funds land)
-      scanLockUntil: v.optional(v.number()),// run-guard lease expiry (ms) — mirrors acquireStrategyTickLock
+      scanLockUntil: v.optional(v.number()), // run-guard lease expiry (ms) — mirrors acquireStrategyTickLock
       // LIVE circuit breaker persisted state (2026-09-10): when a loss-streak
       // trip fires, the engine writes these so the cooldown survives ticks.
       // pausedUntil in the past + no fresh post-trigger losses = re-armed.
@@ -766,7 +788,7 @@ const schema = defineSchema(
       firstEnabledAt: v.optional(v.number()),
       totalEnabledMs: v.optional(v.number()),
       // Exchange snapshot (fetched by the node actions; surfaced in the UI)
-      balanceUsd: v.optional(v.number()),   // USDT wallet+position equity snapshot
+      balanceUsd: v.optional(v.number()), // USDT wallet+position equity snapshot
       walletBalanceUsd: v.optional(v.number()),
       lastProbeAt: v.optional(v.number()),
       lastProbeOk: v.optional(v.boolean()),
@@ -845,14 +867,14 @@ const schema = defineSchema(
     // FRESH liveAccount row (leverage / riskPct / maxOpenPositions) whenever
     // one is created (account reset, brand-new deployment). Edited from the
     // /live Risk settings card ("Also save as defaults"). When no doc exists,
-      // creation falls back to the built-in constants in liveEngine
+    // creation falls back to the built-in constants in liveEngine
     // (LIVE_DEFAULT_*: risk 1% / 50x / max 3 open).
     liveDefaults: defineTable({
-      name: v.string(),                 // "live"
+      name: v.string(), // "live"
       leverage: v.number(),
       riskPct: v.number(),
       maxOpenPositions: v.number(),
-      updatedAt: v.number(),            // when the defaults were last saved
+      updatedAt: v.number(), // when the defaults were last saved
     }).index("by_name", ["name"]),
 
     // Live trades — REAL positions mirrored for the UI. Book never mixes with
@@ -860,20 +882,20 @@ const schema = defineSchema(
     // empty the first time the bot is armed.
     liveTrades: defineTable({
       coin: v.string(),
-      type: v.string(),             // "LONG" | "SHORT"
-      status: v.string(),           // "pending" | "open" | "closed" | "cancelled"
-      entryTime: v.number(),        // wall-clock ms when the entry intent was created
-      signalTime: v.optional(v.number()),   // deterministic idempotency key: closed 15m bar the signal fired on
+      type: v.string(), // "LONG" | "SHORT"
+      status: v.string(), // "pending" | "open" | "closed" | "cancelled"
+      entryTime: v.number(), // wall-clock ms when the entry intent was created
+      signalTime: v.optional(v.number()), // deterministic idempotency key: closed 15m bar the signal fired on
       signalPrice: v.optional(v.number()),
-      entryPrice: v.optional(v.number()),   // price the order was sized against (ticker at signal)
+      entryPrice: v.optional(v.number()), // price the order was sized against (ticker at signal)
       slPrice: v.number(),
       tpPrice: v.number(),
-      volContracts: v.number(),     // quantity submitted (MEXC contracts)
+      volContracts: v.number(), // quantity submitted (MEXC contracts)
       notionalUsd: v.number(),
       marginUsd: v.number(),
       leverage: v.number(),
-      orderId: v.optional(v.string()),      // exchange order id on success
-      externalOid: v.optional(v.string()),  // idempotency external id sent with the order
+      orderId: v.optional(v.string()), // exchange order id on success
+      externalOid: v.optional(v.string()), // idempotency external id sent with the order
       positionId: v.optional(v.union(v.string(), v.number())),
       // Entry lifecycle: a row is inserted BEFORE the exchange order. A
       // pending/unknown intent is never safe to retry blindly; reconciliation
@@ -939,7 +961,7 @@ const schema = defineSchema(
       exitPrice: v.optional(v.number()),
       exitTime: v.optional(v.number()),
       exitOrderId: v.optional(v.string()),
-      reason: v.optional(v.string()),       // "Stop Loss" | "Take Profit" | "Exchange TP/SL" | "Manual close"
+      reason: v.optional(v.string()), // "Stop Loss" | "Take Profit" | "Exchange TP/SL" | "Manual close"
       // Durable close intent. The exchange call is made only after claimClose
       // wins an atomic mutation; accepted-but-unsettled orders remain here and
       // are reconciled by orderId/externalOid before any retry.
@@ -958,7 +980,7 @@ const schema = defineSchema(
       pnlUsd: v.optional(v.number()),
       realizedR: v.optional(v.number()),
       feesUsd: v.optional(v.number()),
-      session: v.optional(v.string()),      // asia | london | ldn-ny | ny | late (same labels as paper)
+      session: v.optional(v.string()), // asia | london | ldn-ny | ny | late (same labels as paper)
       // Entry enrichment — SAME public-data context paper stores per trade
       // (buildTradeEnrichment), attached AFTER the order fills so enrichment
       // latency never delays a real entry. Lets the Claude backtest compare
@@ -982,7 +1004,7 @@ const schema = defineSchema(
       oiAtEntry: v.optional(v.number()),
       bidAskImbalance: v.optional(v.number()),
       pairVsBtc1h: v.optional(v.number()),
-      entryError: v.optional(v.string()),   // set when the exchange rejected the order
+      entryError: v.optional(v.string()), // set when the exchange rejected the order
       // Exchange-side protective bracket (2026-09): stopLossPrice +
       // takeProfitPrice attached to the OPEN order so the exchange enforces
       // the stop instantly — the 5-min monitor can't be outrun by a gap. When
@@ -1007,7 +1029,7 @@ const schema = defineSchema(
       // Decision vector at entry (was logged only to strategySignals).
       longScore: v.optional(v.number()),
       shortScore: v.optional(v.number()),
-      dayOfWeek: v.optional(v.number()),        // 0=Sun … 6=Sat (UTC)
+      dayOfWeek: v.optional(v.number()), // 0=Sun … 6=Sat (UTC)
       // Depth churn at entry / exit (same gauges as paper).
       churnPctAtEntry: v.optional(v.number()),
       churnRatioAtEntry: v.optional(v.number()),
@@ -1022,7 +1044,7 @@ const schema = defineSchema(
       timeToMae: v.optional(v.number()),
       mfeCaptureRatio: v.optional(v.number()),
       barsHeld: v.optional(v.number()),
-      durationBucket: v.optional(v.string()),   // "fast" | "medium" | "slow"
+      durationBucket: v.optional(v.string()), // "fast" | "medium" | "slow"
       entrySlippageBps: v.optional(v.number()),
       // Volatility + cross-asset context at close.
       volAtEntry: v.optional(v.number()),
@@ -1037,7 +1059,7 @@ const schema = defineSchema(
       // recording neither only because nothing computed them.
       volRatioAtEntry: v.optional(v.number()),
       fundingCostUsd: v.optional(v.number()),
-      totalFeesUsd: v.optional(v.number()),      // mirror of feesUsd, paper's name
+      totalFeesUsd: v.optional(v.number()), // mirror of feesUsd, paper's name
       // Factor-exposure cap (2026-09-23) — see the paperTrades fields.
       btcBetaAtEntry: v.optional(v.number()),
       netBtcBetaAtEntry: v.optional(v.number()),
@@ -1077,7 +1099,7 @@ const schema = defineSchema(
     // ── Layer 2: Signal Log (every signal for audit trail) ──
     strategySignals: defineTable({
       pair: v.string(),
-      side: v.string(),                          // "LONG" | "SHORT"
+      side: v.string(), // "LONG" | "SHORT"
       entryPrice: v.number(),
       longScore: v.number(),
       shortScore: v.number(),
@@ -1090,7 +1112,7 @@ const schema = defineSchema(
       fundingRate: v.number(),
       spreadPct: v.number(),
       atrPct: v.number(),
-      entered: v.boolean(),                      // whether a trade was actually opened
+      entered: v.boolean(), // whether a trade was actually opened
       timestamp: v.number(),
       // ── DECISION RECORD (2026-09-23) ────────────────────────────────────
       // Optional so every existing row stays valid. Set only on REJECTION
@@ -1103,8 +1125,8 @@ const schema = defineSchema(
       // was therefore the trades we actually took — which is why every
       // candidate feature in this repo is confined to in-sample analysis, and
       // why 5+ entry filters have been judged on reconstructed proxies.
-      signalBarClose: v.optional(v.number()),    // closeTime of the signal 15m bar
-      veto: v.optional(v.string()),              // the gate that fired, in its own words
+      signalBarClose: v.optional(v.number()), // closeTime of the signal 15m bar
+      veto: v.optional(v.string()), // the gate that fired, in its own words
       // ── H4 SHADOW TAGS (2026-09-23, record-only forward test) ──
       // Written on entry AND rejection rows so the tags price against the
       // full decision surface (the trades we took AND the ones the gates
@@ -1139,18 +1161,18 @@ const schema = defineSchema(
     // Monitor panel; pruned to 48h on every scan so the table stays bounded.
     proxyScanDiagnostics: defineTable({
       pair: v.string(),
-      side: v.string(),                     // "LONG" | "SHORT"
-      signalBarClose: v.number(),           // closeTime of the signal 15m bar
+      side: v.string(), // "LONG" | "SHORT"
+      signalBarClose: v.number(), // closeTime of the signal 15m bar
       histPrev: v.number(),
       histCur: v.number(),
-      status: v.string(),                   // "ENTERED" | "BLOCKED" | "STALE" | "DEDUPE" | "SKIP"
-      vetoStage: v.optional(v.string()),    // advisor4h | advisor1h | tightAtr | ema75 | btcRegime | allowSide | session
-      vetoReason: v.optional(v.string()),   // the gate's own words
+      status: v.string(), // "ENTERED" | "BLOCKED" | "STALE" | "DEDUPE" | "SKIP"
+      vetoStage: v.optional(v.string()), // advisor4h | advisor1h | tightAtr | ema75 | btcRegime | allowSide | session
+      vetoReason: v.optional(v.string()), // the gate's own words
       gateChecks: v.optional(
         v.array(
           v.object({
             gate: v.string(),
-            result: v.string(),             // "pass" | "veto" | "off"
+            result: v.string(), // "pass" | "veto" | "off"
             detail: v.optional(v.string()),
           }),
         ),
@@ -1168,25 +1190,31 @@ const schema = defineSchema(
     // >= advisorVetoThreshold. The UI reads the same doc for the Advisor
     // panel readout. Rows are pruned on insert (keep <48h), like layer1Ticks.
     advisorTicks: defineTable({
-      timestamp: v.number(),          // wall-clock ms of the advisor run
+      timestamp: v.number(), // wall-clock ms of the advisor run
       interval: v.optional(v.string()), // "4h" | "1h" (unset = legacy 4h row)
       metrics: v.record(
         v.string(),
         v.object({
-          price: v.number(),          // last CLOSED 4H close
-          barTime: v.number(),        // closeTime of that bar
+          price: v.number(), // last CLOSED 4H close
+          barTime: v.number(), // closeTime of that bar
           rsi: v.number(),
-          stochD: v.optional(v.number()),   // StochRSI %D when the stoch path is on
-          stochK: v.optional(v.number()),   // StochRSI %K
+          stochD: v.optional(v.number()), // StochRSI %D when the stoch path is on
+          stochK: v.optional(v.number()), // StochRSI %K
           cmf: v.number(),
           vwapDistPct: v.number(),
-          rsiBear: v.boolean(), rsiBull: v.boolean(),
-          obvBear: v.boolean(), obvBull: v.boolean(),
-          adBear: v.boolean(), adBull: v.boolean(),
-          cmfBear: v.boolean(), cmfBull: v.boolean(),
-          vwapExhaustLong: v.boolean(), vwapExhaustShort: v.boolean(),
-          thinZoneLong: v.boolean(), thinZoneShort: v.boolean(),
-          longStatus: v.string(),     // "veto" | "ok"
+          rsiBear: v.boolean(),
+          rsiBull: v.boolean(),
+          obvBear: v.boolean(),
+          obvBull: v.boolean(),
+          adBear: v.boolean(),
+          adBull: v.boolean(),
+          cmfBear: v.boolean(),
+          cmfBull: v.boolean(),
+          vwapExhaustLong: v.boolean(),
+          vwapExhaustShort: v.boolean(),
+          thinZoneLong: v.boolean(),
+          thinZoneShort: v.boolean(),
+          longStatus: v.string(), // "veto" | "ok"
           longVotes: v.number(),
           shortStatus: v.string(),
           shortVotes: v.number(),
@@ -1223,24 +1251,30 @@ const schema = defineSchema(
     // fetches BTC 1H klines on demand (1 MEXC call per view) and reads this
     // table for the advisor overlay — zero recurring market I/O.
     btcAdvisorHistory: defineTable({
-      barTime: v.number(),          // 4H bar closeTime — the bar this reading is for
+      barTime: v.number(), // 4H bar closeTime — the bar this reading is for
       price: v.number(),
       rsi: v.number(),
       cmf: v.number(),
       vwapDistPct: v.number(),
-      rsiBear: v.boolean(), rsiBull: v.boolean(),
-      obvBear: v.boolean(), obvBull: v.boolean(),
-      adBear: v.boolean(), adBull: v.boolean(),
-      cmfBear: v.boolean(), cmfBull: v.boolean(),
-      vwapExhaustLong: v.boolean(), vwapExhaustShort: v.boolean(),
-      thinZoneLong: v.boolean(), thinZoneShort: v.boolean(),
-      longStatus: v.string(),       // "veto" | "ok"
+      rsiBear: v.boolean(),
+      rsiBull: v.boolean(),
+      obvBear: v.boolean(),
+      obvBull: v.boolean(),
+      adBear: v.boolean(),
+      adBull: v.boolean(),
+      cmfBear: v.boolean(),
+      cmfBull: v.boolean(),
+      vwapExhaustLong: v.boolean(),
+      vwapExhaustShort: v.boolean(),
+      thinZoneLong: v.boolean(),
+      thinZoneShort: v.boolean(),
+      longStatus: v.string(), // "veto" | "ok"
       longVotes: v.number(),
       shortStatus: v.string(),
       shortVotes: v.number(),
       longReasons: v.array(v.string()),
       shortReasons: v.array(v.string()),
-    })      .index("by_barTime", ["barTime"]),
+    }).index("by_barTime", ["barTime"]),
 
     // ── AUDIT FIX (2026-09-11): ledger archive before destructive purge ──
     // purgeLiveLedger used to DELETE the entire real-money ledger with no
@@ -1251,7 +1285,7 @@ const schema = defineSchema(
       purgedAt: v.number(),
       reason: v.optional(v.string()),
       tradeCount: v.number(),
-      trades: v.array(v.any()),   // raw liveTrades rows as they were
+      trades: v.array(v.any()), // raw liveTrades rows as they were
       stats: v.optional(v.any()), // liveStats doc at purge time
     }).index("by_purgedAt", ["purgedAt"]),
 
@@ -1263,23 +1297,23 @@ const schema = defineSchema(
     // data/klines/ in the local-cache columnar format. Permanent by design:
     // NOT pruned by cleanup.ts (unlike layer1Ticks/signals).
     klineBars: defineTable({
-      pair: v.string(),          // "SOL", "BTC", … (tracked-pairs keys)
-      interval: v.string(),      // "15m" | "1h" | "4h"
-      openTime: v.number(),      // bar open, ms epoch — the bar's identity
+      pair: v.string(), // "SOL", "BTC", … (tracked-pairs keys)
+      interval: v.string(), // "15m" | "1h" | "4h"
+      openTime: v.number(), // bar open, ms epoch — the bar's identity
       open: v.number(),
       high: v.number(),
       low: v.number(),
       close: v.number(),
       volume: v.number(),
-      closeTime: v.number(),     // openTime + interval (closed bars only, always)
+      closeTime: v.number(), // openTime + interval (closed bars only, always)
     }).index("by_pair_interval_time", ["pair", "interval", "openTime"]),
 
     // Sync bookkeeping — EXACTLY ONE doc (name="main"). Drives the Mining
     // Window readout (phase, newest bar age) without any aggregate scan of
     // klineBars (380k+ rows — aggregating per render was never an option).
     klineSyncState: defineTable({
-      name: v.string(),          // "main"
-      phase: v.optional(v.string()),        // "idle" | "backfill"
+      name: v.string(), // "main"
+      phase: v.optional(v.string()), // "idle" | "backfill"
       backfillDone: v.optional(v.number()), // pairs fully synced so far
       backfillTotal: v.optional(v.number()),
       lastTailRunAt: v.optional(v.number()),
@@ -1299,13 +1333,13 @@ const schema = defineSchema(
     // the original ledger reassembles by (batchId, part).
     paperLedgerArchive: defineTable({
       purgedAt: v.number(),
-      batchId: v.string(),        // groups the parts of one reset
-      part: v.number(),           // 0-based part index
-      partCount: v.number(),      // total parts in this reset
+      batchId: v.string(), // groups the parts of one reset
+      part: v.number(), // 0-based part index
+      partCount: v.number(), // total parts in this reset
       reason: v.optional(v.string()),
-      book: v.string(),           // "layer2" | "all"
-      tradeCount: v.number(),     // rows in the WHOLE reset, not this part
-      trades: v.array(v.any()),   // the raw paperTrades rows of this part
+      book: v.string(), // "layer2" | "all"
+      tradeCount: v.number(), // rows in the WHOLE reset, not this part
+      trades: v.array(v.any()), // the raw paperTrades rows of this part
       stats: v.optional(v.any()), // bookStats docs at reset time (part 0 only)
     }).index("by_purgedAt", ["purgedAt"]),
 
@@ -1316,9 +1350,9 @@ const schema = defineSchema(
     // input; this is what makes a stalled gate visible instead of silent.
     // See src/lib/heartbeat.ts for the thresholds and the reasoning.
     cronHeartbeats: defineTable({
-      job: v.string(),        // the crons.cron(...) job name
-      lastRunAt: v.number(),  // when that tick last STARTED, ms epoch
-      runs: v.number(),       // total starts seen since the table was created
+      job: v.string(), // the crons.cron(...) job name
+      lastRunAt: v.number(), // when that tick last STARTED, ms epoch
+      runs: v.number(), // total starts seen since the table was created
     }).index("by_job", ["job"]),
   },
   {

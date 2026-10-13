@@ -63,6 +63,7 @@
  */
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { SHORT_MEAN_REVERSION_BOOK } from "../lib/books";
 
 /** Rows per archive document (see schema.paperLedgerArchive). */
 const ARCHIVE_PART = 100;
@@ -149,6 +150,22 @@ export const resetBookData = mutation({
       const allStats = await ctx.db.query("bookStats").collect();
       const stats = scope ? allStats.filter((s) => s.book === scope) : allStats;
 
+      if (!scope || scope === SHORT_MEAN_REVERSION_BOOK) {
+        const shortAccount: any = await ctx.db
+          .query("paperAccount")
+          .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+          .first();
+        const shortOpen = rows.filter(
+          (trade) =>
+            trade.book === SHORT_MEAN_REVERSION_BOOK && trade.status === "open",
+        );
+        if (shortAccount?.enabled || shortOpen.length > 0) {
+          throw new Error(
+            "Pause the short mean-reversion book and close its open positions before resetting paper data",
+          );
+        }
+      }
+
       const batchId = `paper-reset-${Date.now().toString(36)}`;
       const partCount = Math.max(1, Math.ceil(rows.length / ARCHIVE_PART));
       for (let part = 0; part < partCount; part++) {
@@ -169,11 +186,20 @@ export const resetBookData = mutation({
       for (const s of stats) await ctx.db.delete(s._id);
 
       const allAccounts = await ctx.db.query("paperAccount").collect();
-      const accounts = scope ? allAccounts.filter((a) => a.name === scope) : allAccounts;
+      const accounts = scope
+        ? allAccounts.filter((a) => a.name === scope)
+        : allAccounts;
       for (const acc of accounts) {
         await ctx.db.patch(acc._id, {
           balance: acc.startBalance ?? acc.balance,
           lastSignalTimes: undefined,
+          cooldownUntil: undefined,
+          shortMrBtcRegimeBarClose: undefined,
+          shortMrBtcExtremeBull: undefined,
+          shortMrRsiBarClose: undefined,
+          shortMrRsiValue: undefined,
+          shortMrDailyPnlDay: undefined,
+          shortMrDailyRealizedPnl: undefined,
           pendingSignals: undefined,
           pendingDirections: undefined,
           lastScanBarClose: undefined,
@@ -231,7 +257,8 @@ export const resetBookData = mutation({
           archivedTrades: 0,
           statsReset: false,
           accountReset: false,
-          skipped: "live is ARMED (liveAccount.enabled) — stop live first, then re-run",
+          skipped:
+            "live is ARMED (liveAccount.enabled) — stop live first, then re-run",
         };
       } else {
         const trades = await ctx.db.query("liveTrades").collect();

@@ -2110,7 +2110,7 @@ export const strategyTick = action({
     // calls per open coin per tick). One DB read per tick, mirrors live's
     // openCoinSet skip.
     const openCoins = await ctx.runQuery(api.paperTrading.getLayer2OpenCoins, {});
-    const openCoinSet = new Set(openCoins);
+    const openCoinSet = new Set<string>(openCoins);
     // Factor-exposure cap (2026-09-23): the open book's per-position side +
     // entry beta. One extra small read per tick; unused (and unpaid for
     // beyond the read) while the cap is off.

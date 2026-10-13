@@ -51,6 +51,18 @@ describe("HEARTBEAT_JOBS registry", () => {
     }
   });
 
+  it("tracks the short-book entry and exit cron cadences", () => {
+    const entries = heartbeatJob("short-mean-reversion-paper");
+    expect(entries?.everyMin).toBe(15);
+    expect(entries?.staleAfterMin).toBe(25);
+    expect(entries?.failOpen).toBe(false);
+
+    const exits = heartbeatJob("short-mean-reversion-exit");
+    expect(exits?.everyMin).toBe(5);
+    expect(exits?.staleAfterMin).toBe(12);
+    expect(exits?.failOpen).toBe(false);
+  });
+
   it("puts the 4H advisor stale line exactly at the 5h advisor-freshness window", () => {
     // ADVISOR_MAX_AGE_MS = 5h in liveBroker.ts: past it the 4H veto layer stops
     // vetoing. The warning and the consequence must be the same instant, or the

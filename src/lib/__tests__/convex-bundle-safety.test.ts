@@ -14,7 +14,7 @@
  * `node:crypto` is allowed: Convex supports it, and `liveBrokerRuntime.ts` has
  * used it since before this layer existed (it deployed fine).
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -143,5 +143,39 @@ describe("the Convex deployment definition constructs eagerly", () => {
 
   it("crons.ts evaluates", async () => {
     await expect(import("../../convex/crons")).resolves.toBeTruthy();
+  });
+
+  it("registers the short-book entry and exit crons with matching heartbeats", async () => {
+    const previous = process.env.CRONS_ENABLED;
+    process.env.CRONS_ENABLED = "1";
+    vi.resetModules();
+    try {
+      const { default: crons } = await import("../../convex/crons");
+      const registrations = JSON.parse((crons as any).export()) as Record<
+        string,
+        { name: string; schedule: { cron: string; type: string } }
+      >;
+      const entry = registrations["short-mean-reversion-paper"];
+      const exit = registrations["short-mean-reversion-exit"];
+      expect(entry?.name).toBe("shortMeanReversion:shortMeanReversionTick");
+      expect(entry?.schedule).toEqual({
+        cron: "6,21,36,51 * * * *",
+        type: "cron",
+      });
+      expect(exit?.name).toBe(
+        "shortMeanReversion:resolveShortMeanReversionExits",
+      );
+      expect(exit?.schedule).toEqual({
+        cron: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *",
+        type: "cron",
+      });
+      const { heartbeatJob } = await import("../heartbeat");
+      expect(heartbeatJob("short-mean-reversion-paper")?.everyMin).toBe(15);
+      expect(heartbeatJob("short-mean-reversion-exit")?.everyMin).toBe(5);
+    } finally {
+      if (previous === undefined) delete process.env.CRONS_ENABLED;
+      else process.env.CRONS_ENABLED = previous;
+      vi.resetModules();
+    }
   });
 });

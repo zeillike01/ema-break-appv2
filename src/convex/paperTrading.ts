@@ -10,9 +10,15 @@
  * book="main" / "fibonacci" / liveAccount / liveTrades data was purged.
  */
 import { v } from "convex/values";
-import { action, mutation, query } from "./_generated/server";
+import {
+  action,
+  internalAction,
+  internalMutation,
+  mutation,
+  query,
+} from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { toMexcSymbol } from "../lib/tracked-pairs";
@@ -21,10 +27,29 @@ import { duplicateRejection } from "../lib/strategy-utils";
 // Shared pure analytics (excursion profile etc.) so paper and live compute the
 // identical number from identical bars — see src/lib/trade-analytics.ts.
 import { excursionR } from "../lib/trade-analytics";
-import { fetchFundingRateHistory, fundingRateAtEntry } from "../lib/mexc/mexcFetchers";
+import {
+  fetchFundingRateHistory,
+  fundingRateAtEntry,
+} from "../lib/mexc/mexcFetchers";
 // Book identity lives in ONE place — see src/lib/books.ts for why a duplicated
 // literal is a silent-failure hazard rather than a style preference.
-import { LAYER2_BOOK, STATS_BOOKS } from "../lib/books";
+import {
+  A_PLUS_BOOK,
+  LAYER2_BOOK,
+  SHORT_MEAN_REVERSION_BOOK,
+  STATS_BOOKS,
+} from "../lib/books";
+import { LAYER1_PAIRS } from "../lib/tracked-pairs";
+import {
+  shortMrDailyPnlAfterClose,
+  shortMrUtcDayKey,
+  shortMrAllowsSide,
+  shortMrCooldownHours,
+  shortMrFeesUsd,
+  shortMrExitFill,
+  shortMrFundingCashflow,
+  shortMrThresholds,
+} from "../lib/short-mean-reversion";
 import {
   captureRatio,
   closeFeesUsd,
@@ -43,20 +68,20 @@ const MAX_MARGIN_FRACTION = 0.85; // never commit more than 85% of balance as ma
 const START_BALANCE = 150;
 
 // ── Simulated frictions (PAPER BOT ONLY — live fills carry the real costs) ──
-const DEFAULT_SLIPPAGE_BPS = 3;            // 0.03% — typical MEXC perp fill at these sizes
+const DEFAULT_SLIPPAGE_BPS = 3; // 0.03% — typical MEXC perp fill at these sizes
 const SLIPPAGE_BPS_OVERRIDES: Record<string, number> = {
-  PUMPFUN: 8,     // thin book
-  PEPE: 50,       // micro-cap, wide spread
-  FARTCOIN: 80,   // micro-cap, very thin book
-  NEAR: 30,       // mid-cap, moderate spread
-  INJ: 15,        // mid-cap
-  ARB: 10,        // mid-cap
-  ADA: 8,         // large-cap
-  SOL: 5,         // large-cap, tightest spread
-  OP: 10,       // large-cap
-  DOT: 10,        // large-cap
+  PUMPFUN: 8, // thin book
+  PEPE: 50, // micro-cap, wide spread
+  FARTCOIN: 80, // micro-cap, very thin book
+  NEAR: 30, // mid-cap, moderate spread
+  INJ: 15, // mid-cap
+  ARB: 10, // mid-cap
+  ADA: 8, // large-cap
+  SOL: 5, // large-cap, tightest spread
+  OP: 10, // large-cap
+  DOT: 10, // large-cap
 };
-const EXIT_SLIP_EXTRA_BPS = 2;             // stops can gap through in fast moves
+const EXIT_SLIP_EXTRA_BPS = 2; // stops can gap through in fast moves
 const FUNDING_COST_PER_8H = 0.0001;
 
 function slipBps(coin: string): number {
@@ -64,7 +89,11 @@ function slipBps(coin: string): number {
 }
 
 /** Adverse entry fill for a taker market order */
-function applyEntrySlip(price: number, type: "LONG" | "SHORT", coin: string): number {
+function applyEntrySlip(
+  price: number,
+  type: "LONG" | "SHORT",
+  coin: string,
+): number {
   const s = slipBps(coin) / 10_000;
   return type === "LONG" ? price * (1 + s) : price * (1 - s);
 }
@@ -130,8 +159,13 @@ async function fetchMexcKlines(
 
 function intervalSec(interval: string): number {
   const map: Record<string, number> = {
-    "1m": 60, "5m": 300, "15m": 900, "30m": 1800,
-    "1h": 3600, "4h": 14400, "1d": 86400,
+    "1m": 60,
+    "5m": 300,
+    "15m": 900,
+    "30m": 1800,
+    "1h": 3600,
+    "4h": 14400,
+    "1d": 86400,
   };
   return map[interval] ?? 900;
 }
@@ -210,7 +244,11 @@ export async function buildTradeEnrichment(
   coin: string,
   k15: Kline[],
   signalTime: number,
-  oiCtx?: { oiNow: number | null; oi4hAgo: number | null; deltaPct: number | null } | null,
+  oiCtx?: {
+    oiNow: number | null;
+    oi4hAgo: number | null;
+    deltaPct: number | null;
+  } | null,
 ): Promise<Record<string, any>> {
   const session = sessionOf(signalTime);
   const volPct = atrPct(k15);
@@ -253,36 +291,53 @@ export async function buildTradeEnrichment(
         regime = classifyRegime4h(k4h);
         if (k4h.length >= 50) {
           const closes4h = k4h.map((k) => k.close);
-          let ema20 = closes4h[0]; const k20 = 2 / 21;
-          for (let i = 1; i < closes4h.length; i++) ema20 = closes4h[i] * k20 + ema20 * (1 - k20);
+          let ema20 = closes4h[0];
+          const k20 = 2 / 21;
+          for (let i = 1; i < closes4h.length; i++)
+            ema20 = closes4h[i] * k20 + ema20 * (1 - k20);
           htfEma20_4h = +ema20.toFixed(8);
-          let ema50 = closes4h[0]; const k50 = 2 / 51;
-          for (let i = 1; i < closes4h.length; i++) ema50 = closes4h[i] * k50 + ema50 * (1 - k50);
+          let ema50 = closes4h[0];
+          const k50 = 2 / 51;
+          for (let i = 1; i < closes4h.length; i++)
+            ema50 = closes4h[i] * k50 + ema50 * (1 - k50);
           htfEma50_4h = +ema50.toFixed(8);
           const vols4h = k4h.map((k) => k.volume);
           htfVol4h = vols4h[vols4h.length - 1];
-          htfVol4hAvg = vols4h.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, vols4h.length);
+          htfVol4hAvg =
+            vols4h.slice(-20).reduce((a, b) => a + b, 0) /
+            Math.min(20, vols4h.length);
           const recent = k4h.slice(-20);
           const swingHigh = Math.max(...recent.map((k) => k.high));
           const swingLow = Math.min(...recent.map((k) => k.low));
           const currentPrice = closes4h[closes4h.length - 1];
-          distToSwingSr = +(Math.min(Math.abs(currentPrice - swingHigh) / currentPrice * 100, Math.abs(currentPrice - swingLow) / currentPrice * 100)).toFixed(4);
+          distToSwingSr = +Math.min(
+            (Math.abs(currentPrice - swingHigh) / currentPrice) * 100,
+            (Math.abs(currentPrice - swingLow) / currentPrice) * 100,
+          ).toFixed(4);
         }
       })
       .catch(() => {}),
     // Tier 3 microstructure + spread: ONE ticker call → bid/ask spread,
     // funding rate and open interest (previously two identical calls).
-    fetch(MEXC_FUTURES_BASE + "/api/v1/contract/ticker?symbol=" + toMexcSymbol(coin))
+    fetch(
+      MEXC_FUTURES_BASE +
+        "/api/v1/contract/ticker?symbol=" +
+        toMexcSymbol(coin),
+    )
       .then(async (tickerRes) => {
         const tickerJson = (await tickerRes.json()) as any;
         const td = tickerJson?.data;
         if (!td) return;
-        const bid = td.bid1, ask = td.ask1;
+        const bid = td.bid1,
+          ask = td.ask1;
         if (bid && ask) {
           const mid = (bid + ask) / 2;
           if (mid > 0) spreadPct = ((ask - bid) / mid) * 100;
         }
-        fundingRate = td.fundingRate != null ? +Number(td.fundingRate).toFixed(6) : undefined;
+        fundingRate =
+          td.fundingRate != null
+            ? +Number(td.fundingRate).toFixed(6)
+            : undefined;
         // 2026-09-09 FIX: MEXC's contract ticker has NO `openInterest` field
         // (checked live — that's why openInterestDelta logged 0/303 trades).
         // The OI snapshot lives in `holdVol` (contracts). Stored as oiAtEntry
@@ -303,9 +358,16 @@ export async function buildTradeEnrichment(
         }
         if (k1h.length >= 20) {
           const c1h = k1h.map((k) => k.close);
-          let ema1h = c1h[0]; const k1 = 2 / 21;
-          for (let i = 1; i < c1h.length; i++) ema1h = c1h[i] * k1 + ema1h * (1 - k1);
-          htfTrend1h = ema1h > (c1h[c1h.length - 2] ?? ema1h) ? "up" : ema1h < (c1h[c1h.length - 2] ?? ema1h) ? "down" : "flat";
+          let ema1h = c1h[0];
+          const k1 = 2 / 21;
+          for (let i = 1; i < c1h.length; i++)
+            ema1h = c1h[i] * k1 + ema1h * (1 - k1);
+          htfTrend1h =
+            ema1h > (c1h[c1h.length - 2] ?? ema1h)
+              ? "up"
+              : ema1h < (c1h[c1h.length - 2] ?? ema1h)
+                ? "down"
+                : "flat";
         }
       })
       .catch(() => {}),
@@ -329,28 +391,48 @@ export async function buildTradeEnrichment(
           const p33 = sorted[Math.floor(sorted.length * 0.33)];
           const p67 = sorted[Math.floor(sorted.length * 0.67)];
           const currentSlope = slopes[slopes.length - 1];
-          btcTrendAtEntry = currentSlope > p67 ? "up" : currentSlope < p33 ? "down" : "chop";
+          btcTrendAtEntry =
+            currentSlope > p67 ? "up" : currentSlope < p33 ? "down" : "chop";
           (globalThis as any).__btcSlopeRaw = currentSlope;
         }
-        if (closes.length >= 2) btcChange1h = ((closes[closes.length - 1] - closes[closes.length - 2]) / closes[closes.length - 2]) * 100;
+        if (closes.length >= 2)
+          btcChange1h =
+            ((closes[closes.length - 1] - closes[closes.length - 2]) /
+              closes[closes.length - 2]) *
+            100;
       })
       .catch(() => {}),
     // 20-level order book → bid/ask imbalance
-    fetch(MEXC_FUTURES_BASE + "/api/v1/contract/depth/" + toMexcSymbol(coin) + "?limit=20")
+    fetch(
+      MEXC_FUTURES_BASE +
+        "/api/v1/contract/depth/" +
+        toMexcSymbol(coin) +
+        "?limit=20",
+    )
       .then(async (depthRes) => {
         const depthJson = (await depthRes.json()) as any;
         const bids: [number, number][] = depthJson?.data?.bids ?? [];
         const asks: [number, number][] = depthJson?.data?.asks ?? [];
-        const bidVol = bids.reduce((s: number, b: [number, number]) => s + b[1], 0);
-        const askVol = asks.reduce((s: number, a: [number, number]) => s + a[1], 0);
-        if (bidVol + askVol > 0) bidAskImbalance = +(bidVol / (bidVol + askVol)).toFixed(4);
+        const bidVol = bids.reduce(
+          (s: number, b: [number, number]) => s + b[1],
+          0,
+        );
+        const askVol = asks.reduce(
+          (s: number, a: [number, number]) => s + a[1],
+          0,
+        );
+        if (bidVol + askVol > 0)
+          bidAskImbalance = +(bidVol / (bidVol + askVol)).toFixed(4);
       })
       .catch(() => {}),
   ]);
 
   // BTC leg of pair-vs-BTC from the same history fetched above.
   if (pairRet1h !== undefined && btcCloses1h.length >= 2) {
-    const btcRet = (btcCloses1h[btcCloses1h.length - 1] - btcCloses1h[btcCloses1h.length - 2]) / btcCloses1h[btcCloses1h.length - 2];
+    const btcRet =
+      (btcCloses1h[btcCloses1h.length - 1] -
+        btcCloses1h[btcCloses1h.length - 2]) /
+      btcCloses1h[btcCloses1h.length - 2];
     pairVsBtc1h = +((pairRet1h - btcRet) * 100).toFixed(4);
   }
 
@@ -371,21 +453,39 @@ export async function buildTradeEnrichment(
     const closed = k15.filter((k) => k.closeTime <= signalTime);
     if (closed.length >= 21) {
       let volSum = 0;
-      for (let i = closed.length - 21; i < closed.length - 1; i++) volSum += closed[i].volume;
+      for (let i = closed.length - 21; i < closed.length - 1; i++)
+        volSum += closed[i].volume;
       const volSma = volSum / 20;
-      if (volSma > 0) volRatioAtEntry = +(closed[closed.length - 1].volume / volSma).toFixed(3);
+      if (volSma > 0)
+        volRatioAtEntry = +(closed[closed.length - 1].volume / volSma).toFixed(
+          3,
+        );
     }
   }
 
   return {
-    session, regime, volPct, spreadPct, btcTrendAtEntry, btcChange1h, atrPctAtEntry: volPct,
-    htfEma20_4h, htfEma50_4h, htfTrend1h, htfVol4h, htfVol4hAvg, distToSwingSr,
-    fundingRate, openInterestDelta, oiAtEntry, bidAskImbalance,
-    pairVsBtc1h, volRatioAtEntry,
+    session,
+    regime,
+    volPct,
+    spreadPct,
+    btcTrendAtEntry,
+    btcChange1h,
+    atrPctAtEntry: volPct,
+    htfEma20_4h,
+    htfEma50_4h,
+    htfTrend1h,
+    htfVol4h,
+    htfVol4hAvg,
+    distToSwingSr,
+    fundingRate,
+    openInterestDelta,
+    oiAtEntry,
+    bidAskImbalance,
+    pairVsBtc1h,
+    volRatioAtEntry,
   };
 }
 // ── Account management ────────────────────────────────────────
-
 
 /** Layer 2 book: trades entered by the EMA momentum strategy engine. */
 export const getLayer2Trades = query({
@@ -419,7 +519,7 @@ export const getOpenLayer2Trades = query({
   args: {},
   handler: async (ctx) => {
     const out: any[] = [];
-    for (const book of STATS_BOOKS) {
+    for (const book of [LAYER2_BOOK, A_PLUS_BOOK]) {
       out.push(
         ...(await ctx.db
           .query("paperTrades")
@@ -482,7 +582,10 @@ export const getLayer2ClosedSince = query({
     return await ctx.db
       .query("paperTrades")
       .withIndex("by_book_status_exitTime", (q) =>
-        q.eq("book", "layer2").eq("status", "closed").gte("exitTime", args.since),
+        q
+          .eq("book", "layer2")
+          .eq("status", "closed")
+          .gte("exitTime", args.since),
       )
       .collect();
   },
@@ -620,7 +723,11 @@ export const reseedCooldowns = mutation({
     const before = doc ? Object.keys(doc.data).length : 0;
     if (doc) await ctx.db.delete(doc._id);
     const data = await ensureCooldownData(ctx);
-    return { before, after: Object.keys(data).length, pairs: Object.keys(data).sort() };
+    return {
+      before,
+      after: Object.keys(data).length,
+      pairs: Object.keys(data).sort(),
+    };
   },
 });
 
@@ -677,7 +784,12 @@ export const getLayer2ClosedPage = query({
  * Internal: build the cooldown seed map from layer2 history rows.
  */
 function cooldownSeedData(
-  trades: Array<{ coin: string; type: string; exitTime?: number; entryTime?: number }>,
+  trades: Array<{
+    coin: string;
+    type: string;
+    exitTime?: number;
+    entryTime?: number;
+  }>,
 ): Record<string, { lastSignalTime: number; lastSide: string }> {
   const data: Record<string, { lastSignalTime: number; lastSide: string }> = {};
   for (const t of trades) {
@@ -693,12 +805,16 @@ function cooldownSeedData(
  * missing (mutation context only — queries cannot write). Seeding reads the
  * layer2 book's recent history via indexes, never a full-table scan.
  */
-async function ensureCooldownData(ctx: MutationCtx): Promise<Record<string, { lastSignalTime: number; lastSide: string }>> {
+async function ensureCooldownData(
+  ctx: MutationCtx,
+): Promise<Record<string, { lastSignalTime: number; lastSide: string }>> {
   const doc = await ctx.db.query("cooldowns").first();
   if (doc) return doc.data;
   const open = await ctx.db
     .query("paperTrades")
-    .withIndex("by_book_status", (q) => q.eq("book", "layer2").eq("status", "open"))
+    .withIndex("by_book_status", (q) =>
+      q.eq("book", "layer2").eq("status", "open"),
+    )
     .collect();
   const closed = await ctx.db
     .query("paperTrades")
@@ -716,19 +832,39 @@ async function ensureCooldownData(ctx: MutationCtx): Promise<Record<string, { la
  * Self-heals (creates + seeds) if the doc is missing. Reads the doc once and
  * patches the merged map — Convex records cannot be patched per-field.
  */
-async function noteCooldown(ctx: MutationCtx, symbol: string, time: number, side: string) {
+async function noteCooldown(
+  ctx: MutationCtx,
+  symbol: string,
+  time: number,
+  side: string,
+) {
   const doc = await ctx.db.query("cooldowns").first();
   if (!doc) {
     await ensureCooldownData(ctx);
     const fresh = await ctx.db.query("cooldowns").first();
     if (!fresh) return;
     await ctx.db.patch(fresh._id, {
-      data: { ...fresh.data, [symbol]: { lastSignalTime: Math.max(time, fresh.data[symbol]?.lastSignalTime ?? 0), lastSide: side } },
+      data: {
+        ...fresh.data,
+        [symbol]: {
+          lastSignalTime: Math.max(
+            time,
+            fresh.data[symbol]?.lastSignalTime ?? 0,
+          ),
+          lastSide: side,
+        },
+      },
     });
     return;
   }
   await ctx.db.patch(doc._id, {
-    data: { ...doc.data, [symbol]: { lastSignalTime: Math.max(time, doc.data[symbol]?.lastSignalTime ?? 0), lastSide: side } },
+    data: {
+      ...doc.data,
+      [symbol]: {
+        lastSignalTime: Math.max(time, doc.data[symbol]?.lastSignalTime ?? 0),
+        lastSide: side,
+      },
+    },
   });
 }
 
@@ -743,7 +879,10 @@ export const getLayer2Cooldowns = query({
   handler: async (ctx) => {
     const doc = await ctx.db.query("cooldowns").first();
     if (!doc) return [];
-    return Object.entries(doc.data).map(([coin, v]) => ({ coin, time: v.lastSignalTime }));
+    return Object.entries(doc.data).map(([coin, v]) => ({
+      coin,
+      time: v.lastSignalTime,
+    }));
   },
 });
 
@@ -760,7 +899,9 @@ export const getLayer2OpenCoins = query({
   handler: async (ctx) => {
     const rows = await ctx.db
       .query("paperTrades")
-      .withIndex("by_book_status_coin", (q) => q.eq("book", "layer2").eq("status", "open"))
+      .withIndex("by_book_status_coin", (q) =>
+        q.eq("book", "layer2").eq("status", "open"),
+      )
       .collect();
     return rows.map((r) => r.coin);
   },
@@ -778,9 +919,15 @@ export const getLayer2OpenRisk = query({
   handler: async (ctx) => {
     const rows = await ctx.db
       .query("paperTrades")
-      .withIndex("by_book_status_coin", (q) => q.eq("book", "layer2").eq("status", "open"))
+      .withIndex("by_book_status_coin", (q) =>
+        q.eq("book", "layer2").eq("status", "open"),
+      )
       .collect();
-    return rows.map((r) => ({ coin: r.coin, side: r.type, beta: r.btcBetaAtEntry }));
+    return rows.map((r) => ({
+      coin: r.coin,
+      side: r.type,
+      beta: r.btcBetaAtEntry,
+    }));
   },
 });
 
@@ -805,20 +952,26 @@ async function ensureBookAccountRecord(ctx: MutationCtx, book: string) {
     .collect();
   const id = await ctx.db.insert("paperAccount", {
     name: book,
-    balance: bookSeedBalance(START_BALANCE, closed.filter((t) => t.status === "closed")),
+    balance: bookSeedBalance(
+      START_BALANCE,
+      closed.filter((t) => t.status === "closed"),
+    ),
     startBalance: START_BALANCE,
-    enabled: true,
-    pairs: Object.keys(PAIR_CONFIGS),
-    // Every book trades layer2's signal stack; the A+ book differs only in its
-    // entry filter, so the version tag stays the engine's, not the filter's.
-    strategyVersion: "layer2-v1",
+    pairs:
+      book === SHORT_MEAN_REVERSION_BOOK
+        ? [...LAYER1_PAIRS]
+        : Object.keys(PAIR_CONFIGS),
+    enabled: book === SHORT_MEAN_REVERSION_BOOK ? false : true,
+    strategyVersion:
+      book === SHORT_MEAN_REVERSION_BOOK
+        ? "mexc-short-mean-reversion-v1"
+        : "layer2-v1",
     lastSignalTimes: {},
     totalScans: 0,
   });
-  // Ensure the cooldowns doc exists too (seeded from history on first run) —
-  // the strategy tick calls this mutation before reading cooldowns, so the
-  // first tick after deploy bootstraps both the account and the cooldown doc.
-  await ensureCooldownData(ctx);
+  // Layer 2 owns the singleton cooldown record. The new book stores its own
+  // per-pair cooldowns on its independent account row.
+  if (book !== SHORT_MEAN_REVERSION_BOOK) await ensureCooldownData(ctx);
   return await ctx.db.get(id);
 }
 
@@ -826,6 +979,114 @@ async function ensureBookAccountRecord(ctx: MutationCtx, book: string) {
 export const ensureLayer2Account = mutation({
   args: {},
   handler: async (ctx) => ensureBookAccountRecord(ctx, LAYER2_BOOK),
+});
+
+/** Ensure the short-only mean-reversion book account; new account starts paused. */
+export const ensureShortMeanReversionAccount = mutation({
+  args: {},
+  handler: async (ctx) =>
+    ensureBookAccountRecord(ctx, SHORT_MEAN_REVERSION_BOOK),
+});
+
+export const getShortMeanReversionAccount = query({
+  args: {},
+  handler: async (ctx) =>
+    ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+      .first(),
+});
+
+export const setShortMeanReversionEnabled = mutation({
+  args: { enabled: v.boolean() },
+  handler: async (ctx, args) => {
+    const account: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+      .first();
+    if (!account)
+      throw new Error("Short mean-reversion account has not been initialized");
+    await ctx.db.patch(account._id, { enabled: args.enabled });
+    return { enabled: args.enabled };
+  },
+});
+
+export const recordShortMeanReversionRsiChecks = internalMutation({
+  args: {
+    checks: v.array(
+      v.object({ coin: v.string(), barClose: v.number(), rsi7: v.number() }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const account: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+      .first();
+    if (!account) return false;
+    const barCloses = { ...(account.shortMrRsiBarClose ?? {}) };
+    const values = { ...(account.shortMrRsiValue ?? {}) };
+    let changed = false;
+    for (const check of args.checks) {
+      if (Number(barCloses[check.coin] ?? 0) >= check.barClose) continue;
+      barCloses[check.coin] = check.barClose;
+      values[check.coin] = check.rsi7;
+      changed = true;
+    }
+    if (changed)
+      await ctx.db.patch(account._id, {
+        shortMrRsiBarClose: barCloses,
+        shortMrRsiValue: values,
+      });
+    return true;
+  },
+});
+
+export const ensureShortMeanReversionDailyPnl = internalMutation({
+  args: { day: v.string(), since: v.number(), until: v.number() },
+  handler: async (ctx, args) => {
+    const account: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+      .first();
+    if (!account) return 0;
+    if (account.shortMrDailyPnlDay === args.day)
+      return Number(account.shortMrDailyRealizedPnl ?? 0);
+    const closed = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_exitTime", (q) =>
+        q
+          .eq("book", SHORT_MEAN_REVERSION_BOOK)
+          .eq("status", "closed")
+          .gte("exitTime", args.since)
+          .lte("exitTime", args.until),
+      )
+      .collect();
+    const realizedPnl = closed.reduce(
+      (sum, trade) => sum + Number(trade.pnlUsd ?? 0),
+      0,
+    );
+    await ctx.db.patch(account._id, {
+      shortMrDailyPnlDay: args.day,
+      shortMrDailyRealizedPnl: realizedPnl,
+    });
+    return realizedPnl;
+  },
+});
+
+export const cacheShortMeanReversionBtcRegime = internalMutation({
+  args: { barClose: v.number(), extremeBull: v.boolean() },
+  handler: async (ctx, args) => {
+    const account: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+      .first();
+    if (!account) return false;
+    await ctx.db.patch(account._id, {
+      shortMrBtcRegimeBarClose: args.barClose,
+      shortMrBtcExtremeBull: args.extremeBull,
+    });
+    return true;
+  },
 });
 
 /** The Layer 2 book's own account (balance = start + its own closed P&L). */
@@ -851,7 +1112,8 @@ export const refillPaperBalance = mutation({
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", "layer2"))
       .first();
-    if (!acc) return { ok: false, balance: null, added: 0, reason: "no account" };
+    if (!acc)
+      return { ok: false, balance: null, added: 0, reason: "no account" };
     const target = args.amount && args.amount > 0 ? args.amount : START_BALANCE;
     const added = Math.max(0, target - acc.balance);
     await ctx.db.patch(acc._id, {
@@ -878,18 +1140,163 @@ export const restoreLayer2Balance = mutation({
     if (!acc) return { ok: false, reason: "no layer2 account" };
     const closed = await ctx.db
       .query("paperTrades")
-      .withIndex("by_book_status", (q) => q.eq("book", "layer2").eq("status", "closed"))
+      .withIndex("by_book_status", (q) =>
+        q.eq("book", "layer2").eq("status", "closed"),
+      )
       .collect();
     const ledgerBalance = bookSeedBalance(
       START_BALANCE,
-      closed.filter((t) => t.status === "closed")
+      closed.filter((t) => t.status === "closed"),
     );
     const delta = ledgerBalance - acc.balance;
     if (Math.abs(delta) < 0.005) {
-      return { ok: true, balance: acc.balance, delta: 0, reason: "already balanced" };
+      return {
+        ok: true,
+        balance: acc.balance,
+        delta: 0,
+        reason: "already balanced",
+      };
     }
     await ctx.db.patch(acc._id, { balance: ledgerBalance });
-    return { ok: true, balance: ledgerBalance, delta, closedTrades: closed.length };
+    return {
+      ok: true,
+      balance: ledgerBalance,
+      delta,
+      closedTrades: closed.length,
+    };
+  },
+});
+
+export const getShortMeanReversionOpenTrades = query({
+  args: {},
+  handler: async (ctx) =>
+    ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status", (q) =>
+        q.eq("book", SHORT_MEAN_REVERSION_BOOK).eq("status", "open"),
+      )
+      .collect(),
+});
+
+export const getShortMeanReversionTrades = query({
+  args: {},
+  handler: async (ctx) =>
+    ctx.db
+      .query("paperTrades")
+      .withIndex("by_book", (q) => q.eq("book", SHORT_MEAN_REVERSION_BOOK))
+      .collect(),
+});
+
+export const getShortMeanReversionStats = query({
+  args: {},
+  handler: async (ctx) =>
+    ctx.db
+      .query("bookStats")
+      .withIndex("by_book", (q) => q.eq("book", SHORT_MEAN_REVERSION_BOOK))
+      .first(),
+});
+
+export const ensureShortMeanReversionStats = mutation({
+  args: {},
+  handler: async (ctx) => {
+    await recomputeBookStats(ctx, SHORT_MEAN_REVERSION_BOOK);
+    return true;
+  },
+});
+
+export const getShortMeanReversionClosedPage = query({
+  args: {
+    cursor: v.union(v.string(), v.null()),
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const limit = Math.min(Math.max(args.limit ?? 20, 1), 100);
+    return await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_entryTime", (q) =>
+        q.eq("book", SHORT_MEAN_REVERSION_BOOK).eq("status", "closed"),
+      )
+      .order("desc")
+      .paginate({ numItems: limit, cursor: args.cursor ?? null });
+  },
+});
+
+export const getShortMeanReversionRecentClosed = query({
+  args: { n: v.optional(v.number()) },
+  handler: async (ctx, args) =>
+    ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_exitTime", (q) =>
+        q.eq("book", SHORT_MEAN_REVERSION_BOOK).eq("status", "closed"),
+      )
+      .order("desc")
+      .take(Math.min(Math.max(args.n ?? 20, 1), 100)),
+});
+
+export const getShortMeanReversionClosedSince = query({
+  args: { since: v.number() },
+  handler: async (ctx, args) =>
+    ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_exitTime", (q) =>
+        q
+          .eq("book", SHORT_MEAN_REVERSION_BOOK)
+          .eq("status", "closed")
+          .gte("exitTime", args.since),
+      )
+      .collect(),
+});
+
+export const acquireShortMeanReversionScanLock = mutation({
+  args: { now: v.number(), leaseMs: v.number() },
+  handler: async (ctx, args) => {
+    const account: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+      .first();
+    if (!account) return { locked: false, reason: "account missing" };
+    if (Number(account.scanLockUntil ?? 0) > args.now)
+      return { locked: false, reason: "lease held" };
+    await ctx.db.patch(account._id, {
+      scanLockUntil:
+        args.now + Math.min(Math.max(args.leaseMs, 60_000), 30 * 60_000),
+    });
+    return { locked: true };
+  },
+});
+
+export const releaseShortMeanReversionScanLock = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const account: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+      .first();
+    if (account) await ctx.db.patch(account._id, { scanLockUntil: 0 });
+    return true;
+  },
+});
+
+export const recordShortMeanReversionScan = mutation({
+  args: {
+    time: v.number(),
+    result: v.string(),
+    scanned: v.number(),
+    entries: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const account: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+      .first();
+    if (!account) return false;
+    await ctx.db.patch(account._id, {
+      lastScanTime: args.time,
+      lastScanResult: args.result.slice(0, 4000),
+      lastScanBarClose: args.time,
+      totalScans: (account.totalScans ?? 0) + 1,
+    });
+    return { scanned: args.scanned, entries: args.entries };
   },
 });
 
@@ -907,12 +1314,25 @@ export const getAllTradesRaw = query({
 export const getLayer2OpenPnl = action({
   args: {},
 
-  handler: async (ctx): Promise<{ positions: Array<{
-    id: string; coin: string; type: string;
-    entryPrice: number; currentPrice: number;
-    pnlUsd: number; pnlPct: number; winning: boolean;
-    progressPct: number; distToSlPct: number; distToTpPct: number;
-  }>; totalUnrealized: number; asOf: number }> => {
+  handler: async (
+    ctx,
+  ): Promise<{
+    positions: Array<{
+      id: string;
+      coin: string;
+      type: string;
+      entryPrice: number;
+      currentPrice: number;
+      pnlUsd: number;
+      pnlPct: number;
+      winning: boolean;
+      progressPct: number;
+      distToSlPct: number;
+      distToTpPct: number;
+    }>;
+    totalUnrealized: number;
+    asOf: number;
+  }> => {
     // Open-only, index-scoped read: the old getLayer2Trades collect() re-read
     // all ~148 layer-2 docs (open + closed) on every 2-min UI poll — roughly
     // 5 MB/hour of Database I/O while the app tab is visible. Only open
@@ -921,69 +1341,90 @@ export const getLayer2OpenPnl = action({
     // returns every stats book so the exit resolver can close them all, but
     // this action is documented as the LAYER 2 book's unrealized PnL — without
     // this filter the A+ book's open positions would leak into layer2's total.
-    const open = ((await ctx.runQuery(api.paperTrading.getOpenLayer2Trades)) as any[]).filter(
-      (t: any) => t.book === LAYER2_BOOK,
-    );
-    if (open.length === 0) return { positions: [], totalUnrealized: 0, asOf: Date.now() };
+    const open = (
+      (await ctx.runQuery(api.paperTrading.getOpenLayer2Trades)) as any[]
+    ).filter((t: any) => t.book === LAYER2_BOOK);
+    if (open.length === 0)
+      return { positions: [], totalUnrealized: 0, asOf: Date.now() };
 
     const positions = await Promise.all(
-      open.map(async (t: any): Promise<{
-        id: string; coin: string; type: string;
-        entryPrice: number; currentPrice: number;
-        pnlUsd: number; pnlPct: number; winning: boolean;
-        progressPct: number; distToSlPct: number; distToTpPct: number;
-      }> => {
-        try {
-          const res = await fetch(
-            `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(t.coin)}`,
-          );
-          const json = (await res.json()) as any;
-          const price = Number(json?.data?.lastPrice ?? 0);
-          if (!(price > 0)) throw new Error("no ticker price");
-          const side = t.type === "LONG" ? 1 : -1;
-          const notional = t.entryPrice * t.sizeCoin;
-          const grossUsd = (price - t.entryPrice) * t.sizeCoin * side;
-          const estFees = notional * ((MEXC_TAKER_FEE_PCT * 2) / 100);
-          const pnlUsd = grossUsd - estFees;
-          const marginUsd = notional / t.leverage;
-          const distToSl = Math.abs((price - t.slPrice) / price) * 100;
-          const distToTp = Math.abs((t.tpPrice - price) / price) * 100;
-          return {
-            id: t._id as string,
-            coin: t.coin as string,
-            type: t.type as string,
-            entryPrice: t.entryPrice as number,
-            currentPrice: price,
-            pnlUsd,
-            pnlPct: (pnlUsd / marginUsd) * 100,
-            winning: pnlUsd > 0,
-            progressPct: Math.max(0, Math.min(100,
-              t.type === "LONG"
-                ? ((price - t.entryPrice) / (t.tpPrice - t.entryPrice)) * 100
-                : ((t.entryPrice - price) / (t.entryPrice - t.tpPrice)) * 100,
-            )),
-            distToSlPct: distToSl,
-            distToTpPct: distToTp,
-          };
-        } catch {
-          return {
-            id: t._id as string,
-            coin: t.coin as string,
-            type: t.type as string,
-            entryPrice: t.entryPrice as number,
-            currentPrice: 0,
-            pnlUsd: 0,
-            pnlPct: 0,
-            winning: false,
-            progressPct: 0,
-            distToSlPct: 0,
-            distToTpPct: 0,
-          };
-        }
-      }),
+      open.map(
+        async (
+          t: any,
+        ): Promise<{
+          id: string;
+          coin: string;
+          type: string;
+          entryPrice: number;
+          currentPrice: number;
+          pnlUsd: number;
+          pnlPct: number;
+          winning: boolean;
+          progressPct: number;
+          distToSlPct: number;
+          distToTpPct: number;
+        }> => {
+          try {
+            const res = await fetch(
+              `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(t.coin)}`,
+            );
+            const json = (await res.json()) as any;
+            const price = Number(json?.data?.lastPrice ?? 0);
+            if (!(price > 0)) throw new Error("no ticker price");
+            const side = t.type === "LONG" ? 1 : -1;
+            const notional = t.entryPrice * t.sizeCoin;
+            const grossUsd = (price - t.entryPrice) * t.sizeCoin * side;
+            const estFees = notional * ((MEXC_TAKER_FEE_PCT * 2) / 100);
+            const pnlUsd = grossUsd - estFees;
+            const marginUsd = notional / t.leverage;
+            const distToSl = Math.abs((price - t.slPrice) / price) * 100;
+            const distToTp = Math.abs((t.tpPrice - price) / price) * 100;
+            return {
+              id: t._id as string,
+              coin: t.coin as string,
+              type: t.type as string,
+              entryPrice: t.entryPrice as number,
+              currentPrice: price,
+              pnlUsd,
+              pnlPct: (pnlUsd / marginUsd) * 100,
+              winning: pnlUsd > 0,
+              progressPct: Math.max(
+                0,
+                Math.min(
+                  100,
+                  t.type === "LONG"
+                    ? ((price - t.entryPrice) / (t.tpPrice - t.entryPrice)) *
+                        100
+                    : ((t.entryPrice - price) / (t.entryPrice - t.tpPrice)) *
+                        100,
+                ),
+              ),
+              distToSlPct: distToSl,
+              distToTpPct: distToTp,
+            };
+          } catch {
+            return {
+              id: t._id as string,
+              coin: t.coin as string,
+              type: t.type as string,
+              entryPrice: t.entryPrice as number,
+              currentPrice: 0,
+              pnlUsd: 0,
+              pnlPct: 0,
+              winning: false,
+              progressPct: 0,
+              distToSlPct: 0,
+              distToTpPct: 0,
+            };
+          }
+        },
+      ),
     );
 
-    const totalUnrealized: number = positions.reduce((s: number, p) => s + p.pnlUsd, 0);
+    const totalUnrealized: number = positions.reduce(
+      (s: number, p) => s + p.pnlUsd,
+      0,
+    );
     return { positions, totalUnrealized, asOf: Date.now() };
   },
 });
@@ -994,7 +1435,11 @@ export const getLayer2OpenPnl = action({
  * newest closed bar. Grows with trade age — a fixed window (the old 30 bars ≈
  * 7.5h) silently hid the early-life peaks of long manual holds.
  */
-async function fullLifeKlines(coin: string, entryTime: number, now: number): Promise<Kline[]> {
+async function fullLifeKlines(
+  coin: string,
+  entryTime: number,
+  now: number,
+): Promise<Kline[]> {
   const ageBars = Math.max(1, Math.ceil((now - entryTime) / 900_000));
   return fetchMexcKlines(coin, "15m", ageBars + 20);
 }
@@ -1015,68 +1460,152 @@ async function closePaperTrade(
 ) {
   const side = trade.type === "LONG" ? 1 : -1;
   const notional = trade.entryPrice * trade.sizeCoin;
-  const exitFeePct = reason === "Take Profit" ? MEXC_MAKER_FEE_PCT : MEXC_TAKER_FEE_PCT;
-  const feesUsd = notional * ((MEXC_TAKER_FEE_PCT + exitFeePct) / 100);
+  const isShortMr = trade.book === SHORT_MEAN_REVERSION_BOOK;
+  // This paper path submits no resting take-profit order, so every short-book
+  // close is costed as a taker fill; maker fills are never assumed.
+  const exitIsMaker = !isShortMr && reason === "Take Profit";
+  const exitFillReason =
+    isShortMr && !exitIsMaker ? `${reason} (taker)` : reason;
+  const exitFeePct =
+    reason === "Take Profit" ? MEXC_MAKER_FEE_PCT : MEXC_TAKER_FEE_PCT;
+  const feesUsd = isShortMr
+    ? shortMrFeesUsd(notional, exitIsMaker)
+    : notional * ((MEXC_TAKER_FEE_PCT + exitFeePct) / 100);
 
   let exitPrice = rawExitPrice;
-  if (reason !== "Take Profit") {
+  if (isShortMr) {
+    exitPrice = shortMrExitFill(rawExitPrice, exitIsMaker);
+  } else if (reason !== "Take Profit") {
     const s = (slipBps(trade.coin) + EXIT_SLIP_EXTRA_BPS) / 10_000;
-    exitPrice = trade.type === "LONG" ? rawExitPrice * (1 - s) : rawExitPrice * (1 + s);
+    exitPrice =
+      trade.type === "LONG" ? rawExitPrice * (1 - s) : rawExitPrice * (1 + s);
   }
 
-  const held8hWindows = Math.floor((exitTime - trade.entryTime) / (8 * 3_600_000));
-  const fundingUsd = held8hWindows * FUNDING_COST_PER_8H * notional;
+  const held8hWindows = isShortMr
+    ? Math.max(
+        0,
+        Math.floor(exitTime / (8 * 3_600_000)) -
+          Math.floor(trade.entryTime / (8 * 3_600_000)),
+      )
+    : Math.floor((exitTime - trade.entryTime) / (8 * 3_600_000));
+  const fundingRate = Number(trade.fundingRate ?? 0);
+  let fundingUsd = held8hWindows * FUNDING_COST_PER_8H * notional;
+  if (isShortMr) {
+    try {
+      const settlements = await fetchFundingRateHistory(
+        trade.coin,
+        trade.entryTime,
+        exitTime,
+        2,
+      );
+      const crossed = settlements.filter(
+        (row) => row.settleTime > trade.entryTime && row.settleTime <= exitTime,
+      );
+      fundingUsd = shortMrFundingCashflow({
+        notional,
+        entryRate: fundingRate,
+        entryTime: trade.entryTime,
+        exitTime,
+        settlements: crossed,
+      });
+    } catch {
+      fundingUsd = shortMrFundingCashflow({
+        notional,
+        entryRate: fundingRate,
+        entryTime: trade.entryTime,
+        exitTime,
+      });
+    }
+  }
 
-  const pnlUsd = ((exitPrice - trade.entryPrice) * trade.sizeCoin * side) - feesUsd - fundingUsd;
+  const pnlUsd =
+    (exitPrice - trade.entryPrice) * trade.sizeCoin * side -
+    feesUsd -
+    fundingUsd;
   const marginUsd = notional / trade.leverage;
 
   // Tier 1: entry slippage
-  const entrySlippageBps = trade.signalPrice && trade.signalPrice > 0
-    ? Math.abs(trade.entryPrice - trade.signalPrice) / trade.entryPrice * 10000
-    : 0;
+  const entrySlippageBps =
+    trade.signalPrice && trade.signalPrice > 0
+      ? (Math.abs(trade.entryPrice - trade.signalPrice) / trade.entryPrice) *
+        10000
+      : 0;
   // Tier 5: duration bucket
   const barsHeld = Math.round((exitTime - trade.entryTime) / 900000);
-  const durationBucket = barsHeld <= 4 ? 'fast' : barsHeld <= 16 ? 'medium' : 'slow';
+  const durationBucket =
+    barsHeld <= 4 ? "fast" : barsHeld <= 16 ? "medium" : "slow";
   // Tier 5: MFE capture ratio
   const risk = Math.abs(trade.entryPrice - trade.slPrice);
-  const move = side > 0 ? exitPrice - trade.entryPrice : trade.entryPrice - exitPrice;
+  const move =
+    side > 0 ? exitPrice - trade.entryPrice : trade.entryPrice - exitPrice;
   const realizedR = risk > 0 ? move / risk : 0;
-  const mfeCaptureRatio = mfeR && mfeR !== 0 ? +(realizedR / mfeR).toFixed(4) : undefined;
+  const mfeCaptureRatio =
+    mfeR && mfeR !== 0 ? +(realizedR / mfeR).toFixed(4) : undefined;
   // Tier 5: vol at exit
   let volAtExit: number | undefined;
   try {
-    const kExit = await fetchMexcKlines(trade.coin, '15m', 20);
+    const kExit = await fetchMexcKlines(trade.coin, "15m", 20);
     if (kExit.length >= 14) {
       let atrSum = 0;
       for (let i = kExit.length - 14; i < kExit.length; i++) {
-        atrSum += Math.max(kExit[i].high - kExit[i].low, Math.abs(kExit[i].high - kExit[i-1].close), Math.abs(kExit[i].low - kExit[i-1].close));
+        atrSum += Math.max(
+          kExit[i].high - kExit[i].low,
+          Math.abs(kExit[i].high - kExit[i - 1].close),
+          Math.abs(kExit[i].low - kExit[i - 1].close),
+        );
       }
-      volAtExit = +(atrSum / 14 / (kExit[kExit.length - 1]?.close || 1) * 100).toFixed(4);
+      volAtExit = +(
+        (atrSum / 14 / (kExit[kExit.length - 1]?.close || 1)) *
+        100
+      ).toFixed(4);
     }
-  } catch { /* optional */ }
+  } catch {
+    /* optional */
+  }
   const volAtEntry = trade.volPct ?? trade.tags?.volPct ?? undefined;
-  const volDelta = volAtEntry != null && volAtExit != null ? +(volAtExit - volAtEntry).toFixed(4) : undefined;
+  const volDelta =
+    volAtEntry != null && volAtExit != null
+      ? +(volAtExit - volAtEntry).toFixed(4)
+      : undefined;
   // Tier 6: BTC/ETH move during trade (full trade duration, not just last hour)
   let btcMoveDuringTrade: number | undefined;
   let ethMoveDuringTrade: number | undefined;
   try {
-    const tradeHours = Math.max(2, Math.ceil((exitTime - trade.entryTime) / 3_600_000));
+    const tradeHours = Math.max(
+      2,
+      Math.ceil((exitTime - trade.entryTime) / 3_600_000),
+    );
     const btcBars = Math.min(tradeHours + 2, 100);
-    const btcK = await fetchMexcKlines('BTC', '1h', btcBars);
-    if (btcK.length >= 2) btcMoveDuringTrade = +((btcK[btcK.length - 1].close - btcK[0].close) / btcK[0].close * 100).toFixed(4);
-  } catch { /* optional */ }
+    const btcK = await fetchMexcKlines("BTC", "1h", btcBars);
+    if (btcK.length >= 2)
+      btcMoveDuringTrade = +(
+        ((btcK[btcK.length - 1].close - btcK[0].close) / btcK[0].close) *
+        100
+      ).toFixed(4);
+  } catch {
+    /* optional */
+  }
   try {
-    const tradeHours = Math.max(2, Math.ceil((exitTime - trade.entryTime) / 3_600_000));
+    const tradeHours = Math.max(
+      2,
+      Math.ceil((exitTime - trade.entryTime) / 3_600_000),
+    );
     const ethBars = Math.min(tradeHours + 2, 100);
-    const ethK = await fetchMexcKlines('ETH', '1h', ethBars);
-    if (ethK.length >= 2) ethMoveDuringTrade = +((ethK[ethK.length - 1].close - ethK[0].close) / ethK[0].close * 100).toFixed(4);
-  } catch { /* optional */ }
+    const ethK = await fetchMexcKlines("ETH", "1h", ethBars);
+    if (ethK.length >= 2)
+      ethMoveDuringTrade = +(
+        ((ethK[ethK.length - 1].close - ethK[0].close) / ethK[0].close) *
+        100
+      ).toFixed(4);
+  } catch {
+    /* optional */
+  }
 
-  await ctx.runMutation(api.paperTrading.closeTrade, {
+  const closeArgs = {
     id: trade._id,
     exitPrice,
     exitTime,
-    reason,
+    reason: exitFillReason,
     pnlUsd,
     pnlPercent: (pnlUsd / marginUsd) * 100,
     mfeR,
@@ -1093,7 +1622,13 @@ async function closePaperTrade(
     volDelta,
     btcMoveDuringTrade,
     ethMoveDuringTrade,
-  });
+  };
+  if (isShortMr)
+    await ctx.runMutation(
+      internal.paperTrading.closeShortMeanReversionTrade,
+      closeArgs,
+    );
+  else await ctx.runMutation(api.paperTrading.closeTrade, closeArgs);
 }
 
 export const insertTrade = mutation({
@@ -1133,6 +1668,11 @@ export const insertTrade = mutation({
     htfVol4hAvg: v.optional(v.number()),
     distToSwingSr: v.optional(v.number()),
     fundingRate: v.optional(v.number()),
+    shortMrRsi7: v.optional(v.number()),
+    shortMrRsi14: v.optional(v.number()),
+    shortMrUpperBand: v.optional(v.number()),
+    shortMrMiddleBand: v.optional(v.number()),
+    shortMrVolumeRatio: v.optional(v.number()),
     openInterestDelta: v.optional(v.number()),
     oiAtEntry: v.optional(v.number()),
     bidAskImbalance: v.optional(v.number()),
@@ -1181,6 +1721,8 @@ export const insertTrade = mutation({
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";
+    if (book === SHORT_MEAN_REVERSION_BOOK && !shortMrAllowsSide(args.type))
+      return false;
     // ── Idempotency-key dedupe (2026-09) ──
     // A strategy signal's natural key is (book, coin, signalTime) — the close
     // of the 15m bar the signal was computed on, which callers anchor to a
@@ -1199,17 +1741,34 @@ export const insertTrade = mutation({
         ? await ctx.db
             .query("paperTrades")
             .withIndex("by_book_coin_signalTime", (q) =>
-              q.eq("book", book).eq("coin", args.coin).eq("signalTime", args.signalTime),
+              q
+                .eq("book", book)
+                .eq("coin", args.coin)
+                .eq("signalTime", args.signalTime),
             )
             .first()
         : undefined;
+    if (book === SHORT_MEAN_REVERSION_BOOK) {
+      const shortAccount: any = await ctx.db
+        .query("paperAccount")
+        .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+        .first();
+      if (
+        !shortAccount?.enabled ||
+        Number(shortAccount.cooldownUntil?.[args.coin] ?? 0) >
+          Number(args.entryTime ?? Date.now())
+      )
+        return false;
+    }
     const openDup = await ctx.db
       .query("paperTrades")
       .withIndex("by_book_status_coin", (q) =>
         q.eq("book", book).eq("status", "open").eq("coin", args.coin),
       )
       .first();
-    if (duplicateRejection(args.signalTime, sameSignal != null, openDup != null)) {
+    if (
+      duplicateRejection(args.signalTime, sameSignal != null, openDup != null)
+    ) {
       return false;
     }
     await ctx.db.insert("paperTrades", {
@@ -1230,6 +1789,24 @@ export const insertTrade = mutation({
     // (layer2 book only) so the strategy tick never re-scans trade history.
     if (book === "layer2") {
       await noteCooldown(ctx, args.coin, args.entryTime, args.type);
+    } else if (book === SHORT_MEAN_REVERSION_BOOK) {
+      const account: any = await ctx.db
+        .query("paperAccount")
+        .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+        .first();
+      if (account)
+        await ctx.db.patch(account._id, {
+          lastSignalTimes: {
+            ...(account.lastSignalTimes ?? {}),
+            [args.coin]: args.entryTime,
+          },
+          cooldownUntil: {
+            ...(account.cooldownUntil ?? {}),
+            [args.coin]:
+              args.entryTime +
+              shortMrCooldownHours(args.coin, false) * 3_600_000,
+          },
+        });
     }
     return true;
   },
@@ -1369,12 +1946,17 @@ export const backfillShadowOpen = mutation({
     const book = args.book ?? "layer2";
     const rows = await ctx.db
       .query("paperTrades")
-      .withIndex("by_book_status", (q) => q.eq("book", book).eq("status", "open"))
+      .withIndex("by_book_status", (q) =>
+        q.eq("book", book).eq("status", "open"),
+      )
       .collect();
     let enrolled = 0;
     for (const t of rows) {
       if (t.shadowOpen === 1) continue;
-      await ctx.db.patch(t._id, { shadowOpen: 1, shadowBankedR: t.shadowBankedR ?? 0 });
+      await ctx.db.patch(t._id, {
+        shadowOpen: 1,
+        shadowBankedR: t.shadowBankedR ?? 0,
+      });
       enrolled++;
     }
     return { book, scanned: rows.length, enrolled };
@@ -1397,6 +1979,133 @@ export const deleteTrade = mutation({
         console.error("[paperTrading] stats fold failed after delete:", e);
       }
     }
+    return true;
+  },
+});
+
+export const closeShortMeanReversionTrade = internalMutation({
+  args: {
+    id: v.id("paperTrades"),
+    exitPrice: v.number(),
+    exitTime: v.number(),
+    reason: v.string(),
+    pnlUsd: v.number(),
+    pnlPercent: v.number(),
+    mfeR: v.optional(v.number()),
+    maeR: v.optional(v.number()),
+    timeToMfe: v.optional(v.number()),
+    timeToMae: v.optional(v.number()),
+    entrySlippageBps: v.optional(v.number()),
+    totalFeesUsd: v.optional(v.number()),
+    fundingCostUsd: v.optional(v.number()),
+    durationBucket: v.optional(v.string()),
+    mfeCaptureRatio: v.optional(v.number()),
+    volAtEntry: v.optional(v.number()),
+    volAtExit: v.optional(v.number()),
+    volDelta: v.optional(v.number()),
+    btcMoveDuringTrade: v.optional(v.number()),
+    ethMoveDuringTrade: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.db.get(args.id);
+    if (
+      !trade ||
+      trade.book !== SHORT_MEAN_REVERSION_BOOK ||
+      trade.type !== "SHORT" ||
+      trade.status !== "open"
+    )
+      return false;
+    const risk = Math.abs(trade.entryPrice - trade.slPrice);
+    const realizedR = risk > 0 ? (trade.entryPrice - args.exitPrice) / risk : 0;
+    const barsHeld = Math.max(
+      0,
+      Math.round((args.exitTime - trade.entryTime) / 900_000),
+    );
+    await ctx.db.patch(args.id, {
+      status: "closed",
+      exitPrice: args.exitPrice,
+      exitTime: args.exitTime,
+      reason: args.reason,
+      pnlUsd: args.pnlUsd,
+      pnlPercent: args.pnlPercent,
+      realizedR,
+      barsHeld,
+      mfeR: args.mfeR,
+      maeR: args.maeR,
+      timeToMfe: args.timeToMfe,
+      timeToMae: args.timeToMae,
+      entrySlippageBps: args.entrySlippageBps,
+      totalFeesUsd: args.totalFeesUsd,
+      fundingCostUsd: args.fundingCostUsd,
+      durationBucket: args.durationBucket,
+      mfeCaptureRatio: args.mfeCaptureRatio,
+      volAtEntry: args.volAtEntry,
+      volAtExit: args.volAtExit,
+      volDelta: args.volDelta,
+      btcMoveDuringTrade: args.btcMoveDuringTrade,
+      ethMoveDuringTrade: args.ethMoveDuringTrade,
+    });
+    const account: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
+      .first();
+    if (account) {
+      const stop = args.reason.startsWith("Stop Loss");
+      const exitDay = shortMrUtcDayKey(args.exitTime);
+      let priorClosedPnl = 0;
+      if (account.shortMrDailyPnlDay !== exitDay) {
+        const dayStart = new Date(args.exitTime);
+        dayStart.setUTCHours(0, 0, 0, 0);
+        const closedToday = await ctx.db
+          .query("paperTrades")
+          .withIndex("by_book_status_exitTime", (q) =>
+            q
+              .eq("book", SHORT_MEAN_REVERSION_BOOK)
+              .eq("status", "closed")
+              .gte("exitTime", dayStart.getTime())
+              .lte("exitTime", args.exitTime),
+          )
+          .collect();
+        // The current trade was just patched closed above; exclude it because
+        // its PnL is added separately by shortMrDailyPnlAfterClose.
+        priorClosedPnl = closedToday
+          .filter((closedTrade) => closedTrade._id !== args.id)
+          .reduce(
+            (sum, closedTrade) => sum + Number(closedTrade.pnlUsd ?? 0),
+            0,
+          );
+      }
+      const dailyPnl = {
+        day: exitDay,
+        pnl: shortMrDailyPnlAfterClose(
+          account.shortMrDailyPnlDay,
+          account.shortMrDailyRealizedPnl,
+          exitDay,
+          priorClosedPnl,
+          args.pnlUsd,
+        ),
+      };
+      await ctx.db.patch(account._id, {
+        balance: Math.max(0, Number(account.balance ?? 0) + args.pnlUsd),
+        shortMrDailyPnlDay: dailyPnl.day,
+        shortMrDailyRealizedPnl: dailyPnl.pnl,
+        lastSignalTimes: {
+          ...(account.lastSignalTimes ?? {}),
+          [trade.coin]: args.exitTime,
+        },
+        cooldownUntil: {
+          ...(account.cooldownUntil ?? {}),
+          [trade.coin]:
+            args.exitTime + shortMrCooldownHours(trade.coin, stop) * 3_600_000,
+        },
+      });
+    }
+    await foldBookStats(
+      ctx,
+      SHORT_MEAN_REVERSION_BOOK,
+      { pnlUsd: args.pnlUsd, totalFeesUsd: args.totalFeesUsd },
+      1,
+    );
     return true;
   },
 });
@@ -1435,6 +2144,7 @@ export const closeTrade = mutation({
   },
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
+    if (trade?.book === SHORT_MEAN_REVERSION_BOOK) return false;
     // Idempotency guard (2026-09): never close a trade twice. The 5-min exit
     // cron, the manual Close button and the layer2 exit resolver can all
     // target the same OPEN trade within the same window — two
@@ -1450,7 +2160,9 @@ export const closeTrade = mutation({
       const risk = Math.abs(trade.entryPrice - trade.slPrice);
       if (risk > 0) {
         const isLong = trade.type === "LONG";
-        const move = isLong ? args.exitPrice - trade.entryPrice : trade.entryPrice - args.exitPrice;
+        const move = isLong
+          ? args.exitPrice - trade.entryPrice
+          : trade.entryPrice - args.exitPrice;
         realizedR = move / risk;
       }
     }
@@ -1501,7 +2213,9 @@ export const closeTrade = mutation({
       .withIndex("by_name", (q) => q.eq("name", bookName))
       .first();
     if (acc) {
-      await ctx.db.patch(acc._id, { balance: Math.max(0, acc.balance + args.pnlUsd) });
+      await ctx.db.patch(acc._id, {
+        balance: Math.max(0, acc.balance + args.pnlUsd),
+      });
     }
     // Cooldown tracker: stamp this exit into the single cooldowns document
     // (layer2 book only) so the strategy tick never re-scans trade history.
@@ -1551,8 +2265,15 @@ export const closeBookTrade = action({
     timeToMae: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const trade: any = await ctx.runQuery(api.paperTrading.getTradeById, { id: args.id });
-    if (!trade || trade.status !== "open") return false;
+    const trade: any = await ctx.runQuery(api.paperTrading.getTradeById, {
+      id: args.id,
+    });
+    if (
+      !trade ||
+      trade.status !== "open" ||
+      trade.book === SHORT_MEAN_REVERSION_BOOK
+    )
+      return false;
     await closePaperTrade(
       ctx,
       trade,
@@ -1569,6 +2290,35 @@ export const closeBookTrade = action({
 });
 
 /** Get a single trade by ID (any book). */
+export const closeShortMeanReversionBookTrade = internalAction({
+  args: {
+    id: v.id("paperTrades"),
+    exitPrice: v.number(),
+    exitTime: v.number(),
+    reason: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const trade: any = await ctx.runQuery(api.paperTrading.getTradeById, {
+      id: args.id,
+    });
+    if (
+      !trade ||
+      trade.book !== SHORT_MEAN_REVERSION_BOOK ||
+      trade.type !== "SHORT" ||
+      trade.status !== "open"
+    )
+      return false;
+    await closePaperTrade(
+      ctx,
+      trade,
+      args.exitPrice,
+      args.exitTime,
+      args.reason,
+    );
+    return true;
+  },
+});
+
 export const getTradeById = query({
   args: { id: v.id("paperTrades") },
   handler: async (ctx, args) => {
@@ -1617,9 +2367,13 @@ export const openLayer2Manual = action({
       );
       const json = (await res.json()) as any;
       price = Number(json?.data?.lastPrice ?? 0);
-    } catch { /* price stays 0 → thrown below */ }
+    } catch {
+      /* price stays 0 → thrown below */
+    }
     if (!(price > 0)) {
-      throw new Error(`No live MEXC price for ${coin} — check the symbol and retry`);
+      throw new Error(
+        `No live MEXC price for ${coin} — check the symbol and retry`,
+      );
     }
 
     // SL/TP % from the live Layer 2 config (what the bot is using right now).
@@ -1629,22 +2383,32 @@ export const openLayer2Manual = action({
 
     // 1h per-pair cooldown, same rule as the bot. Enforced here (not just in
     // the UI): double-taps race through the panel.
-    const cooldowns: Array<{ coin: string; time: number }> =
-      await ctx.runQuery(api.paperTrading.getLayer2Cooldowns, {});
+    const cooldowns: Array<{ coin: string; time: number }> = await ctx.runQuery(
+      api.paperTrading.getLayer2Cooldowns,
+      {},
+    );
     const lastTime = cooldowns.find((c) => c.coin === coin)?.time ?? 0;
     if (lastTime && now - lastTime < MANUAL_COOLDOWN_MS) {
       const left = Math.round((MANUAL_COOLDOWN_MS - (now - lastTime)) / 60_000);
-      throw new Error(`${coin}: 1h book cooldown (${left}m left) — last entry/exit was recent`);
+      throw new Error(
+        `${coin}: 1h book cooldown (${left}m left) — last entry/exit was recent`,
+      );
     }
 
     // Size off the layer2 account balance — the same balance the bot sizes off.
-    const account: any = await ctx.runMutation(api.paperTrading.ensureLayer2Account, {});
+    const account: any = await ctx.runMutation(
+      api.paperTrading.ensureLayer2Account,
+      {},
+    );
     const balance = Number(account?.balance ?? START_BALANCE);
-    const slPrice = args.type === "LONG" ? price * (1 - slPct) : price * (1 + slPct);
-    const tpPrice = args.type === "LONG" ? price * (1 + tpPct) : price * (1 - tpPct);
+    const slPrice =
+      args.type === "LONG" ? price * (1 - slPct) : price * (1 + slPct);
+    const tpPrice =
+      args.type === "LONG" ? price * (1 + tpPct) : price * (1 - tpPct);
     const riskAmount = balance * MANUAL_RISK_PCT;
-    const sizeCoin = (price * slPct) > 0 ? riskAmount / (price * slPct) : 0;
-    if (!(sizeCoin > 0)) throw new Error("Sizing failed — balance/SL misconfigured");
+    const sizeCoin = price * slPct > 0 ? riskAmount / (price * slPct) : 0;
+    if (!(sizeCoin > 0))
+      throw new Error("Sizing failed — balance/SL misconfigured");
 
     const inserted = await ctx.runMutation(api.paperTrading.insertTrade, {
       coin,
@@ -1666,7 +2430,9 @@ export const openLayer2Manual = action({
       confirmedAt: now,
     });
     if (!inserted) {
-      throw new Error(`${coin}: blocked — a position on ${coin} is already open (one per coin)`);
+      throw new Error(
+        `${coin}: blocked — a position on ${coin} is already open (one per coin)`,
+      );
     }
     return {
       ok: true as const,
@@ -1688,8 +2454,14 @@ export const openLayer2Manual = action({
 export const closeTradeManual = action({
   args: { tradeId: v.id("paperTrades") },
   handler: async (ctx: any, args: { tradeId: any }) => {
-    const found: any = await ctx.runQuery(api.paperTrading.getTradeById, { id: args.tradeId });
+    const found: any = await ctx.runQuery(api.paperTrading.getTradeById, {
+      id: args.tradeId,
+    });
     if (!found) throw new Error("Trade not found");
+    if (found.book === SHORT_MEAN_REVERSION_BOOK)
+      throw new Error(
+        "Use the short mean-reversion book to close this paper position",
+      );
     if (found.status !== "open") throw new Error("Trade is not open");
 
     // Fetch current price from MEXC
@@ -1708,7 +2480,9 @@ export const closeTradeManual = action({
     // the 5-min exit cron performs at close; only completed 15m bars count
     // (k.closeTime <= now drops the in-progress candle).
     const k15 = await fullLifeKlines(found.coin, found.entryTime, now);
-    const held = k15.filter((k: any) => k.closeTime > found.entryTime && k.closeTime <= now);
+    const held = k15.filter(
+      (k: any) => k.closeTime > found.entryTime && k.closeTime <= now,
+    );
     const exc = excursionR(
       found.type as "LONG" | "SHORT",
       found.entryPrice,
@@ -1739,7 +2513,10 @@ export const clearBtcFields = mutation({
     let patched = 0;
     for (const trade of all) {
       if (trade.btcTrendAtEntry != null || trade.btcChange1h != null) {
-        await ctx.db.patch(trade._id, { btcTrendAtEntry: undefined, btcChange1h: undefined });
+        await ctx.db.patch(trade._id, {
+          btcTrendAtEntry: undefined,
+          btcChange1h: undefined,
+        });
         patched++;
       }
     }
@@ -1759,13 +2536,22 @@ export const backfillBasicFields = mutation({
         updates.dayOfWeek = new Date(trade.entryTime).getUTCDay();
       }
       if (trade.barsHeld == null && trade.exitTime && trade.entryTime) {
-        updates.barsHeld = Math.round((trade.exitTime - trade.entryTime) / 900_000);
+        updates.barsHeld = Math.round(
+          (trade.exitTime - trade.entryTime) / 900_000,
+        );
       }
-      if (trade.realizedR == null && trade.exitPrice != null && trade.entryPrice && trade.slPrice) {
+      if (
+        trade.realizedR == null &&
+        trade.exitPrice != null &&
+        trade.entryPrice &&
+        trade.slPrice
+      ) {
         const risk = Math.abs(trade.entryPrice - trade.slPrice);
         if (risk > 0) {
           const isLong = trade.type === "LONG";
-          const move = isLong ? trade.exitPrice - trade.entryPrice : trade.entryPrice - trade.exitPrice;
+          const move = isLong
+            ? trade.exitPrice - trade.entryPrice
+            : trade.entryPrice - trade.exitPrice;
           updates.realizedR = +(move / risk).toFixed(4);
         }
       }
@@ -1788,14 +2574,21 @@ export const backfillBasicFields = mutation({
  */
 export const backfillFundingRates = action({
   args: {},
-  handler: async (ctx): Promise<{
+  handler: async (
+    ctx,
+  ): Promise<{
     patched: number;
     unavailable: number;
     failed: number;
     totalMissing: number;
   }> => {
-    const all = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
-    const missing = all.filter((trade) => trade.fundingRate == null && Number.isFinite(trade.entryTime));
+    const all = (await ctx.runQuery(
+      api.paperTrading.getAllTradesRaw,
+      {},
+    )) as any[];
+    const missing = all.filter(
+      (trade) => trade.fundingRate == null && Number.isFinite(trade.entryTime),
+    );
     const byCoin = new Map<string, any[]>();
     for (const trade of missing) {
       const coin = String(trade.coin).toUpperCase();
@@ -1839,15 +2632,20 @@ export const backfillFundingRates = action({
  */
 export const compareFundingPolicies = action({
   args: {},
-  handler: async (ctx): Promise<{
+  handler: async (
+    ctx,
+  ): Promise<{
     baseline: { trades: number; wins: number; pnlUsd: number };
     strict: { trades: number; wins: number; pnlUsd: number };
     strictBlocked: number;
     missingFunding: number;
   }> => {
-    const all = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
-    const closed = all.filter((trade) =>
-      trade.status === "closed" && Number.isFinite(trade.pnlUsd),
+    const all = (await ctx.runQuery(
+      api.paperTrading.getAllTradesRaw,
+      {},
+    )) as any[];
+    const closed = all.filter(
+      (trade) => trade.status === "closed" && Number.isFinite(trade.pnlUsd),
     );
     const baseline = { trades: closed.length, wins: 0, pnlUsd: 0 };
     const strict = { trades: 0, wins: 0, pnlUsd: 0 };
@@ -1907,6 +2705,11 @@ export const patchTradeFields = mutation({
     htfVol4hAvg: v.optional(v.number()),
     distToSwingSr: v.optional(v.number()),
     fundingRate: v.optional(v.number()),
+    shortMrRsi7: v.optional(v.number()),
+    shortMrRsi14: v.optional(v.number()),
+    shortMrUpperBand: v.optional(v.number()),
+    shortMrMiddleBand: v.optional(v.number()),
+    shortMrVolumeRatio: v.optional(v.number()),
     openInterestDelta: v.optional(v.number()),
     bidAskImbalance: v.optional(v.number()),
     liquidationProx: v.optional(v.number()),
@@ -1936,24 +2739,34 @@ export const patchTradeFields = mutation({
       if (key === "tradeId") continue;
       if (val != null) updates[key] = val;
     }
-    if (Object.keys(updates).length > 0) await ctx.db.patch(args.tradeId, updates);
+    if (Object.keys(updates).length > 0)
+      await ctx.db.patch(args.tradeId, updates);
   },
 });
 
 /** One-time backfill: fetch klines to compute volRatio, ATR, BTC trend. */
 export const backfillKlineFields = action({
   args: {},
-  handler: async (ctx): Promise<{ patched: number; skipped: number; total: number }> => {
-    const all = (await ctx.runQuery(api.paperTrading.getAllTradesRaw, {})) as any[];
-    const missing = all.filter((t: any) =>
-      t.volRatioAtEntry == null || t.btcTrendAtEntry == null || t.btcChange1h == null
+  handler: async (
+    ctx,
+  ): Promise<{ patched: number; skipped: number; total: number }> => {
+    const all = (await ctx.runQuery(
+      api.paperTrading.getAllTradesRaw,
+      {},
+    )) as any[];
+    const missing = all.filter(
+      (t: any) =>
+        t.volRatioAtEntry == null ||
+        t.btcTrendAtEntry == null ||
+        t.btcChange1h == null,
     );
     const byCoin = new Map<string, any[]>();
     for (const t of missing) {
       if (!byCoin.has(t.coin)) byCoin.set(t.coin, []);
       byCoin.get(t.coin)!.push(t);
     }
-    let patched = 0, skipped = 0;
+    let patched = 0,
+      skipped = 0;
     for (const [coin, trades] of byCoin) {
       try {
         const k15 = await fetchKlinesForBackfill(coin, "15m", 500);
@@ -1966,9 +2779,13 @@ export const backfillKlineFields = action({
               const closed = k15.filter((k: any) => k.closeTime <= entryTime);
               if (closed.length >= 21) {
                 let volSum = 0;
-                for (let j = closed.length - 21; j < closed.length - 1; j++) volSum += closed[j].volume;
+                for (let j = closed.length - 21; j < closed.length - 1; j++)
+                  volSum += closed[j].volume;
                 const volSma = volSum / 20;
-                if (volSma > 0) updates.volRatioAtEntry = +(closed[closed.length - 1].volume / volSma).toFixed(3);
+                if (volSma > 0)
+                  updates.volRatioAtEntry = +(
+                    closed[closed.length - 1].volume / volSma
+                  ).toFixed(3);
               }
             }
             if (trade.atrPctAtEntry == null && k15.length > 15) {
@@ -1976,15 +2793,28 @@ export const backfillKlineFields = action({
               if (closed.length >= 15) {
                 let atrSum = 0;
                 for (let i = closed.length - 14; i < closed.length; i++) {
-                  const tr = Math.max(closed[i].high - closed[i].low, Math.abs(closed[i].high - closed[i - 1].close), Math.abs(closed[i].low - closed[i - 1].close));
+                  const tr = Math.max(
+                    closed[i].high - closed[i].low,
+                    Math.abs(closed[i].high - closed[i - 1].close),
+                    Math.abs(closed[i].low - closed[i - 1].close),
+                  );
                   atrSum += tr;
                 }
                 const price = closed[closed.length - 1].close;
-                if (price > 0) updates.atrPctAtEntry = +((atrSum / 14 / price) * 100).toFixed(4);
+                if (price > 0)
+                  updates.atrPctAtEntry = +(
+                    (atrSum / 14 / price) *
+                    100
+                  ).toFixed(4);
               }
             }
-            if ((trade.btcTrendAtEntry == null || trade.btcChange1h == null) && k1hBTC.length >= 20) {
-              const closed = k1hBTC.filter((k: any) => k.closeTime <= entryTime);
+            if (
+              (trade.btcTrendAtEntry == null || trade.btcChange1h == null) &&
+              k1hBTC.length >= 20
+            ) {
+              const closed = k1hBTC.filter(
+                (k: any) => k.closeTime <= entryTime,
+              );
               if (closed.length >= 20) {
                 const closes = closed.map((k: any) => k.close);
                 const kf = 2 / 21;
@@ -1996,49 +2826,95 @@ export const backfillKlineFields = action({
                   if (prev > 0) slopes.push((ema - prev) / prev);
                 }
                 if (trade.btcTrendAtEntry == null && slopes.length >= 5) {
-                  const sorted = [...slopes].sort((a: number, b: number) => a - b);
+                  const sorted = [...slopes].sort(
+                    (a: number, b: number) => a - b,
+                  );
                   const p33 = sorted[Math.floor(sorted.length * 0.33)];
                   const p67 = sorted[Math.floor(sorted.length * 0.67)];
                   const current = slopes[slopes.length - 1];
-                  updates.btcTrendAtEntry = current > p67 ? "up" : current < p33 ? "down" : "chop";
+                  updates.btcTrendAtEntry =
+                    current > p67 ? "up" : current < p33 ? "down" : "chop";
                   (updates as any).btcSlopeRaw = +current.toFixed(8);
                 }
-                if (trade.btcChange1h == null && closes.length >= 2) updates.btcChange1h = +((closes[closes.length - 1] - closes[closes.length - 2]) / closes[closes.length - 2] * 100).toFixed(4);
+                if (trade.btcChange1h == null && closes.length >= 2)
+                  updates.btcChange1h = +(
+                    ((closes[closes.length - 1] - closes[closes.length - 2]) /
+                      closes[closes.length - 2]) *
+                    100
+                  ).toFixed(4);
               }
             }
             if (Object.keys(updates).length > 0) {
-              await ctx.runMutation(api.paperTrading.patchTradeFields, { tradeId: trade._id, ...updates });
+              await ctx.runMutation(api.paperTrading.patchTradeFields, {
+                tradeId: trade._id,
+                ...updates,
+              });
               patched++;
-            } else { skipped++; }
-          } catch { skipped++; }
+            } else {
+              skipped++;
+            }
+          } catch {
+            skipped++;
+          }
         }
-      } catch { skipped += trades.length; }
+      } catch {
+        skipped += trades.length;
+      }
     }
     return { patched, skipped, total: missing.length };
   },
 });
 
-async function fetchKlinesForBackfill(coin: string, interval: string, bars: number): Promise<any[]> {
-  const IV: Record<string, string> = { "1m": "Min1", "5m": "Min5", "15m": "Min15", "1h": "Min60", "4h": "Hour4" };
-  const IV_SEC: Record<string, number> = { "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400 };
-  const iv = IV[interval], step = IV_SEC[interval];
+async function fetchKlinesForBackfill(
+  coin: string,
+  interval: string,
+  bars: number,
+): Promise<any[]> {
+  const IV: Record<string, string> = {
+    "1m": "Min1",
+    "5m": "Min5",
+    "15m": "Min15",
+    "1h": "Min60",
+    "4h": "Hour4",
+  };
+  const IV_SEC: Record<string, number> = {
+    "1m": 60,
+    "5m": 300,
+    "15m": 900,
+    "1h": 3600,
+    "4h": 14400,
+  };
+  const iv = IV[interval],
+    step = IV_SEC[interval];
   if (!iv) return [];
   const out: any[] = [];
   let end = Math.floor(Date.now() / 1000);
   while (out.length < bars) {
     const start = end - 999 * step;
     try {
-      const res = await fetch(`https://contract.mexc.com/api/v1/contract/kline/${toMexcSymbol(coin)}?interval=${iv}&start=${start}&end=${end}`);
-      const json = await res.json() as any;
+      const res = await fetch(
+        `https://contract.mexc.com/api/v1/contract/kline/${toMexcSymbol(coin)}?interval=${iv}&start=${start}&end=${end}`,
+      );
+      const json = (await res.json()) as any;
       if (!json.success || !json.data?.time?.length) break;
       const d = json.data;
       for (let i = 0; i < d.time.length; i++) {
-        out.push({ openTime: d.time[i] * 1000, open: d.open[i], high: d.high[i], low: d.low[i], close: d.close[i], volume: d.vol[i], closeTime: d.time[i] * 1000 + step * 1000 });
+        out.push({
+          openTime: d.time[i] * 1000,
+          open: d.open[i],
+          high: d.high[i],
+          low: d.low[i],
+          close: d.close[i],
+          volume: d.vol[i],
+          closeTime: d.time[i] * 1000 + step * 1000,
+        });
       }
       end = start - 1;
       if (d.time.length < 900) break;
-    } catch { break; }
-    await new Promise(r => setTimeout(r, 300));
+    } catch {
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 300));
   }
   out.sort((a: any, b: any) => a.openTime - b.openTime);
   return out.slice(-bars);
@@ -2068,7 +2944,10 @@ export const migrateShadowToFibonacci = mutation({
       } else {
         // Both exist — merge shadow balance into fibonacci, then delete shadow
         await ctx.db.patch(fibAcc._id, {
-          balance: fibAcc.balance + (shadowAcc.balance ?? 0) - (fibAcc.startBalance ?? 150),
+          balance:
+            fibAcc.balance +
+            (shadowAcc.balance ?? 0) -
+            (fibAcc.startBalance ?? 150),
         });
         await ctx.db.delete(shadowAcc._id);
         accountsRenamed = 1;
@@ -2113,5 +2992,3 @@ export const deleteSweepTrades = mutation({
     return { deleted, accountReset: acc ? true : false };
   },
 });
-
-

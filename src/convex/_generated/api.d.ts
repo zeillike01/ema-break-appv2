@@ -36,6 +36,7 @@ import type * as paperTrading from "../paperTrading.js";
 import type * as rLockExit from "../rLockExit.js";
 import type * as reset from "../reset.js";
 import type * as strategyEngine from "../strategyEngine.js";
+import type * as shortMeanReversion from "../shortMeanReversion.js";
 import type * as ubiCache from "../ubiCache.js";
 import type * as users from "../users.js";
 
@@ -74,6 +75,7 @@ declare const fullApi: ApiFromModules<{
   rLockExit: typeof rLockExit;
   reset: typeof reset;
   strategyEngine: typeof strategyEngine;
+  shortMeanReversion: typeof shortMeanReversion;
   ubiCache: typeof ubiCache;
   users: typeof users;
 }>;
