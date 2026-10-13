@@ -137,21 +137,6 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
   // heartbeat rows still sit in the table; left registered they would report as
   // permanently "stale" and cry wolf forever about a book that no longer exists.
   {
-    job: "aplus-mirror-tick",
-    label: "A+ book entries (mirror)",
-    book: "paper",
-    // Keep in step with the registration in crons.ts or the switch cries wolf.
-    // 15m since 2026-10-01 (was 5) — the close-carry clone keeps the record
-    // whole at any cadence.
-    everyMin: 15,
-    staleAfterMin: 25,
-    consequence: "the A+ forward-test book stops recording entries",
-    // It only mirrors an existing layer2 fill, so a stall costs measurement
-    // rather than money — but it fails CLOSED for the record: a silent gap is
-    // exactly the outcome the switch exists to make visible.
-    failOpen: false,
-  },
-  {
     job: "live-intent-reconcile",
     label: "Live intent recovery",
     book: "live",

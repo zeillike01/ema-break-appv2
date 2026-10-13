@@ -66,19 +66,6 @@ import { computeOrderSize, expectedExitPrice, estimateExit, expectedMarketExitPr
 import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
 import { computeLiveBreakerState } from "../lib/live-breaker";
 import { toMexcSymbol, fromMexcSymbol } from "../lib/tracked-pairs";
-// CANDIDATE LOG (2026-10-10, record-only) — pure decision-record builders.
-import {
-  allBlockers,
-  buildMetricSnapshot,
-  evaluatePostGates,
-  evaluateScoringGates,
-  firstBlocker,
-  makeSkipRow,
-  markBlocked,
-  type CandidateRow,
-  type TickContext,
-} from "../lib/ema-instrumentation";
-
 const MEXC_HOST = "https://contract.mexc.com";
 const COOLDOWN_MS = 60 * 60_000; // 1h cooldown between entries per pair (same as paper)
 const STALE_METRICS_MAX_AGE_MS = 8 * 60_000; // same freshness gate as strategyEngine
@@ -1594,63 +1581,38 @@ async function processPairLive(
   ubiState?: UniverseShadowTick | null,
   lsiState?: LockstepState | null,
   lsi3hState?: LockstepState | null,
-  /** Candidate-log out-param (2026-10-10, record-only). */
-  sink: { row?: CandidateRow } = {},
 ): Promise<{ pair: string; result: string; entered: boolean; pending?: boolean }> {
   try {
-    // CANDIDATE-LOG metric copy (record-only): built once so every return path
-    // can leave a durable row without re-reading anything.
-    const rowMetric = buildMetricSnapshot(metrics, metrics?.fetchedAt, now);
     const lastTime = recentTimes.get(pair);
     if (lastTime && now - lastTime < COOLDOWN_MS) {
       const left = Math.round((COOLDOWN_MS - (now - lastTime)) / 60_000);
       // Pre-signal: no side was ever evaluated — SKIP row, not an error.
       await ctx.runMutation(api.strategyEngine.logEntryError, { pair, side: "SKIP", kind: "plumbing-skip", message: `cooldown (${left}m left)`, timestamp: now }).catch(() => {});
-      if (sink) sink.row = makeSkipRow(rowMetric, [{ k: "cooldown", v: left }]);
       return { pair, result: `${pair}: cooldown (${left}m left)`, entered: false };
     }
 
     if ((cfg.blocklist ?? []).includes(pair)) {
-      if (sink) sink.row = makeSkipRow(rowMetric, [{ k: "blocklist" }]);
       return { pair, result: `${pair}: blocked — on config blocklist`, entered: false };
     }
 
     const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
     if (!klines || klines.length < EMA_MIN_BARS) {
-      if (sink) sink.row = makeSkipRow(rowMetric, [{ k: "klines", v: `${klines?.length ?? 0}/${EMA_MIN_BARS}` }]);
       return { pair, result: `${pair}: skip (candles ${klines?.length ?? 0}/${EMA_MIN_BARS})`, entered: false };
     }
     const integrity = validateKlines(klines, { intervalMs: 15 * 60_000, minBars: EMA_MIN_BARS, now });
     if (!integrity.ok) {
-      if (sink) sink.row = makeSkipRow(rowMetric, [{ k: "integrity", v: integrity.reason }]);
       return { pair, result: `${pair}: skip — bad candle data (${integrity.reason})`, entered: false };
     }
     const closes = klines.map((k: any) => k.close);
 
     const signalBarTime = resolveSignalBarTime(klines);
     if (signalBarTime == null) {
-      if (sink) sink.row = makeSkipRow(rowMetric, [{ k: "signalBar" }]);
       return { pair, result: `${pair}: skip (no closed bar)`, entered: false };
     }
     const entrySession = sessionOf(signalBarTime);
     const signal = computeLayer2Signal(closes, metrics.imbalance, metrics.flowBias, resolveFundingRate(metrics.fundingRate, metrics.fundingValid), metrics.atrPct, computeAtrPct(klines, 14), metrics.candleRangePct, metrics.spreadPct, metrics.vol24h, cfg, { high: klines.map((k: any) => k.high), low: klines.map((k: any) => k.low) });
     if (!signal.side) {
-      if (sink) {
-        sink.row = {
-          sd: null,
-          ls: +signal.longScore.toFixed(3),
-          ss: +signal.shortScore.toFixed(3),
-          c: signal.components,
-          g: evaluateScoringGates(signal, cfg),
-          fb: null,
-          ab: [],
-          m: rowMetric,
-          st: [],
-          tk: false,
-          sb: signalBarTime,
-          ses: entrySession,
-        };
-      }
+
       return {
         pair,
         result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})`,
@@ -1671,71 +1633,11 @@ async function processPairLive(
     });
     const nvct = nvctConfig ? await getNvctShadowCached(ctx, pair, nvctConfig) : null;
     const h4Shadow=await getH4ShadowCached(ctx,pair), shadowRsi7=rsi7FromCloses(closes), shadowPullback=extAtrApprox(signal.side,closes[closes.length-1]??0,signal.emaSlow,metrics.atrPct)<PULLBACK_EXT_ATR, shadow=evalShadowTags({h4:h4Shadow,rsi7:shadowRsi7,pullback:shadowPullback}), ubiTags=ubiShadowTags(ubiState?.value!=null?{value:ubiState.value,pairs:ubiState.pairs??0,computedAt:ubiState.computedAt}:null,signal.side), lsi=(lsiState??(ubiState as {lsi?:LockstepState|null}|null|undefined)?.lsi??null) as LockstepState|null, lsi3h=universeLsi3h(lsi3hState,ubiState), lsiTags=lockstepShadowTags(lsi,signal.side), shadowFields:any={shadowTags:[...shadow.tags,...ubiTags,...lsiTags,...lockstep3hShadowTags(lsi3h,signal.side),...(nvct ? [nvctTag(nvct.signal)] : [])]}; if(shadow.h4RangePct!=null)shadowFields.shadowH4RangePct=shadow.h4RangePct; if(shadow.h4VolLog2!=null)shadowFields.shadowH4VolLog2=shadow.h4VolLog2; if(shadow.rsi7!=null)shadowFields.shadowRsi7=shadow.rsi7; if(ubiState?.value!=null)shadowFields.ubiAtDecision=ubiState.value; if(lsi)shadowFields.lockstepAtDecision=lsi.value; if(lsi3h)Object.assign(shadowFields,{lockstep3hAtDecision:lsi3h.value,lockstep3hComputedAt:lsi3h.computedAt});
-    // 4H ADVISOR SHADOW TAGS (2026-10-06, record-only — ADVISOR_REPRICE_JOURNAL §3).
-    // Records what the shipped arm would have vetoed under this book's own
-    // thresholds; priced forward by lab:shadowcheck, never read to block.
-    try{shadowFields.shadowTags.push(...advisorShadowTags({metrics:advisorMap?.[pair],btcMetrics:advisorMap?.BTC,side:signal.side,longThreshold:cfg.advisorLongThreshold,shortThreshold:cfg.advisorShortThreshold,mode:(cfg as any).advisorMode??"both"}));}catch{};
-
-    // ── CANDIDATE ROW (2026-10-10, record-only) ─────────────────────────────
-    // Same builders the paper tick uses; gates whose inputs this run has not
-    // fetched yet (5m closes, HTF verdict, entry price) start notFetched and
-    // are filled in only if the run actually reaches them.
-    if (sink) {
-      sink.row = {
-        sd: signal.side,
-        ls: +signal.longScore.toFixed(3),
-        ss: +signal.shortScore.toFixed(3),
-        c: signal.components,
-        g: {
-          ...evaluateScoringGates(signal, cfg),
-          ...evaluatePostGates({
-            cfg,
-            pair,
-            side: signal.side,
-            flowBias: typeof metrics.flowBias === "number" ? metrics.flowBias : null,
-            flowValid: metrics.flowValid,
-            close: closes[closes.length - 1] ?? 0,
-            emaSlow: signal.emaSlow,
-            atrPct: metrics.atrPct,
-            rsi7: shadowRsi7,
-            h4: h4Shadow ?? null,
-            ubi:
-              ubiState?.value != null
-                ? { value: ubiState.value, pairs: ubiState.pairs ?? 0, computedAt: ubiState.computedAt }
-                : null,
-            closes5m: null,
-            advisor: advisorMap,
-            advisor1h: advisor1hMap ?? null,
-            btcRegime: btcRegime ?? null,
-            session: entrySession,
-            allowedSessions: (signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions) ?? [],
-            ...(cap.betaCap && cap.betaCap > 0
-              ? { exposureNet: cap.netBeta ?? 0, exposureCap: cap.betaCap }
-              : {}),
-          }),
-        },
-        fb: null,
-        ab: [],
-        m: rowMetric,
-        st: [],
-        tk: false,
-        sb: signalBarTime,
-        ses: entrySession,
-      };
-    }
+        try{shadowFields.shadowTags.push(...advisorShadowTags({metrics:advisorMap?.[pair],btcMetrics:advisorMap?.BTC,side:signal.side,longThreshold:cfg.advisorLongThreshold,shortThreshold:cfg.advisorShortThreshold,mode:(cfg as any).advisorMode??"both"}));}catch{};
 
     const h4GateBlock = h4GateBlocks({ h4: h4Shadow, extAtr: extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct), rsi7: shadowRsi7, side: signal.side, cfg: { h4VolClimaxBlock: cfg.h4VolClimaxBlock, h4PullbackBigBlock: cfg.h4PullbackBigBlock, h4PullbackDeadBlock: cfg.h4PullbackDeadBlock, rsiHeatMax: cfg.rsiHeatMax } });
     if (h4GateBlock) {
-      if (sink?.row) {
-        const key = /volume climax/i.test(h4GateBlock)
-          ? "h4v"
-          : /candle-size/i.test(h4GateBlock)
-            ? "h4p"
-            : /dead-candle/i.test(h4GateBlock)
-              ? "h4d"
-              : "rsiHeat";
-        markBlocked(sink.row.g, key, h4GateBlock);
-      }
+
       return { pair, result: `${pair}: ${signal.side} blocked — ${h4GateBlock}`, entered: false };
     }
     // UBI LIVE GATE (2026-09-25, user "wire UBI in the live"): block LONGs
@@ -1745,21 +1647,15 @@ async function processPairLive(
     // journaled with its UBI number. Fails open when the reading is missing.
     const ubiBlock = ubiGateBlocks({ ubi: ubiState?.value != null ? { value: ubiState.value, pairs: ubiState.pairs ?? 0, computedAt: ubiState.computedAt } : null, side: signal.side, cfg: { ubiGateEnabled: cfg.ubiGateEnabled, ubiLongMax: cfg.ubiLongMax } });
     if (ubiBlock) {
-      if (sink?.row) markBlocked(sink.row.g, "ubi", ubiBlock);
       return { pair, result: `${pair}: ${signal.side} blocked — ${ubiBlock}`, entered: false };
     }
     if (signal.side === "LONG" && !cfg.allowLong) {
-      if (sink?.row) markBlocked(sink.row.g, "side", "long side disabled");
       return { pair, result: `${pair}: LONG disabled`, entered: false };
     }
     if (signal.side === "SHORT" && !cfg.allowShort) {
-      if (sink?.row) markBlocked(sink.row.g, "side", "short side disabled");
       return { pair, result: `${pair}: SHORT disabled`, entered: false };
     }
-    // D1 SHADOW TAGS v3 (2026-09-26, record-only - src/lib/d1-shadow.ts):
-    // the two family-sweep survivors, merged into shadowFields before any
-    // row write. Tags only - never blocks.
-    // LTF 5M CONFLUENCE (2026-09-26, both books - src/lib/ltf5m.ts): fetch
+        // LTF 5M CONFLUENCE (2026-09-26, both books - src/lib/ltf5m.ts): fetch
     // ~40 closed 5m bars for the shadow tag and the LONG gate below.
     // Fails open on fetch failure or short history.
     let closes5m: number[] = [];
@@ -1774,16 +1670,7 @@ async function processPairLive(
       side: signal.side,
       cfg: { ltf5mGateEnabled: cfg.ltf5mGateEnabled },
     });
-    if (sink?.row) {
-      const last5 = closes5m.length ? closes5m[closes5m.length - 1]! : null;
-      sink.row.g.ltf5m = !cfg.ltf5mGateEnabled
-        ? { s: "O", v: last5 }
-        : signal.side !== "LONG"
-          ? { s: "O", v: last5, n: "long-only gate" }
-          : ltf5mBlock
-            ? { s: "B", v: last5 }
-            : { s: "P", v: last5 };
-    }
+
     if (ltf5mBlock) return { pair, result: `${pair}: ${signal.side} blocked - ${ltf5mBlock}`, entered: false };
     const d1Shadow = await getD1ShadowCached(ctx, pair);
     const d1Tags = d1ShadowTags(d1Shadow, signal.side);
@@ -1798,38 +1685,31 @@ async function processPairLive(
     const allowedSessions = signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
     if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) {
       await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: "plumbing: session blocked (live)" });
-      if (sink?.row) markBlocked(sink.row.g, "sess", `${entrySession} session blocked`);
       return { pair, result: `${pair}: ${entrySession} session blocked`, entered: false };
     }
-    if(cfg.advisorEnabled){const threshold=signal.side==="LONG"?cfg.advisorLongThreshold:cfg.advisorShortThreshold,veto=advisorVetoForMode(advisorMap?.[pair],advisorMap?.BTC,signal.side,threshold,(cfg as any).advisorMode??"both");if(veto.status==="veto"){if(sink?.row)markBlocked(sink.row.g,"adv4h",`${veto.votes}/${threshold}`);return{pair,result:`${pair}: ${signal.side} blocked — HTF advisor veto (${veto.votes}/${threshold})`,entered:false};}}
-    if((cfg as any).advisor1hEnabled){const threshold=signal.side==="LONG"?((cfg as any).advisor1hLongThreshold??cfg.advisorLongThreshold):((cfg as any).advisor1hShortThreshold??cfg.advisorShortThreshold),veto=advisorVetoForMode(advisor1hMap?.[pair],advisor1hMap?.BTC,signal.side,threshold,(cfg as any).advisor1hMode??(cfg as any).advisorMode??"both");if(veto.status==="veto"){if(sink?.row)markBlocked(sink.row.g,"adv1h",`${veto.votes}/${threshold}`);return{pair,result:`${pair}: ${signal.side} blocked — 1H advisor veto (${veto.votes}/${threshold})`,entered:false};}}
-    if(signal.side==="SHORT"&&cfg.shortFlowGate&&(metrics.flowBias??0)>=0){const f=typeof metrics.flowBias==="number"?metrics.flowBias.toFixed(2):String(metrics.flowBias??"?"),flowSilent=metrics.flowValid===false;if(sink?.row)markBlocked(sink.row.g,"flow",flowSilent?"empty 5s window (no reading)":`flowBias ${f} >= 0`);return{pair,result:flowSilent?`${pair}: SHORT blocked — no flow reading`:`${pair}: SHORT blocked — no sell flow (${f})`,entered:false};}
+    if(cfg.advisorEnabled){const threshold=signal.side==="LONG"?cfg.advisorLongThreshold:cfg.advisorShortThreshold,veto=advisorVetoForMode(advisorMap?.[pair],advisorMap?.BTC,signal.side,threshold,(cfg as any).advisorMode??"both");if(veto.status==="veto"){return{pair,result:`${pair}: ${signal.side} blocked — HTF advisor veto (${veto.votes}/${threshold})`,entered:false};}}
+    if((cfg as any).advisor1hEnabled){const threshold=signal.side==="LONG"?((cfg as any).advisor1hLongThreshold??cfg.advisorLongThreshold):((cfg as any).advisor1hShortThreshold??cfg.advisorShortThreshold),veto=advisorVetoForMode(advisor1hMap?.[pair],advisor1hMap?.BTC,signal.side,threshold,(cfg as any).advisor1hMode??(cfg as any).advisorMode??"both");if(veto.status==="veto"){return{pair,result:`${pair}: ${signal.side} blocked — 1H advisor veto (${veto.votes}/${threshold})`,entered:false};}}
+    if(signal.side==="SHORT"&&cfg.shortFlowGate&&(metrics.flowBias??0)>=0){const f=typeof metrics.flowBias==="number"?metrics.flowBias.toFixed(2):String(metrics.flowBias??"?"),flowSilent=metrics.flowValid===false;return{pair,result:flowSilent?`${pair}: SHORT blocked — no flow reading`:`${pair}: SHORT blocked — no sell flow (${f})`,entered:false};}
     const htfGateOn=signal.side==="SHORT"?cfg.htfGateShort:cfg.htfGateLong, htfEma=signal.side==="SHORT"?cfg.htfShortEma:cfg.htfLongEma, htfTf=cfg.htfTf==="1h"?"1h":"4h";
-    if(htfGateOn){const tfMs=htfTf==="1h"?60*60_000:4*60*60_000,expected=newestClosedBarOpen(tfMs,Date.now()),cached:any=await ctx.runQuery(api.htfCache.getHtf,{coin:pair,tf:htfTf,period:htfEma}).catch(()=>null);let htf:"up"|"down"|"flat"|undefined;if(cached&&cached.barOpenTime>=expected)htf=htfVerdictOf(cached);else{const raw=htfTf==="1h"?await fetchHtfTrend1hRaw(pair,htfEma):await fetchHtfTrend4hRaw(pair,htfEma);htf=raw?htfVerdictOf(raw):undefined;if(raw)await ctx.runMutation(api.htfCache.putHtf,{coin:pair,tf:htfTf,period:htfEma,barOpenTime:raw.barOpenTime,ema:raw.ema,close:raw.close}).catch(()=>{});}const label=htfTf==="1h"?"1H":"4H";const htfBlocked=(signal.side==="SHORT"&&htf==="up")||(signal.side==="LONG"&&htf==="down");if(sink?.row){sink.row.g.htf=htf===undefined?{s:"FO",v:null,n:"no HTF reading"}:htfBlocked?{s:"B",v:htf}:{s:"P",v:htf};}if(signal.side==="SHORT"&&htf==="up")return{pair,result:`${pair}: SHORT blocked — last ${label} close ABOVE ${label} EMA ${htfEma} (HTF gate, price-vs-EMA)`,entered:false};if(signal.side==="LONG"&&htf==="down")return{pair,result:`${pair}: LONG blocked — last ${label} close BELOW ${label} EMA ${htfEma} (HTF gate, price-vs-EMA)`,entered:false};}
+    if(htfGateOn){const tfMs=htfTf==="1h"?60*60_000:4*60*60_000,expected=newestClosedBarOpen(tfMs,Date.now()),cached:any=await ctx.runQuery(api.htfCache.getHtf,{coin:pair,tf:htfTf,period:htfEma}).catch(()=>null);let htf:"up"|"down"|"flat"|undefined;if(cached&&cached.barOpenTime>=expected)htf=htfVerdictOf(cached);else{const raw=htfTf==="1h"?await fetchHtfTrend1hRaw(pair,htfEma):await fetchHtfTrend4hRaw(pair,htfEma);htf=raw?htfVerdictOf(raw):undefined;if(raw)await ctx.runMutation(api.htfCache.putHtf,{coin:pair,tf:htfTf,period:htfEma,barOpenTime:raw.barOpenTime,ema:raw.ema,close:raw.close}).catch(()=>{});}const label=htfTf==="1h"?"1H":"4H";if(signal.side==="SHORT"&&htf==="up")return{pair,result:`${pair}: SHORT blocked — last ${label} close ABOVE ${label} EMA ${htfEma} (HTF gate, price-vs-EMA)`,entered:false};if(signal.side==="LONG"&&htf==="down")return{pair,result:`${pair}: LONG blocked — last ${label} close BELOW ${label} EMA ${htfEma} (HTF gate, price-vs-EMA)`,entered:false};}
     if (openCoinSet.has(pair)) {
       await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: "plumbing: open live position" });
-      if (sink?.row) sink.row.st.push({ k: "openPos" });
       return { pair, result: `${pair}: skip — open live position`, entered: false };
     }
     if (!(balanceUsd > 0)) {
-      if (sink?.row) sink.row.st.push({ k: "balance" });
       return { pair, result: `${pair}: skip — no USDT balance`, entered: false };
     }
     if (btcRegime && btcRegimeBlocks(btcRegime.regime, signal.side)) {
-      if (sink?.row) markBlocked(sink.row.g, "btc", `regime ${btcRegime.regime}`);
       return { pair, result: `${pair}: ${signal.side} blocked — BTC regime ${btcRegime.regime}`, entered: false };
     }
     if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
-      if (sink?.row) markBlocked(sink.row.g, "dn", `regime ${btcRegime.regime}`);
       return { pair, result: `${pair}: ${signal.side} blocked — BTC DOWN-BLOCK`, entered: false };
     }
 
     const entryPrice = await fetchTickerPrice(pair);
     if (!entryPrice || entryPrice <= 0) {
-      if (sink?.row) sink.row.g.px = { s: "B", v: null, n: "no entry price" };
       return { pair, result: `${pair}: no price`, entered: false };
     }
-    if (sink?.row) sink.row.g.px = { s: "P", v: entryPrice };
     const meta = await contractMeta(pair);
 
     const requestedLev = account.leverage ?? 50;
@@ -1857,7 +1737,6 @@ async function processPairLive(
       // the residual class the missed-gates lab could not attribute — the
       // evaluated entryPrice is kept so the refusal is priceable.
       await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `plumbing: sizing refused (${size.reason.slice(0, 120)})` });
-      if (sink?.row) sink.row.st.push({ k: "sizing", v: String(size.reason).slice(0, 120) });
       return {
         pair,
         result: `${pair}: skip — ${size.reason} (balance ${fmtUsd(balanceUsd)}, risk ${account.riskPct}%)`,
@@ -1877,7 +1756,6 @@ async function processPairLive(
         now,
       );
       await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `plumbing: position cap (${cap.used}/${cap.max}, anchored)` });
-      if (sink?.row) sink.row.st.push({ k: "cap", v: `${cap.used}/${cap.max}` });
       return {
         pair,
         result: `${pair}: skip — position cap reached (${cap.used}/${cap.max}) · pending ${signal.side} anchored @ ${entryPrice}`,
@@ -1886,7 +1764,6 @@ async function processPairLive(
     }
     if (cap.used >= cap.max) {
       await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `plumbing: position cap (${cap.used}/${cap.max})` });
-      if (sink?.row) sink.row.st.push({ k: "cap", v: `${cap.used}/${cap.max}` });
       return {
         pair,
         result: `${pair}: skip — position cap reached (${cap.used}/${cap.max}) · chase guard off`,
@@ -1896,8 +1773,8 @@ async function processPairLive(
     const netBeta = cap.netBeta ?? 0;
     const betaCap = cap.betaCap ?? 0;
     let entryBeta: number | undefined;
-    if(betaCap>0){entryBeta=estimateBtcBeta(klines,btcCloses??[]);const nextBeta=netBeta+signedBeta(signal.side,entryBeta);if(sink?.row){sink.row.g.beta={s:"P",v:`${netBeta.toFixed(2)}→${nextBeta.toFixed(2)} cap ${betaCap}`};}if(betaCapBlocks({net:netBeta,side:signal.side,beta:entryBeta,cap:betaCap})){const next=nextBeta;if(sink?.row)markBlocked(sink.row.g,"beta",`net ${netBeta.toFixed(2)}→${next.toFixed(2)} > ${betaCap}`);await logPlumbingSkip(ctx,{pair,side:signal.side,entryPrice,longScore:signal.longScore,shortScore:signal.shortScore,reasons:signal.reasons??[],blockers:signal.blockers??[],emaFast:signal.emaFast,emaSlow:signal.emaSlow,imbalance:metrics.imbalance,flowBias:metrics.flowBias,fundingRate:metrics.fundingRate,spreadPct:metrics.spreadPct,atrPct:metrics.atrPct,timestamp:now,veto:`plumbing: beta cap ${netBeta.toFixed(2)}→${next.toFixed(2)} > ${betaCap}`});return{pair,result:`${pair}: ${signal.side} skipped — beta cap ${netBeta.toFixed(2)}→${next.toFixed(2)} > ${betaCap}`,entered:false};}}
-    if(cfg.chaseGuardEnabled){const anchor=pendingSignals.get(pair),guard=evaluateChaseGuard(anchor,signal.side,entryPrice,now,cfg);if(!guard.allow){if(guard.reason==="stale")pendingSignals.delete(pair);const why=guard.reason==="stale"?`first ${signal.side} signal stale`:`price ${guard.driftPct?.toFixed(2)}% away (max ${cfg.maxSignalDriftPct}%)`;if(sink?.row)sink.row.st.push({k:"chase",v:why.slice(0,80)});await logPlumbingSkip(ctx,{pair,side:signal.side,entryPrice,longScore:signal.longScore,shortScore:signal.shortScore,reasons:signal.reasons??[],blockers:signal.blockers??[],emaFast:signal.emaFast,emaSlow:signal.emaSlow,imbalance:metrics.imbalance,flowBias:metrics.flowBias,fundingRate:metrics.fundingRate,spreadPct:metrics.spreadPct,atrPct:metrics.atrPct,timestamp:now,veto:`plumbing: chase guard (${why.slice(0,120)})`});return{pair,result:`${pair}: ${signal.side} skipped — chase guard: ${why}`,entered:false};}}
+    if(betaCap>0){entryBeta=estimateBtcBeta(klines,btcCloses??[]);const nextBeta=netBeta+signedBeta(signal.side,entryBeta);if(betaCapBlocks({net:netBeta,side:signal.side,beta:entryBeta,cap:betaCap})){const next=nextBeta;await logPlumbingSkip(ctx,{pair,side:signal.side,entryPrice,longScore:signal.longScore,shortScore:signal.shortScore,reasons:signal.reasons??[],blockers:signal.blockers??[],emaFast:signal.emaFast,emaSlow:signal.emaSlow,imbalance:metrics.imbalance,flowBias:metrics.flowBias,fundingRate:metrics.fundingRate,spreadPct:metrics.spreadPct,atrPct:metrics.atrPct,timestamp:now,veto:`plumbing: beta cap ${netBeta.toFixed(2)}→${next.toFixed(2)} > ${betaCap}`});return{pair,result:`${pair}: ${signal.side} skipped — beta cap ${netBeta.toFixed(2)}→${next.toFixed(2)} > ${betaCap}`,entered:false};}}
+    if(cfg.chaseGuardEnabled){const anchor=pendingSignals.get(pair),guard=evaluateChaseGuard(anchor,signal.side,entryPrice,now,cfg);if(!guard.allow){if(guard.reason==="stale")pendingSignals.delete(pair);const why=guard.reason==="stale"?`first ${signal.side} signal stale`:`price ${guard.driftPct?.toFixed(2)}% away (max ${cfg.maxSignalDriftPct}%)`;await logPlumbingSkip(ctx,{pair,side:signal.side,entryPrice,longScore:signal.longScore,shortScore:signal.shortScore,reasons:signal.reasons??[],blockers:signal.blockers??[],emaFast:signal.emaFast,emaSlow:signal.emaSlow,imbalance:metrics.imbalance,flowBias:metrics.flowBias,fundingRate:metrics.fundingRate,spreadPct:metrics.spreadPct,atrPct:metrics.atrPct,timestamp:now,veto:`plumbing: chase guard (${why.slice(0,120)})`});return{pair,result:`${pair}: ${signal.side} skipped — chase guard: ${why}`,entered:false};}}
     const intentLockOn = rLockEnabled({ startR: cfg.trailLockStartR });
     const intentLockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 8;
     cap.used++;
@@ -1927,7 +1804,6 @@ async function processPairLive(
     if (!intent?.inserted) {
       cap.used--;
       if (entryBeta != null) cap.netBeta = (cap.netBeta ?? 0) - signedBeta(signal.side, entryBeta);
-      if (sink?.row) sink.row.st.push({ k: "dup", v: String(intent?.reason ?? "duplicate/unknown") });
       return {
         pair,
         result: `${pair}: entry intent not created (${intent?.reason ?? "duplicate/unknown"})`,
@@ -1969,9 +1845,7 @@ async function processPairLive(
         cap.used--;
         if (entryBeta != null) cap.netBeta = (cap.netBeta ?? 0) - signedBeta(signal.side, entryBeta);
       }
-      if (sink?.row) {
-        sink.row.st.push({ k: "order", v: String(e?.message ?? e).slice(0, 120) });
-      }
+
       return {
         pair,
         result: definitive
@@ -2007,9 +1881,9 @@ async function processPairLive(
         bracketSl = roundPrice(bracketSl, meta.priceUnit);
         bracketTp = roundPrice(bracketTp, meta.priceUnit);
         if (pos.vol > 0) {
-          
-          
-          
+
+
+
           vol = pos.vol;
           notionalUsd = vol * meta.contractSize * entryPx;
           marginUsd = notionalUsd / leverage;
@@ -2102,7 +1976,6 @@ async function processPairLive(
     if (!rec.inserted) {
       // Defensive: exchange accepted but the ledger deduped (shouldn't happen
       // after the openCoinSet pre-check). Log and move on.
-      if (sink?.row) sink.row.st.push({ k: "dup", v: `ledger deduped (${rec.reason})` });
       return { pair, result: `${pair}: order ${orderId} placed but ledger deduped (${rec.reason})`, entered: true };
     }
 
@@ -2278,51 +2151,16 @@ async function recordPendingAnchor(
 export const liveEntryTick = action({
   args: {},
   handler: async (ctx): Promise<{ status: string; scanned: number; entries: number; results: string[] }> => {
-    // Tick identity for the candidate log (record-only): one doc per (tick,
-    // book), keyed by this wall-clock stamp so a retried tick upserts instead
-    // of duplicating.
-    const tickStart = Date.now();
     // Heartbeat first (src/lib/heartbeat.ts): recorded before the stopped/no-creds
     // early returns, so a paused bot still shows the cron is alive.
     await ctx.runMutation(internal.heartbeat.record, { job: "live-entry" }).catch(() => {});
 
     const results: string[] = [];
     let entryCount = 0;
-    // CANDIDATE LOG (2026-10-10, record-only) accumulators + scheduler helper.
-    const tickRows: Record<string, any> = {};
-    const tickCounts = { scanned: 0, withSide: 0, entered: 0, blocked: 0, nearMiss: 0, stateSkips: 0 };
-    const scheduleCandidateLog = async (opts: {
-      rows?: Record<string, any>;
-      notes?: string[];
-      counts?: any;
-      context?: TickContext;
-    }) => {
-      try {
-        await ctx.scheduler.runAfter(0, internal.candidateLog.writeTick, {
-          tickTs: tickStart,
-          book: "live",
-          barTs: newestClosedBarOpen(15 * 60_000, tickStart),
-          ctx: opts.context ?? {},
-          notes: (opts.notes ?? []).map((n) => String(n).slice(0, 220)).slice(0, 25),
-          counts: opts.counts ?? tickCounts,
-          rows: opts.rows ?? {},
-        });
-      } catch (e: any) {
-        await ctx
-          .runMutation(api.strategyEngine.logEntryError, {
-            pair: "SYSTEM",
-            kind: "candidate-log-write",
-            message: String(e?.message ?? e).slice(0, 400),
-            timestamp: tickStart,
-          })
-          .catch(() => {});
-      }
-    };
-
     const account: any = await ctx.runMutation(api.liveEngine.ensureLiveAccount, {});
     const now = Date.now();
     if (!account.enabled) {
-      await scheduleCandidateLog({ notes: ["live bot is stopped — no entry scan"], counts: { ...tickCounts, disabled: 1 } });
+
       return { status: "paused", scanned: 0, entries: 0, results: ["live bot is stopped — no entry scan"] };
     }
     if (!creds()) {
@@ -2330,13 +2168,13 @@ export const liveEntryTick = action({
         lastScanAt: now,
         lastScanResult: "SKIPPED — MEXC_API_KEY / MEXC_API_SECRET not configured on this deployment",
       });
-      await scheduleCandidateLog({ notes: ["credentials missing"], counts: { ...tickCounts, creds: 1 } });
+
       return { status: "no-creds", scanned: 0, entries: 0, results: ["credentials missing"] };
     }
 
     const lease: any = await ctx.runMutation(api.liveEngine.acquireLiveTickLock, { leaseMs: TICK_LEASE_MS });
     if (!lease.locked) {
-      await scheduleCandidateLog({ notes: ["skip: another live tick in flight (lease held)"], counts: { ...tickCounts, lease: 1 } });
+
       return { status: "skip", scanned: 0, entries: 0, results: ["skip: another live tick in flight (lease held)"] };
     }
 
@@ -2383,7 +2221,7 @@ export const liveEntryTick = action({
             lastScanAt: now,
             lastScanResult: note,
           }).catch(() => {});
-          await scheduleCandidateLog({ notes: [note], counts: { ...tickCounts, breaker: 1 } });
+
           return { status: "breaker", scanned: 0, entries: 0, results: [note] };
         }
       }
@@ -2399,7 +2237,7 @@ export const liveEntryTick = action({
         await ctx
           .runMutation(api.liveEngine.setLiveMeta, { lastScanAt: now, lastScanResult: note })
           .catch(() => {});
-        await scheduleCandidateLog({ notes: [note], counts: { ...tickCounts, stale: 1 } });
+
         return { status: "stale-metrics", scanned: 0, entries: 0, results: [note] };
       }
 
@@ -2560,27 +2398,6 @@ export const liveEntryTick = action({
           openTrades.map((t: any) => ({ side: t.type, beta: t.btcBetaAtEntry })),
         ),
       };
-      // ── TICK CONTEXT (2026-10-10, record-only) ─────────────────────────────
-      const contextDoc: TickContext = {
-        h: new Date(tickStart).getUTCHours(),
-        dow: new Date(tickStart).getUTCDay(),
-      };
-      if (btcRegime) {
-        contextDoc.btcS = +btcRegime.slopePct.toFixed(3);
-        contextDoc.btcR = btcRegime.regime;
-      }
-      const btcHtf: any = await ctx
-        .runQuery(api.htfCache.getHtf, { coin: "BTC", tf: "4h", period: 75 })
-        .catch(() => null);
-      if (btcHtf && btcHtf.ema > 0) {
-        contextDoc.btcVs = +(((btcHtf.close - btcHtf.ema) / btcHtf.ema) * 100).toFixed(3);
-        contextDoc.btcEma = btcHtf.ema;
-      }
-      if (ubiState?.value != null) contextDoc.ubi = ubiState.value;
-      const lsiReading: any = (ubiState as { lsi?: any } | null | undefined)?.lsi ?? null;
-      if (lsiReading?.value != null) contextDoc.lsi = lsiReading.value;
-      const ctxCache: any = await ctx.runQuery(internal.emaContext.getContext, {}).catch(() => null);
-      if (ctxCache?.dayKey) contextDoc.atrD = ctxCache.days;
 
       if (cap.used >= cap.max) {
         const note = exchangeOk ? "" : " · exchange count unknown — ledger only";
@@ -2609,15 +2426,7 @@ export const liveEntryTick = action({
           for (const r of out) {
             dry.push(r.result);
             if (r.pending) mergePendingSignal(pendingSignals, r.pair, r.pending, cfg, now);
-            // CANDIDATE LOG: the cap is a book-state skip; record it per pair.
-            const m = freshMetrics.find((x: any) => x.pair === r.pair);
-            if (m) {
-              const row = makeSkipRow(buildMetricSnapshot(m, m.fetchedAt, now), [
-                { k: "cap", v: `${cap.used}/${cap.max}` },
-              ]);
-              tickRows[r.pair] = row;
-              tickCounts.stateSkips++;
-            }
+
           }
         }
         await ctx.runMutation(api.liveEngine.setLiveMeta, {
@@ -2631,9 +2440,7 @@ export const liveEntryTick = action({
           totalEntryErrors: (account.totalEntryErrors ?? 0) + errors.count,
           entryErrors: errors.log.length ? errors.log : undefined,
         });
-        tickCounts.scanned = freshMetrics.length;
-        await scheduleCandidateLog({ rows: tickRows, context: contextDoc, notes: results });
-        return {
+          return {
           status: "ok",
           scanned: dry.length,
           entries: 0,
@@ -2642,9 +2449,9 @@ export const liveEntryTick = action({
       }
       for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
         const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
-        const batchSinks: { row?: CandidateRow }[] = batch.map(() => ({}));
+
         const out = await Promise.all(
-          batch.map((m: any, i: number) =>
+          batch.map((m: any) =>
             processPairLive(
               ctx,
               m.pair,
@@ -2665,7 +2472,6 @@ export const liveEntryTick = action({
               ubiState,
               undefined,
               undefined,
-              batchSinks[i],
             ),
           ),
         );
@@ -2673,24 +2479,7 @@ export const liveEntryTick = action({
           const r = out[i]!;
           results.push(r.result);
           if (r.entered) entryCount++;
-          // CANDIDATE LOG: finalize the row (runtime marks are all in by now).
-          const row = batchSinks[i]?.row;
-          if (row) {
-            row.tk = !!r.entered;
-            row.fb = firstBlocker(row.g);
-            row.ab = allBlockers(row.g);
-            if (ctxCache?.atrPctile30d) {
-              const ap = ctxCache.atrPctile30d[r.pair];
-              if (typeof ap === "number" && Number.isFinite(ap)) row.m.atrP = ap;
-            }
-            if (typeof ctxCache?.days === "number") row.m.atrD = ctxCache.days;
-            tickRows[r.pair] = row;
-            if (row.sd) tickCounts.withSide++;
-            if (row.tk) tickCounts.entered++;
-            else if (row.fb) tickCounts.blocked++;
-            if (row.st.length > 0) tickCounts.stateSkips++;
-            if (!row.tk && row.sd && !row.fb && row.st.length === 0) tickCounts.nearMiss++;
-          }
+
         }
       }
 
@@ -2699,8 +2488,6 @@ export const liveEntryTick = action({
       for (const [coin, t] of recentTimes) {
         if (t != null) lastSignalTimes[coin] = t;
       }
-      tickCounts.scanned = freshMetrics.length;
-      await scheduleCandidateLog({ rows: tickRows, context: contextDoc, notes: results });
       const summary =
         `${results.length} scanned · ${entryCount} entered · ${errors.count} error(s)` +
         (errors.messages.length ? ` · ${errors.messages.join(" | ")}` : "") +

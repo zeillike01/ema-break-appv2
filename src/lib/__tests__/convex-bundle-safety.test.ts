@@ -6,8 +6,6 @@
  * bundle, and therefore the whole `convex deploy` — which is exactly how the
  * instrumentation layer broke two consecutive deploy runs:
  *
- *   convex/emaReports.ts -> lib/ema-reports.ts -> lib/lab-replay.ts
- *                                                  -> node:fs / node:child_process
  *
  * `tsc` cannot see this (the imports typecheck fine) and neither can any pure
  * unit test: it only shows up in a deploy log. This test closes that gap by
@@ -108,9 +106,7 @@ describe("nothing bundled into a Convex function may touch the filesystem", () =
   });
 
   it("the shared report math is dependency-free (it is bundled into Convex)", () => {
-    // The specific regression: this module's only import used to be
-    // ./lab-replay, which reaches node:fs.
-    expect(readImports(path.join(ROOT, "src", "lib", "ema-reports.ts"))).toEqual([]);
+    expect(readImports(path.join(ROOT, "src", "lib", "trade-analytics.ts"))).not.toContain("node:fs");
   });
 
   it("the guard itself would catch the original break", () => {
@@ -136,20 +132,11 @@ describe("nothing bundled into a Convex function may touch the filesystem", () =
  * validation in CI's test step instead of in the deploy log.
  */
 describe("the Convex deployment definition constructs eagerly", () => {
-  it("schema.ts evaluates and declares every instrumentation table", async () => {
+  it("schema.ts evaluates and declares the core tables", async () => {
     const mod = await import("../../convex/schema");
     const names = Object.keys((mod.default as { tables: Record<string, unknown> }).tables);
-    expect(names.length).toBeGreaterThan(40);
-    for (const table of [
-      "candidateLog",
-      "candidateOutcomes",
-      "emaContextDaily",
-      "emaContextCache",
-      "emaRollup",
-      "emaRollupState",
-      "reports",
-      "systemEvents",
-    ]) {
+    expect(names.length).toBeGreaterThan(30);
+    for (const table of ["paperTrades", "paperAccount", "liveTrades"]) {
       expect(names, `missing table: ${table}`).toContain(table);
     }
   });

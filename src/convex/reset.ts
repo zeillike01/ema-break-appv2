@@ -134,9 +134,8 @@ export const resetBookData = mutation({
         skipped?: string;
       };
       signalsDeleted: number;
-      signalsRemaining: number;
       asOf: number;
-    } = { signalsDeleted: 0, signalsRemaining: 0, asOf: Date.now() };
+    } = { signalsDeleted: 0, asOf: Date.now() };
 
     // ── PAPER ────────────────────────────────────────────────────────────────
     if (args.paper ?? true) {
@@ -271,12 +270,13 @@ export const resetBookData = mutation({
     }
 
     // ── OPTIONAL: the decision-time signal log ───────────────────────────────
-    const signals = await ctx.db.query("strategySignals").collect();
+    // Do not even read this table unless deletion was explicitly requested. It
+    // grows much faster than the trade ledger, and counting every signal made
+    // an ordinary reset exceed Convex's per-execution read budget.
     if (args.includeSignalLog) {
+      const signals = await ctx.db.query("strategySignals").collect();
       for (const s of signals) await ctx.db.delete(s._id);
       result.signalsDeleted = signals.length;
-    } else {
-      result.signalsRemaining = signals.length;
     }
 
     return result;

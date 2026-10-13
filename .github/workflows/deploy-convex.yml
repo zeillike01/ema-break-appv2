@@ -95,11 +95,8 @@ jobs:
           set -u
           url="https://tacit-cow-15.convex.cloud/api/query"
           # Only PUBLIC functions are callable here. `internalQuery` /
-          # `internalMutation` are deliberately not exposed on the HTTP API, so
-          # probing one (emaRollups:collectRollupRows, say) reports "Could not
-          # find public function" on a perfect deploy and fails the run.
-          for fn in emaReports:latestReport candidateOutcomes:paritySummary \
-                    candidateLog:latest executionRecord:recentExecRecords; do
+          # `internalMutation` are deliberately not exposed on the HTTP API.
+          for fn in executionRecord:recentExecRecords; do
             body=""
             for attempt in 1 2 3; do
               # A transient TLS reset must not read as "not deployed".
@@ -122,4 +119,4 @@ jobs:
             esac
             echo "$fn -> registered"
           done
-          echo "Verified: the instrumentation functions are live on tacit-cow-15."
+          echo "Verified: the execution-record function is live on tacit-cow-15."

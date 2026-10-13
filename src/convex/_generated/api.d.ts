@@ -9,21 +9,15 @@
  */
 
 import type * as advisor from "../advisor.js";
-import type * as analytics from "../analytics.js";
 import type * as archive from "../archive.js";
 import type * as auth from "../auth.js";
 import type * as auth_emailOtp from "../auth/emailOtp.js";
 import type * as btcRegimeCache from "../btcRegimeCache.js";
-import type * as candidateLog from "../candidateLog.js";
-import type * as candidateOutcomes from "../candidateOutcomes.js";
 import type * as cleanup from "../cleanup.js";
 import type * as cronWrappers from "../cronWrappers.js";
 import type * as crons from "../crons.js";
 import type * as d1ShadowCache from "../d1ShadowCache.js";
 import type * as displacementScan from "../displacementScan.js";
-import type * as emaContext from "../emaContext.js";
-import type * as emaReports from "../emaReports.js";
-import type * as emaRollups from "../emaRollups.js";
 import type * as executionRecord from "../executionRecord.js";
 import type * as h4ShadowCache from "../h4ShadowCache.js";
 import type * as heartbeat from "../heartbeat.js";
@@ -53,21 +47,15 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   advisor: typeof advisor;
-  analytics: typeof analytics;
   archive: typeof archive;
   auth: typeof auth;
   "auth/emailOtp": typeof auth_emailOtp;
   btcRegimeCache: typeof btcRegimeCache;
-  candidateLog: typeof candidateLog;
-  candidateOutcomes: typeof candidateOutcomes;
   cleanup: typeof cleanup;
   cronWrappers: typeof cronWrappers;
   crons: typeof crons;
   d1ShadowCache: typeof d1ShadowCache;
   displacementScan: typeof displacementScan;
-  emaContext: typeof emaContext;
-  emaReports: typeof emaReports;
-  emaRollups: typeof emaRollups;
   executionRecord: typeof executionRecord;
   h4ShadowCache: typeof h4ShadowCache;
   heartbeat: typeof heartbeat;

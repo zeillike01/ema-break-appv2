@@ -5,21 +5,15 @@ import { DisplacementBoard } from "@/components/DisplacementBoard";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { cn } from "@/lib/utils";
-import { APlusBookPanel } from "@/components/APlusBookPanel";
-import { EmaAnalyticsPanel } from "@/components/EmaAnalyticsPanel";
-import { Brain, LineChart, Sparkles, Target } from "lucide-react";
+import { Brain, Target } from "lucide-react";
 
 /**
  * Dashboard — the paper workspace ("/dashboard", protected).
  *
- * THREE PAPER SURFACES, switched by the segmented control:
+ * WORKSPACE SURFACES, switched by the segmented control:
  *   - "layer2" — the EMA-momentum + order-flow book (layer2-v1): the shipped
  *     signal, tuned by the shared strategyConfig that the live broker also
  *     reads (right rail);
- *   - "aplus"  — the A+ forward test: a clone of layer2's entries filtered to
- *     one setup (src/lib/a-plus-filter.ts). Own account and ledger, identical
- *     entry/exit mechanics, so the two books are a controlled A/B on the
- *     filter alone. Paper only until its own sample is deep enough;
  *   - "displacement" — a structure diagnostic board, not an engine.
  *
  * All simulated orders on real MEXC futures prices — nothing touches real
@@ -34,24 +28,10 @@ const BOOKS = [
     icon: Brain,
   },
   {
-    key: "aplus",
-    label: "A+ Setup",
-    hint: "Filtered layer2",
-    icon: Sparkles,
-  },
-  {
     key: "displacement",
     label: "Structure",
     hint: "Displacement test",
     icon: Target,
-  },
-  {
-    // Stage 5: read-only over the precomputed `reports` rows (candidate log,
-    // counterfactual outcomes, gate table, tuning rules). No trading logic.
-    key: "analytics",
-    label: "Analytics",
-    hint: "Gates, exits, tuning",
-    icon: LineChart,
   },
 ] as const;
 
@@ -104,19 +84,7 @@ export default function Dashboard() {
           })}
         </div>
 
-        {book === "aplus" ? (
-          /* The A+ book is a self-contained A/B surface — the shared config
-             rail would be noise on it, since the filter has no knobs. */
-          <InlineErrorBoundary label="A+ book">
-            <APlusBookPanel />
-          </InlineErrorBoundary>
-        ) : book === "analytics" ? (
-          /* Read-only analytics: the full stage — this surface has no config
-             knobs and must never grow one (spec §Stage 5). */
-          <InlineErrorBoundary label="EMA analytics">
-            <EmaAnalyticsPanel />
-          </InlineErrorBoundary>
-        ) : book === "displacement" ? (
+        {book === "displacement" ? (
           /* The diagnostics surface gets the full stage — the layer2 config
              rail would be noise on it, and it is not wired into an engine. */
           <InlineErrorBoundary label="Displacement board">

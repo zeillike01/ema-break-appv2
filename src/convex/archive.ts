@@ -23,7 +23,8 @@
  *   - book = "live"   → liveTrades (real MEXC ledger)
  */
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { action, internalMutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
 
 export const BOOK_VALIDATOR = v.union(v.literal("layer2"), v.literal("live"));
 
@@ -77,16 +78,48 @@ export const getClosedArchivePage = query({
 });
 
 /**
+ * Delete one bounded page of CLOSED detail rows. This is a separate mutation
+ * because Convex permits only one paginated query per function invocation.
+ * The public prune action invokes this once per page, each in its own
+ * transaction, so large books do not hit that restriction.
+ */
+export const pruneClosedDetailsPage = internalMutation({
+  args: {
+    book: BOOK_VALIDATOR,
+    cutoff: v.number(),
+    cursor: v.union(v.string(), v.null()),
+  },
+  handler: async (ctx, args) => {
+    const result = await pageClosed(ctx, args.book, args.cursor, 200);
+    let deleted = 0;
+    for (const row of result.page) {
+      const closeAt = row.exitTime ?? row.entryTime ?? 0;
+      if (closeAt > 0 && closeAt < args.cutoff) {
+        await ctx.db.delete(row._id);
+        deleted++;
+      }
+    }
+    return {
+      scanned: result.page.length,
+      deleted,
+      remainingClosed: result.page.length - deleted,
+      continueCursor: result.continueCursor,
+      isDone: result.isDone || result.page.length === 0,
+    };
+  },
+});
+
+/**
  * Delete CLOSED detail rows whose close time (exitTime, falling back to
- * entryTime) is older than `olderThanDays`. Runs as a full cursor scan of the
- * book's closed rows (on demand, monthly — the exact bounded-cost event this
- * file exists for) and deletes matching rows as it goes.
+ * entryTime) is older than `olderThanDays`. Pages are read/deleted in separate
+ * transactions by pruneClosedDetailsPage, avoiding multiple paginated queries
+ * in one Convex function invocation.
  *
  * Deliberately does NOT touch bookStats / liveStats — those are lifetime
  * aggregates (see header comment). Returns what was scanned/deleted so the UI
  * can report exactly what happened.
  */
-export const pruneClosedDetails = mutation({
+export const pruneClosedDetails = action({
   args: {
     book: BOOK_VALIDATOR,
     olderThanDays: v.number(),
@@ -99,20 +132,32 @@ export const pruneClosedDetails = mutation({
     const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
     let scanned = 0;
     let deleted = 0;
+    let remainingClosed = 0;
     let cursor: string | null = null;
 
     for (;;) {
-      const result = await pageClosed(ctx, args.book, cursor, 200);
-      scanned += result.page.length;
-      for (const row of result.page) {
-        const closeAt = row.exitTime ?? row.entryTime ?? 0;
-        if (closeAt > 0 && closeAt < cutoff) {
-          await ctx.db.delete(row._id);
-          deleted++;
-        }
+      const page: {
+        scanned: number;
+        deleted: number;
+        remainingClosed: number;
+        continueCursor: string | null;
+        isDone: boolean;
+      } = await ctx.runMutation(internal.archive.pruneClosedDetailsPage, {
+        book: args.book,
+        cutoff,
+        cursor,
+      });
+      scanned += page.scanned;
+      deleted += page.deleted;
+      remainingClosed += page.remainingClosed;
+      if (page.isDone) break;
+      if (!page.continueCursor) {
+        throw new Error("Prune pagination ended before the closed-trade scan completed");
       }
-      if (result.isDone || result.page.length === 0) break;
-      cursor = result.continueCursor;
+      if (page.continueCursor === cursor) {
+        throw new Error("Prune pagination did not advance to the next page");
+      }
+      cursor = page.continueCursor;
     }
 
     return {
@@ -120,8 +165,7 @@ export const pruneClosedDetails = mutation({
       cutoff,
       scanned,
       deleted,
-      // Detail rows that remain in the table (closed rows currently stored).
-      remainingClosed: scanned - deleted,
+      remainingClosed,
     };
   },
 });

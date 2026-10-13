@@ -10,9 +10,9 @@
  * book="main" / "fibonacci" / liveAccount / liveTrades data was purged.
  */
 import { v } from "convex/values";
-import { action, internalMutation, mutation, query } from "./_generated/server";
+import { action, mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
-import { api, internal } from "./_generated/api";
+import { api } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { toMexcSymbol } from "../lib/tracked-pairs";
@@ -24,7 +24,7 @@ import { excursionR } from "../lib/trade-analytics";
 import { fetchFundingRateHistory, fundingRateAtEntry } from "../lib/mexc/mexcFetchers";
 // Book identity lives in ONE place — see src/lib/books.ts for why a duplicated
 // literal is a silent-failure hazard rather than a style preference.
-import { A_PLUS_BOOK, LAYER2_BOOK, STATS_BOOKS } from "../lib/books";
+import { LAYER2_BOOK, STATS_BOOKS } from "../lib/books";
 import {
   captureRatio,
   closeFeesUsd,
@@ -32,7 +32,6 @@ import {
   holdProfile,
   snapshotExcursion,
 } from "../lib/exit-telemetry";
-import { isAPlusSetup } from "../lib/a-plus-filter";
 
 const MEXC_FUTURES_BASE = "https://contract.mexc.com";
 // Real MEXC futures fees (standard tier):
@@ -434,18 +433,6 @@ export const getOpenLayer2Trades = query({
   },
 });
 
-/** ANY book's trades, newest first. The per-book panels read this. */
-export const getBookTrades = query({
-  args: { book: v.string() },
-  handler: async (ctx, args) => {
-    const all = await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book", (q) => q.eq("book", args.book))
-      .collect();
-    return all.sort((a, b) => b.entryTime - a.entryTime);
-  },
-});
-
 /** ANY book's OPEN trades (used by the exit tick — near-zero I/O). */
 export const getOpenBookTrades = query({
   args: { book: v.string() },
@@ -456,16 +443,6 @@ export const getOpenBookTrades = query({
         q.eq("book", args.book).eq("status", "open"),
       )
       .collect(),
-});
-
-/** ANY book's header stats doc (Balance / Closed / Win Rate). */
-export const getBookStats = query({
-  args: { book: v.string() },
-  handler: async (ctx, args) =>
-    await ctx.db
-      .query("bookStats")
-      .withIndex("by_book", (q) => q.eq("book", args.book))
-      .first(),
 });
 
 /**
@@ -614,177 +591,6 @@ export const ensureLayer2Stats = mutation({
   handler: async (ctx) => {
     await recomputeBookStats(ctx, "layer2");
     return true;
-  },
-});
-
-/** Seed/refresh ANY book's stats doc (idempotent). A second book's page
- *  fires this once per open, mirroring ensureLayer2Stats. */
-export const ensureBookStats = mutation({
-  args: { book: v.string() },
-  handler: async (ctx, args) => {
-    await recomputeBookStats(ctx, args.book);
-    return true;
-  },
-});
-
-/**
- * FEED THE A+ BOOK — clone the layer2 entries the A+ filter selects.
- *
- * WHY A CLONE AND NOT A SECOND SIGNAL PATH (2026-09-26): the A+ book is a
- * controlled A/B of one entry filter against layer2, so it must differ in that
- * filter and in NOTHING else. Cloning the stored layer2 row guarantees the two
- * books share the identical entry price, entry time, stop, take-profit and
- * r-lock policy — re-deriving those here would let the two books' exit maths
- * drift apart, which is exactly the failure mode closeBookTrade's comment
- * warns about. The clone is bit-for-bit the same trade with three deliberate
- * differences: `book`, `sizeCoin` (sized on the A+ book's own equity) and the
- * outcome's `pnlUsd`, which scales with size — `realizedR` does not.
- *
- * FORWARD-ONLY. Sources are restricted to entries made after the A+ account
- * was first created (its `_creationTime`), so the book can never backfill the
- * window the rule was fitted on. That is the whole point: the lab measured the
- * filter on 2026-09-13 -> 09-25, and this book's job is to accumulate the
- * evidence the lab could not see.
- *
- * IDEMPOTENT: a source is matched by (book, coin, signalTime) — the same key
- * insertTrade guards — so re-running never double-books a trade, and a source
- * that opened and closed between two runs is cloned complete with its exit.
- */
-export const mirrorAPlusEntries = mutation({
-  args: {},
-  handler: async (ctx) => {
-    // Liveness FIRST (src/lib/heartbeat.ts): a tick that starts and then throws
-    // still proves the cron fired, and the crash-diagnosis belongs to whoever
-    // reads the result — not to the clock. Swallowed: observability must never
-    // be able to break the tick. This book shipped once already failing
-    // silently on every run, which is precisely what this switch exists to make
-    // visible.
-    await ctx.runMutation(internal.heartbeat.record, { job: "aplus-mirror-tick" }).catch(() => {});
-
-    const aplus = await ensureBookAccountRecord(ctx, A_PLUS_BOOK);
-    const layer2 = await ensureBookAccountRecord(ctx, LAYER2_BOOK);
-    if (!aplus || !layer2) return { cloned: 0, closed: 0 };
-    // The A+ book trades from the moment it existed, not from the lab window.
-    const armedSince = aplus._creationTime;
-    const aBalance = aplus.balance > 0 ? aplus.balance : START_BALANCE;
-    const l2Balance = layer2.balance > 0 ? layer2.balance : START_BALANCE;
-
-    // I/O BOUND (audit 2026-10-01): this used to collect() the WHOLE layer2
-    // book plus one indexed `already` read PER SOURCE on every 5-minute fire —
-    // O(n) queries per run against an ever-growing ledger. Now: the newest
-    // 500 layer2 rows (new uncloned sources are always the newest rows while
-    // this cron runs; a source older than the window is only missed after a
-    // multi-day mirror outage) and ONE collect of the A+ book's clone keys
-    // for an in-memory dedupe — 2 reads per run, bounded forever.
-    const sources = await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book", (q) => q.eq("book", LAYER2_BOOK))
-      .order("desc")
-      .take(500);
-    const existingClones = await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book", (q) => q.eq("book", A_PLUS_BOOK))
-      .collect();
-    const clonedKeys = new Set(
-      existingClones.map((r) => `${r.coin}|${r.signalTime}`),
-    );
-
-    let cloned = 0;
-    for (const t of sources) {
-      if (t.entryTime < armedSince) continue;
-      // A missing score declines the setup (isAPlusSetup's own rule), so rows
-      // from before the scores were recorded can only ever under-select here,
-      // never over-select.
-      if (!isAPlusSetup(t.type as "LONG" | "SHORT", t.shortScore)) continue;
-      if (clonedKeys.has(`${t.coin}|${t.signalTime}`)) continue;
-
-      // Same risk FRACTION of the A+ book's own equity that the source took of
-      // layer2's, so each book compounds independently while the A/B stays
-      // paired on the signal. Falls back to the source size if either ledger is
-      // unusable, which keeps the clone representative instead of dropping it.
-      const stopDist = Math.abs(t.entryPrice - t.slPrice);
-      const scale =
-        t.sizeCoin > 0 && stopDist > 0 && l2Balance > 0 ? aBalance / l2Balance : 1;
-      const sizeCoin = t.sizeCoin * scale;
-
-      // System fields must NOT travel with the clone: Convex assigns the new
-      // row its own _id, and spreading the source's made insert() throw
-      // "Provided document ID ... doesn't match '_id' field" — which silently
-      // failed every mirror run and left the book permanently empty. Strip
-      // them explicitly rather than trusting the spread.
-      const { _id: _srcId, _creationTime: _srcCreatedAt, ...srcFields } = t;
-      const cloneId = await ctx.db.insert("paperTrades", {
-        ...srcFields,
-        book: A_PLUS_BOOK,
-        sizeCoin,
-        status: "open",
-        trailPeakR: 0,
-        trailLockPrice: 0,
-        confirmedAt: Date.now(),
-        // The shadow leg and the cooldown tracker are layer2's instruments;
-        // enrolling a clone would double-count both.
-        shadowOpen: undefined,
-        shadowBankedR: undefined,
-      });
-
-      // If the source already closed, carry the exit across so a trade that
-      // opened and closed between two mirror runs still lands complete. Only
-      // pnlUsd is rescaled — realizedR is size-independent and copied as-is.
-      if (t.status === "closed" && t.exitTime != null && t.exitPrice != null) {
-        const pnlUsd = (t.pnlUsd ?? 0) * scale;
-        await ctx.db.patch(cloneId, {
-          status: "closed",
-          exitTime: t.exitTime,
-          exitPrice: t.exitPrice,
-          reason: t.reason,
-          pnlUsd,
-          // NOT scaled. pnlPercent is (pnlUsd / marginUsd) * 100, and both terms
-          // carry sizeCoin — so it cancels and the field is a leverage-adjusted
-          // PRICE move, identical for any size. Scaling it would have left the
-          // clone claiming realizedR 6 alongside a pnlPercent implying 0.03R.
-          pnlPercent: t.pnlPercent,
-          realizedR: t.realizedR,
-          mfeR: t.mfeR,
-          maeR: t.maeR,
-          timeToMfe: t.timeToMfe,
-          timeToMae: t.timeToMae,
-          barsHeld: t.barsHeld,
-          durationBucket: t.durationBucket,
-          mfeCaptureRatio: t.mfeCaptureRatio,
-          totalFeesUsd: t.totalFeesUsd == null ? t.totalFeesUsd : t.totalFeesUsd * scale,
-          fundingCostUsd:
-            t.fundingCostUsd == null ? t.fundingCostUsd : t.fundingCostUsd * scale,
-          // Trail state copied so the exit tick sees the lock exactly as layer2
-          // left it, rather than re-ratcheting from zero.
-          trailPeakR: t.trailPeakR,
-          trailLockPrice: t.trailLockPrice,
-        });
-        await foldBookStats(
-          ctx,
-          A_PLUS_BOOK,
-          {
-            pnlUsd,
-            totalFeesUsd: t.totalFeesUsd == null ? undefined : t.totalFeesUsd * scale,
-          },
-          1,
-        );
-      }
-      clonedKeys.add(`${t.coin}|${t.signalTime}`);
-      cloned++;
-    }
-
-    // Balance always re-derived from this book's own closed ledger: the clone
-    // path touches balances in several places, and self-healing here means a
-    // partial run can never leave the account disagreeing with its trades.
-    const closed = await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book_status", (q) =>
-        q.eq("book", A_PLUS_BOOK).eq("status", "closed"),
-      )
-      .collect();
-    await ctx.db.patch(aplus._id, { balance: bookSeedBalance(START_BALANCE, closed) });
-
-    return { cloned, closed: closed.length };
   },
 });
 
@@ -1022,29 +828,13 @@ export const ensureLayer2Account = mutation({
   handler: async (ctx) => ensureBookAccountRecord(ctx, LAYER2_BOOK),
 });
 
-/** The A+ book's own account (balance = start + its own closed P&L). */
-export const ensureAplusAccount = mutation({
-  args: {},
-  handler: async (ctx) => ensureBookAccountRecord(ctx, A_PLUS_BOOK),
-});
-
 /** The Layer 2 book's own account (balance = start + its own closed P&L). */
 export const getLayer2Account = query({
   args: {},
   handler: async (ctx) =>
     ctx.db
       .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", "layer2"))
-      .first(),
-});
-
-/** The A+ book's own account (balance = start + its own closed P&L). */
-export const getAplusAccount = query({
-  args: {},
-  handler: async (ctx) =>
-    ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", A_PLUS_BOOK))
+      .withIndex("by_name", (q) => q.eq("name", LAYER2_BOOK))
       .first(),
 });
 

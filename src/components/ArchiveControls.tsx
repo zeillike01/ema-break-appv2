@@ -15,7 +15,7 @@
  *     only per-trade detail rows older than the window leave the database.
  */
 import { useState } from "react";
-import { useConvex, useMutation } from "convex/react";
+import { useAction, useConvex } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -68,7 +68,7 @@ export function ArchiveControls({
   compact?: boolean;
 }) {
   const convex = useConvex();
-  const prune = useMutation((api as any).archive.pruneClosedDetails);
+  const prune = useAction((api as any).archive.pruneClosedDetails);
   const meta = BOOK_META[book];
   const [busy, setBusy] = useState<"export" | "prune" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
