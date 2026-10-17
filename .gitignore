@@ -10,3 +10,4 @@ data/memwatch.tsv
 # The metrics JSONs, regime breakdowns, correlation + family summary ARE committed.
 data/lab/luxalgo/results-4y/*_equity.csv
 data/lab/luxalgo/results-4y/*_trades.csv
+.env.prod.local

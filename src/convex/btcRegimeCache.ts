@@ -5,7 +5,7 @@
  * The layer2, proxy and live entry gates all apply the same pre-registered
  * rule (btc-regime.ts): block LONG while BTC's macro regime is chop, SHORT
  * while it is up, plus layer2's DOWN-BLOCK. All three computed that verdict
- * with `btcRegimeFromKlines(await fetchKlines("BTC", "4h", 240))` — ONCE PER
+ * with `btcRegimeFromKlines(await relayKlines(ctx, "BTC", "4h", 240))` — ONCE PER
  * TICK, i.e. 3 books × 96 ticks/day = ~288 MEXC requests/day for a value that
  * only changes when a 4h bar closes (6×/day). ~186 requests/day were pure
  * waste, and it scaled with each universe add. This is the same pattern the
@@ -30,7 +30,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
-import { fetchKlines } from "../lib/mexc/mexcFetchers";
+import { relayKlines } from "./marketFetch";
 import {
   BTC_REGIME_TF_MS,
   btcRegimeCacheValid,
@@ -101,7 +101,7 @@ export async function getBtcRegimeCached(ctx: any): Promise<BtcRegime | undefine
     // blocked-cohort stats (they pad via `slice(0, i + 2)`). With it, this
     // fetch classifies the newest closed bar, which is also what the cache key
     // below claims the stored verdict is for.
-    regime = btcRegimeFromKlines(padFormingBar(await fetchKlines("BTC", "4h", BTC_REGIME_BARS)));
+    regime = btcRegimeFromKlines(padFormingBar(await relayKlines(ctx, "BTC", "4h", BTC_REGIME_BARS)));
   } catch {
     regime = undefined;
   }

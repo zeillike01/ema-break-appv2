@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
-import { ShortMeanReversionPanel } from "@/components/ShortMeanReversionPanel";
 import { DisplacementBoard } from "@/components/DisplacementBoard";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { cn } from "@/lib/utils";
-import { Brain, Target, TrendingDown } from "lucide-react";
+import { Brain, Target } from "lucide-react";
 
 /**
  * Dashboard — the paper workspace ("/dashboard", protected).
@@ -27,12 +26,6 @@ const BOOKS = [
     label: "Layer 2",
     hint: "EMA momentum + flow",
     icon: Brain,
-  },
-  {
-    key: "short-mr",
-    label: "Short Reversion",
-    hint: "Pump reversal · short only",
-    icon: TrendingDown,
   },
   {
     key: "displacement",
@@ -91,11 +84,7 @@ export default function Dashboard() {
           })}
         </div>
 
-        {book === "short-mr" ? (
-          <InlineErrorBoundary label="Short mean-reversion paper book">
-            <ShortMeanReversionPanel />
-          </InlineErrorBoundary>
-        ) : book === "displacement" ? (
+        {book === "displacement" ? (
           /* The diagnostics surface gets the full stage — the layer2 config
              rail would be noise on it, and it is not wired into an engine. */
           <InlineErrorBoundary label="Displacement board">

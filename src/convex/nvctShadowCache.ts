@@ -14,7 +14,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
-import { fetchKlines } from "../lib/mexc/mexcFetchers";
+import { relayKlines } from "./marketFetch";
 import { newestClosedBarOpen } from "./htfCache";
 import {
   computeNvctSeries,
@@ -82,7 +82,7 @@ export async function getNvctShadowCached(
   }
 
   try {
-    const bars = (await fetchKlines(pair, NVCT_TF, nvctLookback(cfg) + NVCT_EXTRA_BARS))
+    const bars = (await relayKlines(ctx, pair, NVCT_TF, nvctLookback(cfg) + NVCT_EXTRA_BARS))
       .filter((bar) => bar.closeTime <= now)
       .slice(-nvctLookback(cfg));
     const newest = bars[bars.length - 1];

@@ -27,7 +27,9 @@ import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import { bookSeedBalance } from "../lib/trade-utils";
-import { fetchKlines } from "../lib/mexc/mexcFetchers";
+// MEXC reads go through the Node relay: this file is default-runtime and the
+// WAF 403s direct fetches here (see marketRelay.ts).
+import { relayKlines } from "./marketFetch";
 import { atrPctOf, compactContextPatch, regimeFrom4hBars, sessionOf } from "../lib/trade-context";
 
 type Trade = {
@@ -512,7 +514,7 @@ export const getAllTrades = query({
  *   - regime  = 4H EMA50 slope over the bars CLOSED at/before entry (same
  *     formula as the engine's classifyRegime4h).
  *
- * Fetches are anchored at entryTime (fetchKlines endMs), so an old trade is
+ * Fetches are anchored at entryTime (the fetch's endMs), so an old trade is
  * stamped with the regime/vol of ITS entry moment — never with today's
  * values. A fetch failure or shallow history leaves the field missing so the
  * next run retries; "unknown" is never written. Safe to re-run.
@@ -566,7 +568,7 @@ export const backfillSessionData = action({
       // regime: 4H EMA50 slope as of the last 4H bar closed at/before entry.
       if (need.regime) {
         try {
-          const k4h = await fetchKlines(coin, "4h", 80, entryTime);
+          const k4h = await relayKlines(ctx, coin, "4h", 80, entryTime);
           const closed = k4h.filter((k) => k.closeTime != null && k.closeTime <= entryTime);
           const regime = regimeFrom4hBars(closed);
           if (regime) patch.regime = regime; // null/"unknown" → leave missing for retry
@@ -578,7 +580,7 @@ export const backfillSessionData = action({
       // volPct: ATR(14) % over the 15m bars closed at/before entry.
       if (need.volPct) {
         try {
-          const k15 = await fetchKlines(coin, "15m", 60, entryTime);
+          const k15 = await relayKlines(ctx, coin, "15m", 60, entryTime);
           const closed = k15.filter((k) => k.closeTime != null && k.closeTime <= entryTime);
           const volPct = atrPctOf(closed);
           if (volPct != null) patch.volPct = volPct;

@@ -23,7 +23,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
-import { fetchKlines } from "../lib/mexc/mexcFetchers";
+import { relayKlines } from "./marketFetch";
 import { ema } from "../lib/layer2-signal";
 import { computeUbi, type UbiState } from "../lib/h4-shadow";
 import { buildLockstepCarrier, computeLockstep, type LockstepCarrier, type LockstepState, LSI_3H_WIN_BARS } from "../lib/lockstep";
@@ -134,7 +134,7 @@ export async function getUniverseShadowCached(ctx: any, pairs: readonly string[]
   await Promise.all(
     pairs.map(async (pair) => {
       try {
-        const bars = await fetchKlines(pair, "15m", EMA_BARS);
+        const bars = await relayKlines(ctx, pair, "15m", EMA_BARS);
         if (bars.length < 80) return;
         const closeTimes = bars.map((b: any) => b.closeTime);
         const closes = bars.map((b: any) => b.close);

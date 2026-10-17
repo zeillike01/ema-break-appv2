@@ -24,7 +24,9 @@
  */
 import { v } from "convex/values";
 import { action } from "./_generated/server";
-import { fetchKlines } from "../lib/mexc/mexcFetchers";
+// MEXC reads go through the Node relay: this file is default-runtime and the
+// WAF 403s direct fetches here (see marketRelay.ts).
+import { relayKlines } from "./marketFetch";
 import {
   DISPLACEMENT_DEFAULTS,
   readDisplacementState,
@@ -57,7 +59,7 @@ export const scanBoard = action({
     kAtr: v.optional(v.number()),
     pairs: v.optional(v.array(v.string())),
   },
-  handler: async (_ctx, args) => {
+  handler: async (ctx, args) => {
     const kAtr = args.kAtr ?? DISPLACEMENT_DEFAULTS.kAtr;
     const pairs = (args.pairs?.length ? args.pairs : LAYER1_PAIRS).slice(0, 40);
     const rows: any[] = [];
@@ -68,8 +70,8 @@ export const scanBoard = action({
         const pair = pairs[cursor++];
         try {
           const [k15, k4h] = await Promise.all([
-            fetchKlines(pair, "15m", BARS_15M),
-            fetchKlines(pair, "4h", BARS_4H),
+            relayKlines(ctx, pair, "15m", BARS_15M),
+            relayKlines(ctx, pair, "4h", BARS_4H),
           ]);
           const state = readDisplacementState(k15, k4h, { kAtr });
           if (!state) {

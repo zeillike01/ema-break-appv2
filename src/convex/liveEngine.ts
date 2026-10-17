@@ -44,7 +44,9 @@ import {
   slippageBpsOf,
   movePctOf,
 } from "../lib/trade-analytics";
-import { fetchKlines } from "../lib/mexc/mexcFetchers";
+// MEXC reads go through the Node relay: this file is default-runtime and the
+// WAF 403s direct fetches here (see marketRelay.ts).
+import { relayKlines } from "./marketFetch";
 
 // Built-in seeds for a brand-new live account. These are a SAFETY-NET
 // fallback: whenever a liveAccount row is created the engine prefers the
@@ -1558,7 +1560,7 @@ export const patchLiveCloseAnalytics = internalMutation({
  * REPAIR (2026-09-23 audit) — un-measure the rows a bug previously wrote
  * zeros to, so the corrected backfill can redo them.
  *
- * The first version of backfillLiveCloseAnalytics called fetchKlines WITHOUT
+ * The first version of backfillLiveCloseAnalytics called the kline fetch WITHOUT
  * `endMs`, which defaults to Date.now(). For a trade closed days earlier the
  * returned window did not contain the trade, so `held` was empty and
  * excursionR — which returns `{mfeR: 0, maeR: 0}` for empty input, not
@@ -1757,7 +1759,7 @@ export const backfillLiveCloseAnalytics = action({
         // (backfillKlineFields) fetches a flat 500 bars for the same reason: the
         // window is not what bounds the cost, the row count is.
         const ageBars = Math.max(1, Math.ceil((t.exitTime - t.entryTime) / 900_000));
-        const k15: any[] = await fetchKlines(t.coin, "15m", ageBars + 45, t.exitTime);
+        const k15: any[] = await relayKlines(ctx, t.coin, "15m", ageBars + 45, t.exitTime);
         // Structural guard against re-introducing the above: if the fetched
         // window does not even reach the trade (a very new listing, a gappy
         // page), record nothing rather than a zero.
@@ -1829,10 +1831,10 @@ export const backfillLiveCloseAnalytics = action({
         // Anchored at the exit like k15 — otherwise "move during trade" reports
         // whatever the market did in the hours before the BACKFILL ran.
         const btcMoveDuringTrade = needExcursion
-          ? await fetchKlines("BTC", "1h", bars, t.exitTime).then(movePctOf).catch(() => undefined)
+          ? await relayKlines(ctx, "BTC", "1h", bars, t.exitTime).then(movePctOf).catch(() => undefined)
           : undefined;
         const ethMoveDuringTrade = needExcursion
-          ? await fetchKlines("ETH", "1h", bars, t.exitTime).then(movePctOf).catch(() => undefined)
+          ? await relayKlines(ctx, "ETH", "1h", bars, t.exitTime).then(movePctOf).catch(() => undefined)
           : undefined;
 
         // Churn at the CLOSE: the newest L1 tick at or before the exit — the

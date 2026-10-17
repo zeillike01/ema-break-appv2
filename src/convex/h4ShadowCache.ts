@@ -23,7 +23,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
-import { fetchKlines } from "../lib/mexc/mexcFetchers";
+import { relayKlines } from "./marketFetch";
 import { h4ShadowFromKlines, type H4Shadow } from "../lib/h4-shadow";
 
 const H4_BARS = 24; // 20-bar median + signal bar + margin
@@ -70,7 +70,7 @@ export async function getH4ShadowCached(ctx: any, pair: string): Promise<H4Shado
     return { barOpenTime: cached.barOpenTime, rangePct: cached.rangePct, volLog2: cached.volLog2 };
   }
   try {
-    const klines = await fetchKlines(pair, "4h", H4_BARS);
+    const klines = await relayKlines(ctx, pair, "4h", H4_BARS);
     const shadow = h4ShadowFromKlines(klines, Date.now());
     if (!shadow) return null;
     // Fire-and-forget store; retention handled by a cleanup prune (8 days).

@@ -229,6 +229,36 @@ export async function fetchTicker(coin: string): Promise<{ last: number; volume2
 }
 
 /**
+ * The raw per-symbol ticker fields the entry enrichment needs (spread, funding
+ * snapshot, open interest). `fetchTicker` deliberately exposes only
+ * price/volume; this keeps the microstructure fields in one place so the
+ * default-runtime enrichment can get them through the Node relay.
+ *
+ * Only fields that actually exist on MEXC's contract ticker are returned:
+ * there is NO `openInterest` field (the snapshot lives in `holdVol`).
+ */
+export async function fetchTickerRaw(coin: string): Promise<{
+  last: number;
+  bid1: number | null;
+  ask1: number | null;
+  fundingRate: number | null;
+  holdVol: number | null;
+}> {
+  const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(coin)}`);
+  const json = res.ok ? ((await res.json()) as any) : null;
+  const d = json?.data;
+  const num = (value: any): number | null =>
+    value != null && Number.isFinite(Number(value)) ? Number(value) : null;
+  return {
+    last: num(d?.lastPrice) ?? 0,
+    bid1: num(d?.bid1),
+    ask1: num(d?.ask1),
+    fundingRate: num(d?.fundingRate),
+    holdVol: num(d?.holdVol),
+  };
+}
+
+/**
  * Batch ticker: MEXC's contract ticker endpoint returns ALL listed contracts
  * in one unauthenticated call when `symbol` is omitted. One request replaces
  * N per-pair `fetchTicker` calls in the Layer-1 tick (biggest single cron I/O
@@ -301,6 +331,43 @@ export async function fetchRecentTrades(coin: string): Promise<{
     size: parseFloat(t.qty),
     time: t.time,
     isBuyerMaker: t.isBuyerMaker,
+  }));
+}
+
+/**
+ * Fetch recent deals WITH the exchange's own deal id (`i`), for the
+ * taker-deal accumulator (src/lib/short-entry/deals-accumulator.ts).
+ *
+ * `fetchRecentTrades` cannot serve the accumulator: it drops the deal id, and
+ * the accumulator's dedupe depends on a stable per-deal key — overlapping
+ * polls must recognise a row they have already counted, or every poll would
+ * double-count the rows it shares with the previous one and the bucket totals
+ * would silently exceed the bar's kline volume.
+ *
+ * MEXC caps this endpoint at 100 rows per call (measured 2026-10-16: ~36s of
+ * BTC trades, 7-13 min on quiet pairs), so a poll cadence that is too slow
+ * for a pair's trade rate leaves gaps. Those gaps are caught at READ time by
+ * validatedSplit (bucket totals must match the bar's kline volume), which
+ * demotes the affected bar to the close-location fallback — so a missed poll
+ * degrades quality instead of corrupting it.
+ */
+export async function fetchDeals(coin: string): Promise<{
+  id: string;
+  size: number;
+  time: number;
+  takerBuy: boolean;
+}[]> {
+  const json = await fetchJsonRetry(
+    `${MEXC_BASE}/api/v1/contract/deals/${toMexcSymbol(coin)}?limit=100`,
+  );
+  if (!json.success || !Array.isArray(json.data)) return [];
+  return json.data.map((t: any, i: number) => ({
+    // `i` is the exchange deal id; the index fallback only guards a
+    // malformed row, and such a row is at worst double-counted once.
+    id: t.i != null ? String(t.i) : `${t.t}-${i}`,
+    size: parseFloat(t.v),
+    time: Number(t.t),
+    takerBuy: t.T === 1, // 1 = buy taker, 2 = sell taker
   }));
 }
 

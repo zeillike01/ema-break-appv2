@@ -155,23 +155,21 @@ describe("the Convex deployment definition constructs eagerly", () => {
         string,
         { name: string; schedule: { cron: string; type: string } }
       >;
-      const entry = registrations["short-mean-reversion-paper"];
-      const exit = registrations["short-mean-reversion-exit"];
-      expect(entry?.name).toBe("shortMeanReversion:shortMeanReversionTick");
-      expect(entry?.schedule).toEqual({
-        cron: "6,21,36,51 * * * *",
-        type: "cron",
-      });
-      expect(exit?.name).toBe(
-        "shortMeanReversion:resolveShortMeanReversionExits",
+      expect(Object.keys(registrations)).not.toContain(
+        "short-mean-reversion-paper",
       );
-      expect(exit?.schedule).toEqual({
-        cron: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *",
+      // The taker-volume accumulator cron must be registered with the same
+      // cadence its heartbeat entry declares — a mismatch means the panel
+      // shows one cadence while the scheduler fires another.
+      const taker = registrations["short-taker-volume"];
+      expect(taker?.name).toBe("shortTakerVolume:pollAll");
+      expect(taker?.schedule).toEqual({
+        cron: "4,9,14,19,24,29,34,39,44,49,54,59 * * * *",
         type: "cron",
       });
       const { heartbeatJob } = await import("../heartbeat");
-      expect(heartbeatJob("short-mean-reversion-paper")?.everyMin).toBe(15);
-      expect(heartbeatJob("short-mean-reversion-exit")?.everyMin).toBe(5);
+      expect(heartbeatJob("short-taker-volume")?.everyMin).toBe(5);
+      expect(heartbeatJob("short-taker-volume")?.failOpen).toBe(false);
     } finally {
       if (previous === undefined) delete process.env.CRONS_ENABLED;
       else process.env.CRONS_ENABLED = previous;

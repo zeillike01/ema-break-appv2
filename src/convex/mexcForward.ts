@@ -1,51 +1,30 @@
 import { action } from "./_generated/server";
 import { v } from "convex/values";
+import { relayKlines } from "./marketFetch";
 
 /**
  * Fetch MEXC futures 1H klines through the Convex runtime (which is not
  * subject to the sandbox egress block). Used by the LuxAlgo Phase-3 forward
  * test to extend the local 1H cache past 2026-09-12 and to seed VIRTUAL/SHIB.
  * Paper data only — no orders.
+ *
+ * The klines come from the Node relay (marketRelay.klines): this action runs on
+ * the DEFAULT runtime, where MEXC's WAF answers every direct fetch with 403
+ * HTML, so the paging loop that used to live here now lives in the relay. The
+ * returned shape is unchanged ({ t, o, h, l, c, v } per bar) — the forward-test
+ * harness on the other side of the HTTP route reads those keys.
  */
-const BASE = "https://contract.mexc.com";
-const STEP = 3600;
-
-function toSym(coin: string): string {
-  if (coin === "PUMP") return "PUMPFUN_USDT";
-  return `${coin}_USDT`;
-}
-
 export const fetchBatch = action({
   args: { coin: v.string(), bars: v.number(), endMs: v.optional(v.number()) },
-  handler: async (_ctx, args) => {
-    const sym = toSym(args.coin);
-    const collected: any[] = [];
-    let end = Math.floor((args.endMs ?? Date.now()) / 1000) - STEP;
-    while (collected.length < args.bars) {
-      const start = end - 999 * STEP;
-      const res = await fetch(
-        `${BASE}/api/v1/contract/kline/${sym}?interval=Min60&start=${start}&end=${end}`,
-      );
-      if (!res.ok) throw new Error(`MEXC HTTP ${res.status} for ${args.coin}`);
-      const json: any = await res.json();
-      if (!json.success) throw new Error(`MEXC kline: ${json.message ?? "failed"}`);
-      const d = json.data;
-      const n = d.time?.length ?? 0;
-      if (n === 0) break;
-      for (let i = 0; i < n; i++) {
-        collected.push({
-          t: d.time[i] * 1000,
-          o: d.open[i],
-          h: d.high[i],
-          l: d.low[i],
-          c: d.close[i],
-          v: d.vol?.[i] ?? 0,
-        });
-      }
-      end = start - 1;
-      if (n < 900) break;
-    }
-    collected.sort((a, b) => a.t - b.t);
-    return collected.slice(-args.bars);
+  handler: async (ctx, args) => {
+    const klines = await relayKlines(ctx, args.coin, "1h", args.bars, args.endMs);
+    return klines.map((k) => ({
+      t: k.openTime,
+      o: k.open,
+      h: k.high,
+      l: k.low,
+      c: k.close,
+      v: k.volume,
+    }));
   },
 });

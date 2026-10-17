@@ -452,6 +452,32 @@ const schema = defineSchema(
       fetchedAt: v.number(),
     }).index("by_coin", ["coin"]),
 
+    // ── TAKER-DEAL ACCUMULATOR (2026-10-16, short-entry net volume) ──
+    // MEXC klines carry no taker-buy volume, so the net-volume module's
+    // source (a) was unreachable and every 4H bar fell back to the
+    // close-location split (quality medium/low). The deals endpoint DOES
+    // carry the taker side per trade (T: 1 = buy taker), so a 15-min cron
+    // polls it and folds rows into per-bar buckets here. `state` is the
+    // pure accumulator's serialisable state (see src/lib/short-entry/
+    // deals-accumulator.ts); completeness is self-validated at read time by
+    // comparing bucket totals against the bar's kline volume, so a missed
+    // poll demotes that bar to the fallback instead of mis-scoring it.
+    shortTakerVolume: defineTable({
+      coin: v.string(),
+      state: v.object({
+        m15: v.record(
+          v.string(),
+          v.object({ buy: v.number(), sell: v.number() }),
+        ),
+        h4: v.record(
+          v.string(),
+          v.object({ buy: v.number(), sell: v.number() }),
+        ),
+        seenIds: v.array(v.string()),
+      }),
+      updatedAt: v.number(),
+    }).index("by_coin", ["coin"]),
+
     // ── BTC 4h regime verdict cache — bar-guarded (2026-09-16, cron I/O opt) ──
     // The layer2 / proxy / live entry gates all classify BTC's macro regime
     // from the SAME 4h EMA75 slope, and each engine re-fetched 240×4h bars on
@@ -565,6 +591,15 @@ const schema = defineSchema(
       totalFeesUsd: v.number(),
       updatedAt: v.number(),
     }).index("by_book", ["book"]),
+
+    // Short-only entry engine state, one row per coin (paper book "short").
+    // `state` is the pure EngineState from src/lib/short-entry/engine.ts,
+    // stored as JSON so the state machine stays the single source of truth.
+    shortEntryState: defineTable({
+      symbol: v.string(),
+      state: v.any(),
+      updatedAt: v.number(),
+    }).index("by_symbol", ["symbol"]),
 
     // ── Layer 2: Configurable Strategy Parameters ──
     strategyConfig: defineTable({

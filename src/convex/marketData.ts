@@ -21,15 +21,16 @@
 import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api, internal } from "./_generated/api";
+import type { ActionCtx } from "./_generated/server";
 import {
-  fetchDepth,
-  fetchRecentTrades,
-  fetchKlines,
-  fetchTicker,
-  fetchAllTickers,
-  fetchFundingRateWithStatus,
-  fetchContractSize,
-} from "../lib/mexc/mexcFetchers";
+  relayAllTickers,
+  relayContractSize,
+  relayDepth,
+  relayFundingWithStatus,
+  relayKlines,
+  relayRecentTrades,
+  relayTicker,
+} from "./marketFetch";
 import {
   computeBookMetrics,
   computeDepthChurn,
@@ -71,6 +72,7 @@ const L1_TICK_LEASE_MS = 8 * 60 * 1000;
 // ── Compute Metrics for One Pair ──
 
 async function computeMetricsForPair(
+  ctx: Pick<ActionCtx, "runAction">,
   coin: string,
   cachedFunding: number | undefined,
   cachedContractSize: number | undefined,
@@ -106,16 +108,16 @@ async function computeMetricsForPair(
     // undefined = snapshot failed this tick → per-pair fetch fallback. The
     // remaining fast-moving fetches (depth/trades/klines) run every tick.
     const [depth, trades, klines, ticker, funding, contractSize] = await Promise.all([
-      fetchDepth(coin),
-      fetchRecentTrades(coin),
-      fetchKlines(coin, "1m", 100),
+      relayDepth(ctx, coin),
+      relayRecentTrades(ctx, coin),
+      relayKlines(ctx, coin, "1m", 100),
       cachedTicker !== undefined
         ? Promise.resolve(cachedTicker)
-        : fetchTicker(coin),
+        : relayTicker(ctx, coin),
       cachedFunding !== undefined
         ? Promise.resolve({ rate: cachedFunding, ok: true })
-        : fetchFundingRateWithStatus(coin),
-      cachedContractSize !== undefined ? Promise.resolve(cachedContractSize) : fetchContractSize(coin),
+        : relayFundingWithStatus(ctx, coin),
+      cachedContractSize !== undefined ? Promise.resolve(cachedContractSize) : relayContractSize(ctx, coin),
     ]);
 
     const book = computeBookMetrics(depth.bids, depth.asks, contractSize);
@@ -647,7 +649,7 @@ export const marketDataTick = action({
     let oiMap: Record<string, number> = {};
     let tickerMap: Record<string, { last: number; volume24: number }> = {};
     try {
-      const uni = await fetchAllTickers();
+      const uni = await relayAllTickers(ctx);
       for (const [coin, t] of uni) {
         tickerMap[coin] = { last: t.last, volume24: t.volume24 };
         if (t.holdVol != null) oiMap[coin] = t.holdVol;
@@ -717,6 +719,7 @@ export const marketDataTick = action({
                 contract != null && now - contract.fetchedAt < CONTRACT_TTL_MS;
 
               const metrics = await computeMetricsForPair(
+                ctx,
                 pair,
                 fundingFresh ? funding.rate : undefined,
                 contractFresh ? contract.size : undefined,

@@ -17,40 +17,29 @@ import {
   mutation,
   query,
 } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
+import type { ActionCtx, MutationCtx } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
-import { toMexcSymbol } from "../lib/tracked-pairs";
 import { latestTradeTimeByCoin, bookSeedBalance } from "../lib/trade-utils";
 import { duplicateRejection } from "../lib/strategy-utils";
 // Shared pure analytics (excursion profile etc.) so paper and live compute the
 // identical number from identical bars — see src/lib/trade-analytics.ts.
 import { excursionR } from "../lib/trade-analytics";
+import { fundingRateAtEntry } from "../lib/mexc/mexcFetchers";
+// MEXC reads from this default-runtime file go through the Node relay: the WAF
+// 403s direct fetches here (see marketRelay.ts). fundingRateAtEntry stays a
+// local pure import — it is bar arithmetic, not I/O.
 import {
-  fetchFundingRateHistory,
-  fundingRateAtEntry,
-} from "../lib/mexc/mexcFetchers";
+  relayDepth,
+  relayFundingHistory,
+  relayKlines,
+  relayTickerPrice,
+  relayTickerRaw,
+} from "./marketFetch";
 // Book identity lives in ONE place — see src/lib/books.ts for why a duplicated
 // literal is a silent-failure hazard rather than a style preference.
-import {
-  A_PLUS_BOOK,
-  LAYER2_BOOK,
-  SHORT_MEAN_REVERSION_BOOK,
-  STATS_BOOKS,
-} from "../lib/books";
-import { LAYER1_PAIRS } from "../lib/tracked-pairs";
-import {
-  shortMrDailyPnlAfterClose,
-  SHORT_MR_MAX_OPEN_LIMIT,
-  shortMrUtcDayKey,
-  shortMrAllowsSide,
-  shortMrCooldownHours,
-  shortMrFeesUsd,
-  shortMrExitFill,
-  shortMrFundingCashflow,
-  shortMrThresholds,
-} from "../lib/short-mean-reversion";
+import { A_PLUS_BOOK, LAYER2_BOOK, SHORT_ENTRY_BOOK, STATS_BOOKS } from "../lib/books";
 import {
   captureRatio,
   closeFeesUsd,
@@ -59,7 +48,6 @@ import {
   snapshotExcursion,
 } from "../lib/exit-telemetry";
 
-const MEXC_FUTURES_BASE = "https://contract.mexc.com";
 // Real MEXC futures fees (standard tier):
 //   maker 0.02% (TP limit exits) · taker 0.06% (market entry + SL trigger exits)
 // Worst-case round trip: 0.12% of notional · TP round trip: 0.08%
@@ -101,74 +89,24 @@ function applyEntrySlip(
 
 // ── MEXC live data helpers (public, key-free) ─────────────────
 
-const MEXC_INTERVALS: Record<string, string> = {
-  "1m": "Min1",
-  "5m": "Min5",
-  "15m": "Min15",
-  "30m": "Min30",
-  "1h": "Min60",
-  "4h": "Hour4",
-  "1d": "Day1",
-};
+/** The only context the relay helpers need (they call `runAction`). */
+type PaperActionCtx = Pick<ActionCtx, "runAction">;
 
-/** Fetch live MEXC futures klines (returns oldest→newest) */
+/**
+ * Live MEXC futures klines (oldest→newest), read through the Node relay.
+ *
+ * This file is default-runtime, where MEXC's WAF answers every direct fetch
+ * with 403 HTML (see marketRelay.ts) — so the paging loop that used to live
+ * here now lives in the relay's Node action, with the identical semantics
+ * (999 bars per page, one full candle back, oldest→newest, last `bars` kept).
+ */
 async function fetchMexcKlines(
+  ctx: PaperActionCtx,
   coin: string,
   interval: string,
   bars: number,
 ): Promise<Kline[]> {
-  const iv = MEXC_INTERVALS[interval];
-  if (!iv) throw new Error(`Unsupported MEXC interval: ${interval}`);
-  const symbol = toMexcSymbol(coin);
-
-  // MEXC caps kline requests; page backwards from now
-  const collected: Kline[] = [];
-  let end = Math.floor(Date.now() / 1000);
-  const stepSec = intervalSec(interval);
-
-  while (collected.length < bars) {
-    const start = end - 999 * stepSec;
-    const url = `${MEXC_FUTURES_BASE}/api/v1/contract/kline/${symbol}?interval=${iv}&start=${start}&end=${end}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`MEXC kline HTTP ${res.status}`);
-    const json = (await res.json()) as any;
-    if (!json.success) throw new Error(`MEXC kline error: ${json.message}`);
-    const d = json.data as any;
-    const n = d.time?.length ?? 0;
-    if (n === 0) break;
-    for (let i = 0; i < n; i++) {
-      collected.push({
-        openTime: d.time[i] * 1000,
-        open: d.open[i],
-        high: d.high[i],
-        low: d.low[i],
-        close: d.close[i],
-        volume: d.vol[i],
-        closeTime: d.time[i] * 1000 + stepSec * 1000,
-        quoteVolume: d.amount?.[i] ?? 0,
-        trades: 0,
-        isClosed: true,
-      });
-    }
-    end = start - 1;
-    if (n < 900) break; // reached listing date
-  }
-
-  collected.sort((a, b) => a.openTime - b.openTime);
-  return collected.slice(-bars);
-}
-
-function intervalSec(interval: string): number {
-  const map: Record<string, number> = {
-    "1m": 60,
-    "5m": 300,
-    "15m": 900,
-    "30m": 1800,
-    "1h": 3600,
-    "4h": 14400,
-    "1d": 86400,
-  };
-  return map[interval] ?? 900;
+  return relayKlines(ctx, coin, interval, bars);
 }
 
 // ── Trade enrichment: regime/session context for live-data tuning ──
@@ -242,6 +180,7 @@ function classifyRegime4h(k4h: Kline[]): string {
  * request that frequently failed and left this field undefined.
  */
 export async function buildTradeEnrichment(
+  ctx: PaperActionCtx,
   coin: string,
   k15: Kline[],
   signalTime: number,
@@ -287,7 +226,7 @@ export async function buildTradeEnrichment(
   await Promise.all([
     // Tier 2 + regime: ONE 4h fetch feeds classifyRegime4h AND the HTF-EMA
     // HTF block (ema20/50 levels, volume, distance to swing S/R).
-    fetchMexcKlines(coin, "4h", 80)
+    fetchMexcKlines(ctx, coin, "4h", 80)
       .then((k4h) => {
         regime = classifyRegime4h(k4h);
         if (k4h.length >= 50) {
@@ -320,15 +259,8 @@ export async function buildTradeEnrichment(
       .catch(() => {}),
     // Tier 3 microstructure + spread: ONE ticker call → bid/ask spread,
     // funding rate and open interest (previously two identical calls).
-    fetch(
-      MEXC_FUTURES_BASE +
-        "/api/v1/contract/ticker?symbol=" +
-        toMexcSymbol(coin),
-    )
-      .then(async (tickerRes) => {
-        const tickerJson = (await tickerRes.json()) as any;
-        const td = tickerJson?.data;
-        if (!td) return;
+    relayTickerRaw(ctx, coin)
+      .then((td) => {
         const bid = td.bid1,
           ask = td.ask1;
         if (bid && ask) {
@@ -350,7 +282,7 @@ export async function buildTradeEnrichment(
     // 1h coin klines → htfTrend1h (EMA20 vs prior close) AND the pair leg of
     // pair-vs-BTC (its last two closes — exactly what the separate 2-bar
     // request used to return, so that third per-entry MEXC call is gone).
-    fetchMexcKlines(coin, "1h", 60)
+    fetchMexcKlines(ctx, coin, "1h", 60)
       .then((k1h) => {
         if (k1h.length >= 2) {
           pairRet1h =
@@ -373,7 +305,7 @@ export async function buildTradeEnrichment(
       })
       .catch(() => {}),
     // BTC trend: 1h klines → percentile-based EMA20 slope classification
-    fetchMexcKlines("BTC", "1h", 720)
+    fetchMexcKlines(ctx, "BTC", "1h", 720)
       .then((k1h) => {
         if (k1h.length < 20) return;
         const closes = k1h.map((k) => k.close);
@@ -404,24 +336,10 @@ export async function buildTradeEnrichment(
       })
       .catch(() => {}),
     // 20-level order book → bid/ask imbalance
-    fetch(
-      MEXC_FUTURES_BASE +
-        "/api/v1/contract/depth/" +
-        toMexcSymbol(coin) +
-        "?limit=20",
-    )
-      .then(async (depthRes) => {
-        const depthJson = (await depthRes.json()) as any;
-        const bids: [number, number][] = depthJson?.data?.bids ?? [];
-        const asks: [number, number][] = depthJson?.data?.asks ?? [];
-        const bidVol = bids.reduce(
-          (s: number, b: [number, number]) => s + b[1],
-          0,
-        );
-        const askVol = asks.reduce(
-          (s: number, a: [number, number]) => s + a[1],
-          0,
-        );
+    relayDepth(ctx, coin)
+      .then((book) => {
+        const bidVol = book.bids.reduce((s, l) => s + l.size, 0);
+        const askVol = book.asks.reduce((s, l) => s + l.size, 0);
         if (bidVol + askVol > 0)
           bidAskImbalance = +(bidVol / (bidVol + askVol)).toFixed(4);
       })
@@ -958,21 +876,13 @@ async function ensureBookAccountRecord(ctx: MutationCtx, book: string) {
       closed.filter((t) => t.status === "closed"),
     ),
     startBalance: START_BALANCE,
-    pairs:
-      book === SHORT_MEAN_REVERSION_BOOK
-        ? [...LAYER1_PAIRS]
-        : Object.keys(PAIR_CONFIGS),
-    enabled: book === SHORT_MEAN_REVERSION_BOOK ? false : true,
-    strategyVersion:
-      book === SHORT_MEAN_REVERSION_BOOK
-        ? "mexc-short-mean-reversion-v1"
-        : "layer2-v1",
+    pairs: Object.keys(PAIR_CONFIGS),
+    enabled: true,
+    strategyVersion: "layer2-v1",
     lastSignalTimes: {},
     totalScans: 0,
   });
-  // Layer 2 owns the singleton cooldown record. The new book stores its own
-  // per-pair cooldowns on its independent account row.
-  if (book !== SHORT_MEAN_REVERSION_BOOK) await ensureCooldownData(ctx);
+  await ensureCooldownData(ctx);
   return await ctx.db.get(id);
 }
 
@@ -982,132 +892,10 @@ export const ensureLayer2Account = mutation({
   handler: async (ctx) => ensureBookAccountRecord(ctx, LAYER2_BOOK),
 });
 
-/** Ensure the short-only mean-reversion book account; new account starts paused. */
-export const ensureShortMeanReversionAccount = mutation({
+/** Ensure the short-entry book's own paperAccount exists (created once). */
+export const ensureShortEntryAccount = mutation({
   args: {},
-  handler: async (ctx) =>
-    ensureBookAccountRecord(ctx, SHORT_MEAN_REVERSION_BOOK),
-});
-
-export const getShortMeanReversionAccount = query({
-  args: {},
-  handler: async (ctx) =>
-    ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
-      .first(),
-});
-
-export const setShortMeanReversionEnabled = mutation({
-  args: { enabled: v.boolean() },
-  handler: async (ctx, args) => {
-    const account: any = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
-      .first();
-    if (!account)
-      throw new Error("Short mean-reversion account has not been initialized");
-    await ctx.db.patch(account._id, { enabled: args.enabled });
-    return { enabled: args.enabled };
-  },
-});
-
-/** Set the short book\'s concurrent-position cap. Validated here, not just in the UI. */
-export const setShortMeanReversionMaxOpen = mutation({
-  args: { maxOpenPositions: v.number() },
-  handler: async (ctx, args) => {
-    const n = args.maxOpenPositions;
-    if (!Number.isInteger(n) || n < 1 || n > SHORT_MR_MAX_OPEN_LIMIT)
-      throw new Error(
-        `Max open positions must be a whole number from 1 to ${SHORT_MR_MAX_OPEN_LIMIT}`,
-      );
-    const account: any = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
-      .first();
-    if (!account)
-      throw new Error("Short mean-reversion account has not been initialized");
-    await ctx.db.patch(account._id, { shortMrMaxOpenPositions: n });
-    return { maxOpenPositions: n };
-  },
-});
-
-export const recordShortMeanReversionRsiChecks = internalMutation({
-  args: {
-    checks: v.array(
-      v.object({ coin: v.string(), barClose: v.number(), rsi7: v.number() }),
-    ),
-  },
-  handler: async (ctx, args) => {
-    const account: any = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
-      .first();
-    if (!account) return false;
-    const barCloses = { ...(account.shortMrRsiBarClose ?? {}) };
-    const values = { ...(account.shortMrRsiValue ?? {}) };
-    let changed = false;
-    for (const check of args.checks) {
-      if (Number(barCloses[check.coin] ?? 0) >= check.barClose) continue;
-      barCloses[check.coin] = check.barClose;
-      values[check.coin] = check.rsi7;
-      changed = true;
-    }
-    if (changed)
-      await ctx.db.patch(account._id, {
-        shortMrRsiBarClose: barCloses,
-        shortMrRsiValue: values,
-      });
-    return true;
-  },
-});
-
-export const ensureShortMeanReversionDailyPnl = internalMutation({
-  args: { day: v.string(), since: v.number(), until: v.number() },
-  handler: async (ctx, args) => {
-    const account: any = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
-      .first();
-    if (!account) return 0;
-    if (account.shortMrDailyPnlDay === args.day)
-      return Number(account.shortMrDailyRealizedPnl ?? 0);
-    const closed = await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book_status_exitTime", (q) =>
-        q
-          .eq("book", SHORT_MEAN_REVERSION_BOOK)
-          .eq("status", "closed")
-          .gte("exitTime", args.since)
-          .lte("exitTime", args.until),
-      )
-      .collect();
-    const realizedPnl = closed.reduce(
-      (sum, trade) => sum + Number(trade.pnlUsd ?? 0),
-      0,
-    );
-    await ctx.db.patch(account._id, {
-      shortMrDailyPnlDay: args.day,
-      shortMrDailyRealizedPnl: realizedPnl,
-    });
-    return realizedPnl;
-  },
-});
-
-export const cacheShortMeanReversionBtcRegime = internalMutation({
-  args: { barClose: v.number(), extremeBull: v.boolean() },
-  handler: async (ctx, args) => {
-    const account: any = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
-      .first();
-    if (!account) return false;
-    await ctx.db.patch(account._id, {
-      shortMrBtcRegimeBarClose: args.barClose,
-      shortMrBtcExtremeBull: args.extremeBull,
-    });
-    return true;
-  },
+  handler: async (ctx) => ensureBookAccountRecord(ctx, SHORT_ENTRY_BOOK),
 });
 
 /** The Layer 2 book's own account (balance = start + its own closed P&L). */
@@ -1188,139 +976,6 @@ export const restoreLayer2Balance = mutation({
   },
 });
 
-export const getShortMeanReversionOpenTrades = query({
-  args: {},
-  handler: async (ctx) =>
-    ctx.db
-      .query("paperTrades")
-      .withIndex("by_book_status", (q) =>
-        q.eq("book", SHORT_MEAN_REVERSION_BOOK).eq("status", "open"),
-      )
-      .collect(),
-});
-
-export const getShortMeanReversionTrades = query({
-  args: {},
-  handler: async (ctx) =>
-    ctx.db
-      .query("paperTrades")
-      .withIndex("by_book", (q) => q.eq("book", SHORT_MEAN_REVERSION_BOOK))
-      .collect(),
-});
-
-export const getShortMeanReversionStats = query({
-  args: {},
-  handler: async (ctx) =>
-    ctx.db
-      .query("bookStats")
-      .withIndex("by_book", (q) => q.eq("book", SHORT_MEAN_REVERSION_BOOK))
-      .first(),
-});
-
-export const ensureShortMeanReversionStats = mutation({
-  args: {},
-  handler: async (ctx) => {
-    await recomputeBookStats(ctx, SHORT_MEAN_REVERSION_BOOK);
-    return true;
-  },
-});
-
-export const getShortMeanReversionClosedPage = query({
-  args: {
-    cursor: v.union(v.string(), v.null()),
-    limit: v.optional(v.number()),
-  },
-  handler: async (ctx, args) => {
-    const limit = Math.min(Math.max(args.limit ?? 20, 1), 100);
-    return await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book_status_entryTime", (q) =>
-        q.eq("book", SHORT_MEAN_REVERSION_BOOK).eq("status", "closed"),
-      )
-      .order("desc")
-      .paginate({ numItems: limit, cursor: args.cursor ?? null });
-  },
-});
-
-export const getShortMeanReversionRecentClosed = query({
-  args: { n: v.optional(v.number()) },
-  handler: async (ctx, args) =>
-    ctx.db
-      .query("paperTrades")
-      .withIndex("by_book_status_exitTime", (q) =>
-        q.eq("book", SHORT_MEAN_REVERSION_BOOK).eq("status", "closed"),
-      )
-      .order("desc")
-      .take(Math.min(Math.max(args.n ?? 20, 1), 100)),
-});
-
-export const getShortMeanReversionClosedSince = query({
-  args: { since: v.number() },
-  handler: async (ctx, args) =>
-    ctx.db
-      .query("paperTrades")
-      .withIndex("by_book_status_exitTime", (q) =>
-        q
-          .eq("book", SHORT_MEAN_REVERSION_BOOK)
-          .eq("status", "closed")
-          .gte("exitTime", args.since),
-      )
-      .collect(),
-});
-
-export const acquireShortMeanReversionScanLock = mutation({
-  args: { now: v.number(), leaseMs: v.number() },
-  handler: async (ctx, args) => {
-    const account: any = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
-      .first();
-    if (!account) return { locked: false, reason: "account missing" };
-    if (Number(account.scanLockUntil ?? 0) > args.now)
-      return { locked: false, reason: "lease held" };
-    await ctx.db.patch(account._id, {
-      scanLockUntil:
-        args.now + Math.min(Math.max(args.leaseMs, 60_000), 30 * 60_000),
-    });
-    return { locked: true };
-  },
-});
-
-export const releaseShortMeanReversionScanLock = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const account: any = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
-      .first();
-    if (account) await ctx.db.patch(account._id, { scanLockUntil: 0 });
-    return true;
-  },
-});
-
-export const recordShortMeanReversionScan = mutation({
-  args: {
-    time: v.number(),
-    result: v.string(),
-    scanned: v.number(),
-    entries: v.number(),
-  },
-  handler: async (ctx, args) => {
-    const account: any = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
-      .first();
-    if (!account) return false;
-    await ctx.db.patch(account._id, {
-      lastScanTime: args.time,
-      lastScanResult: args.result.slice(0, 4000),
-      lastScanBarClose: args.time,
-      totalScans: (account.totalScans ?? 0) + 1,
-    });
-    return { scanned: args.scanned, entries: args.entries };
-  },
-});
-
 /** Mining export: ALL trades across all books, unfiltered. */
 export const getAllTradesRaw = query({
   args: {},
@@ -1386,11 +1041,7 @@ export const getLayer2OpenPnl = action({
           distToTpPct: number;
         }> => {
           try {
-            const res = await fetch(
-              `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(t.coin)}`,
-            );
-            const json = (await res.json()) as any;
-            const price = Number(json?.data?.lastPrice ?? 0);
+            const price = await relayTickerPrice(ctx, t.coin);
             if (!(price > 0)) throw new Error("no ticker price");
             const side = t.type === "LONG" ? 1 : -1;
             const notional = t.entryPrice * t.sizeCoin;
@@ -1457,12 +1108,13 @@ export const getLayer2OpenPnl = action({
  * 7.5h) silently hid the early-life peaks of long manual holds.
  */
 async function fullLifeKlines(
+  ctx: PaperActionCtx,
   coin: string,
   entryTime: number,
   now: number,
 ): Promise<Kline[]> {
   const ageBars = Math.max(1, Math.ceil((now - entryTime) / 900_000));
-  return fetchMexcKlines(coin, "15m", ageBars + 20);
+  return fetchMexcKlines(ctx, coin, "15m", ageBars + 20);
 }
 
 // The excursion profile now lives in src/lib/trade-analytics.ts (shared with
@@ -1481,63 +1133,21 @@ async function closePaperTrade(
 ) {
   const side = trade.type === "LONG" ? 1 : -1;
   const notional = trade.entryPrice * trade.sizeCoin;
-  const isShortMr = trade.book === SHORT_MEAN_REVERSION_BOOK;
-  // This paper path submits no resting take-profit order, so every short-book
-  // close is costed as a taker fill; maker fills are never assumed.
-  const exitIsMaker = !isShortMr && reason === "Take Profit";
-  const exitFillReason =
-    isShortMr && !exitIsMaker ? `${reason} (taker)` : reason;
   const exitFeePct =
     reason === "Take Profit" ? MEXC_MAKER_FEE_PCT : MEXC_TAKER_FEE_PCT;
-  const feesUsd = isShortMr
-    ? shortMrFeesUsd(notional, exitIsMaker)
-    : notional * ((MEXC_TAKER_FEE_PCT + exitFeePct) / 100);
+  const feesUsd = notional * ((MEXC_TAKER_FEE_PCT + exitFeePct) / 100);
 
   let exitPrice = rawExitPrice;
-  if (isShortMr) {
-    exitPrice = shortMrExitFill(rawExitPrice, exitIsMaker);
-  } else if (reason !== "Take Profit") {
+  if (reason !== "Take Profit") {
     const s = (slipBps(trade.coin) + EXIT_SLIP_EXTRA_BPS) / 10_000;
     exitPrice =
       trade.type === "LONG" ? rawExitPrice * (1 - s) : rawExitPrice * (1 + s);
   }
 
-  const held8hWindows = isShortMr
-    ? Math.max(
-        0,
-        Math.floor(exitTime / (8 * 3_600_000)) -
-          Math.floor(trade.entryTime / (8 * 3_600_000)),
-      )
-    : Math.floor((exitTime - trade.entryTime) / (8 * 3_600_000));
-  const fundingRate = Number(trade.fundingRate ?? 0);
-  let fundingUsd = held8hWindows * FUNDING_COST_PER_8H * notional;
-  if (isShortMr) {
-    try {
-      const settlements = await fetchFundingRateHistory(
-        trade.coin,
-        trade.entryTime,
-        exitTime,
-        2,
-      );
-      const crossed = settlements.filter(
-        (row) => row.settleTime > trade.entryTime && row.settleTime <= exitTime,
-      );
-      fundingUsd = shortMrFundingCashflow({
-        notional,
-        entryRate: fundingRate,
-        entryTime: trade.entryTime,
-        exitTime,
-        settlements: crossed,
-      });
-    } catch {
-      fundingUsd = shortMrFundingCashflow({
-        notional,
-        entryRate: fundingRate,
-        entryTime: trade.entryTime,
-        exitTime,
-      });
-    }
-  }
+  const held8hWindows = Math.floor(
+    (exitTime - trade.entryTime) / (8 * 3_600_000),
+  );
+  const fundingUsd = held8hWindows * FUNDING_COST_PER_8H * notional;
 
   const pnlUsd =
     (exitPrice - trade.entryPrice) * trade.sizeCoin * side -
@@ -1565,7 +1175,7 @@ async function closePaperTrade(
   // Tier 5: vol at exit
   let volAtExit: number | undefined;
   try {
-    const kExit = await fetchMexcKlines(trade.coin, "15m", 20);
+    const kExit = await fetchMexcKlines(ctx, trade.coin, "15m", 20);
     if (kExit.length >= 14) {
       let atrSum = 0;
       for (let i = kExit.length - 14; i < kExit.length; i++) {
@@ -1597,7 +1207,7 @@ async function closePaperTrade(
       Math.ceil((exitTime - trade.entryTime) / 3_600_000),
     );
     const btcBars = Math.min(tradeHours + 2, 100);
-    const btcK = await fetchMexcKlines("BTC", "1h", btcBars);
+    const btcK = await fetchMexcKlines(ctx, "BTC", "1h", btcBars);
     if (btcK.length >= 2)
       btcMoveDuringTrade = +(
         ((btcK[btcK.length - 1].close - btcK[0].close) / btcK[0].close) *
@@ -1612,7 +1222,7 @@ async function closePaperTrade(
       Math.ceil((exitTime - trade.entryTime) / 3_600_000),
     );
     const ethBars = Math.min(tradeHours + 2, 100);
-    const ethK = await fetchMexcKlines("ETH", "1h", ethBars);
+    const ethK = await fetchMexcKlines(ctx, "ETH", "1h", ethBars);
     if (ethK.length >= 2)
       ethMoveDuringTrade = +(
         ((ethK[ethK.length - 1].close - ethK[0].close) / ethK[0].close) *
@@ -1626,7 +1236,7 @@ async function closePaperTrade(
     id: trade._id,
     exitPrice,
     exitTime,
-    reason: exitFillReason,
+    reason,
     pnlUsd,
     pnlPercent: (pnlUsd / marginUsd) * 100,
     mfeR,
@@ -1644,12 +1254,7 @@ async function closePaperTrade(
     btcMoveDuringTrade,
     ethMoveDuringTrade,
   };
-  if (isShortMr)
-    await ctx.runMutation(
-      internal.paperTrading.closeShortMeanReversionTrade,
-      closeArgs,
-    );
-  else await ctx.runMutation(api.paperTrading.closeTrade, closeArgs);
+  await ctx.runMutation(api.paperTrading.closeTrade, closeArgs);
 }
 
 export const insertTrade = mutation({
@@ -1742,8 +1347,6 @@ export const insertTrade = mutation({
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";
-    if (book === SHORT_MEAN_REVERSION_BOOK && !shortMrAllowsSide(args.type))
-      return false;
     // ── Idempotency-key dedupe (2026-09) ──
     // A strategy signal's natural key is (book, coin, signalTime) — the close
     // of the 15m bar the signal was computed on, which callers anchor to a
@@ -1769,18 +1372,6 @@ export const insertTrade = mutation({
             )
             .first()
         : undefined;
-    if (book === SHORT_MEAN_REVERSION_BOOK) {
-      const shortAccount: any = await ctx.db
-        .query("paperAccount")
-        .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
-        .first();
-      if (
-        !shortAccount?.enabled ||
-        Number(shortAccount.cooldownUntil?.[args.coin] ?? 0) >
-          Number(args.entryTime ?? Date.now())
-      )
-        return false;
-    }
     const openDup = await ctx.db
       .query("paperTrades")
       .withIndex("by_book_status_coin", (q) =>
@@ -1810,24 +1401,6 @@ export const insertTrade = mutation({
     // (layer2 book only) so the strategy tick never re-scans trade history.
     if (book === "layer2") {
       await noteCooldown(ctx, args.coin, args.entryTime, args.type);
-    } else if (book === SHORT_MEAN_REVERSION_BOOK) {
-      const account: any = await ctx.db
-        .query("paperAccount")
-        .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
-        .first();
-      if (account)
-        await ctx.db.patch(account._id, {
-          lastSignalTimes: {
-            ...(account.lastSignalTimes ?? {}),
-            [args.coin]: args.entryTime,
-          },
-          cooldownUntil: {
-            ...(account.cooldownUntil ?? {}),
-            [args.coin]:
-              args.entryTime +
-              shortMrCooldownHours(args.coin, false) * 3_600_000,
-          },
-        });
     }
     return true;
   },
@@ -2004,133 +1577,6 @@ export const deleteTrade = mutation({
   },
 });
 
-export const closeShortMeanReversionTrade = internalMutation({
-  args: {
-    id: v.id("paperTrades"),
-    exitPrice: v.number(),
-    exitTime: v.number(),
-    reason: v.string(),
-    pnlUsd: v.number(),
-    pnlPercent: v.number(),
-    mfeR: v.optional(v.number()),
-    maeR: v.optional(v.number()),
-    timeToMfe: v.optional(v.number()),
-    timeToMae: v.optional(v.number()),
-    entrySlippageBps: v.optional(v.number()),
-    totalFeesUsd: v.optional(v.number()),
-    fundingCostUsd: v.optional(v.number()),
-    durationBucket: v.optional(v.string()),
-    mfeCaptureRatio: v.optional(v.number()),
-    volAtEntry: v.optional(v.number()),
-    volAtExit: v.optional(v.number()),
-    volDelta: v.optional(v.number()),
-    btcMoveDuringTrade: v.optional(v.number()),
-    ethMoveDuringTrade: v.optional(v.number()),
-  },
-  handler: async (ctx, args) => {
-    const trade: any = await ctx.db.get(args.id);
-    if (
-      !trade ||
-      trade.book !== SHORT_MEAN_REVERSION_BOOK ||
-      trade.type !== "SHORT" ||
-      trade.status !== "open"
-    )
-      return false;
-    const risk = Math.abs(trade.entryPrice - trade.slPrice);
-    const realizedR = risk > 0 ? (trade.entryPrice - args.exitPrice) / risk : 0;
-    const barsHeld = Math.max(
-      0,
-      Math.round((args.exitTime - trade.entryTime) / 900_000),
-    );
-    await ctx.db.patch(args.id, {
-      status: "closed",
-      exitPrice: args.exitPrice,
-      exitTime: args.exitTime,
-      reason: args.reason,
-      pnlUsd: args.pnlUsd,
-      pnlPercent: args.pnlPercent,
-      realizedR,
-      barsHeld,
-      mfeR: args.mfeR,
-      maeR: args.maeR,
-      timeToMfe: args.timeToMfe,
-      timeToMae: args.timeToMae,
-      entrySlippageBps: args.entrySlippageBps,
-      totalFeesUsd: args.totalFeesUsd,
-      fundingCostUsd: args.fundingCostUsd,
-      durationBucket: args.durationBucket,
-      mfeCaptureRatio: args.mfeCaptureRatio,
-      volAtEntry: args.volAtEntry,
-      volAtExit: args.volAtExit,
-      volDelta: args.volDelta,
-      btcMoveDuringTrade: args.btcMoveDuringTrade,
-      ethMoveDuringTrade: args.ethMoveDuringTrade,
-    });
-    const account: any = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", SHORT_MEAN_REVERSION_BOOK))
-      .first();
-    if (account) {
-      const stop = args.reason.startsWith("Stop Loss");
-      const exitDay = shortMrUtcDayKey(args.exitTime);
-      let priorClosedPnl = 0;
-      if (account.shortMrDailyPnlDay !== exitDay) {
-        const dayStart = new Date(args.exitTime);
-        dayStart.setUTCHours(0, 0, 0, 0);
-        const closedToday = await ctx.db
-          .query("paperTrades")
-          .withIndex("by_book_status_exitTime", (q) =>
-            q
-              .eq("book", SHORT_MEAN_REVERSION_BOOK)
-              .eq("status", "closed")
-              .gte("exitTime", dayStart.getTime())
-              .lte("exitTime", args.exitTime),
-          )
-          .collect();
-        // The current trade was just patched closed above; exclude it because
-        // its PnL is added separately by shortMrDailyPnlAfterClose.
-        priorClosedPnl = closedToday
-          .filter((closedTrade) => closedTrade._id !== args.id)
-          .reduce(
-            (sum, closedTrade) => sum + Number(closedTrade.pnlUsd ?? 0),
-            0,
-          );
-      }
-      const dailyPnl = {
-        day: exitDay,
-        pnl: shortMrDailyPnlAfterClose(
-          account.shortMrDailyPnlDay,
-          account.shortMrDailyRealizedPnl,
-          exitDay,
-          priorClosedPnl,
-          args.pnlUsd,
-        ),
-      };
-      await ctx.db.patch(account._id, {
-        balance: Math.max(0, Number(account.balance ?? 0) + args.pnlUsd),
-        shortMrDailyPnlDay: dailyPnl.day,
-        shortMrDailyRealizedPnl: dailyPnl.pnl,
-        lastSignalTimes: {
-          ...(account.lastSignalTimes ?? {}),
-          [trade.coin]: args.exitTime,
-        },
-        cooldownUntil: {
-          ...(account.cooldownUntil ?? {}),
-          [trade.coin]:
-            args.exitTime + shortMrCooldownHours(trade.coin, stop) * 3_600_000,
-        },
-      });
-    }
-    await foldBookStats(
-      ctx,
-      SHORT_MEAN_REVERSION_BOOK,
-      { pnlUsd: args.pnlUsd, totalFeesUsd: args.totalFeesUsd },
-      1,
-    );
-    return true;
-  },
-});
-
 export const closeTrade = mutation({
   args: {
     id: v.id("paperTrades"),
@@ -2165,7 +1611,6 @@ export const closeTrade = mutation({
   },
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
-    if (trade?.book === SHORT_MEAN_REVERSION_BOOK) return false;
     // Idempotency guard (2026-09): never close a trade twice. The 5-min exit
     // cron, the manual Close button and the layer2 exit resolver can all
     // target the same OPEN trade within the same window — two
@@ -2289,12 +1734,7 @@ export const closeBookTrade = action({
     const trade: any = await ctx.runQuery(api.paperTrading.getTradeById, {
       id: args.id,
     });
-    if (
-      !trade ||
-      trade.status !== "open" ||
-      trade.book === SHORT_MEAN_REVERSION_BOOK
-    )
-      return false;
+    if (!trade || trade.status !== "open") return false;
     await closePaperTrade(
       ctx,
       trade,
@@ -2311,35 +1751,6 @@ export const closeBookTrade = action({
 });
 
 /** Get a single trade by ID (any book). */
-export const closeShortMeanReversionBookTrade = internalAction({
-  args: {
-    id: v.id("paperTrades"),
-    exitPrice: v.number(),
-    exitTime: v.number(),
-    reason: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const trade: any = await ctx.runQuery(api.paperTrading.getTradeById, {
-      id: args.id,
-    });
-    if (
-      !trade ||
-      trade.book !== SHORT_MEAN_REVERSION_BOOK ||
-      trade.type !== "SHORT" ||
-      trade.status !== "open"
-    )
-      return false;
-    await closePaperTrade(
-      ctx,
-      trade,
-      args.exitPrice,
-      args.exitTime,
-      args.reason,
-    );
-    return true;
-  },
-});
-
 export const getTradeById = query({
   args: { id: v.id("paperTrades") },
   handler: async (ctx, args) => {
@@ -2383,11 +1794,7 @@ export const openLayer2Manual = action({
     // Current entry fill from MEXC (same relay the bot entry + manual close use).
     let price = 0;
     try {
-      const res = await fetch(
-        `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(coin)}`,
-      );
-      const json = (await res.json()) as any;
-      price = Number(json?.data?.lastPrice ?? 0);
+      price = await relayTickerPrice(ctx, coin);
     } catch {
       /* price stays 0 → thrown below */
     }
@@ -2479,18 +1886,10 @@ export const closeTradeManual = action({
       id: args.tradeId,
     });
     if (!found) throw new Error("Trade not found");
-    if (found.book === SHORT_MEAN_REVERSION_BOOK)
-      throw new Error(
-        "Use the short mean-reversion book to close this paper position",
-      );
     if (found.status !== "open") throw new Error("Trade is not open");
 
     // Fetch current price from MEXC
-    const res = await fetch(
-      `${MEXC_FUTURES_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(found.coin)}`,
-    );
-    const json = (await res.json()) as any;
-    const price = Number(json?.data?.lastPrice ?? 0);
+    const price = await relayTickerPrice(ctx, found.coin);
     if (!(price > 0)) throw new Error("Failed to fetch current price");
     const now = Date.now();
 
@@ -2500,7 +1899,7 @@ export const closeTradeManual = action({
     // this path (6/159 closed trades had no timeToMfe). Same full-life scan
     // the 5-min exit cron performs at close; only completed 15m bars count
     // (k.closeTime <= now drops the in-progress candle).
-    const k15 = await fullLifeKlines(found.coin, found.entryTime, now);
+    const k15 = await fullLifeKlines(ctx, found.coin, found.entryTime, now);
     const held = k15.filter(
       (k: any) => k.closeTime > found.entryTime && k.closeTime <= now,
     );
@@ -2625,7 +2024,7 @@ export const backfillFundingRates = action({
       try {
         const earliest = Math.min(...trades.map((trade) => trade.entryTime));
         const latest = Math.max(...trades.map((trade) => trade.entryTime));
-        const history = await fetchFundingRateHistory(coin, earliest, latest);
+        const history = await relayFundingHistory(ctx, coin, earliest, latest);
         for (const trade of trades) {
           const match = fundingRateAtEntry(history, trade.entryTime);
           if (!match) {
@@ -2790,8 +2189,8 @@ export const backfillKlineFields = action({
       skipped = 0;
     for (const [coin, trades] of byCoin) {
       try {
-        const k15 = await fetchKlinesForBackfill(coin, "15m", 500);
-        const k1hBTC = await fetchKlinesForBackfill("BTC", "1h", 720);
+        const k15 = await relayKlines(ctx, coin, "15m", 500);
+        const k1hBTC = await relayKlines(ctx, "BTC", "1h", 720);
         for (const trade of trades) {
           try {
             const entryTime = trade.entryTime;
@@ -2885,61 +2284,6 @@ export const backfillKlineFields = action({
     return { patched, skipped, total: missing.length };
   },
 });
-
-async function fetchKlinesForBackfill(
-  coin: string,
-  interval: string,
-  bars: number,
-): Promise<any[]> {
-  const IV: Record<string, string> = {
-    "1m": "Min1",
-    "5m": "Min5",
-    "15m": "Min15",
-    "1h": "Min60",
-    "4h": "Hour4",
-  };
-  const IV_SEC: Record<string, number> = {
-    "1m": 60,
-    "5m": 300,
-    "15m": 900,
-    "1h": 3600,
-    "4h": 14400,
-  };
-  const iv = IV[interval],
-    step = IV_SEC[interval];
-  if (!iv) return [];
-  const out: any[] = [];
-  let end = Math.floor(Date.now() / 1000);
-  while (out.length < bars) {
-    const start = end - 999 * step;
-    try {
-      const res = await fetch(
-        `https://contract.mexc.com/api/v1/contract/kline/${toMexcSymbol(coin)}?interval=${iv}&start=${start}&end=${end}`,
-      );
-      const json = (await res.json()) as any;
-      if (!json.success || !json.data?.time?.length) break;
-      const d = json.data;
-      for (let i = 0; i < d.time.length; i++) {
-        out.push({
-          openTime: d.time[i] * 1000,
-          open: d.open[i],
-          high: d.high[i],
-          low: d.low[i],
-          close: d.close[i],
-          volume: d.vol[i],
-          closeTime: d.time[i] * 1000 + step * 1000,
-        });
-      }
-      end = start - 1;
-      if (d.time.length < 900) break;
-    } catch {
-      break;
-    }
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  out.sort((a: any, b: any) => a.openTime - b.openTime);
-  return out.slice(-bars);
-}
 
 /** One-time migration: rename shadow account + trades to fibonacci. */
 export const migrateShadowToFibonacci = mutation({

@@ -51,16 +51,15 @@ describe("HEARTBEAT_JOBS registry", () => {
     }
   });
 
-  it("tracks the short-book entry and exit cron cadences", () => {
-    const entries = heartbeatJob("short-mean-reversion-paper");
-    expect(entries?.everyMin).toBe(15);
-    expect(entries?.staleAfterMin).toBe(25);
-    expect(entries?.failOpen).toBe(false);
-
-    const exits = heartbeatJob("short-mean-reversion-exit");
-    expect(exits?.everyMin).toBe(5);
-    expect(exits?.staleAfterMin).toBe(12);
-    expect(exits?.failOpen).toBe(false);
+  it("tracks the taker-volume accumulator cadence as non-fail-open", () => {
+    // A stalled poll never makes an entry gate PERMISSIVE — it only degrades
+    // net-volume quality (validatedSplit demotes the bar to the fallback),
+    // so failOpen must stay false for this job.
+    const taker = heartbeatJob("short-taker-volume");
+    expect(taker?.everyMin).toBe(5);
+    expect(taker?.staleAfterMin).toBe(12);
+    expect(taker?.failOpen).toBe(false);
+    expect(taker?.book).toBe("paper");
   });
 
   it("puts the 4H advisor stale line exactly at the 5h advisor-freshness window", () => {

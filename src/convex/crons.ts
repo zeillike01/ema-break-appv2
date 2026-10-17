@@ -222,21 +222,6 @@ if (CRONS_ENABLED) {
     {},
   );
 
-  // Independent short-only mean-reversion paper book: separate ledger/account,
-  // same tracked coin universe, and own 15m entry + 5m exit loops. It is paused
-  // by default and never places exchange orders.
-  crons.cron(
-    "short-mean-reversion-paper",
-    "6,21,36,51 * * * *",
-    api.shortMeanReversion.shortMeanReversionTick,
-    { cron: true },
-  );
-  crons.cron(
-    "short-mean-reversion-exit",
-    "2,7,12,17,22,27,32,37,42,47,52,57 * * * *",
-    api.shortMeanReversion.resolveShortMeanReversionExits,
-    { cron: true },
-  );
 
   // ── HTF ADVISOR (2026-09-08) ──
   // 4H divergence / volume-exhaustion layer read by strategyTick. Bar-
@@ -269,6 +254,24 @@ if (CRONS_ENABLED) {
     "2 * * * *",
     api.advisor.advisorTick,
     { interval: "1h", cron: true },
+  );
+
+  // ── SHORT-BOOK TAKER-VOLUME ACCUMULATOR (2026-10-16) ──
+  // MEXC klines carry no taker-buy volume, so the net-volume module's source
+  // (a) was unreachable and every 4H bar fell back to the close-location
+  // split. The deals endpoint DOES carry the taker side per trade, so this
+  // poll folds recent deals into per-bar buy/sell buckets (see
+  // shortTakerVolume.ts). GATED OFF by default via SHORT_TAKER_POLL != "1":
+  // with no engine reading the buckets yet, polling every pair would be pure
+  // MEXC load. Flip the env var on when the short-entry engine is wired.
+  //
+  // 5-minute cadence matches the heartbeat entry; the :04 phase keeps it off
+  // the :03/:18/:33/:48 entry cluster and the :02/:07 r-lock slots.
+  crons.cron(
+    "short-taker-volume",
+    "4,9,14,19,24,29,34,39,44,49,54,59 * * * *",
+    internal.shortTakerVolume.pollAll,
+    {},
   );
 
   // ── LIVE MEXC ENGINE (separate page/route, same Layer 2 auto-bot) ──

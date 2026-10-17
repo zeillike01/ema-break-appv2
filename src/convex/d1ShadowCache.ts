@@ -11,7 +11,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
-import { fetchKlines } from "../lib/mexc/mexcFetchers";
+import { relayKlines } from "./marketFetch";
 import { d1ReadingFromKlines, type D1Reading } from "../lib/d1-shadow";
 
 const D1_BARS = 55;
@@ -68,7 +68,7 @@ export async function getD1ShadowCached(ctx: any, pair: string): Promise<D1Readi
     };
   }
   try {
-    const klines = await fetchKlines(pair, "1d", D1_BARS);
+    const klines = await relayKlines(ctx, pair, "1d", D1_BARS);
     const reading = d1ReadingFromKlines(klines, Date.now());
     if (!reading) return null;
     // Fire-and-forget store; retention handled by the daily prune (8 days).

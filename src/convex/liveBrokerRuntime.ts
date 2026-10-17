@@ -47,6 +47,8 @@ import { newestClosedBarOpen } from "./htfCache";
 import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { clampRiskPct } from "../lib/costs";
+import { contractMetaFull } from "../lib/contract-meta";
+import { entryGuardBlock, riskPctUnset, type ContractMeta } from "../lib/entry-guards";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiGateBlocks, ubiShadowTags } from "../lib/h4-shadow";
 import { scheduleExecRecord } from "./executionRecord";
@@ -84,18 +86,6 @@ export const BRACKET_BACKSTOP_MS = 10 * 60_000;
 // land is adopted first). Without a bound, one cut reply or one process death
 // between claim and place left a REAL position with no stop at all, forever.
 export const BRACKET_INTENT_STALE_MS = 15 * 60_000;
-const metaCache = new Map<string, { meta: ContractMeta; at: number }>();
-const META_TTL_MS = 6 * 60 * 60 * 1000;
-
-interface ContractMeta {
-  contractSize: number;
-  volScale: number; // decimal places for order volume
-  minVol: number;
-  maxVol: number;
-  volUnit: number;
-  priceUnit: number; // price tick (e.g. 0.01) — stop prices must land on it
-  maxLeverage: number;
-}
 
 function creds(): { key: string; secret: string } | null {
   const key = process.env.MEXC_API_KEY;
@@ -511,31 +501,12 @@ export const backfillLivePnlFromDeals = internalAction({
 });
 
 
+/**
+ * Exit-path metadata: legacy fallbacks kept so an open position can always be
+ * closed. ENTRIES must use contractMetaFull and skip when `missing` is set.
+ */
 export async function contractMeta(coin: string): Promise<ContractMeta> {
-  const cached = metaCache.get(coin);
-  if (cached && Date.now() - cached.at < META_TTL_MS) return cached.meta;
-  const res = await fetch(`${MEXC_HOST}/api/v1/contract/detail?symbol=${toMexcSymbol(coin)}`);
-  if (!res.ok) throw new Error(`contract detail HTTP ${res.status}`);
-  const json: any = await res.json();
-  const row = Array.isArray(json?.data) ? json.data[0] : json?.data;
-  const rawUnit = Number(row?.priceUnit);
-  const rawScale = Number(row?.priceScale);
-  const meta: ContractMeta = {
-    contractSize: Number(row?.contractSize ?? row?.contSize ?? 1) || 1,
-    volScale: Number(row?.volScale ?? 0) || 0,
-    minVol: Number(row?.minVol ?? 1) || 1,
-    maxVol: Number(row?.maxVol ?? 10_000_000) || 10_000_000,
-    volUnit: Number(row?.volUnit ?? 1) || 1,
-    maxLeverage: Number(row?.maxLeverage) > 0 ? Number(row.maxLeverage) : 125,
-    priceUnit:
-      rawUnit > 0
-        ? rawUnit
-        : Number.isFinite(rawScale)
-          ? Math.pow(10, -rawScale)
-          : 0.01,
-  };
-  metaCache.set(coin, { meta, at: Date.now() });
-  return meta;
+  return (await contractMetaFull(coin)).meta;
 }
 
 async function fetchAssets(): Promise<{
@@ -1710,7 +1681,28 @@ async function processPairLive(
     if (!entryPrice || entryPrice <= 0) {
       return { pair, result: `${pair}: no price`, entered: false };
     }
-    const meta = await contractMeta(pair);
+    const contract = await contractMetaFull(pair);
+    if (contract.missing.length) {
+      return {
+        pair,
+        result: `${pair}: skip — exchange contract data missing (${contract.missing.join(", ")})`,
+        entered: false,
+      };
+    }
+    const meta = contract.meta;
+    if (riskPctUnset(account.riskPct)) {
+      return { pair, result: `${pair}: skip — risk per trade not set`, entered: false };
+    }
+    const guardReason = entryGuardBlock({
+      spreadPct: metrics.spreadPct,
+      maxSpreadPct: cfg.maxSpreadPct,
+      signalPrice: closes[closes.length - 1],
+      entryPrice,
+      maxSlippageBps: cfg.maxEntrySlippageBps,
+    });
+    if (guardReason) {
+      return { pair, result: `${pair}: ${signal.side} blocked — ${guardReason}`, entered: false };
+    }
 
     const requestedLev = account.leverage ?? 50;
     const leverage = Math.min(requestedLev, meta.maxLeverage, maxSafeLeverage(cfg.stopLossPct));
@@ -1721,7 +1713,7 @@ async function processPairLive(
       // 2% HARD CEILING (Phase 7): even a stale/hand-edited account row can
       // never size above MAX_RISK_PCT_PER_TRADE per trade — real money obeys
       // the same ceiling as paper, enforced at the sizing call itself.
-      riskUsd: balanceUsd * (clampRiskPct(account.riskPct ?? LIVE_DEFAULT_RISK_PCT, LIVE_DEFAULT_RISK_PCT) / 100),
+      riskUsd: balanceUsd * (clampRiskPct(account.riskPct, LIVE_DEFAULT_RISK_PCT) / 100),
       stopLossPct: cfg.stopLossPct,
       takeProfitPct: cfg.takeProfitPct,
       shortTakeProfitPct: cfg.shortTakeProfitPct, // per-side SHORT TP (1.5R = 2.25% on live)
@@ -2016,7 +2008,7 @@ async function processPairLive(
     // failure leaves the trade intact, only the analytics context missing.
     try {
       const [enrich, oiCtx] = await Promise.all([
-        buildTradeEnrichment(pair, klines as any, signalBarTime),
+        buildTradeEnrichment(ctx, pair, klines as any, signalBarTime),
         ctx
           .runQuery(api.marketData.getOiContext, { pair })
           .catch(() => null),

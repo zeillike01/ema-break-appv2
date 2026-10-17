@@ -15,7 +15,7 @@
  *       change at bar closes — 3 of 4 hourly runs would recompute identical
  *       results, so the cron is aligned to the 4H close instead: 6 runs/day
  *       instead of 24, i.e. 4x fewer MEXC kline fetches and doc writes)
- *   → fetchKlines(pair, interval, 400) per tracked pair (ADVISOR_PAIRS = the
+ *   → relayKlines(ctx, pair, interval, 400) per tracked pair (ADVISOR_PAIRS = the
  *     LAYER1 pairs + BTC). COST RE-MEASURED 2026-09-16 at 32 pairs: the 1H run
  *     is 32 klines × 24/day = 768/day (~23.0k/month) and the 4H run is
  *     (32 + 1 BTC-1H) × 6/day = 198/day (~5.9k/month) → ~29k MEXC calls/month
@@ -38,7 +38,7 @@ import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { LAYER1_PAIRS } from "../lib/tracked-pairs";
-import { fetchKlines } from "../lib/mexc/mexcFetchers";
+import { relayKlines } from "./marketFetch";
 import {
   evaluateAdvisor,
   ADVISOR_MACD_DEFAULTS,
@@ -509,7 +509,7 @@ export const advisorTick = action({
     await Promise.all(
       ADVISOR_PAIRS.map(async (pair) => {
         try {
-          const klines = await fetchKlines(pair, interval, ADVISOR_4H_BARS);
+          const klines = await relayKlines(ctx, pair, interval, ADVISOR_4H_BARS);
           const state = evaluateAdvisor(klines, {
             // 1H layer (2026-09-12): label the reason strings with the ACTUAL
             // timeframe — the detector is shared, so without this every 1H veto
@@ -602,7 +602,7 @@ export const advisorTick = action({
     // one-row-per-4H-bar contract and the doc's BTC row stays regime-free.
     if (metrics.BTC && !is1h) {
       try {
-        const k1h = await fetchKlines("BTC", "1h", 720);
+        const k1h = await relayKlines(ctx, "BTC", "1h", 720);
         if (k1h.length >= 20) {
           const { btcRegime, btcChange1h } = btcRegimeOf(k1h);
           metrics.BTC = { ...metrics.BTC, btcRegime, btcChange1h };
@@ -833,7 +833,7 @@ export const backfillBtcAdvisorHistory = action({
       .catch(() => null);
     const cfg = advisorConfigFrom(config);
 
-    const klines = await fetchKlines("BTC", "4h", BACKFILL_4H_BARS);
+    const klines = await relayKlines(ctx, "BTC", "4h", BACKFILL_4H_BARS);
     if (klines.length < 120) {
       throw new Error(`insufficient 4H history for backfill: ${klines.length} bars`);
     }
@@ -873,7 +873,7 @@ export const getBtcChartData = action({
     coverage: { count: number; firstBar: number; lastBar: number } | null;
   }> => {
     const days = Math.min(Math.max(args.days ?? 30, 7), 30);
-    const k1h = await fetchKlines("BTC", "1h", days * 24);
+    const k1h = await relayKlines(ctx, "BTC", "1h", days * 24);
     if (k1h.length < 50) {
       throw new Error(`insufficient 1H history: ${k1h.length} bars`);
     }

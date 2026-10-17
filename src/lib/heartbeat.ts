@@ -105,24 +105,6 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     failOpen: false,
   },
   {
-    job: "short-mean-reversion-paper",
-    label: "Short mean-reversion paper entries",
-    book: "paper",
-    everyMin: 15,
-    staleAfterMin: 25,
-    consequence: "the short-only paper book stops opening positions",
-    failOpen: false,
-  },
-  {
-    job: "short-mean-reversion-exit",
-    label: "Short mean-reversion paper exits",
-    book: "paper",
-    everyMin: 5,
-    staleAfterMin: 12,
-    consequence: "the short-only paper book stops resolving stop/target/time exits",
-    failOpen: false,
-  },
-  {
     job: "layer2-exit-tick",
     label: "Layer 2 paper exits + R-lock",
     book: "paper",
@@ -191,6 +173,20 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     // ratcheted to +4R is still stopped at −1R. This is the one job where the
     // silence is actively holding open money.
     consequence: "trailing rungs stop advancing — winners give it all back to the SL",
+    failOpen: false,
+  },
+  {
+    job: "short-taker-volume",
+    label: "Short book taker-volume accumulator",
+    book: "paper",
+    everyMin: 5,
+    staleAfterMin: 12,
+    // Not fail-open in the gating sense: a stalled poll never makes an entry
+    // gate PERMISSIVE. The effect is data quality — validatedSplit compares
+    // bucket totals to the bar's kline volume, so a stall makes those totals
+    // disagree and demotes each stale bar to the close-location fallback
+    // (quality medium/low) instead of trusting incomplete data.
+    consequence: "net volume falls back to the close-location split (lower nv_quality)",
     failOpen: false,
   },
 ];

@@ -19,14 +19,12 @@ import { action, mutation, query } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { scheduleEntryRecordByKey, scheduleExecRecord } from "./executionRecord";
 import type { Kline } from "../lib/types";
+import { htfVerdictOf } from "../lib/mexc/mexcFetchers";
 import {
-  fetchKlines,
-  fetchHtfTrend1hRaw,
-  fetchHtfTrend4hRaw,
-  htfVerdictOf,
-  fetchTickerPrice,
-  fetchAllTickers,
-} from "../lib/mexc/mexcFetchers";
+  relayHtfRaw,
+  relayKlines,
+  relayTickerPrice,
+} from "./marketFetch";
 import { computeAtrPct } from "../lib/mexc/indicators";
 import { newestClosedBarOpen } from "./htfCache";
 import { CHOP_GATE_DEFAULTS, chopGateVerdict } from "../lib/chop-gate";
@@ -37,6 +35,9 @@ import { computeBreakerState } from "../lib/circuit-breaker";
 import { SCALE_OUT_POLICY, advanceShadowLive } from "../lib/shadow-book";
 import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
 import { clampRiskPct } from "../lib/costs";
+import { contractMetaFull } from "../lib/contract-meta";
+import { entryGuardBlock, riskPctUnset, roundPriceToTick } from "../lib/entry-guards";
+import { roundVol } from "../lib/live-math";
 import {
   computeExcursion,
   snapshotExcursion,
@@ -385,6 +386,9 @@ export const updateConfig = mutation({
     // Paper engine sizes as balance × riskPct/100 (compounding); live keeps
     // its own UI knob on the liveAccount doc.
     riskPct: v.optional(v.number()),
+    // ENTRY LIMITS (2026-10): null = gate off. Units: % and bps.
+    maxSpreadPct: v.optional(v.union(v.number(), v.null())),
+    maxEntrySlippageBps: v.optional(v.union(v.number(), v.null())),
     // FACTOR-EXPOSURE CAP (2026-09-23, both books, SHIPS OFF): cap on the
     // SIGNED sum of open positions' estimated BTC beta. 0/blank = off (the
     // default) — the engines then measure no beta and fetch no BTC bars.
@@ -1109,7 +1113,7 @@ async function processPair(
     }
 
     // Fetch 15m candles for EMA computation (400 bars ≈ 4.2 days)
-    const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
+    const klines = await relayKlines(ctx, pair, "15m", EMA_KLINE_BARS);
     if (klines.length < EMA_MIN_BARS) {
       // PLUMBING-SKIP RECORD (2026-10-06): a short feed used to leave no trace
       // at all — the decision record only starts once a score vector exists,
@@ -1260,7 +1264,7 @@ async function processPair(
     // open on fetch failure or short history.
     let closes5m: number[] = [];
     try {
-      const k5 = await fetchKlines(pair, "5m", 40);
+      const k5 = await relayKlines(ctx, pair, "5m", 40);
       closes5m = k5.map((b: any) => b.close);
     } catch { closes5m = []; }
     const ltf5mTag = ltf5mShadowTag(closes5m);
@@ -1624,8 +1628,8 @@ async function processPair(
       } else {
         const raw =
           htfTf === "1h"
-            ? await fetchHtfTrend1hRaw(pair, htfEma)
-            : await fetchHtfTrend4hRaw(pair, htfEma);
+            ? await relayHtfRaw(ctx, pair, "1h", htfEma)
+            : await relayHtfRaw(ctx, pair, "4h", htfEma);
         htf = raw ? htfVerdictOf(raw) : undefined;
         if (raw) {
           await ctx
@@ -1679,7 +1683,7 @@ async function processPair(
       try {
         const period =
           cfg.chopGatePeriod > 0 ? Math.floor(cfg.chopGatePeriod) : CHOP_GATE_DEFAULTS.period;
-        const k4h = await fetchKlines(pair, "4h", period + 1);
+        const k4h = await relayKlines(ctx, pair, "4h", period + 1);
         const verdict = chopGateVerdict(
           k4h.map((k) => k.close),
           cfg,
@@ -1698,7 +1702,7 @@ async function processPair(
     }
 
     // Get current price for entry
-    const entryPrice = await fetchTickerPrice(pair);
+    const entryPrice = await relayTickerPrice(ctx, pair);
     if (!entryPrice || entryPrice <= 0) {
       // Same labelling rule as the manual switch above: this return shape does
       // not match the veto regex, so the row would otherwise be blank.
@@ -1735,6 +1739,36 @@ async function processPair(
       exposure.net = next;
     }
 
+    // ENTRY GUARDS (2026-10): same rules as live. Exchange contract data must
+    // be complete, risk must be set, and the spread/slippage limits (off unless
+    // set) must pass. Nothing is defaulted on the entry path.
+    let contract: Awaited<ReturnType<typeof contractMetaFull>>;
+    try {
+      contract = await contractMetaFull(pair);
+    } catch {
+      return { pair, result: `${pair}: ${signal.side} skipped — contract detail unavailable` };
+    }
+    if (contract.missing.length) {
+      return {
+        pair,
+        result: `${pair}: ${signal.side} skipped — exchange contract data missing (${contract.missing.join(", ")})`,
+      };
+    }
+    const paperMeta = contract.meta;
+    if (riskPctUnset(cfg.riskPct)) {
+      return { pair, result: `${pair}: ${signal.side} skipped — risk per trade not set` };
+    }
+    const entryGuard = entryGuardBlock({
+      spreadPct: metrics.spreadPct,
+      maxSpreadPct: cfg.maxSpreadPct,
+      signalPrice: closes[closes.length - 1],
+      entryPrice,
+      maxSlippageBps: cfg.maxEntrySlippageBps,
+    });
+    if (entryGuard) {
+      return { pair, result: `${pair}: ${signal.side} blocked — ${entryGuard}` };
+    }
+
     // Calculate SL/TP from config. Per-side SHORT TP (2026-09-09): shorts
     // use shortTakeProfitPct when set (live: 2.25 = 1.5R), else the shared
     // takeProfitPct. LONG always uses the shared TP.
@@ -1743,9 +1777,10 @@ async function processPair(
       signal.side === "SHORT" && cfg.shortTakeProfitPct != null
         ? cfg.shortTakeProfitPct / 100
         : cfg.takeProfitPct / 100;
-    const slPrice = signal.side === "LONG"
-      ? entryPrice * (1 - slPct)
-      : entryPrice * (1 + slPct);
+    const slPrice = roundPriceToTick(
+      signal.side === "LONG" ? entryPrice * (1 - slPct) : entryPrice * (1 + slPct),
+      paperMeta.priceUnit,
+    );
     const stopDistPrice = entryPrice * slPct;
 
     // R-LOCK TRAILING EXIT (2026-09-20). When the lock is armed the stored
@@ -1758,22 +1793,30 @@ async function processPair(
     // rule as takeProfitPct). See src/lib/r-lock.ts for the measurement.
     const lockOn = rLockEnabled({ startR: cfg.trailLockStartR });
     const lockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 8;
-    const tpPrice = lockOn
+    const tpPrice = roundPriceToTick(lockOn
       ? signal.side === "LONG"
         ? entryPrice + stopDistPrice * lockMaxR
         : entryPrice - stopDistPrice * lockMaxR
       : signal.side === "LONG"
         ? entryPrice * (1 + tpPct)
-        : entryPrice * (1 - tpPct);
+        : entryPrice * (1 - tpPct), paperMeta.priceUnit);
 
     // Position sizing — read actual balance, risk cfg.riskPct % of it
     // (config knob 2026-09-10; compounding unchanged: paper balance already
     // rolls with closed PnL). HARD 2% CEILING (Phase 7): clampRiskPct caps a
     // panel typo or stale row at MAX_RISK_PCT_PER_TRADE — a typo can never
     // 100× the size, and no book can exceed 2% nominal initial risk/trade.
-    const riskPct = clampRiskPct(cfg.riskPct ?? RISK_PCT * 100, RISK_PCT * 100);
+    const riskPct = clampRiskPct(cfg.riskPct, NaN);
     const riskAmount = (balance * riskPct) / 100;
-    const sizeCoin = riskAmount / stopDistPrice;
+    // Round to the exchange step like live does (floor, never oversize).
+    const paperContracts = roundVol(riskAmount / stopDistPrice / paperMeta.contractSize, paperMeta.volScale);
+    if (paperContracts < paperMeta.minVol || paperContracts > paperMeta.maxVol) {
+      return {
+        pair,
+        result: `${pair}: ${signal.side} skipped — ${paperContracts} contracts outside [${paperMeta.minVol}, ${paperMeta.maxVol}]`,
+      };
+    }
+    const sizeCoin = paperContracts * paperMeta.contractSize;
 
     // ANALYTICS FINDING (2026-09-03): blocklisted pairs (ENA) are negative in
     // both config eras and BAD_ENTRY-concentrated. Tunable via updateConfig.
@@ -1790,7 +1833,7 @@ async function processPair(
     // undefined on every paper row while the live book recorded it. The read is
     // a local indexed query; the enrichment below is the MEXC-bound half.
     const oiCtx = await ctx.runQuery(api.marketData.getOiContext, { pair }).catch(() => null);
-    const enrich = await buildTradeEnrichment(pair, klines, signalBarTime, oiCtx);
+    const enrich = await buildTradeEnrichment(ctx, pair, klines, signalBarTime, oiCtx);
     // STALL shadow tags (2026-10-06, record-only — src/lib/stall-shadow.ts):
     // the Rule B/F forward record, read off the enrichment strings the ledger
     // pricing used (htfTrend1h / btcTrendAtEntry / atrPctAtEntry — zero extra
@@ -2196,7 +2239,7 @@ export const strategyTick = action({
         : 0;
     let btcCloses: { openTime: number; close: number }[] = [];
     if (betaCap > 0) {
-      btcCloses = await fetchKlines("BTC", "15m", EMA_KLINE_BARS)
+      btcCloses = await relayKlines(ctx, "BTC", "15m", EMA_KLINE_BARS)
         .then((ks) => ks.map((k) => ({ openTime: k.openTime, close: k.close })))
         .catch(() => []);
     }
@@ -2414,31 +2457,15 @@ export const resolveLayer2Exits = action({
     // missing from the universe response (e.g. non-crypto tokens) fall back
     // to the per-pair fetch, so a batched-fetch failure can never strand an
     // open trade with "no price".
-    let tickerMap: Awaited<ReturnType<typeof fetchAllTickers>> | undefined;
-    try {
-      tickerMap = await fetchAllTickers();
-    } catch {
-      tickerMap = undefined; // per-pair fallback below
-    }
-    const missing = tickerMap
-      ? pairs.filter((pair) => !((tickerMap!.get(pair)?.last ?? 0) > 0))
-      : pairs;
-    await Promise.all(
-      missing.map(async (pair) => {
-        try {
-          const price = await fetchTickerPrice(pair);
-          if (price && price > 0) priceMap.set(pair, price);
-        } catch { /* skip */ }
-      }),
+    // Node-runtime relay: MEXC's WAF 403s default-runtime fetches (2026-10-16).
+    // The batched read + per-pair fallback live in convex/priceRelay.ts.
+    const relayed: Record<string, number> = await ctx.runAction(
+      internal.priceRelay.layer2Prices,
+      { pairs },
     );
-    if (tickerMap) {
-      // Batched prices go in after the fallback pass — they never overwrite
-      // a per-pair fetch, and a pair present in both keeps the batched read
-      // (same endpoint, one request fresher on average).
-      for (const pair of pairs) {
-        const last = tickerMap.get(pair)?.last;
-        if (last && last > 0) priceMap.set(pair, last);
-      }
+    for (const pair of pairs) {
+      const px = relayed[pair];
+      if (px && px > 0) priceMap.set(pair, px);
     }
 
     const now = Date.now();
@@ -2560,7 +2587,7 @@ export const resolveLayer2Exits = action({
                 .map((t: any) => t.entryTime),
             );
             const ageBars = Math.max(1, Math.ceil((now - oldestEntry) / 900_000));
-            pending = fetchKlines(trade.coin, "15m", ageBars + 20).catch(() => []);
+            pending = relayKlines(ctx, trade.coin, "15m", ageBars + 20).catch(() => []);
             deepFetching.set(trade.coin, pending);
           }
           k15 = await pending;
@@ -2619,7 +2646,7 @@ export const resolveLayer2Exits = action({
         // Tier 5: vol at exit (ATR% at close time)
         let volAtExit: number | undefined;
         try {
-          const kExit = await fetchKlines(trade.coin, "15m", 20);
+          const kExit = await relayKlines(ctx, trade.coin, "15m", 20);
           if (kExit.length >= 14) {
             let atrSum = 0;
             for (let i = kExit.length - 14; i < kExit.length; i++) {
@@ -2642,13 +2669,13 @@ export const resolveLayer2Exits = action({
         try {
           const tradeHours = Math.max(2, Math.ceil((now - trade.entryTime) / 3_600_000));
           const btcBars = Math.min(tradeHours + 2, 100);
-          const btcK = await fetchKlines("BTC", "1h", btcBars);
+          const btcK = await relayKlines(ctx, "BTC", "1h", btcBars);
           if (btcK.length >= 2) btcMoveDuringTrade = +((btcK[btcK.length - 1].close - btcK[0].close) / btcK[0].close * 100).toFixed(4);
         } catch { /* optional */ }
         try {
           const tradeHours = Math.max(2, Math.ceil((now - trade.entryTime) / 3_600_000));
           const ethBars = Math.min(tradeHours + 2, 100);
-          const ethK = await fetchKlines("ETH", "1h", ethBars);
+          const ethK = await relayKlines(ctx, "ETH", "1h", ethBars);
           if (ethK.length >= 2) ethMoveDuringTrade = +((ethK[ethK.length - 1].close - ethK[0].close) / ethK[0].close * 100).toFixed(4);
         } catch { /* optional */ }
 

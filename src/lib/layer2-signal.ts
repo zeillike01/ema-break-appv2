@@ -55,6 +55,11 @@ export interface StrategyConfig {
   // per-book config knob (live has had its own UI-editable riskPct on the
   // liveAccount doc since launch; this brings paper to parity). 1 = 1%.
   riskPct: number;
+  // ENTRY LIMITS (2026-10): null = gate off. No default: an unset limit is
+  // logged as off, never silently set. Spread is the bid/ask spread at the
+  // decision; slippage is |current price - signal close| in basis points.
+  maxSpreadPct: number | null;
+  maxEntrySlippageBps: number | null;
   spreadTight: number;
   spreadWide: number;
   atrSpikeMult: number;
@@ -604,7 +609,9 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   trailLockStartR: 1.5,
   trailLockStepR: 0.25,
   trailLockMaxR: 8,
-  riskPct: 1, // 1% of balance per trade (was the hardcoded RISK_PCT constant, 2026-09-09)
+  riskPct: 1, // SEED for new accounts only. Entries skip when riskPct is unset (2026-10).
+  maxSpreadPct: null,
+  maxEntrySlippageBps: null,
   // Factor-exposure cap (2026-09-23): SHIPS OFF. The mechanism is the only
   // entry-side candidate this project has found that removes NO trades by
   // construction — it bounds correlated exposure instead of deleting setups.
@@ -801,7 +808,11 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       : {}),
     // 2% HARD CEILING (Phase 7): a stored row can never smuggle a larger
     // size past the engines — see MAX_RISK_PCT_PER_TRADE in costs.ts.
-    riskPct: clampRiskPct(c.riskPct ?? DEFAULT_CONFIG.riskPct, DEFAULT_CONFIG.riskPct),
+    // No sizing-time default (2026-10): an unset riskPct stays NaN, and the
+    // entry path skips the trade instead of sizing at 1%.
+    riskPct: c.riskPct == null ? NaN : clampRiskPct(c.riskPct, NaN),
+    maxSpreadPct: typeof c.maxSpreadPct === "number" ? c.maxSpreadPct : null,
+    maxEntrySlippageBps: typeof c.maxEntrySlippageBps === "number" ? c.maxEntrySlippageBps : null,
     // Factor-exposure cap (2026-09-23): 0-preservation matters — `??` alone
     // would resurrect a non-zero default and the panel switch could never turn
     // the cap OFF again. Anything non-finite resolves to 0 (off).
