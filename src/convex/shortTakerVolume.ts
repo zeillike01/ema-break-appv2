@@ -49,10 +49,15 @@ export const pollOne = internalAction({
 });
 
 /**
- * Cron entry: poll every tracked pair. GATED BY `SHORT_TAKER_POLL` so the
- * grid costs nothing until the short-entry engine is wired to read it —
- * without a consumer, polling every pair would be pure MEXC load (the same
- * waste class the cron-grid audit documents for the HTF/BTC caches).
+ * Cron entry: poll every tracked pair. GATED BY `SHORT_TAKER_POLL = "1"`.
+ *
+ * The consumer now EXISTS (convex/shortEntry.ts reads the splits on every 4H
+ * close), so the gate is no longer about unused data — it is about quota. 31
+ * pairs × 288 fires/day ≈ 8.9K requests/day ≈ 267K/month, about as much as the
+ * whole 15-min L1 grid. Off, the engine still works: validatedSplit sees the
+ * missing buckets and demotes those bars to the 15m close-location split
+ * (nv_quality medium) rather than trusting them. Turn it on when the extra
+ * nv_quality is worth the requests.
  *
  * Pairs are polled sequentially with no parallel fan-out: 31 requests per
  * fire, and a slow pair only delays its own fold. A failed fetch is skipped

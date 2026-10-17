@@ -38,6 +38,7 @@ import type * as paperTrading from "../paperTrading.js";
 import type * as priceRelay from "../priceRelay.js";
 import type * as rLockExit from "../rLockExit.js";
 import type * as reset from "../reset.js";
+import type * as shortEntry from "../shortEntry.js";
 import type * as shortTakerVolume from "../shortTakerVolume.js";
 import type * as shortTakerVolumeStore from "../shortTakerVolumeStore.js";
 import type * as strategyEngine from "../strategyEngine.js";
@@ -81,6 +82,7 @@ declare const fullApi: ApiFromModules<{
   priceRelay: typeof priceRelay;
   rLockExit: typeof rLockExit;
   reset: typeof reset;
+  shortEntry: typeof shortEntry;
   shortTakerVolume: typeof shortTakerVolume;
   shortTakerVolumeStore: typeof shortTakerVolumeStore;
   strategyEngine: typeof strategyEngine;

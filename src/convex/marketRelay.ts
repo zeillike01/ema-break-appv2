@@ -29,6 +29,8 @@ import {
   fetchTicker,
   fetchTickerRaw,
 } from "../lib/mexc/mexcFetchers";
+import { contractMetaFull } from "../lib/contract-meta";
+import type { ContractMeta } from "../lib/entry-guards";
 import type { Kline } from "../lib/types";
 
 export const klines = internalAction({
@@ -116,8 +118,32 @@ export const contractSize = internalAction({
   },
 });
 
+/**
+ * Full contract metadata (price tick, volume step, min/max order size).
+ *
+ * The short-entry book sizes in EXCHANGE terms — its entry spec floors the
+ * quantity to `step_size` and refuses anything below `min_qty` — so it needs
+ * more than contractSize. Parsing stays in src/lib/entry-guards (pure, tested);
+ * this relay only exists because MEXC's contract/detail read must run on the
+ * Node runtime (see the module header). `missing` is passed through so the
+ * caller can refuse to invent a value the exchange did not supply.
+ */
+export const contractMeta = internalAction({
+  args: { coin: v.string() },
+  handler: async (
+    _ctx,
+    args,
+  ): Promise<{ meta: ContractMeta; missing: string[] }> => {
+    return contractMetaFull(args.coin);
+  },
+});
+
 export const htfTrendRaw = internalAction({
-  args: { coin: v.string(), tf: v.union(v.literal("1h"), v.literal("4h")), period: v.number() },
+  args: {
+    coin: v.string(),
+    tf: v.union(v.literal("1h"), v.literal("4h")),
+    period: v.number(),
+  },
   handler: async (_ctx, args) => {
     // null (not undefined) so the value survives the Convex return boundary.
     const raw =

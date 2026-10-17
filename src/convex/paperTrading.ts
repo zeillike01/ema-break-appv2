@@ -39,7 +39,12 @@ import {
 } from "./marketFetch";
 // Book identity lives in ONE place — see src/lib/books.ts for why a duplicated
 // literal is a silent-failure hazard rather than a style preference.
-import { A_PLUS_BOOK, LAYER2_BOOK, SHORT_ENTRY_BOOK, STATS_BOOKS } from "../lib/books";
+import {
+  A_PLUS_BOOK,
+  LAYER2_BOOK,
+  SHORT_ENTRY_BOOK,
+  STATS_BOOKS,
+} from "../lib/books";
 import {
   captureRatio,
   closeFeesUsd,
@@ -617,6 +622,33 @@ export const ensureLayer2Stats = mutation({
 });
 
 /**
+ * SHORT BOOK header stats — the same one-doc contract as layer2.
+ *
+ * Deliberately its OWN query rather than a generic `{book}` parameter: the two
+ * panels must never be able to read each other's summary, and `foldBookStats`
+ * already keys the doc by the trade's own book (SHORT_ENTRY_BOOK is in
+ * STATS_BOOKS), so a close in the short book maintains this doc with no extra
+ * wiring.
+ */
+export const getShortStats = query({
+  args: {},
+  handler: async (ctx) =>
+    await ctx.db
+      .query("bookStats")
+      .withIndex("by_book", (q) => q.eq("book", SHORT_ENTRY_BOOK))
+      .first(),
+});
+
+/** Seed/refresh the short book's stats doc (idempotent, cheap when present). */
+export const ensureShortStats = mutation({
+  args: {},
+  handler: async (ctx) => {
+    await recomputeBookStats(ctx, SHORT_ENTRY_BOOK);
+    return true;
+  },
+});
+
+/**
  * Rebuild the cooldowns document from trade history.
  *
  * The document is DERIVED state — one entry per symbol the engine has touched,
@@ -905,6 +937,20 @@ export const getLayer2Account = query({
     ctx.db
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", LAYER2_BOOK))
+      .first(),
+});
+
+/**
+ * The short book's own account. The driver reads it every 15m pass for the two
+ * things sizing depends on — balance (equity → risk) and `enabled` (the book's
+ * kill switch) — so it is a separate query rather than a UI-only convenience.
+ */
+export const getShortAccount = query({
+  args: {},
+  handler: async (ctx) =>
+    ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", SHORT_ENTRY_BOOK))
       .first(),
 });
 

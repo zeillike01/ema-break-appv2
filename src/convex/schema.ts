@@ -599,6 +599,17 @@ const schema = defineSchema(
       symbol: v.string(),
       state: v.any(),
       updatedAt: v.number(),
+      // Driver idempotency keys (2026-10-17): the open time of the newest
+      // CLOSED bar each pass has already applied. A retried or double-fired
+      // cron must not re-run the same candle — the cancel rule counts bars
+      // since the CHOCH, so a double apply would age a setup twice as fast as
+      // the market and cancel it early.
+      last4hBar: v.optional(v.number()),
+      last15mBar: v.optional(v.number()),
+      // Step log of the most recent pass, kept for the diagnostics panel. The
+      // pure engine already produces one per tick; without this it existed only
+      // inside the action's return value and was gone a second later.
+      logs: v.optional(v.array(v.any())),
     }).index("by_symbol", ["symbol"]),
 
     // ── Layer 2: Configurable Strategy Parameters ──

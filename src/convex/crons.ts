@@ -222,7 +222,6 @@ if (CRONS_ENABLED) {
     {},
   );
 
-
   // ── HTF ADVISOR (2026-09-08) ──
   // 4H divergence / volume-exhaustion layer read by strategyTick. Bar-
   // ALIGNED to the 4H close (1 min after 00/04/08/12/16/20 UTC) — every
@@ -249,21 +248,27 @@ if (CRONS_ENABLED) {
   // interval, and strategyTick/liveBroker only read the 1H doc when the
   // book's advisor1hEnabled is on. 30-min dedupe guard in advisorTick makes
   // a manual "Run now" right after the cron a no-op.
-  crons.cron(
-    "advisor-1h-tick",
-    "2 * * * *",
-    api.advisor.advisorTick,
-    { interval: "1h", cron: true },
-  );
+  crons.cron("advisor-1h-tick", "2 * * * *", api.advisor.advisorTick, {
+    interval: "1h",
+    cron: true,
+  });
 
   // ── SHORT-BOOK TAKER-VOLUME ACCUMULATOR (2026-10-16) ──
   // MEXC klines carry no taker-buy volume, so the net-volume module's source
   // (a) was unreachable and every 4H bar fell back to the close-location
   // split. The deals endpoint DOES carry the taker side per trade, so this
   // poll folds recent deals into per-bar buy/sell buckets (see
-  // shortTakerVolume.ts). GATED OFF by default via SHORT_TAKER_POLL != "1":
-  // with no engine reading the buckets yet, polling every pair would be pure
-  // MEXC load. Flip the env var on when the short-entry engine is wired.
+  // shortTakerVolume.ts).
+  //
+  // GATED via SHORT_TAKER_POLL = "1", and STILL OFF after the book was wired
+  // (2026-10-17) — now for a quota reason, not a wiring one. The short-entry
+  // driver reads these buckets on every 4H close, so the data has a consumer;
+  // what it does not have is a free budget: 31 pairs × 288 fires/day ≈ 8.9K
+  // requests/day ≈ 267K/month, roughly doubling the deployment's MEXC free-tier
+  // usage (the 15-min L1 grid is ~271K). Without it the engine still runs —
+  // validatedSplit demotes each uncovered bar to the 15m close-location split
+  // (nv_quality medium) instead of mis-scoring it. Flip it on deliberately when
+  // the measured nv_quality is worth the quota.
   //
   // 5-minute cadence matches the heartbeat entry; the :04 phase keeps it off
   // the :03/:18/:33/:48 entry cluster and the :02/:07 r-lock slots.
@@ -272,6 +277,36 @@ if (CRONS_ENABLED) {
     "4,9,14,19,24,29,34,39,44,49,54,59 * * * *",
     internal.shortTakerVolume.pollAll,
     {},
+  );
+
+  // ── SHORT-ONLY ENTRY BOOK (2026-10-17) ──
+  // The strategy's pure modules existed with no driver, no clock and no
+  // ledger writer; convex/shortEntry.ts is that seam. Two clocks, one per
+  // candle the strategy consumes:
+  //   - 4H close (:05) — structure, CHOCH, exhaustion score, arm/watch/cancel.
+  //     :05 gives MEXC five minutes past the boundary to publish the closed
+  //     candle, and sits after the :01 4H advisor so nothing races it. All 31
+  //     pairs are scanned (a CHOCH can appear on any coin): ~62 kline reads per
+  //     fire, ~372/day.
+  //   - 15m close (:06/:21/:36/:51) — exits for open positions, fills/cancels
+  //     for working orders, entries for ARMED setups. It reads ONLY coins the
+  //     4H pass armed, so a quiet book costs one indexed query per fire. The
+  //     :06 phase clears the :03 entry cluster, the :04/:09 taker polls and the
+  //     :02/:07 r-lock slots.
+  // Both beats are registered through their own handler (`cron: true`), which
+  // is the only invocation that stamps the heartbeat — the panel's "Run now"
+  // must never stand in for the scheduler.
+  crons.cron(
+    "short-entry-4h",
+    "5 0,4,8,12,16,20 * * *",
+    internal.shortEntry.fourHourTick,
+    { cron: true },
+  );
+  crons.cron(
+    "short-entry-15m",
+    "6,21,36,51 * * * *",
+    internal.shortEntry.fifteenMinTick,
+    { cron: true },
   );
 
   // ── LIVE MEXC ENGINE (separate page/route, same Layer 2 auto-bot) ──

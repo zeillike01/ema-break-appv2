@@ -90,7 +90,8 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     // registration in crons.ts or the dead-man's switch cries wolf.
     everyMin: 15,
     staleAfterMin: 25,
-    consequence: "flow/spread/score inputs freeze; entries read a stale snapshot",
+    consequence:
+      "flow/spread/score inputs freeze; entries read a stale snapshot",
     // Stale inputs don't vanish — the gates keep evaluating old numbers, which
     // is the same silent pass-through by another route.
     failOpen: true,
@@ -142,7 +143,8 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     book: "live",
     everyMin: 5,
     staleAfterMin: 12,
-    consequence: "accepted entry/close orders stay unsettled and retries remain fenced",
+    consequence:
+      "accepted entry/close orders stay unsettled and retries remain fenced",
     failOpen: false,
   },
   {
@@ -172,7 +174,8 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     // The exchange SL never moves, so a dead ratchet means a position that
     // ratcheted to +4R is still stopped at −1R. This is the one job where the
     // silence is actively holding open money.
-    consequence: "trailing rungs stop advancing — winners give it all back to the SL",
+    consequence:
+      "trailing rungs stop advancing — winners give it all back to the SL",
     failOpen: false,
   },
   {
@@ -186,7 +189,31 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     // bucket totals to the bar's kline volume, so a stall makes those totals
     // disagree and demotes each stale bar to the close-location fallback
     // (quality medium/low) instead of trusting incomplete data.
-    consequence: "net volume falls back to the close-location split (lower nv_quality)",
+    consequence:
+      "net volume falls back to the close-location split (lower nv_quality)",
+    failOpen: false,
+  },
+  {
+    job: "short-entry-4h",
+    label: "Short book 4H structure",
+    book: "paper",
+    everyMin: 240,
+    staleAfterMin: 300,
+    // A stalled 4H pass does NOT make an entry gate permissive — it stops the
+    // book from arming anything new. Setups already armed keep working through
+    // the 15m pass, which is why this is not flagged as fail-open.
+    consequence: "no new CHOCH setups are armed; the short book stops entering",
+    failOpen: false,
+  },
+  {
+    job: "short-entry-15m",
+    label: "Short book 15m entries + exits",
+    book: "paper",
+    everyMin: 15,
+    staleAfterMin: 25,
+    // Both halves stop at once: no fills for working orders AND no bracket
+    // checks on open positions, so an open short can sit past its stop.
+    consequence: "short entries stop filling and open positions stop exiting",
     failOpen: false,
   },
 ];
@@ -234,7 +261,10 @@ export function formatHeartbeatAge(ms: number | undefined | null): string {
   if (mins < 60) return `${mins}m`;
   const hours = Math.floor(mins / 60);
   const rem = mins % 60;
-  if (hours < 24) return rem === 0 ? `${hours}h` : `${hours}h ${String(rem).padStart(2, "0")}m`;
+  if (hours < 24)
+    return rem === 0
+      ? `${hours}h`
+      : `${hours}h ${String(rem).padStart(2, "0")}m`;
   const days = Math.floor(hours / 24);
   const remH = hours % 24;
   return remH === 0 ? `${days}d` : `${days}d ${String(remH).padStart(2, "0")}h`;

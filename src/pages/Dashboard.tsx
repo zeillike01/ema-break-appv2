@@ -2,10 +2,11 @@ import { useState } from "react";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
 import { DisplacementBoard } from "@/components/DisplacementBoard";
+import { ShortEntryPanel } from "@/components/ShortEntryPanel";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { cn } from "@/lib/utils";
-import { Brain, Target } from "lucide-react";
+import { Brain, Target, TrendingDown } from "lucide-react";
 
 /**
  * Dashboard — the paper workspace ("/dashboard", protected).
@@ -14,7 +15,9 @@ import { Brain, Target } from "lucide-react";
  *   - "layer2" — the EMA-momentum + order-flow book (layer2-v1): the shipped
  *     signal, tuned by the shared strategyConfig that the live broker also
  *     reads (right rail);
- *   - "displacement" — a structure diagnostic board, not an engine.
+ *   - "displacement" — a structure diagnostic board, not an engine;
+ *   - "short" — the short-only entry book (own $150 paper ledger, own engine
+ *     state and crons; see components/ShortEntryPanel).
  *
  * All simulated orders on real MEXC futures prices — nothing touches real
  * funds. Layout: the selected book's surface on the left, the shared strategy
@@ -26,6 +29,12 @@ const BOOKS = [
     label: "Layer 2",
     hint: "EMA momentum + flow",
     icon: Brain,
+  },
+  {
+    key: "short",
+    label: "Short",
+    hint: "4H break + exhaustion",
+    icon: TrendingDown,
   },
   {
     key: "displacement",
@@ -72,19 +81,38 @@ export default function Dashboard() {
                     : "border border-transparent hover:bg-white/30",
                 )}
               >
-                <Icon className={cn("size-3.5", active ? "text-sky-600" : "text-slate-400")} />
+                <Icon
+                  className={cn(
+                    "size-3.5",
+                    active ? "text-sky-600" : "text-slate-400",
+                  )}
+                />
                 <span className="flex flex-col">
-                  <span className={cn("text-xs font-semibold", active ? "text-slate-900" : "text-slate-500")}>
+                  <span
+                    className={cn(
+                      "text-xs font-semibold",
+                      active ? "text-slate-900" : "text-slate-500",
+                    )}
+                  >
                     {label}
                   </span>
-                  <span className="text-[10px] font-medium text-slate-400">{hint}</span>
+                  <span className="text-[10px] font-medium text-slate-400">
+                    {hint}
+                  </span>
                 </span>
               </button>
             );
           })}
         </div>
 
-        {book === "displacement" ? (
+        {book === "short" ? (
+          /* The short book owns its own frozen spec (src/lib/short-entry/):
+             none of the layer2 knobs in the right rail apply to it, so it gets
+             the full stage and a dedicated diagnostics surface. */
+          <InlineErrorBoundary label="Short book">
+            <ShortEntryPanel />
+          </InlineErrorBoundary>
+        ) : book === "displacement" ? (
           /* The diagnostics surface gets the full stage — the layer2 config
              rail would be noise on it, and it is not wired into an engine. */
           <InlineErrorBoundary label="Displacement board">
