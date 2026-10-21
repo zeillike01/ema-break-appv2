@@ -57,4 +57,39 @@ describe("createPacer", () => {
     expect(ok.status).toBe(200);
     expect(pacer.dispatched).toBe(2);
   });
+
+  it("aborts a request that never answers instead of holding the slot forever", async () => {
+    // The gate is module-level (MEXC limits are per IP), so a hung connection
+    // that kept its slot would eventually wedge every later read in the
+    // isolate. The timeout is what guarantees the slot comes back.
+    const pacer = createPacer(1, 1, 25);
+    let sawSignal = false;
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      sawSignal = init?.signal != null;
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+    }) as unknown as typeof fetch;
+
+    await expect(pacer.fetch("https://example.test/hang")).rejects.toBeTruthy();
+    expect(sawSignal).toBe(true);
+
+    // The slot is free again: a healthy call goes straight through.
+    globalThis.fetch = (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
+    const ok = await pacer.fetch("https://example.test/after");
+    expect(ok.status).toBe(200);
+  });
+
+  it("respects a caller-supplied signal instead of replacing it", async () => {
+    const pacer = createPacer(1, 1, 10_000);
+    const controller = new AbortController();
+    let received: AbortSignal | undefined;
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      received = init?.signal ?? undefined;
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }) as unknown as typeof fetch;
+
+    await pacer.fetch("https://example.test/own", { signal: controller.signal });
+    expect(received).toBe(controller.signal);
+  });
 });

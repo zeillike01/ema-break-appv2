@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resetBookData } from "../../convex/reset";
+import { getLiveLedgerCounts, resetBookData } from "../../convex/reset";
 
 class MockQuery {
   private readonly table: string;
@@ -185,6 +185,21 @@ describe("resetBookData — live book (the Live page reset button)", () => {
     expect(t.deleted).toHaveLength(0);
     // The guard is read off the open rows, not the whole ledger.
     expect(t.queried).toContain("liveTrades");
+  });
+
+  it("reports the ledger size the reset will delete, not the page's 100-row window", async () => {
+    // The Live table fetches only 100 closed rows, so the card used to promise
+    // "All 100 stored trades" while the wipe deleted 138 (measured 2026-10-21).
+    const t = makeLiveCtx({
+      liveTrades: [
+        ...Array.from({ length: 138 }, (_, i) => ({ _id: `c${i}`, status: "closed" })),
+        { _id: "o1", status: "open" },
+      ],
+    });
+
+    const counts = await (getLiveLedgerCounts as any)._handler(t.ctx, {});
+
+    expect(counts).toMatchObject({ closed: 138, open: 1, capped: false });
   });
 
   it("is a no-op wipe on an empty book (no archive doc for zero rows)", async () => {

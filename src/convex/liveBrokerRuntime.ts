@@ -2212,6 +2212,9 @@ export const liveEntryTick = action({
 
     const results: string[] = [];
     let entryCount = 0;
+    // Pairs actually evaluated this tick (not rows in `results`, which also
+    // carries diagnostic lines). See the summary note in the scan loop.
+    let scannedPairs = 0;
     const account: any = await ctx.runMutation(api.liveEngine.ensureLiveAccount, {});
     const now = Date.now();
     if (!account.enabled) {
@@ -2621,6 +2624,11 @@ export const liveEntryTick = action({
             if (r.entered) entryCount++;
 
           }
+          // COUNT PAIRS, NOT ROWS (2026-10-21 audit): `results` also carries
+          // diagnostic lines (coin-priority skip notes, cap notices), so its
+          // length is not the coverage number. This is the number the summary
+          // promises, and it must equal what was actually evaluated.
+          scannedPairs += out.length;
         }
       }
 
@@ -2630,7 +2638,7 @@ export const liveEntryTick = action({
         if (t != null) lastSignalTimes[coin] = t;
       }
       const summary =
-        `${results.length} scanned · ${entryCount} entered · ${errors.count} error(s)` +
+        `${scannedPairs} scanned · ${entryCount} entered · ${errors.count} error(s)` +
         (errors.messages.length ? ` · ${errors.messages.join(" | ")}` : "") +
         ` · positions ${cap.used}/${cap.max}` +
         (exchangeOk ? "" : " · exchange position count unknown — ledger-only cap");
@@ -2644,7 +2652,7 @@ export const liveEntryTick = action({
         totalEntryErrors: (account.totalEntryErrors ?? 0) + errors.count,
         entryErrors: errors.log.length ? errors.log : undefined,
       });
-      return { status: "ok", scanned: freshMetrics.length, entries: entryCount, results };
+      return { status: "ok", scanned: scannedPairs, entries: entryCount, results };
     } catch (e: any) {
       // VISIBLE FAILURE (2026-10-21 audit): before this, an exception anywhere
       // before the summary write killed the whole 15-minute entry slot with no

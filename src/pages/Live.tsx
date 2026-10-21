@@ -90,6 +90,9 @@ export default function Live() {
   const openTradesQuery = useQuery(api.liveEngine.getLiveOpenTrades as any);
   const closedTradesQuery = useQuery(api.liveEngine.getLiveClosedTrades as any, { limit: 100 });
   const statsQuery = useQuery(api.liveEngine.getLiveClosedStats as any);
+  // Honest ledger size for the reset card: getLiveClosedTrades is capped at 100
+  // rows for the table, so its length is not what a wipe would delete.
+  const ledgerCountsQuery = useQuery((api as any).reset.getLiveLedgerCounts, {});
   const account = accountQuery;
   const openTrades = openTradesQuery ?? [];
   const closedTrades = closedTradesQuery ?? [];
@@ -739,7 +742,7 @@ export default function Live() {
         <LiveLedgerReset
           armed={enabled}
           openCount={openTrades.length}
-          closedStored={closedTrades.length}
+          closedStored={ledgerCountsQuery?.closed ?? closedTrades.length}
           allTimeClosed={netStats}
         />
 

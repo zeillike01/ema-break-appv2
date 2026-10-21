@@ -23,6 +23,16 @@
  */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Hard ceiling on ONE request. A slot is held until the underlying fetch
+ * settles, so a connection that never answers would keep that slot forever —
+ * and because the gate is module-level (it must be: MEXC's limit is per IP, not
+ * per action), four stalls would wedge every later market-data read in the
+ * isolate, including the next 15-minute tick. 20s is ~6× the slowest observed
+ * kline call (3.1s for 400 bars) and still ends inside the tick's slot.
+ */
+const REQUEST_TIMEOUT_MS = 20_000;
+
 export interface Pacer {
   /** Paced fetch: queues for a dispatch slot, then issues the request. */
   fetch(url: string, init?: RequestInit): Promise<Response>;
@@ -30,7 +40,11 @@ export interface Pacer {
   readonly dispatched: number;
 }
 
-export function createPacer(maxInflight = 4, minGapMs = 125): Pacer {
+export function createPacer(
+  maxInflight = 4,
+  minGapMs = 125,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Pacer {
   let inflight = 0;
   let nextSlot = 0;
   let dispatched = 0;
@@ -50,7 +64,10 @@ export function createPacer(maxInflight = 4, minGapMs = 125): Pacer {
         await sleep(Math.max(5, Math.min(50, nextSlot - now)));
       }
       try {
-        return await fetch(url, init);
+        // A caller that already owns a signal keeps it; otherwise the request
+        // gets the timeout so a stalled connection cannot leak its slot.
+        const signal = init?.signal ?? (timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined);
+        return await fetch(url, signal ? { ...init, signal } : init);
       } finally {
         inflight--;
       }

@@ -120,6 +120,33 @@ export const getLatestLiveArchive = query({
   },
 });
 
+/**
+ * Live ledger size, for the reset card's "what will be deleted" number.
+ *
+ * WHY NOT USE THE PAGE'S LIST: getLiveClosedTrades is capped at 100 rows so the
+ * table stays cheap, so its `.length` undercounts the wipe (measured
+ * 2026-10-21: the card promised "All 100 stored live trades" while the reset
+ * deleted 138). A reset that deletes more than it announced is exactly the kind
+ * of surprise this card exists to prevent, so the number comes from the ledger
+ * itself. Indexed and bounded: neither cron prunes liveTrades, but a page query
+ * still must not scan without a ceiling.
+ */
+export const getLiveLedgerCounts = query({
+  args: {},
+  handler: async (ctx) => {
+    const CAP = 2000;
+    const closed = await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status", (q) => q.eq("status", "closed"))
+      .take(CAP);
+    const open = await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status", (q) => q.eq("status", "open"))
+      .take(CAP);
+    return { closed: closed.length, open: open.length, capped: closed.length >= CAP };
+  },
+});
+
 export const resetBookData = mutation({
   args: {
     reason: v.optional(v.string()),

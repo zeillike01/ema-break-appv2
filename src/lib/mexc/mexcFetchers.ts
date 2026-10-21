@@ -324,7 +324,12 @@ export async function fetchRecentTrades(coin: string): Promise<{
   } catch {
     // fall through to v3
   }
-  const res = await pacedFetch(`${MEXC_V3_BASE}/api/v3/trades?symbol=${toMexcSymbol(coin).replace("_USDT", "")}&limit=500`);
+  // Spot v3 wants the concatenated pair (BTCUSDT), not the futures underscore
+  // form and not the bare base asset: stripping "_USDT" entirely sent
+  // `symbol=BTC`, which the endpoint answers with an error, so this fallback
+  // had been returning [] — flowBias 0, which the SHORT flow gate reads as a
+  // veto — whenever the futures deals call above failed.
+  const res = await pacedFetch(`${MEXC_V3_BASE}/api/v3/trades?symbol=${toMexcSymbol(coin).replace("_USDT", "USDT")}&limit=500`);
   if (!res.ok) return [];
   const raw = (await res.json()) as any[];
   return raw.map((t: any) => ({
