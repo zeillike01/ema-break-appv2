@@ -54,8 +54,12 @@ export function LiveLedgerReset({
   armed: boolean;
   /** Open liveTrades rows right now — a real position still being managed. */
   openCount: number;
-  /** Closed rows currently stored (what a reset actually deletes). */
-  closedStored: number;
+  /**
+   * Closed rows currently stored (what a reset actually deletes), from the
+   * server-side count — NOT from the Live page's 100-row table window.
+   * `undefined` while that count is loading.
+   */
+  closedStored?: number;
   /** Lifetime closed counter from liveStats (survives only until the reset). */
   allTimeClosed?: number;
 }) {
@@ -150,8 +154,11 @@ export function LiveLedgerReset({
               <AlertDialogDescription asChild>
                 <div className="space-y-2 text-slate-600">
                   <span className="block">
-                    All <span className="font-semibold text-slate-800">{closedStored || allTimeClosed || 0}</span>{" "}
-                    stored live trade{closedStored === 1 ? "" : "s"} and the live stats doc are archived to{" "}
+                    All{" "}
+                    <span className="font-semibold text-slate-800">
+                      {closedStored == null ? "stored" : closedStored}
+                    </span>{" "}
+                    live trade{closedStored === 1 ? "" : "s"} and the live stats doc are archived to{" "}
                     <code className="rounded border border-white/60 bg-white/70 px-1 py-0.5 font-mono text-[10px]">
                       liveLedgerArchive
                     </code>{" "}
@@ -198,7 +205,7 @@ export function LiveLedgerReset({
     >
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {stat("Open positions", String(openCount))}
-        {stat("Closed stored", String(closedStored))}
+        {stat("Closed stored", closedStored == null ? "…" : String(closedStored))}
         {stat("All-time closed", allTimeClosed != null ? String(allTimeClosed) : "—")}
         {stat(
           "Last reset",

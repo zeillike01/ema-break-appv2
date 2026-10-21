@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createPacer } from "../mexc/rate-gate";
+import { createGate, createPacer } from "../mexc/rate-gate";
 
 /**
  * The pacer is the only thing standing between a 40-pair tick and MEXC's
@@ -78,6 +78,36 @@ describe("createPacer", () => {
     globalThis.fetch = (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
     const ok = await pacer.fetch("https://example.test/after");
     expect(ok.status).toBe(200);
+  });
+
+  it("createGate bounds any task fan-out, not just fetches", async () => {
+    // The paper/Layer-1 ticks fan out through ctx.runAction, one execution per
+    // relay call, so the fetch pacer cannot see them. The caller-side gate is
+    // what bounds that fan-out; these are its two guarantees.
+    const gate = createGate(2, 10);
+    let inflight = 0;
+    let maxInflight = 0;
+    const done = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        gate(async () => {
+          inflight++;
+          maxInflight = Math.max(maxInflight, inflight);
+          await new Promise((r) => setTimeout(r, 5));
+          inflight--;
+          return i;
+        }),
+      ),
+    );
+    expect(done).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(maxInflight).toBeLessThanOrEqual(2);
+  });
+
+  it("createGate frees the slot when a task throws", async () => {
+    const gate = createGate(1, 1);
+    await expect(gate(async () => Promise.reject(new Error("relay down")))).rejects.toThrow(
+      "relay down",
+    );
+    await expect(gate(async () => "ok")).resolves.toBe("ok");
   });
 
   it("respects a caller-supplied signal instead of replacing it", async () => {

@@ -36,6 +36,7 @@ import {
   computeSessionBreaker,
   emptySessionWindowCarry,
   sessionBreakerDayKey,
+  measuredWindowDays,
   sessionWindowCarryOf,
   sessionWindowCutoff,
   type SessionBreakerBucket,
@@ -512,7 +513,12 @@ export const pruneSessionWindow = internalMutation({
   handler: async (ctx, args) => {
     const now = Date.now();
     const cfg = await resolveSessionBreakerConfig(ctx);
-    const cutoff = sessionWindowCutoff(now, cfg.sessionBreakerLookbackDays);
+    // RETENTION = THE WIDER OF THE TWO READERS (2026-10-21 second pass):
+    // the coin-priority ranking is a second, separately-tunable window over
+    // this same ledger. Pruning at the session window alone would let a
+    // wider coin lookback silently measure fewer days than it claims, with
+    // no error anywhere. Each reader still filters to its own window.
+    const cutoff = sessionWindowCutoff(now, measuredWindowDays(cfg));
     const maxRows = Math.min(
       Math.max(args.maxRows ?? SESSION_WINDOW_MAX_PRUNE, 1),
       2_000,
@@ -1356,6 +1362,40 @@ export const updateConfig = mutation({
     if (Object.keys(sharedUpdates).length > 0) {
       const other = await readConfigRow(ctx, otherName);
       if (other) await ctx.db.patch(other._id, sharedUpdates);
+    }
+
+    // WHERE EACH PER-BOOK FIELD IS ACTUALLY READ (2026-10-21 second pass): the
+    // per-book half is asymmetric, and the panel cannot see it. The MEASURED
+    // thresholds are read from the PAPER row always (resolveSessionBreakerConfig
+    // / resolveCoinPriorityConfig), while the ARM switches are read from the
+    // LIVE row by the entry path. Saving a lookback on the Live tab used to
+    // patch only the live row, so the panel showed a value the gate never
+    // used — a silent no-op. Mirror each field to the row that reads it.
+    const MEASURED_ON_PAPER = [
+      "sessionBreakerLookbackDays",
+      "sessionBreakerMinTrades",
+      "sessionBreakerMinProfitR",
+      "coinPriorityLookbackDays",
+      "coinPriorityMinTrades",
+    ];
+    const ARMED_ON_LIVE = [
+      "sessionBreakerEnabled",
+      "coinPriorityEnabled",
+      "coinPriorityBlockAvoid",
+    ];
+    const paperMirror: Record<string, any> = {};
+    for (const key of MEASURED_ON_PAPER) if (key in updates) paperMirror[key] = updates[key];
+    if (book === "live" && Object.keys(paperMirror).length > 0) {
+      const paperRow = await readConfigRow(ctx, CONFIG_BOOK_NAME("paper"));
+      if (paperRow) await ctx.db.patch(paperRow._id, paperMirror);
+    }
+    const liveMirror: Record<string, any> = {};
+    for (const key of ARMED_ON_LIVE) if (key in updates) liveMirror[key] = updates[key];
+    if (book !== "live" && Object.keys(liveMirror).length > 0) {
+      // Saving the paper row (or the legacy no-book form) must still arm the
+      // live reader, which is where the switches are consumed.
+      const liveRow = await readConfigRow(ctx, CONFIG_BOOK_NAME("live"));
+      if (liveRow) await ctx.db.patch(liveRow._id, liveMirror);
     }
 
     // CONFIG HISTORY (Stage 4, record-only, fail-open): every save is a new
@@ -2684,9 +2724,10 @@ export const releaseStrategyTickLock = mutation({
 
 // ── Main Action: Layer 2 Tick ──
 
-export const strategyTick = action({
+export const strategyTickRun = internalAction({
   // `cron` is passed ONLY by the cron registration in crons.ts — this action is
   // also wired to the panel's "Run now". See src/lib/heartbeat.ts.
+  // NOT the public entry: `strategyTick` below wraps it so a crash is visible.
   args: { cron: v.optional(v.boolean()) },
   handler: async (ctx, args): Promise<{
     status: string;
@@ -3050,6 +3091,49 @@ export const strategyTick = action({
       entries: entryCount,
       results,
     };
+  },
+});
+
+/**
+ * PUBLIC entry point for the paper tick — the cron and the panel's "Run now"
+ * both call this, and it delegates to `strategyTickRun` above.
+ *
+ * WHY THE WRAPPER (2026-10-21 second pass). The scan summary is written at the
+ * END of the body, so a throw before that line left `paperAccount.lastScanResult`
+ * showing the PREVIOUS tick as if it were current — the same silent-stale-signal
+ * failure the live tick's `TICK FAILED` trace removed. The lease was skipped
+ * too, so the next 15-minute fire was lost waiting out the 25-minute expiry.
+ * This catches the crash, records the reason where the paper tile reads, frees
+ * the lease, and rethrows so the cron/deployment log still shows the failure.
+ */
+export const strategyTick = action({
+  args: { cron: v.optional(v.boolean()) },
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{
+    status: string;
+    scanned: number;
+    signals: number;
+    entries: number;
+    results: string[];
+  }> => {
+    try {
+      return await ctx.runAction(internal.strategyEngine.strategyTickRun, args);
+    } catch (e: any) {
+      const msg = String(e?.message ?? e).slice(0, 300);
+      await ctx
+        .runMutation(internal.strategyEngine.recordPaperScanStatus, {
+          scanned: 0,
+          signals: 0,
+          entries: 0,
+          blocked: 0,
+          note: `TICK FAILED — ${msg}`,
+        })
+        .catch(() => {});
+      await ctx.runMutation(api.strategyEngine.releaseStrategyTickLock, {}).catch(() => {});
+      throw e;
+    }
   },
 });
 

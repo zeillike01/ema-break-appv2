@@ -11,27 +11,66 @@
  * it still costs that pair the whole 15-minute slot, which is exactly the
  * "every coin, no delays" property the book is supposed to have.
  *
- * WHAT. A tiny module-level governor: at most MAX_INFLIGHT requests in flight,
- * and dispatches spaced at least MIN_GAP_MS apart (≈8 req/s). Measured limits
- * are per IP, and a Convex action's requests all leave from the same egress,
- * so one action-local gate is enough for a tick. Requests queue instead of
- * failing: a 109-request worst-case live tick costs ~14s against a 15-minute
- * slot, i.e. no trading delay at all.
+ * WHAT. A tiny governor: at most MAX_INFLIGHT requests in flight, and
+ * dispatches spaced at least MIN_GAP_MS apart (≈8 req/s). Requests queue
+ * instead of failing: a 109-request worst-case live tick costs ~17s against a
+ * 15-minute slot, i.e. no trading delay at all.
  *
- * Configurable via createPacer so tests can use small numbers; the exported
- * default is what every fetcher uses.
+ * SCOPE — AND THE TRAP (2026-10-21 second-pass audit). The gate lives in memory,
+ * so it binds only the work of ONE action execution. That is exactly right for
+ * a tick that fetches in-process (`fetchKlines` → `pacedFetch`: the live entry
+ * and exit ticks), and it is exactly WRONG for a tick that fans out through
+ * `ctx.runAction` — each relay call is a separate execution with its OWN gate,
+ * so 40 relay actions run 40 concurrent requests and the burst returns. Those
+ * callers must gate the fan-out itself: `convex/marketFetch.ts` runs every
+ * relay through `createGate()` for this reason. Two gates never coordinate, so
+ * paired crons (paper :03, live :03) still add their rates together.
+ *
+ * Configurable so tests can use small numbers; the exported defaults are what
+ * production uses.
  */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Hard ceiling on ONE request. A slot is held until the underlying fetch
  * settles, so a connection that never answers would keep that slot forever —
- * and because the gate is module-level (it must be: MEXC's limit is per IP, not
- * per action), four stalls would wedge every later market-data read in the
- * isolate, including the next 15-minute tick. 20s is ~6× the slowest observed
- * kline call (3.1s for 400 bars) and still ends inside the tick's slot.
+ * and because the gate is per runtime instance, four stalls would wedge every
+ * later market-data read in it. 20s is ~6× the slowest observed kline call
+ * (3.1s for 400 bars) and still ends inside the tick's slot.
  */
 const REQUEST_TIMEOUT_MS = 20_000;
+
+/** A concurrency+spacing gate around ANY async task. */
+export type Gate = <T>(task: () => Promise<T>) => Promise<T>;
+
+/**
+ * Build a gate: at most `maxInflight` tasks in flight, dispatches spaced at
+ * least `minGapMs` apart. The check-and-reserve is synchronous (no await
+ * between read and write), so two callers can never take the same slot in one
+ * turn of the event loop, and `finally` releases the slot even when the task
+ * throws.
+ */
+export function createGate(maxInflight = 4, minGapMs = 125): Gate {
+  let inflight = 0;
+  let nextSlot = 0;
+
+  return async function gate<T>(task: () => Promise<T>): Promise<T> {
+    for (;;) {
+      const now = Date.now();
+      if (inflight < maxInflight && nextSlot <= now) {
+        inflight++;
+        nextSlot = Math.max(now, nextSlot) + minGapMs;
+        break;
+      }
+      await sleep(Math.max(5, Math.min(50, nextSlot - now)));
+    }
+    try {
+      return await task();
+    } finally {
+      inflight--;
+    }
+  };
+}
 
 export interface Pacer {
   /** Paced fetch: queues for a dispatch slot, then issues the request. */
@@ -45,32 +84,20 @@ export function createPacer(
   minGapMs = 125,
   timeoutMs = REQUEST_TIMEOUT_MS,
 ): Pacer {
-  let inflight = 0;
-  let nextSlot = 0;
+  const gate = createGate(maxInflight, minGapMs);
   let dispatched = 0;
 
   return {
-    async fetch(url: string, init?: RequestInit): Promise<Response> {
-      for (;;) {
-        const now = Date.now();
-        // Check-and-reserve is synchronous (no await between), so two callers
-        // can never take the same slot in a single tick of the event loop.
-        if (inflight < maxInflight && nextSlot <= now) {
-          inflight++;
-          dispatched++;
-          nextSlot = Math.max(now, nextSlot) + minGapMs;
-          break;
-        }
-        await sleep(Math.max(5, Math.min(50, nextSlot - now)));
-      }
-      try {
-        // A caller that already owns a signal keeps it; otherwise the request
-        // gets the timeout so a stalled connection cannot leak its slot.
-        const signal = init?.signal ?? (timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined);
+    fetch(url: string, init?: RequestInit): Promise<Response> {
+      return gate(async () => {
+        // The timeout starts when the request actually leaves, not while it
+        // waits in the queue — otherwise a long queue would spend the budget.
+        // A caller that already owns a signal keeps it.
+        const signal =
+          init?.signal ?? (timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined);
+        dispatched++;
         return await fetch(url, signal ? { ...init, signal } : init);
-      } finally {
-        inflight--;
-      }
+      });
     },
     get dispatched() {
       return dispatched;

@@ -3,6 +3,7 @@ import {
   bookBalanceWithCarry,
   computeSessionBreaker,
   emptySessionWindowCarry,
+  measuredWindowDays,
   sessionBreakerBlock,
   sessionBreakerDayKey,
   sessionBreakerReason,
@@ -242,6 +243,24 @@ describe("sessionWindowCutoff", () => {
     expect(sessionWindowCutoff(NOW, 0)).toBe(NOW - DAY);
     expect(sessionWindowCutoff(NOW, -5)).toBe(NOW - DAY);
     expect(sessionWindowCutoff(NOW, 9999)).toBe(NOW - 90 * DAY);
+  });
+});
+
+describe("measuredWindowDays (ledger retention)", () => {
+  // TWO rankings read the pruned ledger: the session breaker and the per-coin
+  // priority, each with its own lookback. Retaining the narrower one silently
+  // starves the wider: a 30-day coin ranking over a 14-day ledger computes 14
+  // days of evidence and labels it 30.
+  it("keeps the wider of the two lookbacks", () => {
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 14, coinPriorityLookbackDays: 30 })).toBe(30);
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 21, coinPriorityLookbackDays: 7 })).toBe(21);
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 14, coinPriorityLookbackDays: 14 })).toBe(14);
+  });
+
+  it("clamps to the documented 1..90 band and survives a missing coin lookback", () => {
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 0, coinPriorityLookbackDays: 0 })).toBe(1);
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 500, coinPriorityLookbackDays: 14 })).toBe(90);
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 10 })).toBe(10);
   });
 });
 

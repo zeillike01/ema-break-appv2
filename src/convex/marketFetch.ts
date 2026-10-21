@@ -5,10 +5,22 @@
  * marketRelay.ts). Each helper here runs the matching `marketRelay` action,
  * so callers keep the same return shapes as the direct
  * `lib/mexc/mexcFetchers` functions they replace.
+ *
+ * FAN-OUT PACING (2026-10-21 second-pass audit). The request gate inside
+ * `lib/mexc/rate-gate.ts` binds ONE action execution, and every `runAction`
+ * below is a separate execution with its own gate — so an unpaced fan-out
+ * (Layer 1 fires ~5 relay calls per pair, 40 pairs) would still hit MEXC as a
+ * burst, which is the exact failure the gate exists to prevent. The gate here
+ * lives in the CALLER's module instance, so it sees every relay call that one
+ * tick makes and spaces them: 4 in flight, 125ms apart.
+ *
+ * Private/order calls are deliberately NOT routed through this file — execution
+ * must never queue behind market data.
  */
 import type { ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Kline } from "../lib/types";
+import { createGate } from "../lib/mexc/rate-gate";
 import type {
   fetchDepth as fetchDepthShape,
   fetchTickerRaw as tickerRawShape,
@@ -18,6 +30,14 @@ import type {
   fetchHtfTrend1hRaw as htfShape,
 } from "../lib/mexc/mexcFetchers";
 
+/** Per-execution gate: bounds the number of relay actions this tick fans out. */
+const relayGate = createGate();
+
+/** Queue a relay action behind the gate (see the header note). */
+function pacedRelay<T>(task: () => Promise<T>): Promise<T> {
+  return relayGate(task);
+}
+
 export function relayKlines(
   ctx: Pick<ActionCtx, "runAction">,
   coin: string,
@@ -25,31 +45,31 @@ export function relayKlines(
   bars: number,
   endMs?: number,
 ): Promise<Kline[]> {
-  return ctx.runAction(internal.marketRelay.klines, { coin, interval, bars, endMs });
+  return pacedRelay(() => ctx.runAction(internal.marketRelay.klines, { coin, interval, bars, endMs }));
 }
 
 export function relayTickerPrice(ctx: Pick<ActionCtx, "runAction">, coin: string): Promise<number> {
-  return ctx.runAction(internal.marketRelay.tickerPrice, { coin });
+  return pacedRelay(() => ctx.runAction(internal.marketRelay.tickerPrice, { coin }));
 }
 
 export function relayTicker(
   ctx: Pick<ActionCtx, "runAction">,
   coin: string,
 ): Promise<{ last: number; volume24: number }> {
-  return ctx.runAction(internal.marketRelay.ticker, { coin });
+  return pacedRelay(() => ctx.runAction(internal.marketRelay.ticker, { coin }));
 }
 
 export function relayTickerRaw(
   ctx: Pick<ActionCtx, "runAction">,
   coin: string,
 ): ReturnType<typeof tickerRawShape> {
-  return ctx.runAction(internal.marketRelay.tickerRaw, { coin });
+  return pacedRelay(() => ctx.runAction(internal.marketRelay.tickerRaw, { coin }));
 }
 
 export async function relayAllTickers(
   ctx: Pick<ActionCtx, "runAction">,
 ): Promise<Map<string, { last: number; volume24: number; holdVol?: number }>> {
-  const record = await ctx.runAction(internal.marketRelay.allTickers, {});
+  const record = await pacedRelay(() => ctx.runAction(internal.marketRelay.allTickers, {}));
   return new Map(Object.entries(record));
 }
 
@@ -57,14 +77,14 @@ export function relayDepth(
   ctx: Pick<ActionCtx, "runAction">,
   coin: string,
 ): ReturnType<typeof fetchDepthShape> {
-  return ctx.runAction(internal.marketRelay.depth, { coin });
+  return pacedRelay(() => ctx.runAction(internal.marketRelay.depth, { coin }));
 }
 
 export function relayFundingWithStatus(
   ctx: Pick<ActionCtx, "runAction">,
   coin: string,
 ): ReturnType<typeof fundingShape> {
-  return ctx.runAction(internal.marketRelay.fundingWithStatus, { coin });
+  return pacedRelay(() => ctx.runAction(internal.marketRelay.fundingWithStatus, { coin }));
 }
 
 export function relayFundingHistory(
@@ -73,18 +93,20 @@ export function relayFundingHistory(
   earliestMs: number,
   latestMs = Date.now(),
 ): ReturnType<typeof fundingHistoryShape> {
-  return ctx.runAction(internal.marketRelay.fundingHistory, { coin, earliestMs, latestMs });
+  return pacedRelay(() =>
+    ctx.runAction(internal.marketRelay.fundingHistory, { coin, earliestMs, latestMs }),
+  );
 }
 
 export function relayRecentTrades(
   ctx: Pick<ActionCtx, "runAction">,
   coin: string,
 ): ReturnType<typeof fetchRecentTradesShape> {
-  return ctx.runAction(internal.marketRelay.recentTrades, { coin });
+  return pacedRelay(() => ctx.runAction(internal.marketRelay.recentTrades, { coin }));
 }
 
 export function relayContractSize(ctx: Pick<ActionCtx, "runAction">, coin: string): Promise<number> {
-  return ctx.runAction(internal.marketRelay.contractSize, { coin });
+  return pacedRelay(() => ctx.runAction(internal.marketRelay.contractSize, { coin }));
 }
 
 export function relayHtfRaw(
@@ -93,5 +115,5 @@ export function relayHtfRaw(
   tf: "1h" | "4h",
   period: number,
 ): Promise<NonNullable<Awaited<ReturnType<typeof htfShape>>> | null> {
-  return ctx.runAction(internal.marketRelay.htfTrendRaw, { coin, tf, period });
+  return pacedRelay(() => ctx.runAction(internal.marketRelay.htfTrendRaw, { coin, tf, period }));
 }

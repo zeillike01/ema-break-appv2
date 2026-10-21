@@ -742,7 +742,7 @@ export default function Live() {
         <LiveLedgerReset
           armed={enabled}
           openCount={openTrades.length}
-          closedStored={ledgerCountsQuery?.closed ?? closedTrades.length}
+          closedStored={ledgerCountsQuery?.closed}
           allTimeClosed={netStats}
         />
 

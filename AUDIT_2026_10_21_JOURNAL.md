@@ -97,3 +97,101 @@ fail-closed behaviour.
 - `liveStats.closedCount` reads 181 while the ledger holds 138 rows (drift that
   predates this session). The reset card now counts rows, not stats, so the
   number it shows is the number it deletes — but the drift itself is unexplained.
+
+---
+
+# SECOND PASS — 2026-10-21 22:2x–23:0xZ (deeper: wiring, not just diffs)
+
+The first pass read the diff of each change. This pass followed the data instead:
+who calls what, which row each reader actually opens, and which runtime a request
+leaves from. Five of the six findings below were invisible in the diff.
+
+## 1. The pacer did not cover the relay fan-out (high)
+
+`pacedFetch` bounds requests inside ONE action execution. The paper/Layer-1 ticks
+do not fetch in-process — they fan out through `ctx.runAction(marketRelay.*)`, one
+execution per call, each with its own gate. Layer 1 fires ~5 relay calls per pair
+(40 pairs), so the burst the gate was built to prevent was still there, just
+spread across actions. The journal's "Layer 1's 240-request scan is now paced
+too" claim was therefore false in production.
+
+Fix: `convex/marketFetch.ts` now runs every relay call through a caller-side
+`createGate()` (4 in flight, 125ms apart), which sees the whole tick's fan-out.
+`createGate` is the same primitive the fetch pacer is built on, tested for the
+concurrency ceiling and for freeing a slot on a throw. Private/order calls stay
+outside the file, so execution never queues behind market data.
+
+## 2. Retention used the narrower of two tunable windows (medium)
+
+Two rankings read the pruned ledger: the session breaker (`sessionBreakerLookbackDays`)
+and coin priority (`coinPriorityLookbackDays`). The prune used only the session
+window, so setting the coin lookback to 30 days would compute a 14-day record and
+label it 30 — silently. Fix: `measuredWindowDays()` (pure, tested) returns the
+wider of the two; each reader still filters to its own window.
+
+## 3. Per-book config fields were savable where nothing reads them (medium)
+
+`updateConfig` writes per-book fields to the saved book's row, but the engines
+read the MEASURED thresholds from the PAPER row (`resolveSessionBreakerConfig` /
+`resolveCoinPriorityConfig`) and the ARM switches from the LIVE row. Editing a
+lookback on the Live tab patched the live row only — the panel showed a number
+the gate never used. Fix: the mutation mirrors each field to the row that reads
+it (measurement knobs → paper, arm switches → live), so a save is effective from
+either tab.
+
+## 4. Two ticks could fail silently (medium)
+
+- The paper tick wrote its summary only at the end and had no top-level catch: a
+  throw left the tile showing the previous scan as current, and the run lease
+  un-released for one or two fires. `strategyTick` is now a thin public wrapper
+  around `strategyTickRun` that records `TICK FAILED — <reason>`, frees the lease
+  and rethrows.
+- The live EXIT tick (the pass that manages real stops) had per-case messages
+  but no unexpected-throw trace. `liveExitCron` now stamps
+  `EXIT TICK FAILED — <reason> (open positions not managed this pass)` before
+  rethrowing.
+
+## 5. Reset card could print the stats number as the ledger count (low)
+
+While the new count query was loading, the dialog fell back to
+`liveStats.closedCount` — which is exactly the number known to drift (181 vs 138
+rows). It now shows the authoritative count or "…", never the stats fallback.
+
+## Checked and found sound this pass
+
+- `sessionOf` labels are identical in all three copies (paper, live, engine), so
+  the veto's `session|side` key cannot miss.
+- Paper tags the trade with `sessionOf(signalBarTime)`; live gates on the same
+  anchor — boundary bars cannot disagree.
+- `foldBookStatsBatch`'s missing-doc rebuild is correct as written (rebuild is
+  taken before deletion and before the carry patch, so it already equals
+  ledger-after + carry-after); its comment was the only wrong part.
+- Indexes used by the prune and the breaker (`by_book_status_exitTime`,
+  `by_book_status_entryTime`, `by_status`, `by_day`) all exist; the prune had
+  nothing to delete yet because layer2's oldest close is 2026-10-13 (the 46
+  expired rows belong to the aplus/proxy books, which are not pruned).
+- Position cap, session veto, coin veto, coin ordering and the reset guards all
+  behave as documented on re-read; the coin veto inside `processPairLive` is
+  unreachable by design when the losing tier is blocked upstream.
+
+## NOT fixed — reported, because the fix is a policy or scale decision
+
+- **Unauthenticated destructive mutations.** `reset.resetBookData` (wipes both
+  ledgers) and `strategyEngine.updateConfig` (rewrites gates/leverage) accept
+  calls with no identity, while live order placement and the live arm/disarm
+  controls DO require the owner (`assertLiveOwner`). Convex deployment URLs are
+  public, so anyone who knows `tacit-cow-15.convex.cloud` can POST a reset.
+  Adding the owner check is a three-line change but breaks the documented CLI
+  reset flow and changes who may operate the book — the operator's call.
+- **Live archive is one document.** ~1000 closed rows approaches Convex's 1MB
+  doc cap; the reset would then abort (nothing deleted, but stuck).
+- **Pacer rate is calibrated on this host's egress**, and two crons that fire on
+  the same minute (:03 paper, :03 live) each own a private gate — their rates add.
+- `liveStats.closedCount` (181) still disagrees with the ledger (138 rows); the
+  card no longer trusts it, but the drift itself is unexplained.
+
+## VERIFICATION — second pass
+
+- `bunx tsc -b --noEmit` clean · **1274/1274 tests** (92 files) · `bun run build` clean.
+- new tests: `createGate` ceiling + throw-release, `measuredWindowDays` bands,
+  reset count (138 vs a 100-row window), pacer timeout + caller-signal passthrough.

@@ -76,7 +76,24 @@ export const liveExitCron = internalAction({
       console.warn(`[live-exit] intent reconciliation failed: ${e?.message ?? e}`);
     });
     const before: Array<{ _id: string }> = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
-    const result = await ctx.runAction(internal.liveReconcile.liveExitTickSafe, {});
+    // FAILURE TRACE (2026-10-21 second pass): this is the pass that manages real
+    // stops. Every handled failure writes lastExitResult, but an UNEXPECTED throw
+    // used to leave the previous tick's line on screen while the heartbeat still
+    // showed a live cron — an unmanaged position that looks healthy. Stamp the
+    // reason where the Live page reads it, then rethrow for the deployment log.
+    let result: Awaited<ReturnType<typeof ctx.runAction<typeof internal.liveReconcile.liveExitTickSafe>>>;
+    try {
+      result = await ctx.runAction(internal.liveReconcile.liveExitTickSafe, {});
+    } catch (e: any) {
+      const msg = String(e?.message ?? e).slice(0, 300);
+      await ctx
+        .runMutation(internal.liveEngine.setLiveMeta, {
+          lastExitAt: Date.now(),
+          lastExitResult: `EXIT TICK FAILED — ${msg} (open positions not managed this pass)`,
+        })
+        .catch(() => {});
+      throw e;
+    }
     const after: Array<{ _id: string }> = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
     const afterIds = new Set(after.map((t) => t._id));
     const landed = before.filter((t) => !afterIds.has(t._id)).length;

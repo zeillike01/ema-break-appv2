@@ -117,6 +117,25 @@ export function sessionWindowCutoff(now: number, lookbackDays: number): number {
   return now - days * DAY_MS;
 }
 
+/**
+ * The retention window for the measured paper ledger (days).
+ *
+ * TWO rankings read that ledger — the session breaker (its own lookback) and
+ * the per-coin priority (its own lookback) — and the prune is the ONLY thing
+ * deleting rows. Retaining the narrower window would silently starve the wider
+ * reader: a 30-day coin ranking over a ledger pruned at 14 days would compute
+ * a 14-day record and label it 30. So the ledger keeps the WIDER window, and
+ * each reader filters to its own on top (2026-10-21 second-pass audit).
+ */
+export function measuredWindowDays(cfg: {
+  sessionBreakerLookbackDays: number;
+  coinPriorityLookbackDays?: number;
+}): number {
+  const session = Math.min(Math.max(Math.round(cfg.sessionBreakerLookbackDays) || 0, 1), 90);
+  const coin = Math.min(Math.max(Math.round(cfg.coinPriorityLookbackDays ?? 0) || 0, 1), 90);
+  return Math.max(session, coin);
+}
+
 /** The subset of a closed row the window/carry math reads. */
 export interface SessionWindowRowLike {
   exitTime?: number | null;
