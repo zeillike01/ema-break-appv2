@@ -195,3 +195,10 @@ rows). It now shows the authoritative count or "…", never the stats fallback.
 - `bunx tsc -b --noEmit` clean · **1274/1274 tests** (92 files) · `bun run build` clean.
 - new tests: `createGate` ceiling + throw-release, `measuredWindowDays` bands,
   reset count (138 vs a 100-row window), pacer timeout + caller-signal passthrough.
+
+Deployed 2026-10-21 22:46Z (`bunx convex deploy`, exit 0, schema validation
+complete). First ticks on the deployed build: live entry 22:48:02Z
+(`BOT STOPPED`), live exit 22:48:29Z (`no open positions`), paper 22:48:22Z
+(`40 scanned · 24 signal(s) · 0 entered · 24 blocked`). The paper scan now writes
+~19s after its :03/… fire (was ~11s) — that is the caller-side gate spacing the
+relay fan-out, not a blocked tick.
