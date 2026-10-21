@@ -86,9 +86,15 @@ calls in its own tick. Layer 1's 240-request scan is now paced too (~37s at
 >   kline endpoint, none after pacing. Pre-fix, `Promise.all` turned a refusal
 >   into a whole-tick abort; the 2026-10-21 `allSettled` change isolated it to
 >   one pair, and this change removes the refusal itself.
-> - shipped state: armed (pacer 4 in flight / 125ms) — **code verified locally,
->   deployment pending a Convex deploy key** (`.env.deploy` currently holds a
->   blank placeholder; earlier deploys in this session used a key that is no
->   longer present).
+> - shipped state: **deployed** 2026-10-21 21:42:52Z to `tacit-cow-15`
+>   (`bunx convex deploy`, exit 0, "Schema validation complete", 14:42 slot),
+>   source commit `28d9baf4`; pacer armed at 4 in flight / 125ms. First ticks on
+>   the deployed build: live 21:48:02Z (`BOT STOPPED — no entry scan`), paper
+>   21:48:10Z (`40 scanned · 25 signal(s) · 0 entered · 25 blocked`).
 > - checks: `tsc -b --noEmit` clean · **1267/1267 tests** (92 files, includes
->   the new `mexc-pacer` tests).
+>   the new `mexc-pacer` tests) · deploy exit 0 with schema validation · post-
+>   deploy cron ticks wrote their summaries as expected.
+> - not proven on the deployment: the paced path itself has not executed live,
+>   because `liveAccount.enabled = false` (stopped by the user) and paper reads
+>   cache only. The first armed live tick is the final proof; the offline replay
+>   above (109/109, 0 refusals) is what stands in for it until then.
