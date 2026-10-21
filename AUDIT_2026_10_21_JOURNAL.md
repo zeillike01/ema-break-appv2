@@ -76,8 +76,14 @@ fail-closed behaviour.
   (`Live-*.js` emitted).
 - new tests: pacer timeout frees the slot; caller signal preserved; reset
   count reports 138 (not the 100-row window).
-- deployed state: audit fixes are in the same working tree as the pacer and
-  ship together (see the deploy note in MEXC_RATE_JOURNAL.md).
+- deployed state: shipped to `tacit-cow-15` 2026-10-21 22:05:28Z, exit 0,
+  "Schema validation complete". `reset.getLiveLedgerCounts` on the live
+  deployment returns `{closed: 138, open: 0, capped: false}` — the number
+  the card now promises, and 38 more than the page window it used to read.
+- first tick on the deployed build: live 22:18:02Z
+  (`BOT STOPPED — no entry scan`), paper 22:18:14Z
+  (`40 scanned · 27 signal(s) · 1 entered · 26 blocked`) — crons, pacing and
+  the paper entry path all healthy after the push.
 
 ## Remaining limitations
 
