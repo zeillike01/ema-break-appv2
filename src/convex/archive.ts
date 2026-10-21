@@ -92,11 +92,58 @@ export const pruneClosedDetailsPage = internalMutation({
   handler: async (ctx, args) => {
     const result = await pageClosed(ctx, args.book, args.cursor, 200);
     let deleted = 0;
+    // CARRY FOLD (2026-10-21 third pass). This prune deletes DETAIL rows while
+    // the lifetime counters deliberately stay put — which is only safe if the
+    // P&L leaves the ledger, not the book. The paper book re-derives its
+    // balance from `ledger + carry` (paperTrading.restoreLayer2Balance,
+    // mining.reconcileBalances), so deleting rows here without folding their
+    // result into the carry made that rebuild SHORT by exactly the pruned P&L:
+    // the card promises "Balance is NOT touched", and a later "restore balance"
+    // would have moved it. Same accumulators the measured-window prune writes,
+    // so the two prune paths agree on what "carried" means.
+    let trades = 0;
+    let wins = 0;
+    let pnlUsd = 0;
+    let feesUsd = 0;
+    let realizedR = 0;
+    let newestExit: number | null = null;
     for (const row of result.page) {
       const closeAt = row.exitTime ?? row.entryTime ?? 0;
       if (closeAt > 0 && closeAt < args.cutoff) {
         await ctx.db.delete(row._id);
         deleted++;
+        trades++;
+        const pnl = typeof row.pnlUsd === "number" && Number.isFinite(row.pnlUsd) ? row.pnlUsd : 0;
+        if (pnl > 0) wins++;
+        pnlUsd += pnl;
+        feesUsd +=
+          typeof row.totalFeesUsd === "number" && Number.isFinite(row.totalFeesUsd)
+            ? row.totalFeesUsd
+            : 0;
+        realizedR +=
+          typeof row.realizedR === "number" && Number.isFinite(row.realizedR) ? row.realizedR : 0;
+        const exit = typeof row.exitTime === "number" ? row.exitTime : null;
+        if (exit != null) newestExit = newestExit == null ? exit : Math.max(newestExit, exit);
+      }
+    }
+    // The LIVE book has no ledger-derived balance (equity is the exchange's),
+    // and its lifetime counters are never rebuilt from the ledger, so there is
+    // no carry to maintain there.
+    if (deleted > 0 && args.book !== "live") {
+      const acc: any = await ctx.db
+        .query("paperAccount")
+        .withIndex("by_name", (q: any) => q.eq("name", args.book))
+        .first();
+      if (acc) {
+        await ctx.db.patch(acc._id, {
+          archivedRealizedPnlUsd: (acc.archivedRealizedPnlUsd ?? 0) + pnlUsd,
+          archivedTrades: (acc.archivedTrades ?? 0) + trades,
+          archivedWins: (acc.archivedWins ?? 0) + wins,
+          archivedFeesUsd: (acc.archivedFeesUsd ?? 0) + feesUsd,
+          archivedR: (acc.archivedR ?? 0) + realizedR,
+          archivedUntil:
+            Math.max(acc.archivedUntil ?? 0, newestExit ?? 0) || undefined,
+        });
       }
     }
     return {

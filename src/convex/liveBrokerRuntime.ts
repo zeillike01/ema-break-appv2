@@ -97,6 +97,19 @@ export const BRACKET_BACKSTOP_MS = 10 * 60_000;
 // land is adopted first). Without a bound, one cut reply or one process death
 // between claim and place left a REAL position with no stop at all, forever.
 export const BRACKET_INTENT_STALE_MS = 15 * 60_000;
+// HARD CEILING on ONE private (signed) MEXC request — the third-pass audit's
+// finding. Every private call funnels through privateRequest (19 call sites:
+// balance, open positions, order create/close, order history, TP/SL attach,
+// cancel, amend), and NONE of them had a timeout: the public market reads are
+// bounded by the pacer's AbortSignal.timeout, the real-money rail was not. A
+// connection that never answers therefore held the whole tick — an exit pass
+// that could not reach its own "open positions fetch failed" branch, and an
+// entry pass stuck before its summary write, both until the platform killed the
+// action. 15s is ~5x the slowest observed kline call (3.1s) and still ends
+// inside a tick's slot. An aborted request is AMBIGUOUS (the order may have
+// reached MEXC), which is exactly how the catch below already classifies every
+// network failure — the durable intent ids make the retry safe.
+export const PRIVATE_REQUEST_TIMEOUT_MS = 15_000;
 
 function creds(): { key: string; secret: string } | null {
   const key = process.env.MEXC_API_KEY;
@@ -160,18 +173,26 @@ export async function privateRequest(
   headers["Recv-Window"] = "30";
 
   let res: Response;
+  let text: string;
   try {
     res = await fetch(url, {
       method,
       headers,
       body: method === "POST" ? (body ? JSON.stringify(body) : undefined) : undefined,
+      // Bounded request (2026-10-21 third pass). The body read sits inside the
+      // same try because a stalled body is the same hang as a stalled connect,
+      // and an abort there rejects `res.text()` rather than `fetch`.
+      signal: AbortSignal.timeout(PRIVATE_REQUEST_TIMEOUT_MS),
     });
+    text = await res.text();
   } catch (e: any) {
-    throw new MexcRequestError(`MEXC ${method} ${path} network failure: ${e?.message ?? e}`, {
-      ambiguous: true,
-    });
+    // Timeouts and resets are indistinguishable from MEXC's side, so the caller
+    // must reconcile before retrying — never assume the order did not land.
+    throw new MexcRequestError(
+      `MEXC ${method} ${path} network failure after ${PRIVATE_REQUEST_TIMEOUT_MS / 1000}s: ${e?.message ?? e}`,
+      { ambiguous: true },
+    );
   }
-  const text = await res.text();
   let json: any;
   try {
     json = JSON.parse(text);

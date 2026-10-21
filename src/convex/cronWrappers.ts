@@ -35,16 +35,43 @@ export const liveEntryCron = internalAction({
   handler: async (ctx): Promise<{ status: string; scanned: number; entries: number; results: string[] }> => {
     // silent: this pass runs inline here — it must not stamp the dedicated
     // live-intent-reconcile heartbeat row (see liveReconcile.ts).
-    const recovery: { pending: number } = await ctx.runAction(
-      internal.liveReconcile.reconcileLiveIntents,
-      { silent: true },
-    ) as { pending: number };
+    //
+    // FAILURE PATHS (2026-10-21 third pass). This is the ONLY step that runs
+    // before the entry tick, and it reaches MEXC's private API — which had no
+    // request timeout — so a throw here was the one way to lose a whole
+    // 15-minute entry slot with nothing written anywhere: the tick never
+    // started, so its own TICK FAILED trace never ran either, and the Live page
+    // kept rendering the previous scan as if it were current.
+    //   · throw  → we cannot prove no durable intent is unresolved, so entries
+    //              stay deferred (opening a duplicate position is the worse
+    //              error) but the deferral is now VISIBLE and says why.
+    //   · pending → same deferral, also previously invisible.
+    let recovery: { pending: number } | null = null;
+    let recoveryError: string | null = null;
+    try {
+      recovery = (await ctx.runAction(internal.liveReconcile.reconcileLiveIntents, {
+        silent: true,
+      })) as { pending: number };
+    } catch (e: any) {
+      recoveryError = String(e?.message ?? e).slice(0, 300);
+    }
+    if (recoveryError != null) {
+      const note = `ENTRY SCAN DEFERRED — intent reconciliation failed: ${recoveryError} (durable intents unverified, retried next fire)`;
+      await ctx
+        .runMutation(internal.liveEngine.setLiveMeta, { lastScanAt: Date.now(), lastScanResult: note })
+        .catch(() => {});
+      return { status: "reconcile-failed", scanned: 0, entries: 0, results: [note] };
+    }
     if ((recovery?.pending ?? 0) > 0) {
+      const note = `ENTRY SCAN DEFERRED — ${recovery!.pending} durable intent(s) unresolved (resolved by the 5-minute reconcile pass)`;
+      await ctx
+        .runMutation(internal.liveEngine.setLiveMeta, { lastScanAt: Date.now(), lastScanResult: note })
+        .catch(() => {});
       return {
         status: "reconciliation-pending",
         scanned: 0,
         entries: 0,
-        results: [`entry scan deferred: ${recovery.pending} durable intent(s) unresolved`],
+        results: [note],
       };
     }
     const result = await ctx.runAction(internal.liveBrokerRuntime.liveEntryTick, {});

@@ -202,3 +202,143 @@ complete). First ticks on the deployed build: live entry 22:48:02Z
 (`40 scanned · 24 signal(s) · 0 entered · 24 blocked`). The paper scan now writes
 ~19s after its :03/… fire (was ~11s) — that is the caller-side gate spacing the
 relay fan-out, not a blocked tick.
+
+---
+
+# THIRD PASS — 2026-10-21 23:2xZ
+
+The second pass followed the wiring. This one followed the **data**: every claim
+below was checked against the live deployment as well as against the code, so it
+also retracts one earlier finding and grounds the rest in measured numbers.
+
+## 6. The real-money rail had no request timeout at all (high)
+
+`privateRequest` is the single funnel for every signed MEXC call — 19 call sites:
+balance, open positions, order create, market close, order history, TP/SL attach,
+cancel, amend. **None of them passed a signal.** The public market reads are
+bounded (`pacedFetch` → `AbortSignal.timeout(20s)`); the private rail that manages
+real money was not.
+
+Consequence, in the two places it matters:
+
+- An exit pass that stalls in `fetchOpenPositions()` never reaches its own
+  "open positions fetch failed — no ledger closes fabricated" branch, so the pass
+  manages nothing and says nothing until the platform kills the action.
+- An entry pass stalls before its summary write, so the 15-minute slot is gone
+  with the previous scan still on screen.
+
+Fix: `PRIVATE_REQUEST_TIMEOUT_MS = 15_000` (`AbortSignal.timeout`), with the
+**body read inside the same try** — a stalled body is the same hang, and an abort
+there rejects `res.text()`, not `fetch`. An aborted request is classified
+`ambiguous: true`, which is already what every network failure in this function
+means, so the durable-intent reconciliation (not a blind retry) governs the
+follow-up. No call-site changes were needed: `isDefinitiveMexcError` is false for
+an unclassifiable error everywhere it is read, so all 19 sites already take the
+"do not assume the order failed" path.
+
+## 7. A failing reconcile silently swallowed the live entry slot (high)
+
+`liveEntryCron` runs `reconcileLiveIntents` **before** the entry tick, and that
+call was unguarded. Any throw there (a MEXC private call, a DB write) meant the
+tick never started — so its own `TICK FAILED` trace never ran — and the Live page
+kept rendering the previous scan as current. The `reconciliation-pending` branch
+had the same defect from the other side: it returned without writing
+`lastScanResult` at all.
+
+The exit cron already wraps the identical call in `.catch(...)`; the entry cron
+did not. Fix: both failure paths now write a visible
+`ENTRY SCAN DEFERRED — …` line and return. Entries stay deferred rather than
+proceeding (opening a duplicate position is the worse error), but the deferral and
+its reason are now on the page.
+
+## 8. The archive prune broke the balance invariant it promises to keep (medium)
+
+`archive.pruneClosedDetailsPage` deletes closed detail rows and deliberately
+leaves the lifetime counters alone — the card says "Balance is NOT touched". But
+the paper book does not store its balance as a running total; it RE-DERIVES it as
+`start + carry + ledger` (`restoreLayer2Balance`, `mining.reconcileBalances`).
+Deleting a row without moving its P&L into the carry therefore made the next
+"restore balance" come out short by exactly the pruned P&L. The measured-window
+prune already folded its deletions into the carry; this second prune path did not,
+so the two disagreed about what "carried" means.
+
+Fix: the page handler now accumulates the deleted rows' realized P&L, wins, fees
+and R and folds them into the same `archived*` accumulators the window prune uses
+(one patch per page). Live is deliberately skipped — its equity is the exchange's
+and nothing rebuilds its counters from the ledger.
+
+Measured reachability: today the 14-day window prune deletes everything older
+first, and the live prune is offered at 30 days — so at the CURRENT settings this
+path deletes nothing for layer2 (its oldest close is 2026-10-13, inside the
+window). It becomes live the moment the lookback is widened past the retention
+clicked, which is exactly why it must fold, not just be documented.
+
+## RETRACTED: "`liveStats.closedCount` drift is unexplained"
+
+It is explained, and by design. Measured against the deployment:
+
+| reading | value |
+| --- | --- |
+| `liveStats.closedCount` / wins / P&L | **181 / 65 / −$2.2815** |
+| `liveTrades` closed rows / wins / P&L | **138 / 44 / −$4.5519** |
+| oldest stored close | **2026-09-21** |
+| last live reset (archived 45 rows) | 2026-09-12 |
+
+138 + 43 = 181, and the ledger's oldest row sits at exactly the 30-day retention
+boundary — the 43 rows closed 09-12…09-21 were removed by the closed-trades
+**Prune** control, which by design leaves the lifetime counters alone. So the two
+numbers answer different questions ("all time" vs "stored"), the gap is 43 pruned
+rows, and the Live page now shows both side by side. The journal's earlier entry
+claimed a silent drift; that was wrong, and no code change is warranted.
+
+## Verified against the deployment (not just read)
+
+- **Paper ledger/stats agreement is exact.** Paginated all 213 closed layer2 rows:
+  213 rows, 97 wins, +30.7015 P&L, fees 30.3557 — `bookStats` says 213 / 97 /
+  +30.70147 / 30.3557. The incremental fold has never drifted.
+- **Balance identity holds.** `paperAccount.balance` = 180.70147 =
+  150 (`startBalance`) + 30.70147 (ledger); carry is empty, as it must be for a
+  book nothing has been pruned from yet.
+- **Every registered cron is punctual.** Heartbeat ages at 23:20Z matched each
+  schedule to within its own run time (live-entry/exit 2.9m, L1 5.6m, exit 3.2m,
+  rlock 3.1m, 15m/4h/12h/daily jobs all on their boundaries). No queue backlog —
+  the earlier 5-minute offset I suspected was my own timestamp arithmetic.
+- **Cron/heartbeat table is in sync** with `crons.ts` for all 13 registered jobs
+  (the extra rows in `cronHeartbeats` are retired jobs — aplus, wolfe, proxy — that
+  the panel never renders).
+
+## Also checked and found sound this pass
+
+- `processPair` (paper) wraps its whole body in a try/catch that journals
+  `pair-scan-error`, so the paper tick's `Promise.all` is safe per pair; the live
+  tick's `allSettled` is needed only because `processPairLive` has no such guard.
+  No asymmetry to fix.
+- The live position cap's check-and-increment (`cap.used >= cap.max` → `cap.used++`)
+  has no `await` between the two, so a 6-wide parallel batch cannot over-open.
+  Ledger-only fallback is conservative (`Math.max(ledger, exchange)`).
+- `PAIR_CONFIGS` is dead weight for the universe: it is read only to seed
+  `account.pairs` on first creation, and nothing iterates it. The stale 29-name
+  array on the layer2 account is therefore inert (no code path reads it, no UI
+  renders it).
+- All indexes used by the new paths exist (`by_status` on liveTrades, `by_name` on
+  paperAccount, `by_book_status_exitTime` on paperTrades).
+
+## VERIFICATION — third pass
+
+- `bunx tsc -p tsconfig.json --noEmit` clean · **1276/1276 tests** (92 files, +2)
+  · `bun run build` clean.
+- New tests: pruned paper rows fold into the carry (P&L, wins, fees, R, newest
+  exit, accumulation over existing values) and the live book is left alone. Both
+  fail on the pre-fix handler.
+- Deployed 2026-10-21 23:33Z (`bunx convex deploy`, exit 0, schema validation
+  complete). Ticks after deploy: live entry 23:48:02Z (`BOT STOPPED`), live exit
+  23:48:29Z (`no open positions`), paper 23:48:17Z
+  (`40 scanned · 24 signal(s) · 1 entered · 23 blocked`), L1 23:45:46Z
+  (all 40 pairs written), r-lock 23:47:46Z, intent reconcile 23:50:01Z.
+- **NOT exercised post-deploy: the private rail itself.** The bot is stopped and
+  there are no open positions, so no signed request runs on a normal tick; the
+  public connection probe requires the owner's identity. The primitive it now
+  relies on (`AbortSignal.timeout`) is the same one `pacedFetch` uses, and the L1
+  tick at 23:45:46Z fetched and wrote all 40 pairs through it in the same Node
+  runtime — so the API is available, but the private path's first real execution
+  will be the next entry/exit, and the abort branch has not been seen live.
