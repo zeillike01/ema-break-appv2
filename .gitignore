@@ -1,4 +1,6 @@
 .env.local
+# Scoped Convex deploy key for agent-driven pushes (CONVEX_DEPLOY_KEY). Never commit.
+.env.deploy
 node_modules
 dist
 # src/convex/_generated is COMMITTED on purpose (2026-10-05): a clean checkout

@@ -74,6 +74,27 @@ const schema = defineSchema(
       // refill time, so stats can separate PnL from injected capital.
       deposits: v.optional(v.number()),
       lastRefillAt: v.optional(v.number()),
+      // ── SESSION WINDOW CARRY (2026-10-21) ─────────────────────────────────
+      // The realized result of the layer2 closes that have aged OUT of the
+      // 14-day measurement window and been pruned from the ledger
+      // (strategyEngine.pruneSessionWindow).
+      //
+      // WHY. The balance is PATCHED incrementally on every close, so deleting
+      // a row does not move it — but every path that RE-DERIVES the balance
+      // from the ledger (paperTrading.restoreLayer2Balance,
+      // mining.reconcileBalances) would subtract the pruned P&L and make the
+      // book look like it lost everything. The carry is added back on those
+      // paths, so pruning shrinks the ledger without moving the book. The
+      // same carry keeps the lifetime `bookStats` counters all-time when the
+      // stats doc is rebuilt from what is left.
+      archivedRealizedPnlUsd: v.optional(v.number()),
+      archivedTrades: v.optional(v.number()),
+      archivedWins: v.optional(v.number()),
+      archivedFeesUsd: v.optional(v.number()),
+      archivedR: v.optional(v.number()),
+      // Newest close time that has been moved into the carry — the edge of
+      // the pruned band.
+      archivedUntil: v.optional(v.number()),
     }).index("by_name", ["name"]),
 
     // Paper trades (simulated — no orders ever placed)
@@ -592,6 +613,34 @@ const schema = defineSchema(
       updatedAt: v.number(),
     }).index("by_book", ["book"]),
 
+    // SESSION PROFITABILITY SNAPSHOT (2026-10-20). One row per UTC day,
+    // refreshed by the `session-breaker-refresh` cron (00:20 + 12:20 UTC) and
+    // read by the LIVE entry path (with an on-tick recompute fallback when the
+    // newest row is missing/older than the cadence, so a deploy never has to
+    // wait for midnight). Buckets are the evidence; the gate only reads
+    // `blocked` (trades >= minTrades && sumR <= minProfitR). Paper entries do
+    // NOT read this table — paper is the sensor and stays open.
+    // Pure math: src/lib/session-breaker.ts.
+    sessionBreakerState: defineTable({
+      day: v.string(), // YYYY-MM-DD (UTC)
+      computedAt: v.number(),
+      lookbackDays: v.number(),
+      minTrades: v.number(),
+      minProfitR: v.number(),
+      source: v.string(), // "paper"
+      buckets: v.array(
+        v.object({
+          session: v.string(),
+          side: v.string(),
+          trades: v.number(),
+          wins: v.number(),
+          sumR: v.number(),
+          winRate: v.union(v.number(), v.null()),
+          blocked: v.boolean(),
+        }),
+      ),
+    }).index("by_day", ["day"]),
+
     // Short-only entry engine state, one row per coin (paper book "short").
     // `state` is the pure EngineState from src/lib/short-entry/engine.ts,
     // stored as JSON so the state machine stays the single source of truth.
@@ -653,6 +702,20 @@ const schema = defineSchema(
       liveBreakerEnabled: v.optional(v.boolean()),
       liveBreakerMaxLossStreak: v.optional(v.number()),
       liveBreakerCooldownMin: v.optional(v.number()),
+      // SESSION PROFITABILITY BREAKER (2026-10-20): PAPER measures, LIVE acts.
+      // The paper ledger is bucketed by (session, side); a bucket with at
+      // least sessionBreakerMinTrades closes is closed to LIVE entries while
+      // its realized R is <= sessionBreakerMinProfitR (0 = must be
+      // profitable). Paper is never blocked. Thresholds are read from the
+      // paper row; `sessionBreakerEnabled` is read from the LIVE row to arm
+      // the gate. Snapshot: `sessionBreakerState`; veto:
+      // liveBrokerRuntime.processPairLive. `sessionBreakerSource` is stored for
+      // audit only — the source is the paper ledger by definition.
+      sessionBreakerEnabled: v.optional(v.boolean()),
+      sessionBreakerLookbackDays: v.optional(v.number()),
+      sessionBreakerMinTrades: v.optional(v.number()),
+      sessionBreakerMinProfitR: v.optional(v.number()),
+      sessionBreakerSource: v.optional(v.string()),
       // HTF advisor (2026-09-08): 4H divergence/exhaustion veto layer.
       // advisorEnabled defaults ON for paper (see getConfig), OFF for live.
       advisorEnabled: v.optional(v.boolean()),

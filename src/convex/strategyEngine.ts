@@ -15,7 +15,7 @@
  */
 
 import { v } from "convex/values";
-import { action, mutation, query } from "./_generated/server";
+import { action, internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { scheduleEntryRecordByKey, scheduleExecRecord } from "./executionRecord";
 import type { Kline } from "../lib/types";
@@ -32,6 +32,15 @@ import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
 import { computeBreakerState } from "../lib/circuit-breaker";
+import {
+  computeSessionBreaker,
+  emptySessionWindowCarry,
+  sessionBreakerDayKey,
+  sessionWindowCarryOf,
+  sessionWindowCutoff,
+  type SessionBreakerBucket,
+  type SessionBreakerState,
+} from "../lib/session-breaker";
 import { SCALE_OUT_POLICY, advanceShadowLive } from "../lib/shadow-book";
 import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
 import { clampRiskPct } from "../lib/costs";
@@ -59,7 +68,7 @@ import {
 } from "../lib/layer2-signal";
 // R-lock trailing exit (2026-09-20) — see src/lib/r-lock.ts.
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
-import { buildTradeEnrichment } from "./paperTrading";
+import { buildTradeEnrichment, foldBookStatsBatch } from "./paperTrading";
 // Factor-exposure cap (2026-09-23) — pure beta estimator + signed net exposure.
 import {
   estimateBtcBeta,
@@ -319,6 +328,371 @@ export const getBreakerState = query({
   },
 });
 
+// ── SESSION PROFITABILITY BREAKER SEAM (2026-10-20) ─────────────────────────
+// PAPER measures, LIVE acts.
+//   · The paper ledger is bucketed by (session, side) over the lookback window.
+//     Paper is NEVER blocked — it is the sensor, and it has to keep trading so
+//     a blocked bucket can produce the evidence that re-opens it.
+//   · The LIVE entry path (liveBrokerRuntime.processPairLive) reads this
+//     snapshot and refuses a (session, side) whose paper record is not
+//     profitable (sumR <= minProfitR with at least minTrades closes).
+//   · Refresh: 00:20 + 12:20 UTC. The day's row is upserted on each fire; the
+//     reader uses the newest row and recomputes on the fly when it is older
+//     than 26h, so a missed cron never blinds the gate.
+//   · Thresholds come from the PAPER row (the book being measured); the LIVE
+//     row's `sessionBreakerEnabled` is the arm switch (read by the live tick).
+// Pure math: src/lib/session-breaker.ts.
+const SESSION_BREAKER_SOURCE = "paper";
+const SESSION_BREAKER_MAX_ROWS = 2000;
+/**
+ * Rows one prune pass may remove (2026-10-21). A backlog drains over a few
+ * 12h passes instead of deleting the whole history in one transaction, and a
+ * single pass can never exceed Convex's per-transaction write budget.
+ */
+const SESSION_WINDOW_MAX_PRUNE = 500;
+/** Two 12h fires plus slack — older than this and the snapshot is "missing". */
+const SESSION_BREAKER_MAX_AGE_MS = 26 * 60 * 60_000;
+
+async function resolveSessionBreakerConfig(ctx: any): Promise<StrategyConfig> {
+  const configRecord: any = await readConfigRow(ctx, CONFIG_BOOK_NAME("paper"));
+  return resolvePaperConfig(configRecord);
+}
+
+/** Bucket the closed paper book over the configured lookback window. */
+async function readSessionBreakerState(
+  ctx: any,
+  cfg: StrategyConfig,
+  now: number,
+): Promise<SessionBreakerState> {
+  const cutoff = now - cfg.sessionBreakerLookbackDays * 86_400_000;
+  // Index-ranged on exitTime so the read is bounded by the window rather than
+  // by the lifetime of the book (same index the daily-loss breaker uses).
+  const closes = await ctx.db
+    .query("paperTrades")
+    .withIndex("by_book_status_exitTime", (q: any) =>
+      q.eq("book", "layer2").eq("status", "closed").gte("exitTime", cutoff),
+    )
+    // Newest first: if a busy window ever exceeds the row cap, the buckets keep
+    // the recent closes rather than the stale head of the range.
+    .order("desc")
+    .take(SESSION_BREAKER_MAX_ROWS);
+  return computeSessionBreaker(closes as any, cfg, now);
+}
+
+/** Write (or refresh) the day's snapshot. Idempotent. */
+export const recomputeSessionBreaker = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const cfg = await resolveSessionBreakerConfig(ctx);
+    const state = await readSessionBreakerState(ctx, cfg, now);
+    const day = sessionBreakerDayKey(now);
+    const payload = {
+      day,
+      computedAt: now,
+      lookbackDays: state.lookbackDays,
+      minTrades: state.minTrades,
+      minProfitR: state.minProfitR,
+      source: SESSION_BREAKER_SOURCE,
+      buckets: state.buckets,
+    };
+    const existing = await ctx.db
+      .query("sessionBreakerState")
+      .withIndex("by_day", (q) => q.eq("day", day))
+      .first();
+    if (existing) await ctx.db.patch(existing._id, payload);
+    else await ctx.db.insert("sessionBreakerState", payload);
+    return { day, buckets: state.buckets.length, blocked: state.blocked.length };
+  },
+});
+
+/**
+ * SESSION WINDOW PRUNE (2026-10-21) — keep the measured ledger at exactly the
+ * lookback window.
+ *
+ * WHY. The gate answers one question: "is this (session, side) profitable over
+ * the last 14 days". A window is only meaningful if the DATA behind it is the
+ * same window — so the ledger is pruned to the lookback and the P&L that
+ * leaves the window is CARRIED, not lost. The bucket sums then always come
+ * from the same evidence, and the table cannot grow without bound.
+ *
+ * WHAT IT TOUCHES.
+ *   · paperTrades rows of the MEASURED book (layer2) whose close is older
+ *     than the cutoff. Index-ranged on (book, status, exitTime), so the read
+ *     costs the expired band and not the whole book.
+ *   · the bookStats counters: the pruned rows are folded OUT, so the lifetime
+ *     totals (Closed / Win Rate / Realized PnL) do not move.
+ *   · the paperAccount carry: the pruned rows' realized P&L is carried
+ *     forward, so every path that re-derives the balance from the ledger
+ *     still produces the SAME balance (see paperTrading.readSessionWindowCarry).
+ *   · the daily sessionBreakerState snapshots older than the window — the
+ *     reader only ever uses the newest row.
+ *
+ * WHAT IT NEVER TOUCHES: open trades, the live book's ledger, the strategy
+ * signal log, and the balance itself (the P&L was applied when the trade
+ * closed, not when it was pruned).
+ */
+export const pruneSessionWindow = internalMutation({
+  args: { maxRows: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const cfg = await resolveSessionBreakerConfig(ctx);
+    const cutoff = sessionWindowCutoff(now, cfg.sessionBreakerLookbackDays);
+    const maxRows = Math.min(
+      Math.max(args.maxRows ?? SESSION_WINDOW_MAX_PRUNE, 1),
+      2_000,
+    );
+
+    // 1. Closes older than the window — index-ranged, so this is bounded by
+    //    the expired band rather than by the size of the book.
+    const expired = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_exitTime", (q: any) =>
+        q
+          .eq("book", "layer2")
+          .eq("status", "closed")
+          .lt("exitTime", cutoff),
+      )
+      .take(maxRows);
+
+    // 2. Closes with NO exit time at all: Convex omits those docs from the
+    //    exitTime index, so they need the entryTime band plus a filter. They
+    //    are not evidence for the gate (the breaker buckets on exitTime) but
+    //    they would sit in the ledger forever.
+    const band = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_entryTime", (q: any) =>
+        q
+          .eq("book", "layer2")
+          .eq("status", "closed")
+          .lt("entryTime", cutoff),
+      )
+      .take(maxRows);
+    const orphans = band.filter((t: any) => t.exitTime == null);
+
+    // Daily snapshots older than the window: the reader only ever uses the
+    // newest row, so the older ones are dead weight. This runs FIRST and
+    // unconditionally — it does not depend on there being expired trades,
+    // and an early return that skipped it would leave the snapshot table
+    // growing forever on a quiet book.
+    const cutoffDay = new Date(cutoff).toISOString().slice(0, 10);
+    const stale = await ctx.db
+      .query("sessionBreakerState")
+      .withIndex("by_day")
+      .order("asc")
+      .take(64);
+    let snapshotsDeleted = 0;
+    for (const s of stale) {
+      if (s.day < cutoffDay) {
+        await ctx.db.delete(s._id);
+        snapshotsDeleted++;
+      }
+    }
+
+    const rows = [...expired, ...orphans];
+    if (rows.length === 0) {
+      return {
+        pruned: 0,
+        cutoff,
+        carry: emptySessionWindowCarry(),
+        snapshotsDeleted,
+      };
+    }
+
+    const carry = sessionWindowCarryOf(rows);
+
+    // ORDER MATTERS. The counters are folded while the rows are still IN the
+    // ledger (a missing bookStats doc is rebuilt from the full ledger and
+    // then corrected by the fold), the rows are deleted next, and the carry
+    // is patched last. Any other order double-counts or loses the P&L.
+    await foldBookStatsBatch(ctx, "layer2", rows, -1);
+    for (const row of rows) await ctx.db.delete(row._id);
+
+    const acc: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q: any) => q.eq("name", "layer2"))
+      .first();
+    if (acc) {
+      await ctx.db.patch(acc._id, {
+        archivedRealizedPnlUsd:
+          (acc.archivedRealizedPnlUsd ?? 0) + carry.realizedPnlUsd,
+        archivedTrades: (acc.archivedTrades ?? 0) + carry.trades,
+        archivedWins: (acc.archivedWins ?? 0) + carry.wins,
+        archivedFeesUsd: (acc.archivedFeesUsd ?? 0) + carry.totalFeesUsd,
+        archivedR: (acc.archivedR ?? 0) + carry.realizedR,
+        archivedUntil:
+          Math.max(acc.archivedUntil ?? 0, carry.newestExitTime ?? 0) || undefined,
+      });
+    }
+
+    return { pruned: rows.length, cutoff, carry, snapshotsDeleted };
+  },
+});
+
+/**
+ * Refresh entry point (00:20 / 12:20 UTC) — EVERY 12 HOURS.
+ *
+ * Two things happen here, in this order:
+ *   1. PRUNE the measured ledger down to the lookback window, so the ledger
+ *      holds exactly the window the gate measures (and only that window).
+ *   2. RECOMPUTE the day's bucket snapshot from that window.
+ *
+ * Registered with `cron: true` so the heartbeat means "the scheduler fired"
+ * (see src/lib/heartbeat.ts) — a manual recompute must never stand in for
+ * the clock.
+ */
+export const sessionBreakerRefreshTick = internalAction({
+  args: { cron: v.optional(v.boolean()) },
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{
+    status: string;
+    day: string;
+    buckets: number;
+    blocked: number;
+    pruned: number;
+    cutoff: number;
+  }> => {
+    if (args.cron) {
+      await ctx.runMutation(internal.heartbeat.record, { job: "session-breaker-refresh" }).catch(
+        () => {},
+      );
+    }
+    // Prune FIRST: the evidence and the data must be the same window.
+    const prune = await ctx.runMutation(internal.strategyEngine.pruneSessionWindow, {});
+    const res = await ctx.runMutation(internal.strategyEngine.recomputeSessionBreaker, {});
+    return { status: "ok", ...res, pruned: prune.pruned, cutoff: prune.cutoff };
+  },
+});
+
+export interface SessionBreakerBlockedSnapshot {
+  day: string;
+  computedAt: number;
+  /** True when no fresh snapshot existed and the buckets were recomputed now. */
+  stale: boolean;
+  lookbackDays: number;
+  minTrades: number;
+  minProfitR: number;
+  blocked: SessionBreakerBucket[];
+}
+
+/**
+ * The blocked list the LIVE entry path reads. Newest snapshot row when it is
+ * fresh; otherwise the buckets are computed from the ledger right now
+ * (read-only — the refresh cron stays the only writer).
+ */
+export const readSessionBreakerBlocked = internalQuery({
+  args: { now: v.number() },
+  handler: async (ctx, args): Promise<SessionBreakerBlockedSnapshot> => {
+    const row: any = await ctx.db
+      .query("sessionBreakerState")
+      // Day keys are YYYY-MM-DD, so lexicographic desc = newest first.
+      .withIndex("by_day")
+      .order("desc")
+      .first();
+    const fresh =
+      row &&
+      args.now >= row.computedAt &&
+      args.now - row.computedAt <= SESSION_BREAKER_MAX_AGE_MS;
+    if (fresh) {
+      return {
+        day: row.day,
+        computedAt: row.computedAt,
+        stale: false,
+        lookbackDays: row.lookbackDays,
+        minTrades: row.minTrades,
+        minProfitR: row.minProfitR,
+        blocked: (row.buckets as SessionBreakerBucket[]).filter((b) => b.blocked),
+      };
+    }
+    const cfg = await resolveSessionBreakerConfig(ctx);
+    const state = await readSessionBreakerState(ctx, cfg, args.now);
+    return {
+      day: sessionBreakerDayKey(args.now),
+      computedAt: args.now,
+      stale: true,
+      lookbackDays: state.lookbackDays,
+      minTrades: state.minTrades,
+      minProfitR: state.minProfitR,
+      blocked: state.blocked,
+    };
+  },
+});
+
+/** Newest snapshot (panel/diagnostics). Never writes. */
+export const getSessionBreakerState = query({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const row: any = await ctx.db
+      .query("sessionBreakerState")
+      .withIndex("by_day")
+      .order("desc")
+      .first();
+    if (row && now >= row.computedAt && now - row.computedAt <= SESSION_BREAKER_MAX_AGE_MS) {
+      return { ...row, stale: false };
+    }
+    const cfg = await resolveSessionBreakerConfig(ctx);
+    const state = await readSessionBreakerState(ctx, cfg, now);
+    return {
+      day: sessionBreakerDayKey(now),
+      computedAt: now,
+      lookbackDays: state.lookbackDays,
+      minTrades: state.minTrades,
+      minProfitR: state.minProfitR,
+      source: SESSION_BREAKER_SOURCE,
+      buckets: state.buckets,
+      stale: true,
+    };
+  },
+});
+
+/**
+ * PAPER SCAN STATUS (2026-10-21) — the tick's own summary, written back to
+ * the layer2 `paperAccount` doc.
+ *
+ * WHY THIS EXISTS. The panel's paper tile reads `paperAccount.lastScanResult`
+ * and `lastScanTime`, and NOTHING in this engine wrote them: `strategyTick`
+ * returned its summary to the cron and dropped it. The deployment that used
+ * to be live had a writer for it, but that writer is not in this repository,
+ * so the tile froze on its last write (2026-10-21 01:18) and the panel has
+ * since shown a stale scan as if it were current.
+ *
+ * The line is the paper book's only liveness signal in the UI: it is where a
+ * gate drought ("0 entered") and a tripped breaker are visible at a glance.
+ * One patch per tick on a doc that already exists — the cost is noise.
+ */
+export const recordPaperScanStatus = internalMutation({
+  args: {
+    scanned: v.number(),
+    signals: v.number(),
+    entries: v.number(),
+    blocked: v.number(),
+    /** Set for the early-return paths (breaker, lease, stale metrics). */
+    note: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const account: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q: any) => q.eq("name", "layer2"))
+      .first();
+    if (!account) return { ok: false };
+    const now = Date.now();
+    const day = new Date(now).toISOString().slice(0, 10);
+    await ctx.db.patch(account._id, {
+      lastScanTime: now,
+      lastScanResult:
+        args.note ??
+        `${args.scanned} scanned · ${args.signals} signal(s) · ${args.entries} entered · ${args.blocked} blocked`,
+      totalScans: (account.totalScans ?? 0) + 1,
+      scansToday: account.scansDate === day ? (account.scansToday ?? 0) + 1 : 1,
+      scansDate: day,
+    });
+    return { ok: true };
+  },
+});
+
 export const updateConfig = mutation({
   args: {
     book: v.optional(v.union(v.literal("paper"), v.literal("live"))),
@@ -436,6 +810,12 @@ export const updateConfig = mutation({
     liveBreakerEnabled: v.optional(v.boolean()),
     liveBreakerMaxLossStreak: v.optional(v.number()),
     liveBreakerCooldownMin: v.optional(v.number()),
+    // SESSION circuit breaker (2026-10-20, paper book): per (session, side)
+    // buckets over the paper ledger. See src/lib/session-breaker.ts.
+    sessionBreakerEnabled: v.optional(v.boolean()),
+    sessionBreakerLookbackDays: v.optional(v.number()),
+    sessionBreakerMinTrades: v.optional(v.number()),
+    sessionBreakerMinProfitR: v.optional(v.number()),
     // HTF advisor (2026-09-08): 4H divergence/exhaustion veto layer.
     advisorEnabled: v.optional(v.boolean()),
     // 1H advisor layer (2026-09-12): the optional hourly second layer. This
@@ -2014,6 +2394,23 @@ export const strategyTick = action({
     const results: string[] = [];
     let signalCount = 0;
     let entryCount = 0;
+    // PAPER SCAN STATUS (2026-10-21): one patch per tick so the panel's
+    // "last scan" line is the engine's OWN summary. Nothing in this file
+    // used to write it — the tick returned its summary to the cron and
+    // dropped it — so `paperAccount.lastScanResult` froze on the last write
+    // the PREVIOUS deployment made and the panel kept showing a stale scan
+    // as if it were current. A paper book you cannot see is a paper book you
+    // cannot trust: this line is where a gate drought shows up.
+    const recordStatus = (status: {
+      scanned: number;
+      signals: number;
+      entries: number;
+      blocked: number;
+      note?: string;
+    }) =>
+      ctx
+        .runMutation(internal.strategyEngine.recordPaperScanStatus, status)
+        .catch(() => {});
     // Veto journal accumulator: qualified candidates blocked by a gate.
     const vetoes: { pair: string; side: string; reason: string }[] = [];
     // Numeric decision record for candidates this tick does NOT take.
@@ -2080,6 +2477,7 @@ export const strategyTick = action({
       // SYSTEM EVENT (Stage 4, record-only, fail-open): a trip is a fact about
       // the system, not about a trade, and it only lands if the write succeeds.
 
+      await recordStatus({ scanned: 0, signals: 0, entries: 0, blocked: 0, note });
       return {
         status: "circuit-breaker",
         scanned: 0,
@@ -2108,6 +2506,7 @@ export const strategyTick = action({
         "skip: another strategy tick is in flight — lease held (duplicate-entry race prevented)";
 
 
+      await recordStatus({ scanned: 0, signals: 0, entries: 0, blocked: 0, note });
       return {
         status: "skip",
         scanned: 0,
@@ -2131,6 +2530,7 @@ export const strategyTick = action({
       const note = `LAYER 1 METRICS STALE — no pair metrics newer than ${STALE_METRICS_MAX_AGE_MS / 60_000} min; scan skipped (check the marketData cron)`;
 
 
+      await recordStatus({ scanned: 0, signals: 0, entries: 0, blocked: 0, note });
       return {
         status: "stale-metrics",
         scanned: 0,
@@ -2320,6 +2720,14 @@ export const strategyTick = action({
           .catch(() => {});
       }
     }
+
+    // PAPER SCAN STATUS: the tick's own summary, on the panel's paper tile.
+    await recordStatus({
+      scanned: freshMetrics.length,
+      signals: signalCount,
+      entries: entryCount,
+      blocked: vetoes.length,
+    });
 
     // Release the run-guard lease so the next cron fire can proceed. (On a
     // hard crash mid-tick this is skipped; the lease auto-expires after

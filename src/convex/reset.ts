@@ -189,6 +189,15 @@ export const resetBookData = mutation({
           // Return% (the UI subtracts deposits from PnL).
           deposits: undefined,
           lastRefillAt: undefined,
+          // SESSION WINDOW CARRY (2026-10-21): the reset wipes the ledger, so
+          // the carry of the pruned rows goes with it — a fresh book starts at
+          // the start balance with nothing carried.
+          archivedRealizedPnlUsd: undefined,
+          archivedTrades: undefined,
+          archivedWins: undefined,
+          archivedFeesUsd: undefined,
+          archivedR: undefined,
+          archivedUntil: undefined,
           lastScanResult: `Book reset — ${rows.length} trade(s) archived as ${batchId} — awaiting new gates`,
         });
       }

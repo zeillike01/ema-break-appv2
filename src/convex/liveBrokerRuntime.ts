@@ -64,6 +64,11 @@ import { buildTradeEnrichment } from "./paperTrading";
 import { estimateBtcBeta, netBtcBeta, signedBeta, betaCapBlocks, BTC_BETA_FALLBACK } from "../lib/btc-beta";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
 import { resolveConfig, computeLayer2Signal, resolveFundingRate, evaluateChaseGuard, mergePendingSignal, type PendingSignal } from "../lib/layer2-signal";
+import {
+  sessionBreakerBlock,
+  sessionBreakerReason,
+  type SessionBreakerBucket,
+} from "../lib/session-breaker";
 import { computeOrderSize, expectedExitPrice, estimateExit, expectedMarketExitPrice, recordLiveCloseWrite, maxSafeLeverage, dealSidesFor, matchLiveDealVolume, matchPositionEntry, nameExitFromFill, LIVE_TAKER_FEE } from "../lib/live-math";
 import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
 import { computeLiveBreakerState } from "../lib/live-breaker";
@@ -1552,6 +1557,18 @@ async function processPairLive(
   ubiState?: UniverseShadowTick | null,
   lsiState?: LockstepState | null,
   lsi3hState?: LockstepState | null,
+  /**
+   * PAPER-fed session profitability snapshot (2026-10-20), shared by every
+   * pair in the tick. `null`/`undefined` = gate off (fail open).
+   */
+  sessionBreaker?: {
+    day: string;
+    computedAt: number;
+    stale: boolean;
+    minTrades: number;
+    minProfitR: number;
+    blocked: SessionBreakerBucket[];
+  } | null,
 ): Promise<{ pair: string; result: string; entered: boolean; pending?: boolean }> {
   try {
     const lastTime = recentTimes.get(pair);
@@ -1657,6 +1674,17 @@ async function processPairLive(
     if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) {
       await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: "plumbing: session blocked (live)" });
       return { pair, result: `${pair}: ${entrySession} session blocked`, entered: false };
+    }
+
+    // SESSION PROFITABILITY BREAKER (2026-10-20): PAPER measures, LIVE acts.
+    // A (session, side) bucket whose paper record is not profitable refuses
+    // live entries. Gated on the SAME `entrySession` the live trade would be
+    // tagged with, and checked before the per-pair MEXC reads below. Fails
+    // OPEN when the snapshot is missing/disabled (sessionBreaker = null).
+    const sessionBlock = sessionBreakerBlock(sessionBreaker as any, entrySession, signal.side);
+    if (sessionBlock) {
+      await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `session breaker: ${sessionBlock.session} ${sessionBlock.side} ${sessionBlock.sumR.toFixed(2)}R over ${sessionBlock.trades} trades` });
+      return { pair, result: `${pair}: ${signal.side} blocked — ${sessionBreakerReason(sessionBlock)}`, entered: false };
     }
     if(cfg.advisorEnabled){const threshold=signal.side==="LONG"?cfg.advisorLongThreshold:cfg.advisorShortThreshold,veto=advisorVetoForMode(advisorMap?.[pair],advisorMap?.BTC,signal.side,threshold,(cfg as any).advisorMode??"both");if(veto.status==="veto"){return{pair,result:`${pair}: ${signal.side} blocked — HTF advisor veto (${veto.votes}/${threshold})`,entered:false};}}
     if((cfg as any).advisor1hEnabled){const threshold=signal.side==="LONG"?((cfg as any).advisor1hLongThreshold??cfg.advisorLongThreshold):((cfg as any).advisor1hShortThreshold??cfg.advisorShortThreshold),veto=advisorVetoForMode(advisor1hMap?.[pair],advisor1hMap?.BTC,signal.side,threshold,(cfg as any).advisor1hMode??(cfg as any).advisorMode??"both");if(veto.status==="veto"){return{pair,result:`${pair}: ${signal.side} blocked — 1H advisor veto (${veto.votes}/${threshold})`,entered:false};}}
@@ -2218,6 +2246,17 @@ export const liveEntryTick = action({
         }
       }
 
+      // SESSION PROFITABILITY SNAPSHOT (2026-10-20): ONE read per tick, shared
+      // by every pair. Armed by the LIVE row's `sessionBreakerEnabled`; the
+      // buckets/thresholds come from the PAPER ledger (source = "paper").
+      // Fail open on a read error — a performance filter must not black out
+      // the book on a database hiccup.
+      const sessionBreaker = cfg.sessionBreakerEnabled
+        ? await ctx
+            .runQuery(internal.strategyEngine.readSessionBreakerBlocked, { now })
+            .catch(() => null)
+        : null;
+
       const allMetrics: any[] = await ctx.runQuery(api.strategyEngine.getAllStrategyStates);
       const freshMetrics = allMetrics.filter((m: any) => now - m.fetchedAt < STALE_METRICS_MAX_AGE_MS);
 
@@ -2464,6 +2503,7 @@ export const liveEntryTick = action({
               ubiState,
               undefined,
               undefined,
+              sessionBreaker,
             ),
           ),
         );

@@ -22,6 +22,13 @@ import { api, internal } from "./_generated/api";
 import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { latestTradeTimeByCoin, bookSeedBalance } from "../lib/trade-utils";
+// Session-window carry (2026-10-21): the P&L of rows that aged out of the
+// 14-day measurement window. See src/lib/session-breaker.ts.
+import {
+  emptySessionWindowCarry,
+  statsWithCarry,
+  type SessionWindowCarry,
+} from "../lib/session-breaker";
 import { duplicateRejection } from "../lib/strategy-utils";
 // Shared pure analytics (excursion profile etc.) so paper and live compute the
 // identical number from identical bars — see src/lib/trade-analytics.ts.
@@ -553,12 +560,16 @@ async function recomputeBookStats(ctx: MutationCtx, book: string) {
     realizedPnl += pnl;
     totalFeesUsd += t.totalFeesUsd ?? 0;
   }
+  // SESSION WINDOW CARRY (2026-10-21): the ledger only holds the CURRENT
+  // measurement window — rows that aged out were pruned
+  // (strategyEngine.pruneSessionWindow). Their result lives on the book's
+  // account as a carry, so counters rebuilt from what is left stay ALL-TIME.
   const payload = {
     book,
-    closedCount: closed.length,
-    wins,
-    realizedPnl,
-    totalFeesUsd,
+    ...statsWithCarry(
+      { closedCount: closed.length, wins, realizedPnl, totalFeesUsd },
+      await readSessionWindowCarry(ctx, book),
+    ),
     updatedAt: Date.now(),
   };
   const doc = await ctx.db
@@ -567,6 +578,78 @@ async function recomputeBookStats(ctx: MutationCtx, book: string) {
     .first();
   if (doc) await ctx.db.patch(doc._id, payload);
   else await ctx.db.insert("bookStats", payload);
+}
+
+/**
+ * The pruned-window carry of a book (zero for books that are never pruned).
+ *
+ * The carry lives on the book's `paperAccount` row (see the schema note) and
+ * holds the realized result of the closes that aged out of the measurement
+ * window. Read by every path that rebuilds a lifetime number from the ledger.
+ */
+export async function readSessionWindowCarry(
+  ctx: { db: any },
+  book: string,
+): Promise<SessionWindowCarry> {
+  const acc: any = await ctx.db
+    .query("paperAccount")
+    .withIndex("by_name", (q: any) => q.eq("name", book))
+    .first();
+  if (!acc) return emptySessionWindowCarry();
+  return {
+    trades: acc.archivedTrades ?? 0,
+    wins: acc.archivedWins ?? 0,
+    realizedPnlUsd: acc.archivedRealizedPnlUsd ?? 0,
+    totalFeesUsd: acc.archivedFeesUsd ?? 0,
+    realizedR: acc.archivedR ?? 0,
+    oldestExitTime: null,
+    newestExitTime: acc.archivedUntil ?? null,
+  };
+}
+
+/**
+ * Fold a BATCH of closed rows into (or out of) the running counters in ONE
+ * patch.
+ *
+ * `foldBookStats` is per-row, which is right for the close path (one row) and
+ * wrong for a prune (hundreds of rows = hundreds of writes against the same
+ * doc). direction = -1 when the rows are being REMOVED from the ledger, so the
+ * lifetime totals stay exactly where they were.
+ */
+export async function foldBookStatsBatch(
+  ctx: MutationCtx,
+  book: string,
+  rows: Array<{ pnlUsd?: number | null; totalFeesUsd?: number | null }>,
+  direction: 1 | -1,
+): Promise<void> {
+  if (rows.length === 0) return;
+  const doc = await ctx.db
+    .query("bookStats")
+    .withIndex("by_book", (q) => q.eq("book", book))
+    .first();
+  if (!doc) {
+    // The doc is missing: rebuild it from the ledger. The rows being folded
+    // are still IN the ledger at this point, so the rebuild already counts
+    // them and the fold below removes them.
+    await recomputeBookStats(ctx, book);
+    return;
+  }
+  let wins = 0;
+  let realizedPnl = 0;
+  let totalFeesUsd = 0;
+  for (const row of rows) {
+    const pnl = row.pnlUsd ?? 0;
+    if (pnl > 0) wins++;
+    realizedPnl += pnl;
+    totalFeesUsd += row.totalFeesUsd ?? 0;
+  }
+  await ctx.db.patch(doc._id, {
+    closedCount: Math.max(0, (doc.closedCount ?? 0) + rows.length * direction),
+    wins: Math.max(0, (doc.wins ?? 0) + wins * direction),
+    realizedPnl: (doc.realizedPnl ?? 0) + realizedPnl * direction,
+    totalFeesUsd: (doc.totalFeesUsd ?? 0) + totalFeesUsd * direction,
+    updatedAt: Date.now(),
+  });
 }
 
 /**
@@ -999,10 +1082,16 @@ export const restoreLayer2Balance = mutation({
         q.eq("book", "layer2").eq("status", "closed"),
       )
       .collect();
-    const ledgerBalance = bookSeedBalance(
-      START_BALANCE,
-      closed.filter((t) => t.status === "closed"),
-    );
+    // SESSION WINDOW CARRY (2026-10-21): the ledger holds only the current
+    // measurement window, so the carry of the rows that aged out is added
+    // back — the balance this restores is the SAME balance the book has, not
+    // a number that forgets everything older than 14 days.
+    const carry = await readSessionWindowCarry(ctx, "layer2");
+    const ledgerBalance =
+      bookSeedBalance(
+        START_BALANCE,
+        closed.filter((t) => t.status === "closed"),
+      ) + carry.realizedPnlUsd;
     const delta = ledgerBalance - acc.balance;
     if (Math.abs(delta) < 0.005) {
       return {

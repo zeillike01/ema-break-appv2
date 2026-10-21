@@ -200,6 +200,20 @@ export interface StrategyConfig {
   liveBreakerEnabled: boolean;
   liveBreakerMaxLossStreak: number;
   liveBreakerCooldownMin: number;
+  // SESSION PROFITABILITY BREAKER (2026-10-20): paper measures, LIVE enforces.
+  // The paper ledger is bucketed by (session, side) over the lookback window;
+  // a bucket with at least `sessionBreakerMinTrades` closes is closed to LIVE
+  // entries while its realized R is <= `sessionBreakerMinProfitR` (0 = "must
+  // be profitable"). Paper itself is never blocked — it is the sensor that
+  // keeps producing the evidence a bucket needs to re-open. Thresholds live in
+  // the PAPER row (the source), while `sessionBreakerEnabled` is read from the
+  // LIVE row to arm/enforce the gate. `sessionBreakerSource` is deliberately
+  // NOT a knob — it is the paper ledger by definition. Pure logic:
+  // src/lib/session-breaker.ts.
+  sessionBreakerEnabled: boolean;
+  sessionBreakerLookbackDays: number;
+  sessionBreakerMinTrades: number;
+  sessionBreakerMinProfitR: number;
   // HTF ADVISOR (2026-09-08, default ON): 4H divergence + volume-
   // exhaustion veto layer IN FRONT of entries. Pure logic lives in
   // src/lib/htf-advisor.ts; a pair's 4H state is computed by the advisor
@@ -542,6 +556,14 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   liveBreakerEnabled: true,
   liveBreakerMaxLossStreak: 3,
   liveBreakerCooldownMin: 720,
+  // Session profitability defaults (2026-10-20): 14-day lookback, judge a
+  // bucket after 10 closes, require it to be strictly profitable (R > 0) for
+  // live entries. Shipped ON; every threshold is exposed so the panel can
+  // loosen it without a deploy.
+  sessionBreakerEnabled: true,
+  sessionBreakerLookbackDays: 14,
+  sessionBreakerMinTrades: 10,
+  sessionBreakerMinProfitR: 0,
   // HTF advisor defaults. DEMOTED 2026-10-06 (ADVISOR_REPRICE_JOURNAL §3):
   // the 6-month reprice deleted +104R of winners at paired-day t=−0.62, so
   // both books default TAG-ONLY via getConfig in strategyEngine.ts when the
@@ -729,6 +751,17 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       c.liveBreakerMaxLossStreak ?? DEFAULT_CONFIG.liveBreakerMaxLossStreak,
     liveBreakerCooldownMin:
       c.liveBreakerCooldownMin ?? DEFAULT_CONFIG.liveBreakerCooldownMin,
+    // Session profitability breaker: numeric knobs pass through so an
+    // operator can tune the window/sample/profit floor from the panel;
+    // `enabled` resolves like every other switch (stored value wins).
+    sessionBreakerEnabled:
+      c.sessionBreakerEnabled ?? DEFAULT_CONFIG.sessionBreakerEnabled,
+    sessionBreakerLookbackDays:
+      c.sessionBreakerLookbackDays ?? DEFAULT_CONFIG.sessionBreakerLookbackDays,
+    sessionBreakerMinTrades:
+      c.sessionBreakerMinTrades ?? DEFAULT_CONFIG.sessionBreakerMinTrades,
+    sessionBreakerMinProfitR:
+      c.sessionBreakerMinProfitR ?? DEFAULT_CONFIG.sessionBreakerMinProfitR,
     advisorEnabled: c.advisorEnabled ?? DEFAULT_CONFIG.advisorEnabled,
     advisorMode: c.advisorMode ?? DEFAULT_CONFIG.advisorMode,
     advisorVetoThreshold: c.advisorVetoThreshold ?? DEFAULT_CONFIG.advisorVetoThreshold,

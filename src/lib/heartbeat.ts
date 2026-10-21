@@ -216,6 +216,19 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     consequence: "short entries stop filling and open positions stop exiting",
     failOpen: false,
   },
+  {
+    job: "session-breaker-refresh",
+    label: "Session profitability snapshot (paper → live)",
+    book: "live",
+    everyMin: 720,
+    // 15h: two 12h fires plus jitter. On a miss the live entry path recomputes
+    // the buckets from the paper ledger, so the gate is never blind — only
+    // un-snapshotted. Warning is about the record, not a silent pass-through.
+    staleAfterMin: 900,
+    consequence:
+      "the paper→live session snapshot stops refreshing; live entries fall back to a per-tick recompute",
+    failOpen: false,
+  },
 ];
 
 const BY_JOB = new Map(HEARTBEAT_JOBS.map((j) => [j.job, j]));

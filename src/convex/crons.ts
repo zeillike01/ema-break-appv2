@@ -222,6 +222,22 @@ if (CRONS_ENABLED) {
     {},
   );
 
+  // ── SESSION PROFITABILITY BREAKER (2026-10-20) ──
+  // TWICE DAILY at 00:20 and 12:20 UTC. The paper ledger is bucketed by
+  // (session, side) and the snapshot is what the LIVE entry path reads; the
+  // paper book itself is never blocked (it is the sensor that keeps producing
+  // the evidence). :20 sits after the :15 Layer 1 tick and clear of the
+  // :03/:18/:33/:48 entry cluster. A missed fire degrades to a per-tick
+  // recompute in readSessionBreakerBlocked, never to a blind gate — which is
+  // also why this is an action: the heartbeat recorder is an internal mutation
+  // and the stamp must mean "the scheduler fired".
+  crons.cron(
+    "session-breaker-refresh",
+    "20 0,12 * * *",
+    internal.strategyEngine.sessionBreakerRefreshTick,
+    { cron: true },
+  );
+
   // ── HTF ADVISOR (2026-09-08) ──
   // 4H divergence / volume-exhaustion layer read by strategyTick. Bar-
   // ALIGNED to the 4H close (1 min after 00/04/08/12/16/20 UTC) — every

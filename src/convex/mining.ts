@@ -27,6 +27,9 @@ import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import { bookSeedBalance } from "../lib/trade-utils";
+// Session-window carry (2026-10-21) — the P&L of rows pruned out of the
+// 14-day measurement window, read from the book's account.
+import { readSessionWindowCarry } from "./paperTrading";
 // MEXC reads go through the Node relay: this file is default-runtime and the
 // WAF 403s direct fetches here (see marketRelay.ts).
 import { relayKlines } from "./marketFetch";
@@ -214,7 +217,12 @@ export const reconcileBalances = mutation({
         (t: any) => (t.book ?? "main") === book && t.status === "closed",
       );
       const closedPnl = closedTrades.reduce((s: number, t: any) => s + (t.pnlUsd ?? 0), 0);
-      const correct = (acc.startBalance ?? 150) + closedPnl;
+      // SESSION WINDOW CARRY (2026-10-21): rows that aged out of the 14-day
+      // measurement window were pruned from the ledger, so their P&L lives on
+      // the account as a carry. Without it this reconcile would "restore" a
+      // balance that forgets every close older than the window.
+      const carry = await readSessionWindowCarry(ctx, book);
+      const correct = (acc.startBalance ?? 150) + carry.realizedPnlUsd + closedPnl;
       results[book] = { before: +(acc.balance ?? 0).toFixed(2), after: +correct.toFixed(2), closedPnl: +closedPnl.toFixed(2) };
       if (Math.abs((acc.balance ?? 0) - correct) > 0.005) {
         await ctx.db.patch(acc._id, { balance: correct });
