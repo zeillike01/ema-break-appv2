@@ -6,6 +6,7 @@
 import type { Kline } from "../types";
 import { htfTrendFromCloses, htfTrendRawFromCloses } from "../layer2-signal";
 import { toMexcSymbol, fromMexcSymbol } from "../tracked-pairs";
+import { pacedFetch } from "./rate-gate";
 
 const MEXC_BASE = "https://contract.mexc.com";
 const MEXC_V3_BASE = "https://api.mexc.com";
@@ -35,7 +36,7 @@ async function fetchJsonRetry(url: string, retries = 4): Promise<any> {
   for (let attempt = 0; attempt < retries; attempt++) {
     let res: Response;
     try {
-      res = await fetch(url);
+      res = await pacedFetch(url);
     } catch (e) {
       lastErr = e;
       await sleep(400 * (attempt + 1));
@@ -211,7 +212,7 @@ export async function fetchHtfTrend4h(
 
 /** Fetch current price from MEXC futures ticker. */
 export async function fetchTickerPrice(coin: string): Promise<number> {
-  const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(coin)}`);
+  const res = await pacedFetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(coin)}`);
   if (!res.ok) return 0;
   const json = (await res.json()) as any;
   return Number(json?.data?.lastPrice ?? 0);
@@ -219,7 +220,7 @@ export async function fetchTickerPrice(coin: string): Promise<number> {
 
 /** Fetch ticker with both price and 24h volume. */
 export async function fetchTicker(coin: string): Promise<{ last: number; volume24: number }> {
-  const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(coin)}`);
+  const res = await pacedFetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(coin)}`);
   if (!res.ok) return { last: 0, volume24: 0 };
   const json = (await res.json()) as any;
   return {
@@ -244,7 +245,7 @@ export async function fetchTickerRaw(coin: string): Promise<{
   fundingRate: number | null;
   holdVol: number | null;
 }> {
-  const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(coin)}`);
+  const res = await pacedFetch(`${MEXC_BASE}/api/v1/contract/ticker?symbol=${toMexcSymbol(coin)}`);
   const json = res.ok ? ((await res.json()) as any) : null;
   const d = json?.data;
   const num = (value: any): number | null =>
@@ -271,7 +272,7 @@ export async function fetchAllTickers(): Promise<
   Map<string, { last: number; volume24: number; holdVol?: number }>
 > {
   const out = new Map<string, { last: number; volume24: number; holdVol?: number }>();
-  const res = await fetch(`${MEXC_BASE}/api/v1/contract/ticker`);
+  const res = await pacedFetch(`${MEXC_BASE}/api/v1/contract/ticker`);
   if (!res.ok) return out;
   const json = (await res.json()) as any;
   const rows: any[] = json?.data ?? [];
@@ -323,7 +324,7 @@ export async function fetchRecentTrades(coin: string): Promise<{
   } catch {
     // fall through to v3
   }
-  const res = await fetch(`${MEXC_V3_BASE}/api/v3/trades?symbol=${toMexcSymbol(coin).replace("_USDT", "")}&limit=500`);
+  const res = await pacedFetch(`${MEXC_V3_BASE}/api/v3/trades?symbol=${toMexcSymbol(coin).replace("_USDT", "")}&limit=500`);
   if (!res.ok) return [];
   const raw = (await res.json()) as any[];
   return raw.map((t: any) => ({
@@ -376,7 +377,7 @@ export async function fetchFundingRateWithStatus(
   coin: string,
 ): Promise<{ rate: number; ok: boolean }> {
   try {
-    const res = await fetch(`${MEXC_BASE}/api/v1/contract/funding_rate/${toMexcSymbol(coin)}`);
+    const res = await pacedFetch(`${MEXC_BASE}/api/v1/contract/funding_rate/${toMexcSymbol(coin)}`);
     if (!res.ok) return { rate: 0, ok: false };
     const raw = (await res.json()) as any;
     const value = Number(raw?.data?.fundingRate);
@@ -465,7 +466,7 @@ export function fundingRateAtEntry(
 /** Fetch contract size from MEXC futures. */
 export async function fetchContractSize(coin: string): Promise<number> {
   try {
-    const res = await fetch(`${MEXC_BASE}/api/v1/contract/detail?symbol=${toMexcSymbol(coin)}`);
+    const res = await pacedFetch(`${MEXC_BASE}/api/v1/contract/detail?symbol=${toMexcSymbol(coin)}`);
     if (!res.ok) return 1;
     const json = (await res.json()) as any;
     return Number(json?.data?.contSize ?? 1);

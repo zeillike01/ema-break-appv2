@@ -2215,7 +2215,16 @@ export const liveEntryTick = action({
     const account: any = await ctx.runMutation(api.liveEngine.ensureLiveAccount, {});
     const now = Date.now();
     if (!account.enabled) {
-
+      // VISIBLE PAUSE (2026-10-21 audit): this branch used to write NOTHING, so
+      // a stopped bot was indistinguishable from a dead tick — the Live page
+      // kept rendering the last armed scan's summary (observed: "27 scanned"
+      // frozen at 12:18 while every tick from 12:33 on was a healthy pause).
+      await ctx
+        .runMutation(api.liveEngine.setLiveMeta, {
+          lastScanAt: now,
+          lastScanResult: "BOT STOPPED — no entry scan (liveAccount.enabled = false)",
+        })
+        .catch(() => {});
       return { status: "paused", scanned: 0, entries: 0, results: ["live bot is stopped — no entry scan"] };
     }
     if (!creds()) {
@@ -2566,7 +2575,12 @@ export const liveEntryTick = action({
           if (pass.label === "last" && cap.used >= cap.max) break;
           const batch = pass.list.slice(b, b + PARALLEL_BATCH_SIZE);
 
-          const out = await Promise.all(
+          // PER-PAIR ISOLATION (2026-10-21 audit): allSettled, not all. A single
+          // throttled MEXC kline fetch used to reject the batch and kill the
+          // whole action before setLiveMeta — one bad pair cost the entire
+          // 15-minute entry slot silently (measured on the 12:33Z tick, after
+          // the universe grew to 40 pairs).
+          const settled = await Promise.allSettled(
             batch.map((m: any) =>
               processPairLive(
                 ctx,
@@ -2593,6 +2607,14 @@ export const liveEntryTick = action({
               ),
             ),
           );
+          const out = settled.map((s: any, i: number) => {
+            if (s.status === "fulfilled") return s.value;
+            const msg = s.reason?.message ?? String(s.reason);
+            errors.count += 1;
+            if (errors.messages.length < 3) errors.messages.push(msg);
+            errors.log.push({ time: now, pair: batch[i].pair, message: msg });
+            return { pair: batch[i].pair, result: `${batch[i].pair}: ERROR ${msg}`, entered: false };
+          });
           for (let i = 0; i < out.length; i++) {
             const r = out[i]!;
             results.push(r.result);
@@ -2623,6 +2645,21 @@ export const liveEntryTick = action({
         entryErrors: errors.log.length ? errors.log : undefined,
       });
       return { status: "ok", scanned: freshMetrics.length, entries: entryCount, results };
+    } catch (e: any) {
+      // VISIBLE FAILURE (2026-10-21 audit): before this, an exception anywhere
+      // before the summary write killed the whole 15-minute entry slot with no
+      // trace at all — the heartbeat still showed a run, the account doc kept
+      // the previous tick's summary, and no error row existed (measured on the
+      // 12:33Z and 12:48Z ticks). Record the reason where the UI already reads
+      // diagnostics, then rethrow so it still shows up in the deployment log.
+      const msg = e?.message ?? String(e);
+      await ctx
+        .runMutation(api.liveEngine.setLiveMeta, {
+          lastScanAt: now,
+          lastScanResult: `TICK FAILED — ${msg.slice(0, 300)}`,
+        })
+        .catch(() => {});
+      throw e;
     } finally {
       await ctx.runMutation(api.liveEngine.releaseLiveTickLock, {}).catch(() => {});
     }

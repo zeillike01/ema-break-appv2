@@ -22,6 +22,7 @@ import { ArchiveControls } from "@/components/ArchiveControls";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { EngineHeartbeat } from "@/components/EngineHeartbeat";
 import { CoinPriorityStrip } from "@/components/CoinPriorityStrip";
+import { LiveLedgerReset } from "@/components/LiveLedgerReset";
 import { LiveAdvancedView } from "@/components/LiveAdvancedView";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { cn } from "@/lib/utils";
@@ -732,6 +733,15 @@ export default function Live() {
             </>
           )}
         </GlassCard>
+
+        {/* ── Live book history: the guarded "delete all live history" control.
+             Server-side guards are in reset.ts; the card only mirrors them. ── */}
+        <LiveLedgerReset
+          armed={enabled}
+          openCount={openTrades.length}
+          closedStored={closedTrades.length}
+          allTimeClosed={netStats}
+        />
 
         {/* ── Live advanced data (on-demand — mounted only while expanded, so
              the whole-live-ledger read exists only when this panel is open) ── */}

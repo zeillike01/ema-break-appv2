@@ -19,6 +19,11 @@ class MockQuery {
     return [];
   }
 
+  async take(_n: number) {
+    this.queriedTables.push(this.table);
+    return [];
+  }
+
   async first() {
     this.queriedTables.push(this.table);
     return null;
@@ -46,5 +51,154 @@ describe("resetBookData", () => {
 
     expect(result.paper?.archivedTrades).toBe(0);
     expect(queriedTables).not.toContain("strategySignals");
+  });
+});
+
+/**
+ * The Live page's reset control calls `paper: false, live: true`. These cover
+ * the two guards that keep it from orphaning a real exchange position, and the
+ * archive-before-delete contract the UI's toast promises.
+ */
+function makeLiveCtx(tables: Record<string, any[]>) {
+  const queried: string[] = [];
+  const inserted: Array<{ table: string; doc: any }> = [];
+  const deleted: string[] = [];
+  const patched: Array<{ id: string; patch: any }> = [];
+
+  const db = {
+    query(name: string) {
+      queried.push(name);
+      const docs = tables[name] ?? [];
+      // The reset filters open rows through by_status_entryTime and the account
+      // through by_name; honour that predicate so the guards are really tested.
+      let matches: (d: any) => boolean = () => true;
+      const chain: any = {
+        withIndex(_index: string, range?: (q: any) => any) {
+          range?.({
+            eq(key: string, value: any) {
+              const prev = matches;
+              matches = (d: any) => prev(d) && d[key] === value;
+              return chain;
+            },
+          });
+          return chain;
+        },
+        order() {
+          return chain;
+        },
+        async collect() {
+          return docs.filter(matches);
+        },
+        async take(n: number) {
+          return docs.filter(matches).slice(0, n);
+        },
+        async first() {
+          return docs.filter(matches)[0] ?? null;
+        },
+      };
+      return chain;
+    },
+    async insert(table: string, doc: any) {
+      inserted.push({ table, doc });
+      return "new-id";
+    },
+    async delete(id: string) {
+      deleted.push(id);
+    },
+    async patch(id: string, patch: any) {
+      patched.push({ id, patch });
+    },
+  };
+
+  return { ctx: { db } as any, queried, inserted, deleted, patched };
+}
+
+describe("resetBookData — live book (the Live page reset button)", () => {
+  it("archives then wipes every live trade, leaving the paper books untouched", async () => {
+    const t = makeLiveCtx({
+      liveAccount: [{ _id: "acc1", name: "live", enabled: false, totalEntries: 9 }],
+      liveTrades: [
+        { _id: "t1", status: "closed", pnlUsd: 1.5 },
+        { _id: "t2", status: "closed", pnlUsd: -1 },
+      ],
+      liveStats: [{ _id: "s1", closedCount: 2, wins: 1 }],
+    });
+
+    const r = await (resetBookData as any)._handler(t.ctx, {
+      paper: false,
+      live: true,
+      includeSignalLog: false,
+      reason: "test",
+    });
+
+    expect(r.live).toMatchObject({ archivedTrades: 2, statsReset: true, accountReset: true });
+    const archive = t.inserted.find((i) => i.table === "liveLedgerArchive");
+    expect(archive?.doc.tradeCount).toBe(2);
+    expect(archive?.doc.trades).toHaveLength(2);
+    expect(archive?.doc.reason).toBe("test");
+    expect(t.deleted.sort()).toEqual(["s1", "t1", "t2"]);
+    expect(t.patched).toHaveLength(1);
+    expect(t.patched[0].patch).toMatchObject({
+      totalEntries: 0,
+      totalCloses: 0,
+      totalEntryErrors: 0,
+      lastSignalTimes: undefined,
+      pendingSignals: undefined,
+    });
+    // The live control must never reach a paper table.
+    expect(t.queried).not.toContain("paperTrades");
+    expect(t.queried).not.toContain("paperAccount");
+    expect(t.queried).not.toContain("strategySignals");
+    expect(t.inserted.some((i) => i.table === "paperLedgerArchive")).toBe(false);
+  });
+
+  it("refuses while the bot is armed — nothing is archived or deleted", async () => {
+    const t = makeLiveCtx({
+      liveAccount: [{ _id: "acc1", name: "live", enabled: true }],
+      liveTrades: [{ _id: "t1", status: "open" }],
+      liveStats: [{ _id: "s1" }],
+    });
+
+    const r = await (resetBookData as any)._handler(t.ctx, { paper: false, live: true });
+
+    expect(r.live.skipped).toMatch(/ARMED/);
+    expect(r.live.archivedTrades).toBe(0);
+    expect(t.inserted).toHaveLength(0);
+    expect(t.deleted).toHaveLength(0);
+    expect(t.patched).toHaveLength(0);
+  });
+
+  it("refuses while a real position is still open — a stopped bot still manages it", async () => {
+    const t = makeLiveCtx({
+      liveAccount: [{ _id: "acc1", name: "live", enabled: false }],
+      liveTrades: [
+        { _id: "open1", status: "open" },
+        { _id: "closed1", status: "closed" },
+      ],
+      liveStats: [{ _id: "s1" }],
+    });
+
+    const r = await (resetBookData as any)._handler(t.ctx, { paper: false, live: true });
+
+    expect(r.live.skipped).toMatch(/OPEN/);
+    expect(t.inserted).toHaveLength(0);
+    expect(t.deleted).toHaveLength(0);
+    // The guard is read off the open rows, not the whole ledger.
+    expect(t.queried).toContain("liveTrades");
+  });
+
+  it("is a no-op wipe on an empty book (no archive doc for zero rows)", async () => {
+    const t = makeLiveCtx({
+      liveAccount: [{ _id: "acc1", name: "live", enabled: false }],
+      liveTrades: [],
+      liveStats: [],
+    });
+
+    const r = await (resetBookData as any)._handler(t.ctx, { paper: false, live: true });
+
+    expect(r.live).toMatchObject({ archivedTrades: 0, statsReset: false, accountReset: true });
+    expect(t.inserted).toHaveLength(0);
+    expect(t.deleted).toHaveLength(0);
+    expect(t.patched).toHaveLength(1);
   });
 });

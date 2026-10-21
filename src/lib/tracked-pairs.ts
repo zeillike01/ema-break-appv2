@@ -65,6 +65,19 @@
  * 2026-03→09 tail — which is precisely why era labs must stay on
  * SEP11_25_SNAPSHOT (a live-list alias would rewrite every parity anchor).
  * Expect wide spreads while these listings mature.
+ *
+ * On 2026-10-21 TEN PUMP/VIRTUAL-twins added (30 → 40 total) — user request: pairs
+ * whose chart movement character matches PUMP + VIRTUAL, all with MEXC
+ * maxLeverage ≥ 50 (so 30x is available with headroom) and ≥ $7M 24h flow:
+ *   NEAR, QNT, UNI, HBAR, MUU, FIL, DASH, FET, LIT, PENGU.
+ * Measured from the live MEXC contract list + 500 closed 15m bars per symbol
+ * (2026-10-16 → 10-21). PUMP reference: ATR% 0.961, ER10 0.338, tail 7.08.
+ * VIRTUAL reference: ATR% 0.493, ER10 0.312, tail 5.66. Every addition lands
+ * inside that band (ATR% 0.51–0.89, ER10 0.30–0.35, tail 5.2–6.9) with 15m
+ * return correlation 0.55–0.86 to at least one of the two. Full table and the
+ * VERIFICATION block: TRACKED_PAIRS_JOURNAL.md (2026-10-21 section).
+ * FIL is tracked under its advertised ticker, so it needs an alias
+ * (FILECOIN_USDT) — everything else resolves as `${coin}_USDT`.
  */
 export const LAYER1_PAIRS: string[] = [
   "BTC", "ETH",
@@ -80,6 +93,9 @@ export const LAYER1_PAIRS: string[] = [
   // and ATR% in SUI's band, each with ≥$6M 24h flow. Measured from the live
   // MEXC ticker list; see the probe note in the header.
   "VIRTUAL", "SHIB", "FARTCOIN",
+  // PUMP/VIRTUAL-twins (2026-10-21, user request) — see the header note for the
+  // measured band. Ordered by 24h flow at the time of the probe.
+  "NEAR", "QNT", "UNI", "HBAR", "MUU", "FIL", "DASH", "FET", "LIT", "PENGU",
   // 2026-09-26: the non-crypto bloc (USOIL/XAU/TESLA added 09-15; SPCX/NVDA/XAG
   // added 09-16) was REMOVED at the user's request. It measurably shifted UBI
   // (median 0.076/bucket, gate-state flips in 3.5% of buckets) and SPCX bled
@@ -105,6 +121,8 @@ export const SEP11_25_SNAPSHOT: readonly string[] = [
 /** Coin -> MEXC futures symbol when it differs from `${coin}_USDT`. */
 export const MEXC_SYMBOL_ALIASES: Record<string, string> = {
   PUMP: "PUMPFUN_USDT",
+  // 2026-10-21: MEXC lists Filecoin's perp as FILECOIN_USDT, not FIL_USDT.
+  FIL: "FILECOIN_USDT",
   // Tokenized stock/metal perps REMOVED 2026-09-26 (their aliases stayed
   // accurate while listed; the pairs are no longer tracked).
 };

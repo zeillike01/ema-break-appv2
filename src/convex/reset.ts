@@ -42,13 +42,19 @@
  *        new window, which is exactly the row the new gates are judged from.
  *
  *   LIVE
- *     5. Same shape, but REFUSES to run while liveAccount.enabled is true.
- *        Deleting a real-money ledger while the bot is armed would bury open
- *        exchange positions (the engine would forget them and could re-enter),
- *        so the guard is deliberate: stop live in the UI, then reset. When it
- *        does run, liveTrades + liveStats are archived to liveLedgerArchive
- *        and the account's trade counters and per-pair signal state are
- *        zeroed. `enabled`, leverage, risk% and the balance snapshots survive.
+ *     5. Same shape, but REFUSES to run while liveAccount.enabled is true AND
+ *        while any liveTrades row is still open. Deleting a real-money ledger
+ *        while the bot is armed — or while a real exchange position is still
+ *        live — would bury it (the engine would forget the position, stop
+ *        managing its SL/TP and could re-enter the same setup), so both guards
+ *        are deliberate: stop live and close/reconcile the position first.
+ *        When it does run, liveTrades + liveStats are archived to
+ *        liveLedgerArchive and the account's trade counters and per-pair
+ *        signal state are zeroed. `enabled`, leverage, risk% and the balance
+ *        snapshots survive.
+ *
+ *        The Live page's "reset live book" button calls exactly this branch
+ *        (`paper: false, live: true`) — see src/components/LiveLedgerReset.tsx.
  *
  * NOT TOUCHED: strategyConfig (your gates), every other table, and — unless
  * `includeSignalLog` is passed — the strategySignals decision log. The log is
@@ -86,6 +92,28 @@ export const getLatestPaperArchive = query({
       purgedAt: doc.purgedAt,
       batchId: doc.batchId,
       partCount: doc.partCount,
+      tradeCount: doc.tradeCount,
+      reason: doc.reason ?? null,
+    };
+  },
+});
+
+/**
+ * The most recent LIVE book reset (for the Live page's reset card). Mirrors
+ * getLatestPaperArchive: ONE doc off the by_purgedAt index, never the archive
+ * bodies — proves the wipe archived the ledger first and dates the new window.
+ */
+export const getLatestLiveArchive = query({
+  args: {},
+  handler: async (ctx) => {
+    const doc = await ctx.db
+      .query("liveLedgerArchive")
+      .withIndex("by_purgedAt")
+      .order("desc")
+      .first();
+    if (!doc) return null;
+    return {
+      purgedAt: doc.purgedAt,
       tradeCount: doc.tradeCount,
       reason: doc.reason ?? null,
     };
@@ -237,6 +265,14 @@ export const resetBookData = mutation({
         .withIndex("by_name", (q) => q.eq("name", "live"))
         .first();
 
+      // A real position the engine still manages must never be deleted out
+      // from under the exchange (see the header note). Counted, not collected:
+      // the cap is <= 20, so a bounded read is enough to prove the guard.
+      const openTrades = await ctx.db
+        .query("liveTrades")
+        .withIndex("by_status_entryTime", (q) => q.eq("status", "open"))
+        .take(20);
+
       if (acc?.enabled) {
         // Refuse rather than bury open positions (see the header note).
         result.live = {
@@ -245,6 +281,13 @@ export const resetBookData = mutation({
           accountReset: false,
           skipped:
             "live is ARMED (liveAccount.enabled) — stop live first, then re-run",
+        };
+      } else if (openTrades.length > 0) {
+        result.live = {
+          archivedTrades: 0,
+          statsReset: false,
+          accountReset: false,
+          skipped: `${openTrades.length} live position(s) are still OPEN — close or reconcile them first; deleting the ledger would orphan a real exchange position`,
         };
       } else {
         const trades = await ctx.db.query("liveTrades").collect();
