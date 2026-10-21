@@ -12,14 +12,14 @@ import { useQuery, useMutation, useAction } from "convex/react";
 import { createPortal } from "react-dom";
 import { LAYER1_PAIRS } from "@/lib/tracked-pairs";
 import { api } from "@/convex/_generated/api";
-import { useState, useEffect } from "react";
+import { useState, useEffect, Fragment } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { GlassCard } from "@/components/GlassPanel";
 import { cn } from "@/lib/utils";
-import { Chip } from "@/components/ui-kit";
+import { Chip, pht } from "@/components/ui-kit";
 import { gateReachabilityWarnings, resolveConfig, rLockConfigError } from "@/lib/layer2-signal";
 import {
   RotateCcw,
@@ -47,6 +47,33 @@ const SESSION_LABEL: Record<string, string> = {
   ny: "NY",
   late: "Late",
 };
+
+// SESSION PROFITABILITY BREAKER (2026-10-20) — read-only mirror of the paper
+// bucket record, rendered inside the same card as the manual session filter
+// because both answer one question: may the bot enter this session? The chips
+// above are the operator's allowlist; this grid is the automatic gate that
+// sits behind them. Thresholds come from the PAPER config row, the arm switch
+// from the LIVE row (see resolveSessionBreakerConfig in the engine).
+type BreakerBucketLike = {
+  session: string;
+  side: "LONG" | "SHORT";
+  trades: number;
+  wins: number;
+  sumR: number;
+  winRate: number | null;
+  blocked: boolean;
+};
+
+type BreakerStateLike = {
+  computedAt?: number;
+  stale?: boolean;
+  lookbackDays?: number;
+  minTrades?: number;
+  minProfitR?: number;
+  buckets?: BreakerBucketLike[];
+};
+
+const fmtBucketR = (r: number) => `${r >= 0 ? "+" : "−"}${Math.abs(r).toFixed(2)}R`;
 
 interface FieldDef {
   key: string;
@@ -168,6 +195,11 @@ const FIELDS: FieldDef[] = [
   // Circuit breaker (2026-09-08, paper only): WR20 floor is 0.30 = 30%.
   { key: "breakerMinWr", label: "Min win rate (20 closes)", type: "number", min: 0, max: 0.6, step: 0.01, group: "Breaker" },
   { key: "breakerMaxDailyLossPct", label: "Max daily loss (of balance)", type: "number", min: 0, max: 0.2, step: 0.01, group: "Breaker" },
+  // COIN PRIORITY (2026-10-21): the 14-day per-coin record that orders the LIVE
+  // scan (profitable coins first). These are the two knobs the ranking reads;
+  // the daily refresh and the 14-day retention follow the lookback.
+  { key: "coinPriorityLookbackDays", label: "Coin rank · lookback (days)", type: "number", min: 1, max: 90, step: 1, group: "Breaker", suffix: "d" },
+  { key: "coinPriorityMinTrades", label: "Coin rank · min closes", type: "number", min: 1, max: 100, step: 1, group: "Breaker" },
   // HTF advisor (2026-09-08): confluence threshold + divergence/exhaustion
   // tuning. Shared threshold is the fallback; per-side overrides win when
   // set (SHORT=1 = any flagged short loses — replay-validated 0% WR).
@@ -319,6 +351,20 @@ export function StrategyConfigPanel() {
   const [shortSessions, setShortSessions] = useState<string[]>([]);
   const [sessionSaving, setSessionSaving] = useState(false);
   const [sessionFlash, setSessionFlash] = useState<string | null>(null);
+  // Session profitability breaker (paper-measured, live-enforced). The state
+  // query is public and read-only; the arm switch is on the LIVE row, so it is
+  // read separately — on the Live tab this is the same subscription as
+  // `config`, on the Paper tab it is one extra tiny doc read.
+  const sessionBreaker = useQuery(
+    api.strategyEngine.getSessionBreakerState,
+    {},
+  ) as BreakerStateLike | undefined;
+  const liveConfig = useQuery(api.strategyEngine.getConfig, { book: "live" }) as
+    | { sessionBreakerEnabled?: boolean }
+    | undefined;
+  const gateArmed = liveConfig?.sessionBreakerEnabled !== false;
+  const bucketFor = (session: string, side: "LONG" | "SHORT") =>
+    sessionBreaker?.buckets?.find((b) => b.session === session && b.side === side);
   const [pendingConfirm, setPendingConfirm] = useState<{
     description: string;
     resolve: (ok: boolean) => void;
@@ -987,8 +1033,8 @@ export function StrategyConfigPanel() {
           </div>
           <p className={cn("mt-2 text-[11px] leading-relaxed", book === "live" ? "text-slate-500" : "text-amber-700")}>
             {book === "live"
-              ? "Live config — every change here governs real order placements. Paper is untouched."
-              : "Paper config — the data-gathering book. Live trading is untouched."}
+              ? "Gates are shared — a threshold saved here applies to BOTH books, so paper keeps validating exactly what live trades. Only the session breaker and coin priority are per book."
+              : "Paper is the data-gathering book: it trades every coin in every session, whatever the allowlists say, and measures the session breaker + coin ranking that live enforces. Gate thresholds are shared with live."}
           </p>
         </div>
         {/* Engine readout */}
@@ -1685,7 +1731,7 @@ export function StrategyConfigPanel() {
         <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
           <div className="mb-1.5 flex items-center justify-between">
             <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Session filter
+              Sessions
             </h4>
             {sessionSaving ? (
               <span className="text-[10px] text-slate-400">saving…</span>
@@ -1696,12 +1742,27 @@ export function StrategyConfigPanel() {
             ) : null}
           </div>
           <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
-            Per-side allowlist of entry sessions (UTC hours). Nothing selected = unrestricted.
+            Per-side allowlist of entry sessions (UTC hours) — nothing selected = unrestricted.
           </p>
           <div className="space-y-3">
-            <SessionRow side="LONG" allowed={longSessions} onToggle={toggleSession} busy={sessionSaving} />
-            <SessionRow side="SHORT" allowed={shortSessions} onToggle={toggleSession} busy={sessionSaving} />
+            <SessionRow
+              side="LONG"
+              allowed={longSessions}
+              onToggle={toggleSession}
+              busy={sessionSaving}
+              bucketFor={bucketFor}
+              gateArmed={gateArmed}
+            />
+            <SessionRow
+              side="SHORT"
+              allowed={shortSessions}
+              onToggle={toggleSession}
+              busy={sessionSaving}
+              bucketFor={bucketFor}
+              gateArmed={gateArmed}
+            />
           </div>
+          <SessionBreakerGrid state={sessionBreaker} armed={gateArmed} />
         </section>
 
         {/* ── Save / reset ── */}
@@ -1908,17 +1969,160 @@ function SideSwitch({
   );
 }
 
+/* ── Session breaker grid: paper R per session × side ── */
+function SessionBreakerGrid({
+  state,
+  armed,
+}: {
+  state: BreakerStateLike | undefined;
+  armed: boolean;
+}) {
+  const buckets = state?.buckets ?? [];
+  const minTrades = state?.minTrades ?? 10;
+  const lookbackDays = state?.lookbackDays ?? 14;
+  const minProfitR = state?.minProfitR ?? 0;
+  const byKey = new Map<string, BreakerBucketLike>();
+  for (const b of buckets) byKey.set(`${b.session}|${b.side}`, b);
+  const closedCount = buckets.filter((b) => b.blocked).length;
+
+  return (
+    <div className="mt-3 border-t border-white/60 pt-3">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <h5 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          Profit gate
+        </h5>
+        <span className="flex items-center gap-1.5">
+          {buckets.length > 0 && (
+            <span className="text-[10px] font-mono text-slate-400">
+              {closedCount}/{buckets.length} closed
+            </span>
+          )}
+          <span
+            className={cn(
+              "rounded-md border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide",
+              !state
+                ? "border-slate-300/60 bg-slate-500/10 text-slate-400"
+                : !armed
+                  ? "border-slate-300/60 bg-slate-500/10 text-slate-500"
+                  : state.stale
+                    ? "border-amber-400/50 bg-amber-500/10 text-amber-700"
+                    : "border-emerald-400/50 bg-emerald-500/10 text-emerald-700",
+            )}
+            title={
+              !state
+                ? "Waiting on the session-breaker snapshot"
+                : !armed
+                  ? "sessionBreakerEnabled is off on the LIVE row — the gate blocks nothing"
+                  : state.stale
+                    ? "No fresh snapshot; buckets recomputed on read"
+                    : "Armed — the live entry path reads this snapshot"
+            }
+          >
+            {!state ? "…" : !armed ? "off" : state.stale ? "recomputed" : "live"}
+          </span>
+        </span>
+      </div>
+      <p className="mb-2 text-[11px] leading-relaxed text-slate-400">
+        Paper R per session × side, last {lookbackDays}d.{" "}
+        {armed
+          ? `A bucket with ≥${minTrades} closes at or below ${minProfitR > 0 ? "+" : ""}${minProfitR}R refuses LIVE entries; paper keeps trading it either way.`
+          : "The gate is off, so no bucket is refused — the numbers are shown for reference."}
+      </p>
+      <div className="grid grid-cols-[2.4rem_repeat(5,minmax(0,1fr))] gap-1">
+        <span />
+        {SESSIONS.map((s) => (
+          <span
+            key={s}
+            className="truncate text-center text-[9px] font-bold uppercase tracking-wide text-slate-400"
+          >
+            {SESSION_LABEL[s] ?? s}
+          </span>
+        ))}
+        {(["LONG", "SHORT"] as const).map((side) => (
+          <Fragment key={side}>
+            <span
+              className={cn(
+                "self-center text-[9px] font-extrabold tracking-wide",
+                side === "LONG" ? "text-emerald-600" : "text-rose-600",
+              )}
+            >
+              {side}
+            </span>
+            {SESSIONS.map((s) => {
+              const b = byKey.get(`${s}|${side}`);
+              const thin = !!b && b.trades < minTrades;
+              const closed = !!armed && !!b?.blocked;
+              return (
+                <div
+                  key={s}
+                  title={
+                    !b
+                      ? `${s} ${side}: no paper closes in the window`
+                      : closed
+                        ? `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — LIVE entries refused`
+                        : thin
+                          ? `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — under ${minTrades}, not enough evidence, allowed`
+                          : `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — open`
+                  }
+                  className={cn(
+                    "rounded-lg border px-0.5 py-1 text-center leading-tight",
+                    !b
+                      ? "border-white/50 bg-white/25"
+                      : closed
+                        ? "border-rose-400/60 bg-rose-500/10"
+                        : thin
+                          ? "border-white/60 bg-white/35"
+                          : "border-emerald-400/50 bg-emerald-500/10",
+                    !armed && "opacity-55",
+                  )}
+                >
+                  <p
+                    className={cn(
+                      "text-[10px] font-extrabold tabular-nums",
+                      !b
+                        ? "text-slate-300"
+                        : closed
+                          ? "text-rose-700"
+                          : thin
+                            ? "text-slate-500"
+                            : "text-emerald-700",
+                    )}
+                  >
+                    {b ? fmtBucketR(b.sumR) : "—"}
+                  </p>
+                  <p className="text-[9px] font-medium text-slate-400">
+                    {b ? `${b.trades}n` : "no data"}
+                  </p>
+                </div>
+              );
+            })}
+          </Fragment>
+        ))}
+      </div>
+      {state?.computedAt ? (
+        <p className="mt-1.5 text-[9px] font-mono text-slate-400">
+          snapshot {pht(state.computedAt)}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /* ── Session chips row ── */
 function SessionRow({
   side,
   allowed,
   onToggle,
   busy,
+  bucketFor,
+  gateArmed,
 }: {
   side: "LONG" | "SHORT";
   allowed: string[];
   onToggle: (side: "LONG" | "SHORT", s: string) => void;
   busy: boolean;
+  bucketFor?: (session: string, side: "LONG" | "SHORT") => BreakerBucketLike | undefined;
+  gateArmed?: boolean;
 }) {
   const on = side === "LONG";
   return (
@@ -1926,13 +2130,22 @@ function SessionRow({
       <span className={cn("w-13 text-[11px] font-extrabold tracking-wide", on ? "text-emerald-600" : "text-rose-600")}>{side}</span>
       {SESSIONS.map((s) => {
         const active = allowed.includes(s);
+        // A chip can read "allowed" while the profitability gate still refuses
+        // the bucket — ring it so the two halves of this card agree.
+        const bucket = bucketFor?.(s, side);
+        const gateClosed = !!gateArmed && !!bucket?.blocked;
         return (
           <button
             key={s}
             type="button"
             disabled={busy}
             onClick={() => onToggle(side, s)}
-            title={active ? `${side} allowed in ${s} — click to block` : `${side} blocked in ${s} — click to allow`}
+            title={
+              (active ? `${side} allowed in ${s} — click to block` : `${side} blocked in ${s} — click to allow`) +
+              (gateClosed
+                ? ` · profit gate closed (${fmtBucketR(bucket!.sumR)} over ${bucket!.trades} closes)`
+                : "")
+            }
             className={cn(
               "rounded-xl border px-2.5 py-1 text-[10px] font-bold tracking-tight transition-all duration-200 backdrop-blur-md disabled:opacity-50",
               active
@@ -1940,9 +2153,11 @@ function SessionRow({
                   ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)]"
                   : "border-rose-500/40 bg-rose-500/15 text-rose-700 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)]"
                 : "border-white/60 bg-white/45 text-slate-500 hover:bg-white/70 hover:text-slate-800",
+              gateClosed && "ring-1 ring-rose-400/70",
             )}
           >
             {SESSION_LABEL[s] ?? s}
+            {gateClosed && <span aria-hidden className="ml-1 text-rose-600">·</span>}
           </button>
         );
       })}

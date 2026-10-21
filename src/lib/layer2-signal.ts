@@ -214,6 +214,21 @@ export interface StrategyConfig {
   sessionBreakerLookbackDays: number;
   sessionBreakerMinTrades: number;
   sessionBreakerMinProfitR: number;
+  // COIN PRIORITY (2026-10-21): the live book's scan ORDER. Coins whose paper
+  // record over the window is profitable are scanned first, so a scarce
+  // position slot goes to the pair that has been making money. NOT a veto —
+  // a losing coin sorts last, it is not banned. Measured from the paper ledger
+  // (daily snapshot, `coinProfitState`); see src/lib/coin-priority.ts.
+  coinPriorityEnabled: boolean;
+  coinPriorityLookbackDays: number;
+  coinPriorityMinTrades: number;
+  /**
+   * When on (default), a coin in the `avoid` tier REFUSES live entries — the
+   * operator's 2026-10-21 spec: "live book ... priority coins that have higher
+   * win rate". Paper is never blocked by it (the sensor has to keep sampling
+   * a losing coin to learn when it recovers).
+   */
+  coinPriorityBlockAvoid: boolean;
   // HTF ADVISOR (2026-09-08, default ON): 4H divergence + volume-
   // exhaustion veto layer IN FRONT of entries. Pure logic lives in
   // src/lib/htf-advisor.ts; a pair's 4H state is computed by the advisor
@@ -564,6 +579,13 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   sessionBreakerLookbackDays: 14,
   sessionBreakerMinTrades: 10,
   sessionBreakerMinProfitR: 0,
+  // Coin priority defaults (2026-10-21): same 14-day window and 10-close
+  // evidence floor as the session breaker, so the two rankings cannot
+  // disagree about what counts as a record. Shipped ON — ordering only.
+  coinPriorityEnabled: true,
+  coinPriorityLookbackDays: 14,
+  coinPriorityMinTrades: 10,
+  coinPriorityBlockAvoid: true,
   // HTF advisor defaults. DEMOTED 2026-10-06 (ADVISOR_REPRICE_JOURNAL §3):
   // the 6-month reprice deleted +104R of winners at paired-day t=−0.62, so
   // both books default TAG-ONLY via getConfig in strategyEngine.ts when the
@@ -762,6 +784,15 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       c.sessionBreakerMinTrades ?? DEFAULT_CONFIG.sessionBreakerMinTrades,
     sessionBreakerMinProfitR:
       c.sessionBreakerMinProfitR ?? DEFAULT_CONFIG.sessionBreakerMinProfitR,
+    // Coin priority: same pass-through shape as the session knobs.
+    coinPriorityEnabled:
+      c.coinPriorityEnabled ?? DEFAULT_CONFIG.coinPriorityEnabled,
+    coinPriorityLookbackDays:
+      c.coinPriorityLookbackDays ?? DEFAULT_CONFIG.coinPriorityLookbackDays,
+    coinPriorityMinTrades:
+      c.coinPriorityMinTrades ?? DEFAULT_CONFIG.coinPriorityMinTrades,
+    coinPriorityBlockAvoid:
+      c.coinPriorityBlockAvoid ?? DEFAULT_CONFIG.coinPriorityBlockAvoid,
     advisorEnabled: c.advisorEnabled ?? DEFAULT_CONFIG.advisorEnabled,
     advisorMode: c.advisorMode ?? DEFAULT_CONFIG.advisorMode,
     advisorVetoThreshold: c.advisorVetoThreshold ?? DEFAULT_CONFIG.advisorVetoThreshold,

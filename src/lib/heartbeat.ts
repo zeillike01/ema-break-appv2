@@ -229,6 +229,22 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
       "the paper→live session snapshot stops refreshing; live entries fall back to a per-tick recompute",
     failOpen: false,
   },
+  {
+    job: "coin-priority-refresh",
+    label: "Coin priority ranking (paper → live order)",
+    book: "live",
+    everyMin: 1440,
+    // One daily fire plus 2h slack. On a miss the live entry path recomputes
+    // the ranking from the paper ledger, so slots still go to the profitable
+    // coins — only the persisted daily series gains a gap.
+    staleAfterMin: 1560,
+    consequence:
+      "the daily per-coin ranking stops updating; live scans fall back to a per-tick recompute from the paper ledger",
+    // NOT fail-open: a stale snapshot is never consumed as fresh — the reader
+    // recomputes from the ledger, and an empty ranking only restores the old
+    // unordered scan. No entry gate becomes more permissive.
+    failOpen: false,
+  },
 ];
 
 const BY_JOB = new Map(HEARTBEAT_JOBS.map((j) => [j.job, j]));

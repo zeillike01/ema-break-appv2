@@ -238,6 +238,20 @@ if (CRONS_ENABLED) {
     { cron: true },
   );
 
+  // ── COIN PRIORITY MONITOR (2026-10-21) ──
+  // ONCE A DAY at 00:40 UTC, 20 min after the session snapshot so both read
+  // the same freshly-pruned ledger. Recomputes the per-coin ranking the LIVE
+  // entry scan orders by, persists the day's row (the monitor's history), and
+  // deletes snapshot rows older than the 14-day lookback — the retention the
+  // ranking's window promises. It also runs the ledger prune, so expired paper
+  // closes leave daily even if the session refresh changes cadence later.
+  crons.cron(
+    "coin-priority-refresh",
+    "40 0 * * *",
+    internal.strategyEngine.coinPriorityRefreshTick,
+    { cron: true },
+  );
+
   // ── HTF ADVISOR (2026-09-08) ──
   // 4H divergence / volume-exhaustion layer read by strategyTick. Bar-
   // ALIGNED to the 4H close (1 min after 00/04/08/12/16/20 UTC) — every

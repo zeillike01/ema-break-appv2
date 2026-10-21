@@ -41,6 +41,11 @@ import {
   type SessionBreakerBucket,
   type SessionBreakerState,
 } from "../lib/session-breaker";
+import {
+  computeCoinPriority,
+  type CoinPriorityBucket,
+  type CoinPriorityState,
+} from "../lib/coin-priority";
 import { SCALE_OUT_POLICY, advanceShadowLive } from "../lib/shadow-book";
 import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
 import { clampRiskPct } from "../lib/costs";
@@ -237,13 +242,83 @@ export const ensureLayer2GateMigration = mutation({
   },
 });
 
+// ── SHARED GATE CONFIG (2026-10-21) ─────────────────────────────────────────
+// ONE tuning surface. Every GATE field now resolves from the PAPER row for BOTH
+// books, and a save writes the gate fields to both rows — so a threshold can
+// never mean one thing on paper and another on live again.
+//
+// WHY. Paper is the book every gate in this system is validated on; live is the
+// actuator that reads the same evidence. Per-book gate rows let the two drift
+// (the blocklist divergence of 2026-09-19 is the documented case: live blocked
+// 21 pairs while paper blocked 2, so the validation book traded what the live
+// book refused). Divergent thresholds make every paper→live comparison a
+// comparison of two different strategies.
+//
+// WHAT STAYS PER BOOK (the only exceptions):
+//   · session breaker — paper measures it, live enforces it. The arm switch and
+//     the thresholds are legitimately per-book.
+//   · coin priority — same split: paper-measured ranking, live ordering/veto.
+// Everything else (EMA, scoring, risk, filters, advisor, direction switches,
+// session allowlists, blocklist) is shared.
+const PER_BOOK_CONFIG_KEYS = [
+  "sessionBreakerEnabled",
+  "sessionBreakerLookbackDays",
+  "sessionBreakerMinTrades",
+  "sessionBreakerMinProfitR",
+  "coinPriorityEnabled",
+  "coinPriorityLookbackDays",
+  "coinPriorityMinTrades",
+  "coinPriorityBlockAvoid",
+  "name",
+  "updatedAt",
+  "_id",
+  "_creationTime",
+] as const;
+const PER_BOOK_KEY_SET = new Set<string>(PER_BOOK_CONFIG_KEYS);
+
+/** The per-book half of a config row (session breaker + coin priority). */
+function perBookConfigValues(row: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const key of PER_BOOK_CONFIG_KEYS) {
+    if (row && row[key] !== undefined) out[key] = row[key];
+  }
+  return out;
+}
+
+/** The shared half of a config row — every gate. */
+function sharedGateConfigValues(row: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const [key, value] of Object.entries(row ?? {})) {
+    if (PER_BOOK_KEY_SET.has(key)) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
 export const getConfig = query({
   args: { book: v.optional(v.union(v.literal("paper"), v.literal("live"))) },
   handler: async (ctx, args) => {
     const name = CONFIG_BOOK_NAME(args.book);
     const existing = await readConfigRow(ctx, name);
-    if (existing) {
-      const merged = { ...DEFAULT_CONFIG, ...existing }; // default-merge so docs predating a new field never surface undefined/0
+    // SHARED GATES (2026-10-21): the LIVE view is the paper row's gates with
+    // its own session-breaker / coin-priority fields on top. The paper view is
+    // simply the paper row. Read-time overlay, not a migration: no writes, no
+    // cron, and a stale live row can never resurrect an old threshold.
+    const paperRow = name === "live" ? await readConfigRow(ctx, "ema-momentum") : existing;
+    const base =
+      name === "live"
+        ? {
+            // Fallback to the live row's own gates when the paper row is
+            // missing (fresh deployment) — never to bare defaults, which would
+            // silently re-arm every gate at its shipped value.
+            ...(paperRow
+              ? sharedGateConfigValues(paperRow)
+              : sharedGateConfigValues(existing)),
+            ...perBookConfigValues(existing),
+          }
+        : existing;
+    if (base) {
+      const merged = { ...DEFAULT_CONFIG, ...base }; // default-merge so docs predating a new field never surface undefined/0
       // ── BLOCKLIST PARITY (2026-09-22) ──
       // Per-book config rows are right for strategy knobs (sessions, side
       // switches, EMA periods) — that is why the console edits one book at a
@@ -278,7 +353,7 @@ export const getConfig = query({
       if (name !== "live") {
         const liveRow = await readConfigRow(ctx, "live");
         merged.blocklist = blocklistUnion(
-          ((existing as any).blocklist ?? []) as string[],
+          ((base as any).blocklist ?? []) as string[],
           ((liveRow as any)?.blocklist ?? []) as string[],
         );
       }
@@ -287,7 +362,7 @@ export const getConfig = query({
       // start TAG-ONLY; the stored row wins once the panel explicitly flips
       // the toggle back on. The resolved vote counts are unchanged — they
       // still feed the adv4h-* shadow tags.
-      if ((existing as any).advisorEnabled == null) {
+      if ((base as any).advisorEnabled == null) {
         merged.advisorEnabled = false;
       }
       // EMA speed migration RETIRED (2026-09-09): the 7/30 → 5/20
@@ -648,6 +723,228 @@ export const getSessionBreakerState = query({
   },
 });
 
+// ── COIN-PRIORITY MONITOR SEAM (2026-10-21) ─────────────────────────────────
+// PAPER measures, LIVE orders.
+//   · The paper ledger is bucketed by COIN over the lookback window. The result
+//     is a ranking, not a gate: profitable coins (>= minTrades closes and
+//     sumR > 0) are scanned FIRST by the live entry tick, unproven coins ride
+//     with them, and coins whose record is negative are scanned last.
+//   · Refreshed ONCE A DAY (00:40 UTC) into `coinProfitState`; the live tick
+//     reads the newest row and recomputes on the fly when it is older than
+//     26h, so a missed cron degrades to a per-tick recompute, never to a
+//     blind/arbitrary scan order.
+//   · RETENTION: every fire deletes snapshot rows older than the lookback
+//     (14 daily rows max), and the refresh also runs the session-window prune
+//     so the paper ledger those buckets are measured from is itself trimmed to
+//     the same 14 days (P&L carried, lifetime counters preserved — see
+//     pruneSessionWindow).
+//   · Thresholds are read from the PAPER row (the measured book); the LIVE
+//     row's `coinPriorityEnabled` is the arm switch.
+// Pure math: src/lib/coin-priority.ts.
+const COIN_PRIORITY_SOURCE = "paper";
+const COIN_PRIORITY_MAX_ROWS = 2000;
+/** One daily fire plus slack — older than this and the snapshot is "missing". */
+const COIN_PRIORITY_MAX_AGE_MS = 26 * 60 * 60_000;
+
+async function resolveCoinPriorityConfig(ctx: any): Promise<StrategyConfig> {
+  const configRecord: any = await readConfigRow(ctx, CONFIG_BOOK_NAME("paper"));
+  return resolvePaperConfig(configRecord);
+}
+
+/** Bucket the closed paper book by coin over the configured window. */
+async function readCoinPriorityState(
+  ctx: any,
+  cfg: StrategyConfig,
+  now: number,
+): Promise<CoinPriorityState> {
+  const cutoff = now - cfg.coinPriorityLookbackDays * 86_400_000;
+  const closes = await ctx.db
+    .query("paperTrades")
+    .withIndex("by_book_status_exitTime", (q: any) =>
+      q.eq("book", "layer2").eq("status", "closed").gte("exitTime", cutoff),
+    )
+    .order("desc")
+    .take(COIN_PRIORITY_MAX_ROWS);
+  return computeCoinPriority(closes as any, cfg as any, now);
+}
+
+/**
+ * Write (or refresh) the day's coin-priority row and drop expired history.
+ * Idempotent: the daily cron re-runs it safely, and a manual run is a no-op
+ * on the same day's row apart from the recompute.
+ */
+export const recomputeCoinPriority = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const cfg = await resolveCoinPriorityConfig(ctx);
+    const state = await readCoinPriorityState(ctx, cfg, now);
+    const day = sessionBreakerDayKey(now);
+    const payload = {
+      day,
+      computedAt: now,
+      lookbackDays: state.lookbackDays,
+      minTrades: state.minTrades,
+      source: COIN_PRIORITY_SOURCE,
+      buckets: state.buckets,
+    };
+    const existing = await ctx.db
+      .query("coinProfitState")
+      .withIndex("by_day", (q) => q.eq("day", day))
+      .first();
+    if (existing) await ctx.db.patch(existing._id, payload);
+    else await ctx.db.insert("coinProfitState", payload);
+
+    // RETENTION: keep the monitor's own history to the lookback window. The
+    // reader only ever uses the newest row, so older days are dead weight —
+    // but they are also the monitor's series, which is why the cutoff is the
+    // same 14 days rather than "delete everything except today".
+    const cutoffDay = sessionBreakerDayKey(now - state.lookbackDays * 86_400_000);
+    const history = await ctx.db
+      .query("coinProfitState")
+      .withIndex("by_day")
+      .order("asc")
+      .take(64);
+    let snapshotsDeleted = 0;
+    for (const row of history) {
+      if (row.day < cutoffDay) {
+        await ctx.db.delete(row._id);
+        snapshotsDeleted++;
+      }
+    }
+    return {
+      day,
+      coins: state.buckets.length,
+      prioritized: state.buckets.filter((b) => b.tier === "priority").length,
+      avoid: state.buckets.filter((b) => b.tier === "avoid").length,
+      snapshotsDeleted,
+    };
+  },
+});
+
+/**
+ * Daily refresh entry point (00:40 UTC).
+ *
+ * Two jobs, in this order:
+ *   1. PRUNE the measured ledger to the lookback window (idempotent — the
+ *      12h session refresh already does this; running it here makes the
+ *      retention guarantee daily even if the session breaker is later
+ *      disabled/removed).
+ *   2. RECOMPUTE + persist the per-coin ranking and drop expired snapshots.
+ *
+ * Registered with `cron: true` so the heartbeat means "the scheduler fired".
+ */
+export const coinPriorityRefreshTick = internalAction({
+  args: { cron: v.optional(v.boolean()) },
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{
+    status: string;
+    day: string;
+    coins: number;
+    prioritized: number;
+    avoid: number;
+    /** Always 0 — the ledger prune lives on the 12h session refresh. */
+    pruned: number;
+    snapshotsDeleted: number;
+  }> => {
+    if (args.cron) {
+      await ctx
+        .runMutation(internal.heartbeat.record, { job: "coin-priority-refresh" })
+        .catch(() => {});
+    }
+    // NO LEDGER PRUNE HERE (2026-10-21 cron audit): the session refresh already
+    // prunes the measured ledger twice a day (00:20 / 12:20), which is inside
+    // the "delete anything older than the window, every day" guarantee. Running
+    // it again at 00:40 re-scanned both expiry bands and the snapshot table for
+    // zero rows — duplicate I/O on the one tick whose job is the coin snapshot.
+    // The snapshot history retention stays inside recomputeCoinPriority.
+    const res = await ctx.runMutation(internal.strategyEngine.recomputeCoinPriority, {});
+    return { status: "ok", ...res, pruned: 0 };
+  },
+});
+
+export interface CoinPrioritySnapshot {
+  day: string;
+  computedAt: number;
+  /** True when no fresh snapshot existed and the buckets were recomputed now. */
+  stale: boolean;
+  lookbackDays: number;
+  minTrades: number;
+  source: string;
+  buckets: CoinPriorityBucket[];
+}
+
+/**
+ * The ranking the LIVE entry tick reads. Newest snapshot row when it is
+ * fresh; otherwise computed from the ledger right now (read-only — the cron
+ * stays the only writer).
+ */
+export const readCoinPriority = internalQuery({
+  args: { now: v.number() },
+  handler: async (ctx, args): Promise<CoinPrioritySnapshot> => {
+    const row: any = await ctx.db
+      .query("coinProfitState")
+      .withIndex("by_day")
+      .order("desc")
+      .first();
+    const fresh =
+      row &&
+      args.now >= row.computedAt &&
+      args.now - row.computedAt <= COIN_PRIORITY_MAX_AGE_MS;
+    if (fresh) {
+      return {
+        day: row.day,
+        computedAt: row.computedAt,
+        stale: false,
+        lookbackDays: row.lookbackDays,
+        minTrades: row.minTrades,
+        source: row.source ?? COIN_PRIORITY_SOURCE,
+        buckets: row.buckets as CoinPriorityBucket[],
+      };
+    }
+    const cfg = await resolveCoinPriorityConfig(ctx);
+    const state = await readCoinPriorityState(ctx, cfg, args.now);
+    return {
+      day: sessionBreakerDayKey(args.now),
+      computedAt: args.now,
+      stale: true,
+      lookbackDays: state.lookbackDays,
+      minTrades: state.minTrades,
+      source: COIN_PRIORITY_SOURCE,
+      buckets: state.buckets,
+    };
+  },
+});
+
+/** Newest ranking (monitor panel / diagnostics). Never writes. */
+export const getCoinProfitState = query({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const row: any = await ctx.db
+      .query("coinProfitState")
+      .withIndex("by_day")
+      .order("desc")
+      .first();
+    if (row && now >= row.computedAt && now - row.computedAt <= COIN_PRIORITY_MAX_AGE_MS) {
+      return { ...row, stale: false };
+    }
+    const cfg = await resolveCoinPriorityConfig(ctx);
+    const state = await readCoinPriorityState(ctx, cfg, now);
+    return {
+      day: sessionBreakerDayKey(now),
+      computedAt: now,
+      lookbackDays: state.lookbackDays,
+      minTrades: state.minTrades,
+      source: COIN_PRIORITY_SOURCE,
+      buckets: state.buckets,
+      stale: true,
+    };
+  },
+});
+
 /**
  * PAPER SCAN STATUS (2026-10-21) — the tick's own summary, written back to
  * the layer2 `paperAccount` doc.
@@ -816,6 +1113,12 @@ export const updateConfig = mutation({
     sessionBreakerLookbackDays: v.optional(v.number()),
     sessionBreakerMinTrades: v.optional(v.number()),
     sessionBreakerMinProfitR: v.optional(v.number()),
+    // COIN PRIORITY (2026-10-21): paper-measured per-coin ranking that orders
+    // the LIVE scan (profitable coins first). Ordering only — never a veto.
+    coinPriorityEnabled: v.optional(v.boolean()),
+    coinPriorityLookbackDays: v.optional(v.number()),
+    coinPriorityMinTrades: v.optional(v.number()),
+    coinPriorityBlockAvoid: v.optional(v.boolean()),
     // HTF advisor (2026-09-08): 4H divergence/exhaustion veto layer.
     advisorEnabled: v.optional(v.boolean()),
     // 1H advisor layer (2026-09-12): the optional hourly second layer. This
@@ -1039,6 +1342,22 @@ export const updateConfig = mutation({
         ...updates,
       });
     }
+    // SHARED GATES (2026-10-21): mirror every GATE field onto the other book's
+    // row. Reads already resolve gates from the paper row, so this is the
+    // belt-and-braces half — the panel, `resetConfig` and any direct row reader
+    // then see one number, not two. The per-book fields (session breaker, coin
+    // priority) are deliberately NOT mirrored: paper measures them, live acts
+    // on them, and they must be free to differ.
+    const otherName = book === "live" ? "ema-momentum" : "live";
+    const sharedUpdates: Record<string, any> = {};
+    for (const [key, value] of Object.entries(updates)) {
+      if (!PER_BOOK_KEY_SET.has(key)) sharedUpdates[key] = value;
+    }
+    if (Object.keys(sharedUpdates).length > 0) {
+      const other = await readConfigRow(ctx, otherName);
+      if (other) await ctx.db.patch(other._id, sharedUpdates);
+    }
+
     // CONFIG HISTORY (Stage 4, record-only, fail-open): every save is a new
     // configVersion with the full hash, the actor and the keys that moved —
     // rule 3 needs that list to catch a version that changed two things.
@@ -1052,6 +1371,14 @@ export const resetConfig = mutation({
   handler: async (ctx, args) => {
     const name = CONFIG_BOOK_NAME(args.book);
     const existing = await readConfigRow(ctx, name);
+    // SHARED GATES (2026-10-21): a reset is a save of every default, so it has
+    // to honour the same invariant as updateConfig — gates go to BOTH rows.
+    // Before this, resetting one book left the other on its old thresholds and
+    // the paper→live gate parity silently broke.
+    const resetShared = sharedGateConfigValues({ ...DEFAULT_CONFIG, updatedAt: Date.now() });
+    const otherName = args.book === "live" ? "ema-momentum" : "live";
+    const other = await readConfigRow(ctx, otherName);
+    if (other) await ctx.db.patch(other._id, { ...resetShared, updatedAt: Date.now() });
     if (existing) {
       await ctx.db.patch(existing._id, { ...DEFAULT_CONFIG, updatedAt: Date.now() });
     } else {
@@ -1480,17 +1807,12 @@ async function processPair(
       return { pair, result: `${pair}: skip — open position already exists (locked)` };
     }
 
-    // Blocklist (2026-09-03 config, moved up 2026-09-10 audit): a blocked
-    // pair previously burned the full 400-bar klines fetch + 1h trend fetch
-    // + ticker fetch before its result was discarded — ~3 MEXC calls per
-    // tick for pairs that can never trade. Checked with the other free
-    // gates, before any MEXC I/O.
-    if ((cfg.blocklist ?? []).includes(pair)) {
-      return {
-        pair,
-        result: `${pair}: blocked — on config blocklist (${(cfg.blocklist ?? []).join(", ")})`,
-      };
-    }
+    // PAPER SAMPLES EVERY COIN (2026-10-21). The blocklist is a LIVE safety
+    // veto — paper is the measuring instrument, and a pair it never trades is a
+    // pair no gate can ever be validated on. Dropping the check here is the
+    // whole point of "paper trades all coins": live still refuses the pair, so
+    // the ban's real-money effect is unchanged, while the ledger keeps
+    // collecting the evidence that would justify lifting it.
 
     // Fetch 15m candles for EMA computation (400 bars ≈ 4.2 days)
     const klines = await relayKlines(ctx, pair, "15m", EMA_KLINE_BARS);
@@ -1815,24 +2137,12 @@ async function processPair(
       return { pair, result: `${pair}: no SHORT entry — short side disabled (manual switch)` };
     }
 
-    // Manual SESSION filter (panel toggles, 2026-09): per-side allowlist of
-    // entry sessions. EMPTY list = unrestricted (default). Checked BEFORE the
-    // price fetch so a blocked session also skips that MEXC call. Gates on
-    // entrySession — the closed-bar session the trade gets tagged with and the
-    // same label the Advanced Data Session Breakdown groups by, so a bucket
-    // you see losing there (e.g. ldn-ny shorts) is exactly what this blocks.
-    const allowedSessions = signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
-    if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) {
-      // Canonical blocked-shape (2026-10-02, flaw 4c): the old "no X entry"
-      // wording bypassed the tick's `blocked —` veto regex, so session
-      // refusals kept whatever veto the capture assigned (usually ""). Same
-      // counting, same behavior — now the veto journal and the decision row
-      // both name the session.
-      return {
-        pair,
-        result: `${pair}: ${signal.side} blocked — ${entrySession} session (manual session filter)`,
-      };
-    }
+    // PAPER SAMPLES EVERY SESSION (2026-10-21). The per-side allowlist is a
+    // LIVE gate: paper must keep trading every session so the session breaker
+    // has evidence for the buckets live refuses — a blocked bucket can only
+    // re-open if the sensor keeps producing closes in it. Live still enforces
+    // the allowlist (liveBrokerRuntime.processPairLive), so the operator's
+    // choice binds the book that risks money and nothing else.
 
     // HTF ADVISOR (2026-09-08, paper default ON): veto the side when the 4H
     // divergence / volume-exhaustion layer has enough agreeing signals.

@@ -69,6 +69,12 @@ import {
   sessionBreakerReason,
   type SessionBreakerBucket,
 } from "../lib/session-breaker";
+import {
+  coinPriorityBlock,
+  coinPriorityReason,
+  orderByCoinPriority,
+  splitByCoinPriority,
+} from "../lib/coin-priority";
 import { computeOrderSize, expectedExitPrice, estimateExit, expectedMarketExitPrice, recordLiveCloseWrite, maxSafeLeverage, dealSidesFor, matchLiveDealVolume, matchPositionEntry, nameExitFromFill, LIVE_TAKER_FEE } from "../lib/live-math";
 import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
 import { computeLiveBreakerState } from "../lib/live-breaker";
@@ -1569,6 +1575,14 @@ async function processPairLive(
     minProfitR: number;
     blocked: SessionBreakerBucket[];
   } | null,
+  /**
+   * PAPER-fed per-coin record (2026-10-21), shared by every pair. A coin in the
+   * `avoid` tier refuses LIVE entries while `coinPriorityBlockAvoid` is on;
+   * ordering/veto both fail open on a missing snapshot.
+   */
+  coinPriority?: {
+    buckets: { coin: string; trades: number; sumR: number; winRate: number | null; tier: string }[];
+  } | null,
 ): Promise<{ pair: string; result: string; entered: boolean; pending?: boolean }> {
   try {
     const lastTime = recentTimes.get(pair);
@@ -1581,6 +1595,26 @@ async function processPairLive(
 
     if ((cfg.blocklist ?? []).includes(pair)) {
       return { pair, result: `${pair}: blocked — on config blocklist`, entered: false };
+    }
+
+    // COIN PRIORITY VETO (2026-10-21): the paper record says this coin is not
+    // profitable, so LIVE refuses it while the block is armed. Checked HERE,
+    // with the other free gates and BEFORE the klines fetch — the first version
+    // sat after signal computation, so every refused coin still cost a 400-bar
+    // fetch + score on every 15-minute tick. Side is unknown pre-signal, hence
+    // the SKIP marker (same shape the cooldown uses).
+    // Unproven coins (under the sample floor, or no record at all) fail OPEN:
+    // the gate must not act on a three-trade sample, and a new pair could never
+    // earn one if it were banned.
+    const coinBlockEarly = coinPriorityBlock(
+      coinPriority as any,
+      pair,
+      cfg.coinPriorityBlockAvoid !== false,
+    );
+    if (coinBlockEarly) {
+      const veto = `coin priority: ${coinPriorityReason(coinBlockEarly)}`;
+      await logPlumbingSkip(ctx, { pair, side: "SKIP", entryPrice: 0, longScore: 0, shortScore: 0, reasons: [], blockers: [], emaFast: 0, emaSlow: 0, imbalance: 0, flowBias: 0, fundingRate: 0, spreadPct: 0, atrPct: 0, timestamp: now, veto }).catch(() => {});
+      return { pair, result: `${pair}: blocked — ${coinPriorityReason(coinBlockEarly)}`, entered: false };
     }
 
     const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
@@ -1686,6 +1720,7 @@ async function processPairLive(
       await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `session breaker: ${sessionBlock.session} ${sessionBlock.side} ${sessionBlock.sumR.toFixed(2)}R over ${sessionBlock.trades} trades` });
       return { pair, result: `${pair}: ${signal.side} blocked — ${sessionBreakerReason(sessionBlock)}`, entered: false };
     }
+
     if(cfg.advisorEnabled){const threshold=signal.side==="LONG"?cfg.advisorLongThreshold:cfg.advisorShortThreshold,veto=advisorVetoForMode(advisorMap?.[pair],advisorMap?.BTC,signal.side,threshold,(cfg as any).advisorMode??"both");if(veto.status==="veto"){return{pair,result:`${pair}: ${signal.side} blocked — HTF advisor veto (${veto.votes}/${threshold})`,entered:false};}}
     if((cfg as any).advisor1hEnabled){const threshold=signal.side==="LONG"?((cfg as any).advisor1hLongThreshold??cfg.advisorLongThreshold):((cfg as any).advisor1hShortThreshold??cfg.advisorShortThreshold),veto=advisorVetoForMode(advisor1hMap?.[pair],advisor1hMap?.BTC,signal.side,threshold,(cfg as any).advisor1hMode??(cfg as any).advisorMode??"both");if(veto.status==="veto"){return{pair,result:`${pair}: ${signal.side} blocked — 1H advisor veto (${veto.votes}/${threshold})`,entered:false};}}
     if(signal.side==="SHORT"&&cfg.shortFlowGate&&(metrics.flowBias??0)>=0){const f=typeof metrics.flowBias==="number"?metrics.flowBias.toFixed(2):String(metrics.flowBias??"?"),flowSilent=metrics.flowValid===false;return{pair,result:flowSilent?`${pair}: SHORT blocked — no flow reading`:`${pair}: SHORT blocked — no sell flow (${f})`,entered:false};}
@@ -2257,8 +2292,23 @@ export const liveEntryTick = action({
             .catch(() => null)
         : null;
 
+      // COIN PRIORITY (2026-10-21): ONE read per tick of the per-coin ranking
+      // (14-day paper record, refreshed daily). It ORDERS the scan — it never
+      // vetoes: profitable coins get the scarce position slots first, coins
+      // with a negative record are scanned last and only get a slot when the
+      // preferred pass left room. Fail open on a read error / disabled arm
+      // switch: an unranked scan is the old behaviour.
+      const coinPriority = cfg.coinPriorityEnabled
+        ? await ctx
+            .runQuery(internal.strategyEngine.readCoinPriority, { now })
+            .catch(() => null)
+        : null;
+
       const allMetrics: any[] = await ctx.runQuery(api.strategyEngine.getAllStrategyStates);
-      const freshMetrics = allMetrics.filter((m: any) => now - m.fetchedAt < STALE_METRICS_MAX_AGE_MS);
+      const freshMetrics = orderByCoinPriority(
+        allMetrics.filter((m: any) => now - m.fetchedAt < STALE_METRICS_MAX_AGE_MS),
+        coinPriority,
+      );
 
       // VISIBLE DEGRADATION (audit fix 2026-09-11): all-stale metrics used to
       // mean a silent zero-pair scan reported as success. Surface it instead
@@ -2478,40 +2528,77 @@ export const liveEntryTick = action({
           results: [...dry, `position cap reached (${cap.used}/${cap.max}) — no new entries this tick`],
         };
       }
-      for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
-        const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
-
-        const out = await Promise.all(
-          batch.map((m: any) =>
-            processPairLive(
-              ctx,
-              m.pair,
-              m,
-              cfg,
-              account,
-              balanceUsd,
-              now,
-              openCoinSet,
-              recentTimes,
-              pendingSignals,
-              cap,
-              errors,
-              advisorMap,
-              advisor1hMap,
-              btcRegime,
-              btcCloses,
-              ubiState,
-              undefined,
-              undefined,
-              sessionBreaker,
-            ),
-          ),
+      // TWO PASSES, not one ordered list. The first pass holds the coins the
+      // monitor ranks profitable (plus every coin with no record yet — unknown
+      // is not bad); the second holds the coins whose paper record is
+      // negative. The second pass only starts if a slot is still free, so a
+      // losing coin can never take the last slot from a profitable one in the
+      // same tick. Within a pass the order is 14d net R, descending.
+      const { preferred, rest } = splitByCoinPriority(freshMetrics, coinPriority);
+      // When the losing tier is BLOCKED (the shipped default), scanning it is
+      // pure waste: every coin in it is refused by the pre-signal veto, so the
+      // pass would fetch klines only to be skipped. Say so in the diagnostics
+      // instead of paying for it.
+      const blockAvoid = cfg.coinPriorityBlockAvoid !== false;
+      if (blockAvoid && rest.length > 0) {
+        results.push(
+          `coin priority: ${rest.length} losing-record pair(s) blocked this tick (${rest
+            .map((m: any) => m.pair)
+            .slice(0, 6)
+            .join(", ")}${rest.length > 6 ? "…" : ""})`,
         );
-        for (let i = 0; i < out.length; i++) {
-          const r = out[i]!;
-          results.push(r.result);
-          if (r.entered) entryCount++;
+      }
+      const passes: { label: string; list: any[] }[] = blockAvoid
+        ? [{ label: "priority", list: preferred }]
+        : [
+            { label: "priority", list: preferred },
+            { label: "last", list: rest },
+          ];
+      for (const pass of passes) {
+        if (pass.list.length === 0) continue;
+        if (pass.label === "last" && cap.used >= cap.max) {
+          results.push(
+            `coin priority: ${pass.list.length} lower-ranked pair(s) skipped — position cap full (${cap.used}/${cap.max})`,
+          );
+          break;
+        }
+        for (let b = 0; b < pass.list.length; b += PARALLEL_BATCH_SIZE) {
+          if (pass.label === "last" && cap.used >= cap.max) break;
+          const batch = pass.list.slice(b, b + PARALLEL_BATCH_SIZE);
 
+          const out = await Promise.all(
+            batch.map((m: any) =>
+              processPairLive(
+                ctx,
+                m.pair,
+                m,
+                cfg,
+                account,
+                balanceUsd,
+                now,
+                openCoinSet,
+                recentTimes,
+                pendingSignals,
+                cap,
+                errors,
+                advisorMap,
+                advisor1hMap,
+                btcRegime,
+                btcCloses,
+                ubiState,
+                undefined,
+                undefined,
+                sessionBreaker,
+                coinPriority,
+              ),
+            ),
+          );
+          for (let i = 0; i < out.length; i++) {
+            const r = out[i]!;
+            results.push(r.result);
+            if (r.entered) entryCount++;
+
+          }
         }
       }
 

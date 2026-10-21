@@ -641,6 +641,30 @@ const schema = defineSchema(
       ),
     }).index("by_day", ["day"]),
 
+    // COIN-PRIORITY MONITOR (2026-10-21). One row per UTC day: the paper
+    // book's per-coin record over the lookback window, written by the daily
+    // `coin-priority-refresh` cron and read by the LIVE entry tick to order
+    // its scan. Daily rows are the monitor's history — every fire also
+    // deletes rows older than the lookback, so the table holds at most 14
+    // days of snapshots. `tier` is priority | neutral | avoid.
+    coinProfitState: defineTable({
+      day: v.string(), // YYYY-MM-DD (UTC)
+      computedAt: v.number(),
+      lookbackDays: v.number(),
+      minTrades: v.number(),
+      source: v.string(), // "paper"
+      buckets: v.array(
+        v.object({
+          coin: v.string(),
+          trades: v.number(),
+          wins: v.number(),
+          sumR: v.number(),
+          winRate: v.union(v.number(), v.null()),
+          tier: v.string(),
+        }),
+      ),
+    }).index("by_day", ["day"]),
+
     // Short-only entry engine state, one row per coin (paper book "short").
     // `state` is the pure EngineState from src/lib/short-entry/engine.ts,
     // stored as JSON so the state machine stays the single source of truth.
@@ -716,6 +740,14 @@ const schema = defineSchema(
       sessionBreakerMinTrades: v.optional(v.number()),
       sessionBreakerMinProfitR: v.optional(v.number()),
       sessionBreakerSource: v.optional(v.string()),
+      // COIN PRIORITY (2026-10-21): orders the LIVE scan by each coin's
+      // paper record over the window (profitable first). Snapshot table:
+      // `coinProfitState`; ordering: liveBrokerRuntime.liveEntryTick. It is
+      // an ORDER, not a gate — no entry is refused by this rank.
+      coinPriorityEnabled: v.optional(v.boolean()),
+      coinPriorityLookbackDays: v.optional(v.number()),
+      coinPriorityMinTrades: v.optional(v.number()),
+      coinPriorityBlockAvoid: v.optional(v.boolean()),
       // HTF advisor (2026-09-08): 4H divergence/exhaustion veto layer.
       // advisorEnabled defaults ON for paper (see getConfig), OFF for live.
       advisorEnabled: v.optional(v.boolean()),

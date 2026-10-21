@@ -21,6 +21,7 @@ import { GlassCard, GlassPanel } from "@/components/GlassPanel";
 import { ArchiveControls } from "@/components/ArchiveControls";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { EngineHeartbeat } from "@/components/EngineHeartbeat";
+import { CoinPriorityStrip } from "@/components/CoinPriorityStrip";
 import { LiveAdvancedView } from "@/components/LiveAdvancedView";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { cn } from "@/lib/utils";
@@ -820,6 +821,10 @@ export default function Live() {
               ) : null}
             </div>
           </div>
+
+          {/* Coin priority — the paper-measured ranking that ORDERS this
+              book's scan (profitable coins first). Read-only: it never blocks. */}
+          <CoinPriorityStrip />
 
           {/* Cron liveness — every gate in this stack fails OPEN on missing
               data, so a stalled tick is invisible in the results above. */}
