@@ -396,3 +396,32 @@ has no paper cap, and live's row already reads 10. What is unshipped is the new
 default constant (fresh accounts only), the comments, and the test. Refresh the
 deploy key (Convex dashboard → project settings → deploy keys) and re-run
 `bunx convex deploy` to pick them up.
+
+---
+
+# LIVE LEDGER WIPED FOR A FRESH PERFORMANCE RECORD — 2026-10-22 00:19:45Z
+
+Operator request: delete every closed live trade, then arm for a clean record.
+
+Preconditions checked before the wipe: `liveAccount.enabled = false` (stopped),
+`liveTrades` open rows = 0, closed rows = 138. Both guards in
+`reset.resetBookData` therefore passed rather than being bypassed.
+
+Result (`reset:resetBookData {paper:false, live:true}`):
+`archivedTrades 138 · statsReset true · accountReset true · signalsDeleted 0`
+— the paper books and the decision log were not touched.
+
+- Archived first: a new `liveLedgerArchive` doc, `tradeCount 138`,
+  `reason "fresh live performance record before arming (2026-10-22)"`,
+  `purgedAt 1792628385724`. (One document, ~200 KB at ~1.5 KB/row — inside
+  Convex's 1 MB cap. It is readable in the Convex dashboard under Data →
+  liveLedgerArchive; the app has no UI for archive bodies.)
+- Deleted: all 138 `liveTrades` rows and the `liveStats` doc.
+- Reset: `totalEntries/totalCloses/totalEntryErrors 0`, `lastSignalTimes`,
+  `pendingSignals`, `entryErrors` cleared (so no 1h cooldown can block the first
+  entry of the new window); balance snapshot kept (`$13.2974`, refetched from the
+  exchange each tick), leverage 30, max open 10.
+- Verified after: `getLiveLedgerCounts {closed:0, open:0}`,
+  `getLiveClosedStats` all zeros, paper `bookStats` unchanged (214 / +28.7225).
+- First tick on the empty ledger, 00:33Z: entry `BOT STOPPED`, exit
+  `no open positions`, r-lock idle — no errors, safe to arm.
