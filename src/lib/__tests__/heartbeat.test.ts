@@ -51,15 +51,13 @@ describe("HEARTBEAT_JOBS registry", () => {
     }
   });
 
-  it("tracks the taker-volume accumulator cadence as non-fail-open", () => {
-    // A stalled poll never makes an entry gate PERMISSIVE — it only degrades
-    // net-volume quality (validatedSplit demotes the bar to the fallback),
-    // so failOpen must stay false for this job.
-    const taker = heartbeatJob("short-taker-volume");
-    expect(taker?.everyMin).toBe(5);
-    expect(taker?.staleAfterMin).toBe(12);
-    expect(taker?.failOpen).toBe(false);
-    expect(taker?.book).toBe("paper");
+  it("no longer tracks the retired short book", () => {
+    // 2026-10-22: the short book's three clocks were unregistered with the
+    // book. A leftover heartbeat entry would render it as a permanently stale
+    // job — a warning about something that is supposed to be silent.
+    for (const job of ["short-taker-volume", "short-entry-4h", "short-entry-15m"]) {
+      expect(heartbeatJob(job), job).toBeUndefined();
+    }
   });
 
   it("puts the 4H advisor stale line exactly at the 5h advisor-freshness window", () => {

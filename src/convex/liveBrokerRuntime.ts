@@ -67,6 +67,7 @@ import { resolveConfig, computeLayer2Signal, resolveFundingRate, evaluateChaseGu
 import {
   sessionBreakerBlock,
   sessionBreakerReason,
+  sessionScanVerdict,
   type SessionBreakerBucket,
 } from "../lib/session-breaker";
 import {
@@ -1638,6 +1639,27 @@ async function processPairLive(
       return { pair, result: `${pair}: blocked — ${coinPriorityReason(coinBlockEarly)}`, entered: false };
     }
 
+    // OPEN-POSITION LOCK, PRE-FETCH (2026-10-22, cron I/O): mirrors the paper
+    // engine's 2026-09-09 fix. A coin already held cannot enter, but this test
+    // used to run AFTER the 15m/5m klines, ticker-price and contract-meta reads,
+    // so every held coin cost up to four MEXC calls per tick to be refused
+    // (7 held on 2026-10-22 => ~670 requests/day; the cap is 10). Side is
+    // unknown pre-signal, hence the SKIP marker — the same shape the cooldown
+    // skip above uses. Trade-off, identical to paper's: the entered:false
+    // signal-log row for a locked coin is no longer written.
+    if (openCoinSet.has(pair)) {
+      await ctx
+        .runMutation(api.strategyEngine.logEntryError, {
+          pair,
+          side: "SKIP",
+          kind: "plumbing-skip",
+          message: "open live position (locked before fetch)",
+          timestamp: now,
+        })
+        .catch(() => {});
+      return { pair, result: `${pair}: skip — open live position`, entered: false };
+    }
+
     const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
     if (!klines || klines.length < EMA_MIN_BARS) {
       return { pair, result: `${pair}: skip (candles ${klines?.length ?? 0}/${EMA_MIN_BARS})`, entered: false };
@@ -1747,10 +1769,6 @@ async function processPairLive(
     if(signal.side==="SHORT"&&cfg.shortFlowGate&&(metrics.flowBias??0)>=0){const f=typeof metrics.flowBias==="number"?metrics.flowBias.toFixed(2):String(metrics.flowBias??"?"),flowSilent=metrics.flowValid===false;return{pair,result:flowSilent?`${pair}: SHORT blocked — no flow reading`:`${pair}: SHORT blocked — no sell flow (${f})`,entered:false};}
     const htfGateOn=signal.side==="SHORT"?cfg.htfGateShort:cfg.htfGateLong, htfEma=signal.side==="SHORT"?cfg.htfShortEma:cfg.htfLongEma, htfTf=cfg.htfTf==="1h"?"1h":"4h";
     if(htfGateOn){const tfMs=htfTf==="1h"?60*60_000:4*60*60_000,expected=newestClosedBarOpen(tfMs,Date.now()),cached:any=await ctx.runQuery(api.htfCache.getHtf,{coin:pair,tf:htfTf,period:htfEma}).catch(()=>null);let htf:"up"|"down"|"flat"|undefined;if(cached&&cached.barOpenTime>=expected)htf=htfVerdictOf(cached);else{const raw=htfTf==="1h"?await fetchHtfTrend1hRaw(pair,htfEma):await fetchHtfTrend4hRaw(pair,htfEma);htf=raw?htfVerdictOf(raw):undefined;if(raw)await ctx.runMutation(api.htfCache.putHtf,{coin:pair,tf:htfTf,period:htfEma,barOpenTime:raw.barOpenTime,ema:raw.ema,close:raw.close}).catch(()=>{});}const label=htfTf==="1h"?"1H":"4H";if(signal.side==="SHORT"&&htf==="up")return{pair,result:`${pair}: SHORT blocked — last ${label} close ABOVE ${label} EMA ${htfEma} (HTF gate, price-vs-EMA)`,entered:false};if(signal.side==="LONG"&&htf==="down")return{pair,result:`${pair}: LONG blocked — last ${label} close BELOW ${label} EMA ${htfEma} (HTF gate, price-vs-EMA)`,entered:false};}
-    if (openCoinSet.has(pair)) {
-      await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: "plumbing: open live position" });
-      return { pair, result: `${pair}: skip — open live position`, entered: false };
-    }
     if (!(balanceUsd > 0)) {
       return { pair, result: `${pair}: skip — no USDT balance`, entered: false };
     }
@@ -2353,6 +2371,45 @@ export const liveEntryTick = action({
           .catch(() => {});
 
         return { status: "stale-metrics", scanned: 0, entries: 0, results: [note] };
+      }
+
+      // WHOLE-TICK SESSION PRISON (2026-10-22, cron I/O — see sessionScanVerdict).
+      // Every candidate is scored against the session of the bar that just
+      // closed, and in a session where BOTH sides are impossible (blocked
+      // bucket, disabled side, or an allowlist that excludes it) every one of
+      // them is refused by that same test — after paying a 400-bar fetch.
+      // Measured 2026-10-22: `london` blocked on both sides = 24 ticks/day x
+      // ~36 kline fetches for zero entries. The tick returns here instead, and
+      // says so in lastScanResult: a silent short-circuit is the failure mode a
+      // previous audit called out (a stopped book looked like a stale one).
+      // Fail-open: a missing snapshot or an unreadable session scans as before.
+      //
+      // TWO BARS, not one: the skip also has to hold for the PREVIOUS closed
+      // bar's session. fetchKlines returns whole bars and validateKlines does
+      // not reject a feed that is one bar behind, so a lagging pair can carry a
+      // signal from the prior session's bucket — and a whole-tick skip must not
+      // be able to swallow the one entry that would still have been allowed.
+      // Costs two boundary ticks per blocked block, which is the right trade.
+      const scanCfg = {
+        allowLong: cfg.allowLong !== false,
+        allowShort: cfg.allowShort !== false,
+        longSessions: cfg.longSessions ?? [],
+        shortSessions: cfg.shortSessions ?? [],
+      };
+      const newestBar = newestClosedBarOpen(15 * 60_000, now);
+      const scanSession = sessionOf(newestBar);
+      const sessionPrison = sessionScanVerdict(scanCfg, scanSession, sessionBreaker as any);
+      const priorPrison = sessionScanVerdict(
+        scanCfg,
+        sessionOf(newestBar - 15 * 60_000),
+        sessionBreaker as any,
+      );
+      if (sessionPrison.skip && priorPrison.skip) {
+        const note = `SESSION BLOCKED — no entry scan: ${sessionPrison.reason}`;
+        await ctx
+          .runMutation(api.liveEngine.setLiveMeta, { lastScanAt: now, lastScanResult: note })
+          .catch(() => {});
+        return { status: "session-blocked", scanned: 0, entries: 0, results: [note] };
       }
 
       // HTF advisor state: newest advisorTicks doc read ONCE per tick, then

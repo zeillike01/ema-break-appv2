@@ -124,6 +124,42 @@
  *     minimum for their bars, and advisorTick already no-ops when no book has
  *     advisor1hEnabled on.
  *
+ * ── 2026-10-22 CRON TRIM (live book only, no cadence changed) ──
+ * The cost model above is quoted at 31 pairs; the universe is 40 since
+ * 2026-10-21, and the ranked list omits both entry books' per-pair 15m fetch.
+ * Re-derived at 40 pairs (measured against the deployed grid, 2026-10-22):
+ *   layer1-market-data  121/tick ×  96 = 11,616/day   ← 61% of the total
+ *   layer2-strategy     ≤40/tick ×  96 = ≤3,840/day   (paper, the sensor; it already
+ *                       skips open-position/cooldown pairs BEFORE the fetch — 21
+ *                       of 40 pairs evaluated on 2026-10-22, so ~2.0K/day actual)
+ *   live-entry           36/tick ×  96 =  3,456/day   (40 minus the coin-priority avoid tier)
+ *   exits + advisors     batched       ≈ 1,100/day
+ *   ≈ 18-20K requests/day ≈ 550-600K/month ≈ 55-60% of the 1M free tier.
+ *
+ * Two live-only cuts, both in the same shape as the disabled-book and
+ * coin-priority pre-fetch vetoes — PROVE no candidate can pass, then don't pay:
+ *   1. SESSION PRISON (liveBrokerRuntime.liveEntryTick, sessionScanVerdict):
+ *      when BOTH sides are impossible in the session of the bar being scored
+ *      (blocked bucket, disabled side, or an allowlist that excludes it), the
+ *      tick returns before the scan instead of fetching ~36 klines to refuse
+ *      all of them. Measured today: `london` blocked on both sides = 23 of 96
+ *      ticks/day ≈ −830 klines/day. It also spares those ticks' private-API
+ *      balance/position reads. Requires the PREVIOUS bar's session to be a
+ *      prison too, so a one-bar-lagged feed can never lose an entry.
+ *   2. OPEN-POSITION LOCK, PRE-FETCH (processPairLive): the lock sat after the
+ *      15m/5m/price/meta reads, so every held coin cost up to 4 requests per
+ *      tick to be refused (7 held today ≈ −510/day). Paper has done this since
+ *      2026-09-09; live now matches. Trade-off is paper's: the entered:false
+ *      signal-log row for a locked coin is no longer written.
+ *   Total ≈ −1,340 requests/day ≈ −40K/month, ~7% of the live book's own load.
+ * PAPER IS DELIBERATELY UNTOUCHED: it is the measuring instrument, and a
+ * session it stops sampling is a session no gate can ever be re-validated on.
+ *
+ * Also corrected here: advisor-1h-tick fires 24×/day, but BOTH config rows
+ * have advisor1hEnabled = false, so advisorTick returns before any kline fetch
+ * (advisor.ts, the two-config guard). Its cost is 24 invocations and zero MEXC
+ * — the note at that registration says "it is on", which stopped being true.
+ *
  * ── CRON GATE ──
  * Paper + live engines run on the single managed deployment (tacit-cow-15),
  * which has CRONS_ENABLED=1. The gate registers crons ONLY where
@@ -283,61 +319,15 @@ if (CRONS_ENABLED) {
     cron: true,
   });
 
-  // ── SHORT-BOOK TAKER-VOLUME ACCUMULATOR (2026-10-16) ──
-  // MEXC klines carry no taker-buy volume, so the net-volume module's source
-  // (a) was unreachable and every 4H bar fell back to the close-location
-  // split. The deals endpoint DOES carry the taker side per trade, so this
-  // poll folds recent deals into per-bar buy/sell buckets (see
-  // shortTakerVolume.ts).
-  //
-  // GATED via SHORT_TAKER_POLL = "1", and STILL OFF after the book was wired
-  // (2026-10-17) — now for a quota reason, not a wiring one. The short-entry
-  // driver reads these buckets on every 4H close, so the data has a consumer;
-  // what it does not have is a free budget: 31 pairs × 288 fires/day ≈ 8.9K
-  // requests/day ≈ 267K/month, roughly doubling the deployment's MEXC free-tier
-  // usage (the 15-min L1 grid is ~271K). Without it the engine still runs —
-  // validatedSplit demotes each uncovered bar to the 15m close-location split
-  // (nv_quality medium) instead of mis-scoring it. Flip it on deliberately when
-  // the measured nv_quality is worth the quota.
-  //
-  // 5-minute cadence matches the heartbeat entry; the :04 phase keeps it off
-  // the :03/:18/:33/:48 entry cluster and the :02/:07 r-lock slots.
-  crons.cron(
-    "short-taker-volume",
-    "4,9,14,19,24,29,34,39,44,49,54,59 * * * *",
-    internal.shortTakerVolume.pollAll,
-    {},
-  );
-
-  // ── SHORT-ONLY ENTRY BOOK (2026-10-17) ──
-  // The strategy's pure modules existed with no driver, no clock and no
-  // ledger writer; convex/shortEntry.ts is that seam. Two clocks, one per
-  // candle the strategy consumes:
-  //   - 4H close (:05) — structure, CHOCH, exhaustion score, arm/watch/cancel.
-  //     :05 gives MEXC five minutes past the boundary to publish the closed
-  //     candle, and sits after the :01 4H advisor so nothing races it. All 31
-  //     pairs are scanned (a CHOCH can appear on any coin): ~62 kline reads per
-  //     fire, ~372/day.
-  //   - 15m close (:06/:21/:36/:51) — exits for open positions, fills/cancels
-  //     for working orders, entries for ARMED setups. It reads ONLY coins the
-  //     4H pass armed, so a quiet book costs one indexed query per fire. The
-  //     :06 phase clears the :03 entry cluster, the :04/:09 taker polls and the
-  //     :02/:07 r-lock slots.
-  // Both beats are registered through their own handler (`cron: true`), which
-  // is the only invocation that stamps the heartbeat — the panel's "Run now"
-  // must never stand in for the scheduler.
-  crons.cron(
-    "short-entry-4h",
-    "5 0,4,8,12,16,20 * * *",
-    internal.shortEntry.fourHourTick,
-    { cron: true },
-  );
-  crons.cron(
-    "short-entry-15m",
-    "6,21,36,51 * * * *",
-    internal.shortEntry.fifteenMinTick,
-    { cron: true },
-  );
+  // ── SHORT BOOK — RETIRED 2026-10-22 ──
+  // The short book's three registrations (short-taker-volume, short-entry-4h,
+  // short-entry-15m) were removed with the book. Its modules, tables and panel
+  // are deliberately kept — the operator asked for a stop, not a deletion — but
+  // nothing schedules it now: no 4H arming, no 15m fills/exits, no deals poll.
+  // It therefore cannot write a ledger row on a clock, and its paperAccount is
+  // disarmed (`enabled: false`), which is the engine's own kill switch, so even
+  // a manual "Run now" enters nothing. Re-arming needs BOTH: these
+  // registrations restored AND shortEntry.setShortBookEnabled(true).
 
   // ── LIVE MEXC ENGINE (separate page/route, same Layer 2 auto-bot) ──
   // Entries mirror paper layer2-strategy (15m cadence, identical scoring

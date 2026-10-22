@@ -178,44 +178,11 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
       "trailing rungs stop advancing — winners give it all back to the SL",
     failOpen: false,
   },
-  {
-    job: "short-taker-volume",
-    label: "Short book taker-volume accumulator",
-    book: "paper",
-    everyMin: 5,
-    staleAfterMin: 12,
-    // Not fail-open in the gating sense: a stalled poll never makes an entry
-    // gate PERMISSIVE. The effect is data quality — validatedSplit compares
-    // bucket totals to the bar's kline volume, so a stall makes those totals
-    // disagree and demotes each stale bar to the close-location fallback
-    // (quality medium/low) instead of trusting incomplete data.
-    consequence:
-      "net volume falls back to the close-location split (lower nv_quality)",
-    failOpen: false,
-  },
-  {
-    job: "short-entry-4h",
-    label: "Short book 4H structure",
-    book: "paper",
-    everyMin: 240,
-    staleAfterMin: 300,
-    // A stalled 4H pass does NOT make an entry gate permissive — it stops the
-    // book from arming anything new. Setups already armed keep working through
-    // the 15m pass, which is why this is not flagged as fail-open.
-    consequence: "no new CHOCH setups are armed; the short book stops entering",
-    failOpen: false,
-  },
-  {
-    job: "short-entry-15m",
-    label: "Short book 15m entries + exits",
-    book: "paper",
-    everyMin: 15,
-    staleAfterMin: 25,
-    // Both halves stop at once: no fills for working orders AND no bracket
-    // checks on open positions, so an open short can sit past its stop.
-    consequence: "short entries stop filling and open positions stop exiting",
-    failOpen: false,
-  },
+  // SHORT BOOK (retired 2026-10-22): the three jobs that used to live here
+  // (short-taker-volume, short-entry-4h, short-entry-15m) are deliberately
+  // absent WITH their cron registrations. A heartbeat entry without a schedule
+  // would report the retired book as permanently stale, which is a false
+  // alarm — the panel should show no short-book tile at all.
   {
     job: "session-breaker-refresh",
     label: "Session profitability snapshot (paper → live)",

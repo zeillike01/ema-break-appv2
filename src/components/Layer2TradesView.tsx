@@ -21,6 +21,7 @@ import { MiningWindowCard } from "@/components/MiningWindowCard";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { LAYER1_PAIRS } from "@/lib/tracked-pairs";
+import { sessionOf } from "@/lib/trade-context";
 import { toast } from "sonner";
 import {
   Chip,
@@ -34,7 +35,7 @@ import {
   pht,
   signedUsd,
 } from "@/components/ui-kit";
-import { Activity, ArrowUpRight, Brain, ListOrdered, Loader2, Square, Zap } from "lucide-react";
+import { Activity, ArrowUpRight, Brain, Clock, ListOrdered, Loader2, Square, Zap } from "lucide-react";
 
 const START_BALANCE = 150;
 const PAGE_SIZE = 20;
@@ -45,6 +46,27 @@ const PAGE_SIZE = 20;
 // a genuinely stalled cron (flags by ~two missed ticks) without crying wolf
 // between normal fires.
 const FRESH_METRICS_MAX_AGE_MS = 17 * 60_000;
+
+// Entry-session taxonomy — the SAME five labels the engine stamps on every
+// trade (sessionOf in trade-context.ts) and the breaker/Advanced Data tables
+// group by, so this chip can never disagree with the session a trade opening
+// right now would be tagged with.
+const SESSION_LABEL: Record<string, string> = {
+  asia: "Asia",
+  london: "London",
+  "ldn-ny": "Ldn–NY",
+  ny: "NY",
+  late: "Late",
+};
+
+/** UTC HH:MM — the clock the session buckets are actually cut on. */
+const utcClock = (ms: number) =>
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: "UTC",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(new Date(ms));
 
 const ageLabel = (at: number | undefined, now: number) => {
   if (!at) return "not seen";
@@ -269,6 +291,12 @@ export function Layer2TradesView() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Chip
+              tone="violet"
+              title="Current UTC-hour session — the label the engine stamps on entries (asia 00–07Z · london 07–13Z · ldn-ny 13–17Z · ny 17–22Z · late 22–24Z)"
+            >
+              <Clock className="size-3" /> {SESSION_LABEL[sessionOf(now)] ?? sessionOf(now)} · {utcClock(now)}Z
+            </Chip>
             <Chip tone="brand">
               <Activity className="size-3" /> cron every 15m
             </Chip>

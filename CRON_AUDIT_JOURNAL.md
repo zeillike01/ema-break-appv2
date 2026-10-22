@@ -176,3 +176,88 @@ sub-minute gap floors at 1 bar rather than jumping to the default.
   **37 files / 553 tests passing** (was 36 / 545; +8 new `churn-window` pins, and
   `layer1tick-validator.test.ts` was updated for the new field — it failed first, which is
   precisely its job)
+
+---
+
+# ADDENDUM 2026-10-22 — the live book's two avoidable scans
+
+Re-derived against the **deployed** grid (heartbeats read at 10:00Z) at the **current 40-pair
+universe**, not the 31 pairs every earlier table quotes.
+
+## The real cost model today
+
+| job | requests/tick | fires/day | requests/day |
+|---|---|---|---|
+| `layer1-market-data` | 121 (40 × depth/trades/1m + 1 batch) | 96 | **11,616** |
+| `layer2-strategy` (paper) | ≤40 (one 15m series per pair; it already skips open/cooldown pairs pre-fetch — 21 of 40 evaluated on the day) | 96 | ≤3,840, **~2,000 actual** |
+| `live-entry` | 36 (40 minus the coin-priority avoid tier) | 96 | 3,456 |
+| exits (`layer2-exit`, `live-exit`, `live-rlock`) | 1 batched | 288 ×3 | ~860 |
+| advisors (`4h`; `1h` no-ops) | 40 / 0 | 6 / 24 | 240 |
+| **total** | | | **≈ 18-20K/day ≈ 550-600K/month ≈ 55-60%** |
+
+Invocation count is ~1,290/day ≈ 39K/month — not the binding meter. MEXC is, and Layer 1 is
+61% of it. Two things were still being paid for that could only ever be refused.
+
+## 1 · `london` was scanned 23 times a day to enter nothing
+
+The live breaker snapshot (read from the deployment) blocks **`asia LONG`, `london LONG`,
+`london SHORT`, `late SHORT`**. `london` is therefore a session where **both** sides are
+impossible — and every tick that scores a `london` bar still fetched a 400-bar 15m series for
+all 36 candidates before the session test refused each one.
+
+`sessionScanVerdict` (`src/lib/session-breaker.ts`, pure) now answers "can any side enter this
+session?" from the same three inputs the entry path already reads — `allowLong`/`allowShort`,
+the session allowlists, `sessionBreakerBlock` — and `liveEntryTick` returns early, writing
+`SESSION BLOCKED — no entry scan: …` to `lastScanResult` (a silent short-circuit is the exact
+failure mode the 2026-10-21 audit fixed for a paused bot).
+
+Two properties make it a no-op rather than a bet:
+
+- it reports `skip` **only when both sides are impossible**, so one open side is never lost;
+- it requires the **previous** bar's session to be a prison as well. `validateKlines` does not
+  reject a feed one bar behind, so a lagging pair can carry the prior session's bucket; the
+  two-bar rule makes that case scan as before. Cost: the two boundary ticks per blocked block.
+
+Simulated over a full UTC day with the measured snapshot: **23 of 96 ticks skipped** (all
+`london`, minus the 07:18 boundary tick) ≈ **−830 klines/day**, plus those ticks' private-API
+balance/position reads.
+
+## 2 · A held coin paid four MEXC calls to be refused
+
+`processPairLive` checked `openCoinSet` **after** the 15m klines, the 5m klines, the ticker
+price and the contract meta — while the paper engine has done that check *before* the fetch
+since 2026-09-09 (its comment: "saves ~3 MEXC calls per open coin per tick"). 7 live positions
+were open on 2026-10-22 (cap 10) ⇒ ~510 requests/day. The lock now sits with the other free
+gates (cooldown, blocklist, coin-priority), logging the same `SKIP / plumbing-skip` row shape,
+with paper's trade-off noted: the `entered:false` signal row for a locked coin is dropped.
+
+**Total: ≈ −1,340 requests/day ≈ −40K/month**, i.e. ~7% of the live book's own load and ~4% of
+the free tier. Paper is untouched by design — it is the sensor.
+
+## Corrected while auditing
+
+- `advisor-1h-tick` fires 24×/day but **both** config rows have `advisor1hEnabled: false`; the
+two-config guard in `advisor.ts` returns before any kline fetch, so it costs 24 invocations and
+**zero** MEXC. The `crons.ts` note claiming "it is on" is corrected there.
+- The retired books still appear in `heartbeat.list` (`proxy-entry-tick`, `proxy-exit-tick`,
+`short-taker-volume`, `short-entry-4h`, `short-entry-15m`, `wolfe-tick`, `aplus-mirror-tick`).
+They are dead rows, not running jobs (last fires 09-26 / 10-12 / 10-21 / 02:14 today), left in
+place — the heartbeat table is not read as a job registry by any gate.
+
+## VERIFICATION — cron trim 2026-10-22
+
+- measured inputs, not estimates: `cronHeartbeats` (18 rows, deployed) · live `liveAccount`
+  (`lastScanResult` "36 scanned · 0 entered · positions 7/10", `maxOpenPositions` 10) ·
+  `sessionBreakerState` (blocked buckets listed above) · both config rows
+- `sessionScanVerdict` has 6 new unit tests (both-blocked, one-side, disabled sides, allowlist,
+  fail-open on a missing snapshot) — 33 tests in `session-breaker.test.ts`, all passing
+- full suite **93 files / 1,285 tests passing**; `tsc -b` clean
+- the saving is a **counted simulation**, not a runtime measurement: `tmp/cron-savings.ts`
+  replays all 96 ticks/day against the live snapshot → 23 skipped. The deploy-time number is
+  the next thing to read back from `lastScanResult`
+- behaviour claims, stated as proofs: a skipped tick could not have entered (both sides
+  impossible for that session, and for the previous bar's session too); a pre-fetch locked
+  coin could not have entered (it holds a position). No threshold, score, gate or cadence
+  changed. Paper's behaviour is byte-identical.
+- not done: no cadence cut. Layer 1 at 15 min is already the minimum the `:03/:18/:33/:48`
+  entry cluster can read, and the 5-minute exit ticks are fill fidelity, not overhead.

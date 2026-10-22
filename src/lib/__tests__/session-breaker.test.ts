@@ -7,6 +7,8 @@ import {
   sessionBreakerBlock,
   sessionBreakerDayKey,
   sessionBreakerReason,
+  sessionScanVerdict,
+  type SessionScanConfig,
   sessionWindowCarryOf,
   sessionWindowCutoff,
   statsWithCarry,
@@ -311,6 +313,69 @@ describe("bookBalanceWithCarry", () => {
 
   it("falls back to the plain ledger balance with no carry", () => {
     expect(bookBalanceWithCarry(150, 10)).toBeCloseTo(160, 9);
+  });
+});
+
+describe("sessionScanVerdict — whole-tick session prison (live only)", () => {
+  const scanCfg = (over: Partial<SessionScanConfig> = {}): SessionScanConfig => ({
+    allowLong: true,
+    allowShort: true,
+    longSessions: [],
+    shortSessions: [],
+    ...over,
+  });
+  const blockedBoth = {
+    blocked: [
+      { session: "london", side: "LONG" as const, trades: 12, wins: 4, sumR: -1.84, winRate: 1 / 3, blocked: true },
+      { session: "london", side: "SHORT" as const, trades: 33, wins: 12, sumR: -2.34, winRate: 36 / 100, blocked: true },
+    ],
+  };
+
+  it("skips only when BOTH sides are impossible", () => {
+    expect(sessionScanVerdict(scanCfg(), "london", blockedBoth).skip).toBe(true);
+    expect(sessionScanVerdict(scanCfg(), "asia", blockedBoth).skip).toBe(false);
+  });
+
+  it("names both vetoes in the summary line", () => {
+    const v = sessionScanVerdict(scanCfg(), "london", blockedBoth);
+    expect(v.longBlockedBy).toBe("session not profitable: london LONG -1.84R over 12 trades");
+    expect(v.shortBlockedBy).toBe("session not profitable: london SHORT -2.34R over 33 trades");
+    expect(v.reason).toContain("london");
+    expect(v.reason).toContain("LONG blocked");
+    expect(v.reason).toContain("SHORT blocked");
+  });
+
+  it("one blocked side is not a prison — the other side can still enter", () => {
+    const oneSide = { blocked: [blockedBoth.blocked[0]!] };
+    const v = sessionScanVerdict(scanCfg(), "london", oneSide);
+    expect(v.skip).toBe(false);
+    expect(v.longBlockedBy).not.toBeNull();
+    expect(v.shortBlockedBy).toBeNull();
+    expect(v.reason).toBe("");
+  });
+
+  it("both sides disabled in config is a prison with no breaker at all", () => {
+    const v = sessionScanVerdict(scanCfg({ allowLong: false, allowShort: false }), "ny", null);
+    expect(v.skip).toBe(true);
+    expect(v.longBlockedBy).toBe("long disabled");
+    expect(v.shortBlockedBy).toBe("short disabled");
+  });
+
+  it("an allowlist that excludes the session on both sides is a prison", () => {
+    const v = sessionScanVerdict(
+      scanCfg({ longSessions: ["asia"], shortSessions: ["ny"] }),
+      "london",
+      null,
+    );
+    expect(v.skip).toBe(true);
+    expect(v.longBlockedBy).toContain("london not in the long allowlist");
+    expect(v.shortBlockedBy).toContain("london not in the short allowlist");
+  });
+
+  it("fails OPEN on a missing snapshot (fail-open = run the scan)", () => {
+    expect(sessionScanVerdict(scanCfg(), "london", null).skip).toBe(false);
+    expect(sessionScanVerdict(scanCfg(), "london", undefined).skip).toBe(false);
+    expect(sessionScanVerdict(scanCfg(), "london", { blocked: [] }).skip).toBe(false);
   });
 });
 

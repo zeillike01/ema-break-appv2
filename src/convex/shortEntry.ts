@@ -41,6 +41,7 @@ import {
   internalAction,
   internalMutation,
   internalQuery,
+  mutation,
   query,
 } from "./_generated/server";
 import type { ActionCtx } from "./_generated/server";
@@ -690,6 +691,32 @@ export const runFifteenMinNow = action({
 export const getEngineStates = query({
   args: {},
   handler: async (ctx) => await ctx.db.query("shortEntryState").collect(),
+});
+
+/**
+ * KILL SWITCH (2026-10-22) — arm/disarm the short book.
+ *
+ * The book was retired: its three cron registrations are gone (crons.ts), so
+ * no clock writes a row any more. This is the second, independent stop, because
+ * the driver reads `paperAccount.enabled` on every pass as its own kill switch
+ * — so a manual "Run now" from the panel must also enter nothing while the
+ * book is disarmed. Kept as a public mutation rather than a hand-edited doc so
+ * the change is auditable and reversible without a deployment.
+ *
+ * Re-arming the book needs BOTH: cron registrations restored AND this flipped
+ * back to true.
+ */
+export const setShortBookEnabled = mutation({
+  args: { enabled: v.boolean() },
+  handler: async (ctx, args): Promise<{ ok: boolean; enabled: boolean | null }> => {
+    const acc: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q: any) => q.eq("name", SHORT_ENTRY_BOOK))
+      .first();
+    if (!acc) return { ok: false, enabled: null };
+    await ctx.db.patch(acc._id, { enabled: args.enabled });
+    return { ok: true, enabled: args.enabled };
+  },
 });
 
 /**

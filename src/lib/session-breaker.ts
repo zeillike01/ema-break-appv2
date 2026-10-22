@@ -360,3 +360,84 @@ export function sessionBreakerBlock(
 export function sessionBreakerReason(bucket: SessionBreakerBucket): string {
   return `session not profitable: ${bucket.session} ${bucket.side} ${bucket.sumR.toFixed(2)}R over ${bucket.trades} trades`;
 }
+
+// ── WHOLE-TICK SESSION PRISON (2026-10-22, cron I/O) ─────────────────────────
+//
+// The LIVE entry tick reads a 400-bar 15m series per pair before it can score
+// anything, and the session tests (manual allowlist + profitability breaker)
+// are applied to the SIGNAL — i.e. AFTER that fetch. When both sides are
+// impossible for the session of the bar the tick is about to evaluate, that
+// fetch can only end in a refusal: every one of the ~36 candidates is read
+// and then dropped by the same two lines.
+//
+// Measured on 2026-10-22: `london` was blocked on BOTH sides (paper LONG
+// −1.84R/12, SHORT −2.34R/33), so 24 ticks/day — 6 hours × 4 slots — spent
+// ~36 kline fetches each (plus the tick's own balance/position reads) to
+// produce zero entries. The cut below is the same shape as the existing
+// disabled-book and coin-priority pre-fetch vetoes: prove no candidate can
+// pass, then don't pay for the scan.
+//
+// NOT applied to the paper book: paper is the measuring instrument, and a
+// session it stops sampling is a session no gate can ever be re-validated on
+// (that is why the breaker is live-only in the first place).
+
+/** The live config fields that decide whether a side can enter a session. */
+export interface SessionScanConfig {
+  allowLong: boolean;
+  allowShort: boolean;
+  longSessions: readonly string[];
+  shortSessions: readonly string[];
+}
+
+export interface SessionScanVerdict {
+  /** True when NEITHER side can enter `session` — the tick has no work. */
+  skip: boolean;
+  /** Why LONG is impossible in this session (null = LONG may enter). */
+  longBlockedBy: string | null;
+  /** Why SHORT is impossible in this session (null = SHORT may enter). */
+  shortBlockedBy: string | null;
+  /** One line for the tick summary / lastScanResult; "" when not skipping. */
+  reason: string;
+}
+
+/** Why one side cannot enter `session`, or null when it may. */
+function sessionSideBlockedBy(
+  cfg: SessionScanConfig,
+  session: string,
+  side: SessionSide,
+  breaker: { blocked: SessionBreakerBucket[] } | null | undefined,
+): string | null {
+  if (side === "LONG" ? !cfg.allowLong : !cfg.allowShort) return `${side.toLowerCase()} disabled`;
+  const allow = side === "LONG" ? cfg.longSessions : cfg.shortSessions;
+  if (allow.length > 0 && !allow.includes(session)) {
+    return `${session} not in the ${side.toLowerCase()} allowlist`;
+  }
+  const bucket = sessionBreakerBlock(breaker, session, side);
+  return bucket ? sessionBreakerReason(bucket) : null;
+}
+
+/**
+ * Can any side enter `session`? Pure, and deliberately conservative in ONE
+ * direction: it only reports `skip` when BOTH sides are impossible, so the
+ * worst case of a stale/odd config is a tick that runs as it does today.
+ *
+ * Every input it reads is also read per candidate by the entry path itself
+ * (`allowLong`/`allowShort`, the session allowlists, `sessionBreakerBlock` on
+ * `entrySession`) — so a `skip` verdict means every candidate in that session
+ * would have been refused. Nothing here predicts a score, a price or a gate.
+ */
+export function sessionScanVerdict(
+  cfg: SessionScanConfig,
+  session: string,
+  breaker: { blocked: SessionBreakerBucket[] } | null | undefined,
+): SessionScanVerdict {
+  const longBlockedBy = sessionSideBlockedBy(cfg, session, "LONG", breaker);
+  const shortBlockedBy = sessionSideBlockedBy(cfg, session, "SHORT", breaker);
+  const skip = longBlockedBy != null && shortBlockedBy != null;
+  return {
+    skip,
+    longBlockedBy,
+    shortBlockedBy,
+    reason: skip ? `session ${session}: LONG blocked (${longBlockedBy}); SHORT blocked (${shortBlockedBy})` : "",
+  };
+}

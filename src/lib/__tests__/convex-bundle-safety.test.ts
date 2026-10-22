@@ -145,50 +145,27 @@ describe("the Convex deployment definition constructs eagerly", () => {
     await expect(import("../../convex/crons")).resolves.toBeTruthy();
   });
 
-  it("registers the short-book entry and exit crons with matching heartbeats", async () => {
+  it("leaves the retired short book unscheduled and un-tracked", async () => {
+    // 2026-10-22: the short book was stopped, not deleted. Its modules and
+    // tables stay (see the registry test below), but nothing may schedule it:
+    // a resurrected registration would start writing `short` ledger rows that
+    // the 14-day prune does not cover (it is layer2-only).
     const previous = process.env.CRONS_ENABLED;
     process.env.CRONS_ENABLED = "1";
     vi.resetModules();
     try {
       const { default: crons } = await import("../../convex/crons");
-      const registrations = JSON.parse((crons as any).export()) as Record<
-        string,
-        { name: string; schedule: { cron: string; type: string } }
-      >;
-      expect(Object.keys(registrations)).not.toContain(
-        "short-mean-reversion-paper",
-      );
-      // The taker-volume accumulator cron must be registered with the same
-      // cadence its heartbeat entry declares — a mismatch means the panel
-      // shows one cadence while the scheduler fires another.
-      const taker = registrations["short-taker-volume"];
-      expect(taker?.name).toBe("shortTakerVolume:pollAll");
-      expect(taker?.schedule).toEqual({
-        cron: "4,9,14,19,24,29,34,39,44,49,54,59 * * * *",
-        type: "cron",
-      });
+      const registrations = JSON.parse((crons as any).export()) as Record<string, unknown>;
+      for (const job of ["short-taker-volume", "short-entry-4h", "short-entry-15m"]) {
+        expect(Object.keys(registrations), `still scheduled: ${job}`).not.toContain(job);
+      }
       const { heartbeatJob } = await import("../heartbeat");
-      expect(heartbeatJob("short-taker-volume")?.everyMin).toBe(5);
-      expect(heartbeatJob("short-taker-volume")?.failOpen).toBe(false);
-
-      // The short book's own two clocks (2026-10-17). Before this, the strategy
-      // modules existed with NO registration at all — a book that could never
-      // tick, which no typecheck can catch.
-      expect(registrations["short-entry-4h"]?.name).toBe("shortEntry:fourHourTick");
-      expect(registrations["short-entry-4h"]?.schedule).toEqual({
-        cron: "5 0,4,8,12,16,20 * * *",
-        type: "cron",
-      });
-      expect(registrations["short-entry-15m"]?.name).toBe("shortEntry:fifteenMinTick");
-      expect(registrations["short-entry-15m"]?.schedule).toEqual({
-        cron: "6,21,36,51 * * * *",
-        type: "cron",
-      });
-      // 15m pass = one cadence, so 15 min nominal / 25 min stale, like the
-      // other 15m books; the 4H pass is only as frequent as its candle.
-      expect(heartbeatJob("short-entry-15m")?.everyMin).toBe(15);
-      expect(heartbeatJob("short-entry-4h")?.everyMin).toBe(240);
-      expect(heartbeatJob("short-entry-15m")?.failOpen).toBe(false);
+      for (const job of ["short-taker-volume", "short-entry-4h", "short-entry-15m"]) {
+        expect(heartbeatJob(job), `still tracked: ${job}`).toBeUndefined();
+      }
+      // The layer2 and live clocks must be untouched by the retirement.
+      expect(registrations["layer2-strategy"]).toBeTruthy();
+      expect(registrations["live-entry"]).toBeTruthy();
     } finally {
       if (previous === undefined) delete process.env.CRONS_ENABLED;
       else process.env.CRONS_ENABLED = previous;
