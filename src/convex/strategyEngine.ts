@@ -2903,6 +2903,22 @@ export const strategyTickRun = internalAction({
     // but only AFTER the klines fetch + price fetch + enrichment (~3 MEXC
     // calls per open coin per tick). One DB read per tick, mirrors live's
     // openCoinSet skip.
+    //
+    // PAPER HAS NO POSITION CAP, AND MUST NOT GET ONE (2026-10-21, operator
+    // rule). `maxOpenPositions` exists only on liveAccount — the live book caps
+    // itself at 10 — because live spends a finite margin. Paper is the sensor
+    // every gate in this system is validated on: a slot count here would make
+    // its record conditional on how many other pairs happened to be open, and
+    // the session breaker / coin-priority rankings read exactly that record. So
+    // paper enters EVERY qualified signal and lets the gates decide.
+    //
+    // The only concurrency rules on this book are (a) this one-per-coin lock —
+    // a duplicate guard, not a count cap, since two positions on one coin would
+    // double that pair's exposure and corrupt its per-pair record — and (b) the
+    // 1h per-pair cooldown above. Nothing limits how many PAIRS are open at
+    // once, and both exit paths (rLockExit.layer2ExitTick,
+    // strategyEngine.resolveLayer2Exits) read the open book with collect(), so
+    // every extra position is still managed to its stop.
     const openCoins = await ctx.runQuery(api.paperTrading.getLayer2OpenCoins, {});
     const openCoinSet = new Set<string>(openCoins);
     // Factor-exposure cap (2026-09-23): the open book's per-position side +

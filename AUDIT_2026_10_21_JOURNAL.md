@@ -342,3 +342,57 @@ claimed a silent drift; that was wrong, and no code change is warranted.
   tick at 23:45:46Z fetched and wrote all 40 pairs through it in the same Node
   runtime — so the API is available, but the private path's first real execution
   will be the next entry/exit, and the abort branch has not been seen live.
+
+---
+
+# PAPER IS UNCAPPED / LIVE IS CAPPED AT 10 — 2026-10-22 00:0xZ
+
+Operator rule: paper is the data-gathering sensor, so it takes every qualified
+signal it can; the concurrent-position limit exists ONLY on live, and it is 10.
+
+## What was already true (verified, no behaviour change needed)
+
+- `maxOpenPositions` is a field on **liveAccount only** (`schema.ts`); the paper
+  book has no equivalent field and no code path reads a position count as a gate.
+  Grep of `strategyEngine` / `paperTrading` for `maxOpen|MAX_OPEN` returns
+  nothing.
+- The only concurrency rules on paper are the **one-position-per-coin duplicate
+  lock** (a duplicate guard, not a count cap) and the **1h per-pair cooldown**.
+  Neither limits how many pairs are open at once.
+- Both exit paths read the whole open book with `collect()`
+  (`rLockExit.layer2ExitTick` and `strategyEngine.resolveLayer2Exits` via
+  `getOpenLayer2Trades`), so positions past any imagined limit are still managed
+  to their stops. There is no de-facto cap hiding in the management path.
+- Evidence from the deployment: **7 open paper positions** (FIL, HBAR, MUU, PYTH,
+  SEI, TAO, UNI) and the 00:03:39Z scan entered **2 in one tick**
+  (`40 scanned · 19 signal(s) · 2 entered · 17 blocked`).
+- The last 120 signal-log rows contain **zero** cap-like vetoes. What actually
+  blocks a paper signal is the gate set: no sell-flow 13, ATR spike 12, RSI heat
+  9, HTF EMA 6, 3m confluence 3, 1h volume climax 2, 1h candle-size 2, 1h
+  dead-candle 1.
+- Live carries `maxOpenPositions: 10` on its account row (read from the
+  deployment), inside the 1–20 clamp.
+
+## What changed (so it stays true)
+
+- `LIVE_DEFAULT_MAX_OPEN_POSITIONS` 3 → **10**: the seed/fallback value only
+  applies to a fresh or reseeded account row, and dropping an armed book back to
+  3 on a reseed would be a silent business change. The clamp stays 1–20.
+- The paper tick's open-position read now carries the invariant in writing — no
+  slot count on this book, ever, and why (a cap would make the record every gate
+  is validated on depend on how many other pairs happened to be open).
+- `paper-uncapped.test.ts`: pins that the two open-book reads never truncate
+  (60 open rows in, 60 out, across both books). A `.take(n)` added to either
+  query fails the test instead of silently stranding stops.
+
+## BLOCKED: the backend redeploy
+
+`bunx convex deploy` now returns `401 Invalid Convex deploy key` for the key in
+`.env.deploy` (unmodified, same key that deployed successfully at 23:33Z; two
+retries, ~00:07Z and ~00:09Z). The site deploy is unaffected and already current.
+
+Nothing the operator asked for depends on this deploy: the deployed build already
+has no paper cap, and live's row already reads 10. What is unshipped is the new
+default constant (fresh accounts only), the comments, and the test. Refresh the
+deploy key (Convex dashboard → project settings → deploy keys) and re-run
+`bunx convex deploy` to pick them up.

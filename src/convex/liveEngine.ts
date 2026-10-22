@@ -69,7 +69,23 @@ export const LIVE_DEFAULT_RISK_PCT = 1;
 // Concurrent live-position cap. User: "3 for now — we will add more when we
 // get more funds" — stored on the account doc + editable in the /live Risk
 // settings (raise it from the UI later, no code change needed).
-export const LIVE_DEFAULT_MAX_OPEN_POSITIONS = 3;
+/**
+ * Concurrent live-position cap for a FRESH account row (2026-10-21).
+ *
+ * The operator's number is 10 ("Live only has the limit and it's 10"), and the
+ * live row on the deployment already carries 10, so this only decides what a
+ * rebuilt/reseeded account starts at. It was 3 from 2026-09-10 (when the
+ * balance was ~$150 and three ~30x positions were the most the margin could
+ * carry); a reseed silently dropping an armed book back to 3 would be a
+ * business change nobody asked for. Raising it further stays allowed up to
+ * LIVE_MAX_OPEN_POSITIONS_UPPER.
+ *
+ * PAPER HAS NO EQUIVALENT AND MUST NEVER GET ONE — see the note in
+ * strategyEngine.processPair's caller: paper is the sensor every gate is
+ * validated on, so it enters every qualified signal it can and lets the gates
+ * (not a slot count) decide. Changing this constant cannot affect paper.
+ */
+export const LIVE_DEFAULT_MAX_OPEN_POSITIONS = 10;
 export const LIVE_MAX_OPEN_POSITIONS_UPPER = 20; // UI/engine clamp
 export const LIVE_TICK_LEASE_MS = 25 * 60_000; // same run-guard lease as strategyTick
 

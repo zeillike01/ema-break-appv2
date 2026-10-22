@@ -920,7 +920,7 @@ const schema = defineSchema(
       enabled: v.boolean(), // button on/off (start/stop)
       leverage: v.number(), // exchange leverage on new entries (default 50, editable in UI)
       riskPct: v.number(), // % of live USDT equity risked per trade (default 1 — or the saved liveDefaults doc; editable in Risk settings)
-      maxOpenPositions: v.optional(v.number()), // concurrent live-position cap (default 3 — raised in Risk settings when more funds land)
+      maxOpenPositions: v.optional(v.number()), // LIVE ONLY: concurrent live-position cap (default 10 — raised in Risk settings when more funds land). The paper book has NO cap by design: it is the data-gathering sensor, so every qualified signal it can take is taken.
       scanLockUntil: v.optional(v.number()), // run-guard lease expiry (ms) — mirrors acquireStrategyTickLock
       // LIVE circuit breaker persisted state (2026-09-10): when a loss-streak
       // trip fires, the engine writes these so the cooldown survives ticks.
