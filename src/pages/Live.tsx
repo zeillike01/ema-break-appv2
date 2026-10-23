@@ -755,7 +755,7 @@ export default function Live() {
             </span>
             <p className="text-sm font-semibold tracking-tight text-slate-800">Advanced data (live)</p>
             <span className="ml-auto hidden sm:block text-[10px] text-slate-400">
-              Session × direction · worst trades · per-pair — same analytics as paper
+              Session · per-pair · exit-reason analytics
             </span>
             <Button
               size="sm"

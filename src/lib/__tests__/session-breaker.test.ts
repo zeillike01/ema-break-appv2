@@ -44,6 +44,13 @@ const close = (
 const bucket = (state: ReturnType<typeof computeSessionBreaker>, session: string, side: string) =>
   state.buckets.find((b) => b.session === session && b.side === side);
 
+/**
+ * The blocked buckets that actually hold closes, sorted — the grid seeds every
+ * session × side, so a raw list always includes the zero-evidence ones too.
+ */
+const measuredBlocked = (state: ReturnType<typeof computeSessionBreaker>) =>
+  state.blocked.filter((b) => b.trades > 0).map((b) => `${b.session}|${b.side}`);
+
 describe("computeSessionBreaker — bucketing", () => {
   it("separates sessions and sides instead of pooling the book", () => {
     const state = computeSessionBreaker(
@@ -59,10 +66,7 @@ describe("computeSessionBreaker — bucketing", () => {
     expect(bucket(state, "late", "SHORT")!.sumR).toBe(-2);
     expect(bucket(state, "ny", "SHORT")!.sumR).toBe(2);
     expect(bucket(state, "ny", "LONG")!.sumR).toBe(-1);
-    expect(state.blocked.map((b) => `${b.session}|${b.side}`)).toEqual([
-      "late|SHORT",
-      "ny|LONG",
-    ]);
+    expect(measuredBlocked(state)).toEqual(["late|SHORT", "ny|LONG"]);
   });
 
   it("reads the side from `side` as well as `type`", () => {
@@ -82,7 +86,9 @@ describe("computeSessionBreaker — bucketing", () => {
       cfg({ sessionBreakerMinTrades: 1 }),
       NOW,
     );
-    expect(state.buckets.map((b) => b.session)).toEqual(["late"]);
+    // The fallback labels the observed bucket; the grid adds the rest.
+    expect(bucket(state, "late", "SHORT")!.trades).toBe(1);
+    expect(state.buckets).toHaveLength(10);
   });
 });
 
@@ -94,7 +100,7 @@ describe("computeSessionBreaker — profitability verdict", () => {
       NOW,
     );
     expect(bucket(state, "ny", "SHORT")!.blocked).toBe(false);
-    expect(state.blocked).toHaveLength(0);
+    expect(measuredBlocked(state)).toEqual([]);
   });
 
   it("blocks a losing bucket that has enough evidence", () => {
@@ -103,7 +109,7 @@ describe("computeSessionBreaker — profitability verdict", () => {
       cfg(),
       NOW,
     );
-    expect(state.blocked.map((b) => `${b.session}|${b.side}`)).toEqual(["late|SHORT"]);
+    expect(measuredBlocked(state)).toEqual(["late|SHORT"]);
   });
 
   it("treats a flat bucket as not profitable (strictly positive is required)", () => {
@@ -119,14 +125,61 @@ describe("computeSessionBreaker — profitability verdict", () => {
     expect(bucket(flat, "late", "SHORT")!.blocked).toBe(true);
   });
 
-  it("does not block a bucket below the minimum trade count", () => {
+  it("refuses a bucket below the minimum trade count — unproven, not unprofitable", () => {
+    // 2026-10-22 operator rule: live spends real money, so a thin sample is a
+    // refusal. It must be labelled as missing evidence, never as a loss.
     const state = computeSessionBreaker(
-      Array.from({ length: 9 }, () => close("ny", "LONG", -1)),
+      Array.from({ length: 9 }, () => close("ny", "LONG", 1)),
       cfg(),
       NOW,
     );
-    expect(bucket(state, "ny", "LONG")!.blocked).toBe(false);
-    expect(state.blocked).toHaveLength(0);
+    const b = bucket(state, "ny", "LONG")!;
+    expect(b.trades).toBe(9);
+    expect(b.insufficient).toBe(true);
+    expect(b.blocked).toBe(true);
+    expect(measuredBlocked(state)).toEqual(["ny|LONG"]);
+    expect(sessionBreakerReason(b)).toBe(
+      "session has too little evidence: ny LONG 9 paper close(s) < 10",
+    );
+  });
+
+  it("emits the full session × side grid so a never-measured cohort cannot be traded", () => {
+    const state = computeSessionBreaker([], cfg(), NOW);
+    expect(state.buckets).toHaveLength(10);
+    expect(state.blocked).toHaveLength(10);
+    expect(state.buckets.map((b) => b.session)).toEqual([
+      "asia",
+      "asia",
+      "late",
+      "late",
+      "ldn-ny",
+      "ldn-ny",
+      "london",
+      "london",
+      "ny",
+      "ny",
+    ]);
+    const empty = bucket(state, "ny", "SHORT")!;
+    expect(empty.trades).toBe(0);
+    expect(empty.insufficient).toBe(true);
+    expect(empty.minTrades).toBe(10);
+    expect(sessionBreakerReason(empty)).toBe(
+      "session has too little evidence: ny SHORT 0 paper close(s) < 10",
+    );
+    // And it refuses a live entry exactly like a losing bucket does.
+    expect(sessionBreakerBlock(state, "ny", "SHORT")).toBeDefined();
+  });
+
+  it("keeps a proven-profitable bucket open while the unproven grid stays closed", () => {
+    const state = computeSessionBreaker(
+      Array.from({ length: 10 }, () => close("ny", "SHORT", 0.5)),
+      cfg(),
+      NOW,
+    );
+    const proven = bucket(state, "ny", "SHORT")!;
+    expect(proven.insufficient).toBe(false);
+    expect(proven.blocked).toBe(false);
+    expect(state.blocked).toHaveLength(9);
   });
 
   it("does not let one side condemn the other in the same session", () => {
@@ -140,6 +193,7 @@ describe("computeSessionBreaker — profitability verdict", () => {
     );
     expect(bucket(state, "asia", "SHORT")!.blocked).toBe(true);
     expect(bucket(state, "asia", "LONG")!.blocked).toBe(false);
+    expect(bucket(state, "asia", "LONG")!.insufficient).toBe(false);
   });
 
   it("honours a higher profit floor", () => {
@@ -153,20 +207,25 @@ describe("computeSessionBreaker — profitability verdict", () => {
 
   it("re-opens as soon as the paper record turns profitable (paper keeps trading)", () => {
     const losing = Array.from({ length: 10 }, () => close("late", "SHORT", -0.4)); // −4R
-    expect(computeSessionBreaker(losing, cfg(), NOW).blocked).toHaveLength(1);
+    expect(measuredBlocked(computeSessionBreaker(losing, cfg(), NOW))).toEqual(["late|SHORT"]);
 
     const recovered = [...losing, close("late", "SHORT", 4.5)]; // +0.5R
     const state = computeSessionBreaker(recovered, cfg(), NOW);
     expect(bucket(state, "late", "SHORT")!.sumR).toBeCloseTo(0.5, 6);
-    expect(state.blocked).toHaveLength(0);
+    expect(measuredBlocked(state)).toEqual([]);
   });
 
   it("re-arms by aging closes out of the window", () => {
     const recent = Array.from({ length: 10 }, () => close("late", "SHORT", -0.5, 1));
-    expect(computeSessionBreaker(recent, cfg(), NOW).blocked).toHaveLength(1);
+    expect(measuredBlocked(computeSessionBreaker(recent, cfg(), NOW))).toEqual(["late|SHORT"]);
 
     const old = Array.from({ length: 10 }, () => close("late", "SHORT", -0.5, 15 * 24));
-    expect(computeSessionBreaker(old, cfg(), NOW).blocked).toHaveLength(0);
+    // The losing closes age out; the bucket does not re-open — it falls back to
+    // unproven (0 closes), which the grid refuses too.
+    const state = computeSessionBreaker(old, cfg(), NOW);
+    expect(bucket(state, "late", "SHORT")!.trades).toBe(0);
+    expect(bucket(state, "late", "SHORT")!.insufficient).toBe(true);
+    expect(measuredBlocked(state)).toEqual([]);
   });
 });
 
@@ -198,7 +257,7 @@ describe("computeSessionBreaker — data hygiene", () => {
     );
     expect(state.minTrades).toBe(1);
     expect(state.minProfitR).toBe(0);
-    expect(state.blocked).toHaveLength(1);
+    expect(state.blocked.filter((b) => b.trades > 0)).toHaveLength(1);
   });
 });
 
@@ -209,10 +268,12 @@ describe("sessionBreakerBlock", () => {
     NOW,
   );
 
-  it("blocks only the unprofitable session+side", () => {
+  it("blocks the unprofitable bucket and refuses the unproven ones", () => {
     expect(sessionBreakerBlock(state, "late", "SHORT")?.sumR).toBeCloseTo(-4, 6);
-    expect(sessionBreakerBlock(state, "late", "LONG")).toBeUndefined();
-    expect(sessionBreakerBlock(state, "ny", "SHORT")).toBeUndefined();
+    // No closes at all is still a refusal now — but for lack of evidence.
+    expect(sessionBreakerBlock(state, "late", "LONG")?.insufficient).toBe(true);
+    expect(sessionBreakerBlock(state, "late", "LONG")?.trades).toBe(0);
+    expect(sessionBreakerBlock(state, "ny", "SHORT")?.insufficient).toBe(true);
   });
 
   it("fails open on a missing/empty snapshot or an unknown side", () => {
@@ -343,6 +404,19 @@ describe("sessionScanVerdict — whole-tick session prison (live only)", () => {
     expect(v.reason).toContain("london");
     expect(v.reason).toContain("LONG blocked");
     expect(v.reason).toContain("SHORT blocked");
+  });
+
+  it("treats an unproven bucket as a refusal, without calling it a loss", () => {
+    const thinBoth = {
+      blocked: [
+        { session: "late", side: "LONG" as const, trades: 3, wins: 3, sumR: 4.49, winRate: 1, insufficient: true, minTrades: 10, blocked: true },
+        { session: "late", side: "SHORT" as const, trades: 17, wins: 6, sumR: -2.23, winRate: 6 / 17, blocked: true },
+      ],
+    };
+    const v = sessionScanVerdict(scanCfg(), "late", thinBoth);
+    expect(v.skip).toBe(true);
+    expect(v.longBlockedBy).toBe("session has too little evidence: late LONG 3 paper close(s) < 10");
+    expect(v.shortBlockedBy).toContain("session not profitable: late SHORT");
   });
 
   it("one blocked side is not a prison — the other side can still enter", () => {

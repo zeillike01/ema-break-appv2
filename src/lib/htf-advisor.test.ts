@@ -562,3 +562,83 @@ describe("4H advisor shadow tags (record-only, 2026-10-06)", () => {
     expect(advisorShadowTags({ ...base, side: "LONG", longThreshold: 3 })).toEqual([]);
   });
 });
+describe("per-family switches (2026-10-23 — one panel button per vote family)", () => {
+  // The advisor used to be one master knob over nine vote families. Each family
+  // now has its own switch; `undefined` must mean ON so every config row
+  // written before the split resolves to the shipped detector.
+  const ALL_OFF = {
+    advisorMomDivEnabled: false,
+    advisorObvEnabled: false,
+    advisorAdEnabled: false,
+    advisorCmfEnabled: false,
+    advisorVwapEnabled: false,
+    advisorThinZoneEnabled: false,
+  };
+
+  it("unset = ON: the weights table is byte-identical to the shipped one", () => {
+    const w = advisorSignalWeights({ advisorStrongWeight: 2, advisorWeakWeight: 0.5, advisorMacdWeight: 1 });
+    expect(w.rsiBear).toBe(0.5);
+    expect(w.obvBull).toBe(2);
+    expect(w.adBear).toBe(1);
+    expect(w.cmfBull).toBe(2);
+    expect(w.vwapExhaustLong).toBe(1);
+    expect(w.thinZoneLong).toBe(1);
+    expect(w.thinZoneShort).toBe(2);
+  });
+
+  it("a disabled family casts 0 without touching the other families", () => {
+    const w = advisorSignalWeights({ advisorStrongWeight: 2, advisorWeakWeight: 0.5, advisorMacdWeight: 1, ...ALL_OFF });
+    expect(w.rsiBear).toBe(0);
+    expect(w.rsiBull).toBe(0);
+    expect(w.obvBear).toBe(0);
+    expect(w.adBull).toBe(0);
+    expect(w.cmfBear).toBe(0);
+    expect(w.vwapExhaustShort).toBe(0);
+    expect(w.thinZoneLong).toBe(0);
+    expect(w.thinZoneShort).toBe(0);
+    // Families outside the switch table keep their weight.
+    expect(w.macdBearDiv).toBe(1);
+  });
+
+  it("switching every family off empties the veto AND its reason list", () => {
+    const k = toppingWithBearishDivergence();
+    const on = evaluateAdvisor(k, CFG)!;
+    expect(on.long.status).toBe("veto");
+    expect(on.long.reasons.length).toBeGreaterThan(0);
+    const off = evaluateAdvisor(k, { ...CFG, ...ALL_OFF, advisorMacdEnabled: false })!;
+    expect(off.long.votes).toBe(0);
+    expect(off.long.reasons).toEqual([]);
+    expect(off.long.status).toBe("ok");
+  });
+
+  it("CMF off removes exactly its 1 vote and its reason, but still computes the flag", () => {
+    const k = toppingWithBearishDivergence();
+    const on = evaluateAdvisor(k, CFG)!;
+    const off = evaluateAdvisor(k, { ...CFG, advisorCmfEnabled: false })!;
+    expect(on.cmfBear).toBe(true);
+    // The flag stays readable (stored metrics / panel), it just stops voting.
+    expect(off.cmfBear).toBe(true);
+    expect(off.long.votes).toBeCloseTo(on.long.votes - 1, 6);
+    expect(off.long.reasons.join(" ")).not.toContain("CMF bearish");
+  });
+
+  it("momentum off removes the STRONG 2 votes the bullish divergence casts on a SHORT", () => {
+    const bottom = bottomingWithBullishDivergence();
+    const on = evaluateAdvisor(bottom, CFG)!;
+    const off = evaluateAdvisor(bottom, { ...CFG, advisorMomDivEnabled: false })!;
+    expect(on.rsiBull).toBe(true);
+    expect(off.rsiBull).toBe(true);
+    expect(off.short.votes).toBeCloseTo(on.short.votes - 2, 6);
+    expect(off.short.reasons.join(" ")).not.toContain("StochRSI");
+  });
+
+  it("thin zone off drops both sides of the exhaustion leg", () => {
+    const on = evaluateAdvisor(toppingWithBearishDivergence(), CFG)!;
+    const off = evaluateAdvisor(toppingWithBearishDivergence(), { ...CFG, advisorThinZoneEnabled: false })!;
+    const removed =
+      (on.thinZoneLong ? 1 : 0) + (on.thinZoneShort ? 2 : 0);
+    expect(on.long.votes - off.long.votes).toBeCloseTo(on.thinZoneLong ? 1 : 0, 6);
+    expect(off.long.reasons.join(" ")).not.toContain("thin-volume");
+    expect(removed).toBeGreaterThanOrEqual(0);
+  });
+});

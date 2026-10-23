@@ -192,14 +192,22 @@ export interface StrategyConfig {
   breakerEnabled: boolean;
   breakerMinWr: number;           // 0-1, default 0.30
   breakerMaxDailyLossPct: number; // 0-1, default 0.05
-  // LIVE CIRCUIT BREAKER (2026-09-10): N consecutive losses pause live
-  // entries for liveBreakerCooldownMin minutes, then the scan resumes. Pure
+  // LIVE CIRCUIT BREAKER (2026-09-10, manual re-arm 2026-10-22): N
+  // consecutive losses DISARM live entries until an operator re-arms
+  // (liveBreakerManualReArm, default true). The legacy timed cooldown
+  // (liveBreakerCooldownMin) only applies when the manual switch is off. Pure
   // logic in src/lib/live-breaker.ts; state persisted on the liveAccount doc
-  // (liveBreakerPausedUntil / liveBreakerTriggeredAt) so a cooldown survives
-  // ticks and cannot re-trip forever on stale streaks.
+  // (liveBreakerManualDisarmedAt / liveBreakerPausedUntil /
+  // liveBreakerTriggeredAt) so a disarm survives ticks and cannot re-arm on
+  // its own stale streak.
   liveBreakerEnabled: boolean;
   liveBreakerMaxLossStreak: number;
   liveBreakerCooldownMin: number;
+  liveBreakerManualReArm: boolean;
+  // Next-session release (2026-10-23, default true): a manual-mode disarm is
+  // also released once a session AFTER the trip closes profitable on the paper
+  // ledger. Explicit false restores the pure latch (operator re-arm only).
+  liveBreakerRearmOnSession: boolean;
   // SESSION PROFITABILITY BREAKER (2026-10-20): paper measures, LIVE enforces.
   // The paper ledger is bucketed by (session, side) over the lookback window;
   // a bucket with at least `sessionBreakerMinTrades` closes is closed to LIVE
@@ -566,11 +574,20 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   breakerEnabled: true,
   breakerMinWr: 0.3,
   breakerMaxDailyLossPct: 0.05,
-  // Live breaker defaults (2026-09-10 user spec): 3 consecutive losses →
-  // 12h cooldown. Shipped OFF by default — the user arms it per book.
+  // Live breaker defaults (2026-10-22 user spec): 6 consecutive losses →
+  // HARD DISARM (no entries at all) until the operator clicks Re-arm.
+  // liveBreakerCooldownMin is the legacy timed pause, used only when
+  // liveBreakerManualReArm is explicitly false.
   liveBreakerEnabled: true,
-  liveBreakerMaxLossStreak: 3,
+  liveBreakerMaxLossStreak: 6,
   liveBreakerCooldownMin: 720,
+  liveBreakerManualReArm: true,
+  // Release on next-session evidence (2026-10-23). The book is disarmed for
+  // the remainder of the session that tripped it; the first session after that
+  // one has to CLOSE before it is judged, and a profitable close (net R > 0
+  // over >= sessionBreakerMinTrades paper closes) re-arms. A red session keeps
+  // the veto and the following session is judged instead — never a timer.
+  liveBreakerRearmOnSession: true,
   // Session profitability defaults (2026-10-20): 14-day lookback, judge a
   // bucket after 10 closes, require it to be strictly profitable (R > 0) for
   // live entries. Shipped ON; every threshold is exposed so the panel can
@@ -773,6 +790,12 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       c.liveBreakerMaxLossStreak ?? DEFAULT_CONFIG.liveBreakerMaxLossStreak,
     liveBreakerCooldownMin:
       c.liveBreakerCooldownMin ?? DEFAULT_CONFIG.liveBreakerCooldownMin,
+    // Manual re-arm (2026-10-22): stored value wins; anything but an explicit
+    // `false` resolves to the manual (disarm-until-re-armed) behaviour.
+    liveBreakerManualReArm:
+      c.liveBreakerManualReArm !== false,
+    liveBreakerRearmOnSession:
+      c.liveBreakerRearmOnSession !== false,
     // Session profitability breaker: numeric knobs pass through so an
     // operator can tune the window/sample/profit floor from the panel;
     // `enabled` resolves like every other switch (stored value wins).

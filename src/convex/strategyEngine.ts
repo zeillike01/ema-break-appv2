@@ -43,6 +43,11 @@ import {
   type SessionBreakerState,
 } from "../lib/session-breaker";
 import {
+  measureCompletedSessionSince,
+  sessionWindowAt,
+  type LiveBreakerSessionEvidence,
+} from "../lib/live-breaker";
+import {
   computeCoinPriority,
   type CoinPriorityBucket,
   type CoinPriorityState,
@@ -411,7 +416,10 @@ export const getBreakerState = query({
 //     a blocked bucket can produce the evidence that re-opens it.
 //   · The LIVE entry path (liveBrokerRuntime.processPairLive) reads this
 //     snapshot and refuses a (session, side) whose paper record is not
-//     profitable (sumR <= minProfitR with at least minTrades closes).
+//     profitable (sumR <= minProfitR with at least minTrades closes) AND one
+//     that is merely UNPROVEN (fewer than minTrades closes, including zero).
+//     Live spends real money, so "not enough evidence" is a refusal, not a
+//     pass; paper is never blocked, so the missing closes keep arriving.
 //   · Refresh: 00:20 + 12:20 UTC. The day's row is upserted on each fire; the
 //     reader uses the newest row and recomputes on the fly when it is older
 //     than 26h, so a missed cron never blinds the gate.
@@ -698,6 +706,33 @@ export const readSessionBreakerBlocked = internalQuery({
       minProfitR: state.minProfitR,
       blocked: state.blocked,
     };
+  },
+});
+
+/**
+ * NEXT-SESSION EVIDENCE for the live breaker (2026-10-23).
+ *
+ * The release rule reads the closed PAPER book — the sensor — from the start
+ * of the first session after the trip, and answers "was the most recent fully
+ * closed session profitable?" via measureCompletedSessionSince() (pure, tested
+ * in src/lib/__tests__/live-breaker.test.ts). Live cannot be the source: a
+ * disarmed book takes no entries, so its own P&L stops producing sessions.
+ *
+ * Bounded by the exitTime index and capped: no single session holds anywhere
+ * near 600 closes, so the newest rows always contain the session being judged.
+ */
+export const readLiveBreakerSessionEvidence = internalQuery({
+  args: { tripAt: v.number(), now: v.number(), minCloses: v.number() },
+  handler: async (ctx, args): Promise<LiveBreakerSessionEvidence | null> => {
+    const tripWindow = sessionWindowAt(args.tripAt);
+    const closes = await ctx.db
+      .query("paperTrades")
+      .withIndex("by_book_status_exitTime", (q: any) =>
+        q.eq("book", "layer2").eq("status", "closed").gte("exitTime", tripWindow.end),
+      )
+      .order("desc")
+      .take(600);
+    return measureCompletedSessionSince(args.tripAt, args.now, closes as any, args.minCloses);
   },
 });
 
@@ -1109,10 +1144,15 @@ export const updateConfig = mutation({
     breakerEnabled: v.optional(v.boolean()),
     breakerMinWr: v.optional(v.number()),
     breakerMaxDailyLossPct: v.optional(v.number()),
-    // LIVE circuit breaker (2026-09-10): loss-streak pause for live entries.
+    // LIVE circuit breaker (2026-09-10, manual re-arm 2026-10-22):
+    // loss-streak disarm for live entries. manualReArm (default true) makes a
+    // trip a hard disarm until rearmLiveBreaker; explicit false restores the
+    // legacy liveBreakerCooldownMin timed pause.
     liveBreakerEnabled: v.optional(v.boolean()),
     liveBreakerMaxLossStreak: v.optional(v.number()),
     liveBreakerCooldownMin: v.optional(v.number()),
+    liveBreakerManualReArm: v.optional(v.boolean()),
+    liveBreakerRearmOnSession: v.optional(v.boolean()),
     // SESSION circuit breaker (2026-10-20, paper book): per (session, side)
     // buckets over the paper ledger. See src/lib/session-breaker.ts.
     sessionBreakerEnabled: v.optional(v.boolean()),
@@ -1147,6 +1187,14 @@ export const updateConfig = mutation({
     // Weighted-vote model (2026-09-08): strong/weak signal weights.
     advisorStrongWeight: v.optional(v.number()),
     advisorWeakWeight: v.optional(v.number()),
+    // Per-family advisor switches (2026-10-23): unset = ON. Each panel button
+    // writes one of these; a disabled family casts 0 votes and no reason text.
+    advisorMomDivEnabled: v.optional(v.boolean()),
+    advisorObvEnabled: v.optional(v.boolean()),
+    advisorAdEnabled: v.optional(v.boolean()),
+    advisorCmfEnabled: v.optional(v.boolean()),
+    advisorVwapEnabled: v.optional(v.boolean()),
+    advisorThinZoneEnabled: v.optional(v.boolean()),
     // MACD vote family (2026-09-10): divergence + hist-flip flags on the 4H
     // filter TF, normal weight by default (lab-validated, see htf-advisor.ts).
     advisorMacdEnabled: v.optional(v.boolean()),

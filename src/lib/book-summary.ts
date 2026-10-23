@@ -1,10 +1,12 @@
 /**
  * Shared closed-book analytics aggregator.
  *
- * One pure function feeds the paper Advanced Data panel and the live
- * Advanced Data panel so the session × direction / worst-cell / worst-trade
- * math can never drift between the two books (they previously duplicated it,
- * and the two copies disagreed on the win definition). Wins are counted as
+ * One pure function feeds the paper and the live Advanced Data panels so the
+ * session / side / reason / pair math can never drift between the two books
+ * (they previously duplicated it, and the two copies disagreed on the win
+ * definition). The worst-cell / worst-trade lists are rendered by the live
+ * panel only (the paper panel dropped those two cards on 2026-10-23) but are
+ * still computed here for both. Wins are counted as
  * (pnlUsd ?? 0) > 0 — the same definition bookStats, liveStats, and the
  * mining export use. Fees are intentionally excluded: paper rows carry
  * `totalFeesUsd`/`fundingCostUsd`, live rows carry `feesUsd`, and each panel
@@ -34,6 +36,18 @@ export type CellStats = {
 
 export type GroupedStats = CellStats & { key: string };
 
+/**
+ * A session row also reports its long/short split: how many trades each side
+ * took, and the realized PnL each side produced (fees excluded, like every
+ * other PnL in this aggregator). `longPnl + shortPnl` equals the row's `pnl`.
+ */
+export type SessionStats = GroupedStats & {
+  longs: number;
+  shorts: number;
+  longPnl: number;
+  shortPnl: number;
+};
+
 export type SessionDirCell = CellStats & { session: string; side: string };
 
 export type BookSummary = {
@@ -46,7 +60,7 @@ export type BookSummary = {
   grossLoss: number;
   profitFactor: number;
   avgR: number;
-  perSession: GroupedStats[]; // by session, best PnL first
+  perSession: SessionStats[]; // by session, best PnL first (+ long/short split)
   perPair: GroupedStats[]; // by coin, best PnL first
   perReason: GroupedStats[]; // by exit reason (unsorted: caller colors buckets)
   longs: CellStats;
@@ -86,6 +100,36 @@ function groupBy(
   }
   return [...map.entries()]
     .map(([key, ts]) => ({ key, ...cellStats(ts) }))
+    .sort((a, b) => b.pnl - a.pnl);
+}
+
+/**
+ * Same grouping as `groupBy`, plus the session's long/short split: trade
+ * counts and realized PnL per side. Side follows the book convention —
+ * `type === "LONG"` is long, everything else short — so the counts always sum
+ * to `trades` and the two PnL figures always sum to the row's `pnl`.
+ */
+function groupBySession(closed: TradeLike[]): SessionStats[] {
+  const map = new Map<string, TradeLike[]>();
+  for (const t of closed) {
+    const k = t.session || "unknown";
+    const arr = map.get(k) || [];
+    arr.push(t);
+    map.set(k, arr);
+  }
+  return [...map.entries()]
+    .map(([key, ts]) => {
+      const longRows = ts.filter((t) => t.type === "LONG");
+      const shortRows = ts.filter((t) => t.type !== "LONG");
+      return {
+        key,
+        ...cellStats(ts),
+        longs: longRows.length,
+        shorts: shortRows.length,
+        longPnl: sum(longRows.map((t) => t.pnlUsd ?? 0)),
+        shortPnl: sum(shortRows.map((t) => t.pnlUsd ?? 0)),
+      };
+    })
     .sort((a, b) => b.pnl - a.pnl);
 }
 
@@ -132,7 +176,7 @@ export function summarizeBook(closed: TradeLike[], topLosers = 10): BookSummary 
     grossLoss,
     profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
     avgR: avg(rows.map((t) => t.realizedR ?? 0)),
-    perSession: groupBy(rows, (t) => t.session || "unknown"),
+    perSession: groupBySession(rows),
     perPair: groupBy(rows, (t) => t.coin || "?"),
     perReason: groupBy(rows, (t) => t.reason || "unknown"),
     longs: cellStats(rows.filter((t) => t.type === "LONG")),

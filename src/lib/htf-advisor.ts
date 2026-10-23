@@ -108,6 +108,20 @@ export interface AdvisorConfig {
   // 43% WR with +$63.70 PnL when vetoed. At weak (0.5) it never crosses a
   // threshold (SHORT veto needs 1) — dead weight; at strong (2) it adds
   // more collateral for less net (+$53.53). Default: enabled, weight 1.
+  // PER-FAMILY KILL SWITCHES (2026-10-23, one panel button per vote family).
+  // `undefined` = ON, so every config row written before these knobs existed
+  // behaves EXACTLY as it did. A disabled family still computes its flags
+  // (the panel and the stored metrics keep showing them) but casts 0 votes and
+  // writes no reason string, so it can neither veto alone nor add collateral
+  // toward a confluence threshold. These gate the DETECTOR, not the layer: a
+  // family switched off here is off on both the 4H and the 1H tick (same
+  // module, same row). See advisorFamilyToggles().
+  advisorMomDivEnabled?: boolean;    // StochRSI/RSI divergence flags (rsiBear/rsiBull)
+  advisorObvEnabled?: boolean;       // OBV divergence flags
+  advisorAdEnabled?: boolean;        // A/D-line divergence flags
+  advisorCmfEnabled?: boolean;       // CMF divergence flags
+  advisorVwapEnabled?: boolean;      // VWAP-stretch exhaustion flags
+  advisorThinZoneEnabled?: boolean;  // thin-volume-zone exhaustion flags
   advisorMacdEnabled: boolean;
   advisorMacdWeight: number;         // vote weight per MACD flag (default 1, normal)
   advisorMacdFast: number;           // default 6
@@ -162,6 +176,30 @@ export interface AdvisorConfig {
   advisorTfLabel?: string;
 }
 
+/** Per-family on/off switches, resolved to booleans (unset = ON). */
+export interface AdvisorFamilyToggles {
+  advisorMomDivEnabled?: boolean;
+  advisorObvEnabled?: boolean;
+  advisorAdEnabled?: boolean;
+  advisorCmfEnabled?: boolean;
+  advisorVwapEnabled?: boolean;
+  advisorThinZoneEnabled?: boolean;
+}
+
+/** Resolve the family switches once; unset means ON (pre-2026-10-23 rows). */
+export function advisorFamilyToggles(cfg: AdvisorFamilyToggles): {
+  mom: boolean; obv: boolean; ad: boolean; cmf: boolean; vwap: boolean; thin: boolean;
+} {
+  return {
+    mom: cfg.advisorMomDivEnabled !== false,
+    obv: cfg.advisorObvEnabled !== false,
+    ad: cfg.advisorAdEnabled !== false,
+    cmf: cfg.advisorCmfEnabled !== false,
+    vwap: cfg.advisorVwapEnabled !== false,
+    thin: cfg.advisorThinZoneEnabled !== false,
+  };
+}
+
 /** Per-signal vote weights — the classification table for the weighted model. */
 export interface AdvisorSignalWeights {
   rsiBear: number; obvBear: number; adBear: number; cmfBear: number;
@@ -189,20 +227,26 @@ export interface AdvisorSignalWeights {
  * replay showed thin-zone-near-highs is only a tell WITH confluence (20% WR
  * at 2 votes) and noise alone (38% WR as a single veto).
  */
-export function advisorSignalWeights(cfg: Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorMacdWeight"> & { advisorSmartVolWeight?: number; advisorRsiDivWeight?: number }): AdvisorSignalWeights {
+export function advisorSignalWeights(cfg: Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorMacdWeight"> & { advisorSmartVolWeight?: number; advisorRsiDivWeight?: number } & AdvisorFamilyToggles): AdvisorSignalWeights {
   const strong = cfg.advisorStrongWeight;
   const weak = cfg.advisorWeakWeight;
   const macdW = cfg.advisorMacdWeight;
   const svmW = cfg.advisorSmartVolWeight ?? 0;
   const rdW = cfg.advisorRsiDivWeight ?? 0;
+  // Per-family kill switches (2026-10-23): a disabled family casts 0, which
+  // is the SAME arithmetic as "its flags never fired" — so a switch-off can
+  // never leave a stray half-vote or change another family's weight class.
+  const fam = advisorFamilyToggles(cfg);
   return {
     // 2026-09-11: rsiBear/rsiBull are now STOCHRSI divergence flags (same
     // weight classes as the old RSI flags — both are momentum-oscillator
     // divergences; re-measured in run-stochrsi-advisor-lab.ts).
-    rsiBear: weak, obvBear: weak, adBear: 1, cmfBear: 1,
-    rsiBull: strong, obvBull: strong, adBull: strong, cmfBull: strong,
-    vwapExhaustLong: 1, vwapExhaustShort: 1,
-    thinZoneLong: 1, thinZoneShort: strong,
+    rsiBear: fam.mom ? weak : 0, obvBear: fam.obv ? weak : 0,
+    adBear: fam.ad ? 1 : 0, cmfBear: fam.cmf ? 1 : 0,
+    rsiBull: fam.mom ? strong : 0, obvBull: fam.obv ? strong : 0,
+    adBull: fam.ad ? strong : 0, cmfBull: fam.cmf ? strong : 0,
+    vwapExhaustLong: fam.vwap ? 1 : 0, vwapExhaustShort: fam.vwap ? 1 : 0,
+    thinZoneLong: fam.thin ? 1 : 0, thinZoneShort: fam.thin ? strong : 0,
     macdBearDiv: macdW, macdBullDiv: macdW, histXDown: macdW, histXUp: macdW,
     smartVolXDown: svmW, smartVolXUp: svmW,
     rsiDivBearDiv: rdW, rsiDivBullDiv: rdW, rsiDivXDown: rdW, rsiDivXUp: rdW,
@@ -746,7 +790,7 @@ export function evaluateAdvisor(
   cfg: Pick<
     AdvisorConfig,
     "advisorVetoThreshold" | "advisorDivergenceAgeBars" | "advisorVwapExtremePct" | "advisorRsiExtreme"
-  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold" | "advisorMacdEnabled" | "advisorMacdWeight" | "advisorMacdFast" | "advisorMacdSlow" | "advisorMacdSignal" | "advisorSmartVolEnabled" | "advisorSmartVolWeight" | "advisorSmartVolFast" | "advisorSmartVolSlow" | "advisorSmartVolSignal" |    "advisorRsiDivEnabled" | "advisorRsiDivWeight" | "advisorRsiDivFast" | "advisorRsiDivSlow" | "advisorRsiDivSource" | "advisorStochRsiEnabled" | "advisorStochRsiRsiPeriod" | "advisorStochRsiStochPeriod" | "advisorStochRsiKSmooth" | "advisorStochRsiDSmooth" | "advisorStochRsiUseD" | "advisorTfLabel">>,
+  > & Partial<Pick<AdvisorConfig, "advisorStrongWeight" | "advisorWeakWeight" | "advisorLongThreshold" | "advisorShortThreshold" | "advisorMacdEnabled" | "advisorMacdWeight" | "advisorMacdFast" | "advisorMacdSlow" | "advisorMacdSignal" | "advisorSmartVolEnabled" | "advisorSmartVolWeight" | "advisorSmartVolFast" | "advisorSmartVolSlow" | "advisorSmartVolSignal" |    "advisorRsiDivEnabled" | "advisorRsiDivWeight" | "advisorRsiDivFast" | "advisorRsiDivSlow" | "advisorRsiDivSource" | "advisorMomDivEnabled" | "advisorObvEnabled" | "advisorAdEnabled" | "advisorCmfEnabled" | "advisorVwapEnabled" | "advisorThinZoneEnabled" | "advisorStochRsiEnabled" | "advisorStochRsiRsiPeriod" | "advisorStochRsiStochPeriod" | "advisorStochRsiKSmooth" | "advisorStochRsiDSmooth" | "advisorStochRsiUseD" | "advisorTfLabel">>,
 ): AdvisorPairState | undefined {
   if (!klines || klines.length < MIN_BARS) return undefined;
 
@@ -934,7 +978,26 @@ export function evaluateAdvisor(
   // advisorSignalWeights() classifies each flag: strong (thin zones, bullish
   // divergence), normal (A/D/CMF bearish, VWAP stretch), weak (RSI/OBV
   // bearish). Uniform weights (1/1) reproduce the original model.
-  const w = advisorSignalWeights({ advisorStrongWeight: strongWeight, advisorWeakWeight: weakWeight, advisorMacdWeight: cfg.advisorMacdWeight ?? 1, advisorSmartVolWeight: cfg.advisorSmartVolWeight ?? 0, advisorRsiDivWeight: cfg.advisorRsiDivWeight ?? 0 });
+  const w = advisorSignalWeights({
+    advisorStrongWeight: strongWeight,
+    advisorWeakWeight: weakWeight,
+    advisorMacdWeight: cfg.advisorMacdWeight ?? 1,
+    advisorSmartVolWeight: cfg.advisorSmartVolWeight ?? 0,
+    advisorRsiDivWeight: cfg.advisorRsiDivWeight ?? 0,
+    // Per-family switches (2026-10-23): forwarded explicitly, same rule as the
+    // MACD/SmartVol/RSI-Div knobs — an omitted knob here would silently fall
+    // back to the module default and a panel toggle would do nothing.
+    advisorMomDivEnabled: cfg.advisorMomDivEnabled,
+    advisorObvEnabled: cfg.advisorObvEnabled,
+    advisorAdEnabled: cfg.advisorAdEnabled,
+    advisorCmfEnabled: cfg.advisorCmfEnabled,
+    advisorVwapEnabled: cfg.advisorVwapEnabled,
+    advisorThinZoneEnabled: cfg.advisorThinZoneEnabled,
+  });
+  // Reasons follow the SAME switches as the votes: a family that is switched
+  // off must not appear in the veto text, otherwise the panel claims a veto
+  // source that contributed zero votes.
+  const fam = advisorFamilyToggles(cfg);
   const longVotes = (rsiBear ? w.rsiBear : 0) + (obvBear ? w.obvBear : 0) +
     (adBear ? w.adBear : 0) + (cmfBear ? w.cmfBear : 0) +
     (vwapExhaustLong ? w.vwapExhaustLong : 0) + (thin.long ? w.thinZoneLong : 0) +
@@ -949,12 +1012,12 @@ export function evaluateAdvisor(
     (rdBullDiv ? w.rsiDivBullDiv : 0) + (rdXUp ? w.rsiDivXUp : 0);
 
   const longReasons: string[] = [];
-  if (rsiBear) longReasons.push(`${tf} ${oscName} bearish divergence (price HH, oscillator LH)`);
-  if (obvBear) longReasons.push(`${tf} OBV bearish divergence (price HH, OBV LH)`);
-  if (adBear) longReasons.push(`${tf} A/D bearish divergence (price HH, A/D LH)`);
-  if (cmfBear) longReasons.push(`${tf} CMF bearish divergence (price HH, CMF LH)`);
-  if (vwapExhaustLong) longReasons.push(`Stretched ${vwapDistPct.toFixed(1)}% above ${tf} VWAP with ${oscName} ${rsiVal.toFixed(0)} & draining CMF`);
-  if (thin.long) longReasons.push(`Price in thin-volume zone near ${tf} highs`);
+  if (fam.mom && rsiBear) longReasons.push(`${tf} ${oscName} bearish divergence (price HH, oscillator LH)`);
+  if (fam.obv && obvBear) longReasons.push(`${tf} OBV bearish divergence (price HH, OBV LH)`);
+  if (fam.ad && adBear) longReasons.push(`${tf} A/D bearish divergence (price HH, A/D LH)`);
+  if (fam.cmf && cmfBear) longReasons.push(`${tf} CMF bearish divergence (price HH, CMF LH)`);
+  if (fam.vwap && vwapExhaustLong) longReasons.push(`Stretched ${vwapDistPct.toFixed(1)}% above ${tf} VWAP with ${oscName} ${rsiVal.toFixed(0)} & draining CMF`);
+  if (fam.thin && thin.long) longReasons.push(`Price in thin-volume zone near ${tf} highs`);
   if (macdBearDiv) longReasons.push(`${tf} MACD(${mFast}/${mSlow}/${mSig}) bearish divergence (price HH, MACD line LH)`);
   if (histXDown) longReasons.push(`${tf} MACD histogram flipped down within ${MACD_HIST_FLIP_BARS} bars`);
   if (svmBearDiv) longReasons.push(`${tf} SmartVol MACD(${svmFast}/${svmSlow}/${svmSig}) bearish divergence (price HH, flow MACD LH)`);
@@ -963,12 +1026,12 @@ export function evaluateAdvisor(
   if (rdXDown) longReasons.push(`${tf} RSI-Div(${rdFast}/${rdSlow}) differential flipped down within ${MACD_HIST_FLIP_BARS} bars`);
 
   const shortReasons: string[] = [];
-  if (rsiBull) shortReasons.push(`${tf} ${oscName} bullish divergence (price LL, oscillator HL)`);
-  if (obvBull) shortReasons.push(`${tf} OBV bullish divergence (price LL, OBV HL)`);
-  if (adBull) shortReasons.push(`${tf} A/D bullish divergence (price LL, A/D HL)`);
-  if (cmfBull) shortReasons.push(`${tf} CMF bullish divergence (price LL, CMF HL)`);
-  if (vwapExhaustShort) shortReasons.push(`Stretched ${Math.abs(vwapDistPct).toFixed(1)}% below ${tf} VWAP with ${oscName} ${rsiVal.toFixed(0)} & loading CMF`);
-  if (thin.short) shortReasons.push(`Price in thin-volume zone near ${tf} lows`);
+  if (fam.mom && rsiBull) shortReasons.push(`${tf} ${oscName} bullish divergence (price LL, oscillator HL)`);
+  if (fam.obv && obvBull) shortReasons.push(`${tf} OBV bullish divergence (price LL, OBV HL)`);
+  if (fam.ad && adBull) shortReasons.push(`${tf} A/D bullish divergence (price LL, A/D HL)`);
+  if (fam.cmf && cmfBull) shortReasons.push(`${tf} CMF bullish divergence (price LL, CMF HL)`);
+  if (fam.vwap && vwapExhaustShort) shortReasons.push(`Stretched ${Math.abs(vwapDistPct).toFixed(1)}% below ${tf} VWAP with ${oscName} ${rsiVal.toFixed(0)} & loading CMF`);
+  if (fam.thin && thin.short) shortReasons.push(`Price in thin-volume zone near ${tf} lows`);
   if (macdBullDiv) shortReasons.push(`${tf} MACD(${mFast}/${mSlow}/${mSig}) bullish divergence (price LL, MACD line HL)`);
   if (histXUp) shortReasons.push(`${tf} MACD histogram flipped up within ${MACD_HIST_FLIP_BARS} bars`);
   if (svmBullDiv) shortReasons.push(`${tf} SmartVol MACD(${svmFast}/${svmSlow}/${svmSig}) bullish divergence (price LL, flow MACD HL)`);

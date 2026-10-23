@@ -37,6 +37,15 @@ export type Candle = {
   closeTime?: number;
 };
 
+/**
+ * Every session label the engines can produce, in UTC order.
+ *
+ * The session breaker buckets the FULL grid (session × side), so a
+ * (session, side) the paper book has never closed is still a bucket — with
+ * zero evidence — instead of an absent row nobody can refuse.
+ */
+export const SESSION_LABELS = ["asia", "london", "ldn-ny", "ny", "late"] as const;
+
 /** Trading session from UTC hour (PHT = UTC+8). Same buckets as the engines. */
 export function sessionOf(ms: number): string {
   const h = new Date(ms).getUTCHours();

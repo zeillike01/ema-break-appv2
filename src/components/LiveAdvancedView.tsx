@@ -46,6 +46,14 @@ function sum(vals: number[]) {
   return vals.reduce((a, b) => a + b, 0);
 }
 
+/** `+$12.34` / `−$5.67` — the signed-USD shape the other cards use. */
+const signedUsd = (v: number) =>
+  `${v >= 0 ? "+" : "−"}$${Math.abs(v).toFixed(2)}`;
+
+/** Side PnL tint: green only when that side actually made money (flat is not a win). */
+const sidePnlTone = (pnl: number, trades: number) =>
+  trades === 0 ? "text-slate-400" : pnl > 0 ? "text-emerald-600" : "text-rose-600";
+
 export function LiveAdvancedView() {
   const rows = useQuery((api as any).liveEngine.getLiveTradesRaw);
   const loading = rows === undefined;
@@ -67,6 +75,10 @@ export function LiveAdvancedView() {
     const perSession = agg.perSession.map((s) => ({
       session: s.key,
       trades: s.trades,
+      longs: s.longs,
+      shorts: s.shorts,
+      longPnl: s.longPnl,
+      shortPnl: s.shortPnl,
       wins: s.wins,
       winRate: s.winRate,
       pnl: s.pnl,
@@ -173,6 +185,12 @@ export function LiveAdvancedView() {
               <tr className="text-slate-400 text-left border-b border-white/30">
                 <th className="pb-1 pr-2">Session</th>
                 <th className="pb-1 pr-2">Trades</th>
+                <th className="pb-1 pr-2" title="long trades · realized long PnL">
+                  Long
+                </th>
+                <th className="pb-1 pr-2" title="short trades · realized short PnL">
+                  Short
+                </th>
                 <th className="pb-1 pr-2">Win Rate</th>
                 <th className="pb-1 pr-2">PnL</th>
                 <th className="pb-1">Avg R</th>
@@ -183,6 +201,18 @@ export function LiveAdvancedView() {
                 <tr key={s.session} className="border-b border-white/20">
                   <td className="py-1 pr-2 font-medium text-slate-700 capitalize">{s.session}</td>
                   <td className="py-1 pr-2">{s.trades}</td>
+                  <td className="py-1 pr-2 whitespace-nowrap">
+                    <span className="text-slate-600">{s.longs}</span>
+                    <span className={cn("ml-1 text-[10px] font-medium", sidePnlTone(s.longPnl, s.longs))}>
+                      {s.longs > 0 ? signedUsd(s.longPnl) : "—"}
+                    </span>
+                  </td>
+                  <td className="py-1 pr-2 whitespace-nowrap">
+                    <span className="text-slate-600">{s.shorts}</span>
+                    <span className={cn("ml-1 text-[10px] font-medium", sidePnlTone(s.shortPnl, s.shorts))}>
+                      {s.shorts > 0 ? signedUsd(s.shortPnl) : "—"}
+                    </span>
+                  </td>
                   <td className="py-1 pr-2">
                     <span className={cn("font-medium", s.winRate >= 50 ? "text-emerald-600" : "text-red-500")}>
                       {s.winRate.toFixed(0)}%

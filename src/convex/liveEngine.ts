@@ -15,7 +15,7 @@
  * liveAccount.lastScanResult.
  */
 import { v } from "convex/values";
-import { internalAction, internalMutation, mutation, query } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 const action = internalAction;
 import type { MutationCtx } from "./_generated/server";
 import { api as convexApi, internal } from "./_generated/api";
@@ -234,6 +234,38 @@ export const patchLiveTradePnl = internalMutation({
   },
 });
 
+/**
+ * MANUAL RE-ARM (2026-10-22): clear a loss-streak disarm.
+ *
+ * The breaker's default behaviour is a HARD disarm after N consecutive losses
+ * (liveBreakerMaxLossStreak, default 6) — entries stay vetoed until this runs.
+ * It is deliberately a separate, operator-driven action: no timer, no win and
+ * no calendar reset releases it.
+ *
+ * `triggeredAt = now` is what stops the very same streak re-tripping on the
+ * next tick: the losses that caused the disarm are now pre-trigger history, so
+ * the fresh-evidence rule only re-disarms on a loss that closes AFTER the
+ * re-arm. Exits / SL / TP are untouched by the breaker either way.
+ */
+export const rearmLiveBreaker = mutation({
+  args: {},
+  handler: async (ctx) => {
+    await requireLiveOwner(ctx);
+    const acc = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    if (!acc) return { ok: false, reason: "no-account" };
+    const now = Date.now();
+    await ctx.db.patch(acc._id, {
+      liveBreakerManualDisarmedAt: undefined,
+      liveBreakerPausedUntil: undefined,
+      liveBreakerTriggeredAt: now,
+    });
+    return { ok: true, rearmedAt: now };
+  },
+});
+
 /** Start / stop the live bot (the big button on the Live page). */
 export const setLiveEnabled = mutation({
   args: { enabled: v.boolean() },
@@ -249,6 +281,14 @@ export const setLiveEnabled = mutation({
       if (args.enabled) {
         patch.enabledSince = now;
         patch.firstEnabledAt = acc.firstEnabledAt ?? now;
+        // ARMING IS A RE-ARM (2026-10-22): the Start button is the operator
+        // putting the book back on, so it also clears a breaker disarm. The
+        // triggeredAt stamp marks the streak that tripped it as pre-trigger
+        // history — the same rule as rearmLiveBreaker — so a plain Start
+        // cannot immediately re-disarm on the old losses.
+        patch.liveBreakerManualDisarmedAt = undefined;
+        patch.liveBreakerPausedUntil = undefined;
+        patch.liveBreakerTriggeredAt = now;
       } else if (acc.enabled && acc.enabledSince) {
         patch.totalEnabledMs = (acc.totalEnabledMs ?? 0) + (now - acc.enabledSince);
         patch.enabledSince = undefined;
@@ -412,6 +452,9 @@ export const setLiveMeta = internalMutation({
     // entry tick when the loss-streak breaker trips. Nulls clear a pause.
     liveBreakerPausedUntil: v.optional(v.union(v.null(), v.number())),
     liveBreakerTriggeredAt: v.optional(v.union(v.null(), v.number())),
+    // Manual disarm stamp (2026-10-22): written when the loss-streak breaker
+    // trips in manual mode. Null clears it — only rearmLiveBreaker does.
+    liveBreakerManualDisarmedAt: v.optional(v.union(v.null(), v.number())),
     lastSignalTimes: v.optional(v.record(v.string(), v.number())),
     pendingSignals: v.optional(
       v.record(
@@ -449,6 +492,7 @@ export const setLiveMeta = internalMutation({
     const NULLABLE_CLEAR = [
       "liveBreakerPausedUntil",
       "liveBreakerTriggeredAt",
+      "liveBreakerManualDisarmedAt",
       "lastRLockError",
     ] as const;
     for (const [k, val] of Object.entries(args)) {
@@ -522,6 +566,29 @@ export const getLiveClosedTrades = query({
   },
 });
 
+/**
+ * Newest CLOSES by EXIT time — the loss-streak breaker's input (2026-10-22).
+ *
+ * `getLiveClosedTrades` is ordered by ENTRY time because that is the ledger
+ * list's order. The breaker must count the closes that actually happened last:
+ * a position entered 20 entries ago but closed today falls outside an
+ * entry-ordered window, and that missing close can be the 6th loss — the
+ * disarm would arrive a loss late. This query reads the same rows the streak
+ * logic sorts by, and the `limit` (default 20) is well above the 6-loss
+ * trigger even with unreconciled rows counted as losses.
+ */
+export const getLiveRecentClosedByExit = internalQuery({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(60, Math.max(1, args.limit ?? 20));
+    return await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status_exitTime", (q) => q.eq("status", "closed"))
+      .order("desc")
+      .take(limit);
+  },
+});
+
 /** Raw dump of the whole live ledger — used by mining exportTrades so the
  *  Claude backtest dump covers REAL trades alongside paper books. */
 export const getLiveTradesRaw = query({
@@ -572,6 +639,13 @@ export const purgeLiveLedger = internalMutation({
         lastSignalTimes: undefined,
         pendingSignals: undefined,
         entryErrors: undefined,
+        // The purged ledger is the EVIDENCE for the loss-streak breaker, so a
+        // manual disarm cannot survive it (2026-10-22): with zero remaining
+        // closes the "6 consecutive losses" verdict is no longer derivable, and
+        // leaving the stamp would block a clean book forever.
+        liveBreakerManualDisarmedAt: undefined,
+        liveBreakerPausedUntil: undefined,
+        liveBreakerTriggeredAt: undefined,
         lastScanResult: "Ledger purged — awaiting re-arm",
       });
     }

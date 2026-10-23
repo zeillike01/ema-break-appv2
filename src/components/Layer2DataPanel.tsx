@@ -21,22 +21,20 @@ import {
   Loader2,
 } from "lucide-react";
 
-const phtOf = (ms: number) =>
-  new Intl.DateTimeFormat("en-PH", {
-    timeZone: "Asia/Manila",
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(new Date(ms));
-
 function avg(vals: number[]) {
   return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
 }
 function sum(vals: number[]) {
   return vals.reduce((a, b) => a + b, 0);
 }
+
+/** `+$12.34` / `−$5.67` — the signed-USD shape the other cards use. */
+const signedUsd = (v: number) =>
+  `${v >= 0 ? "+" : "−"}$${Math.abs(v).toFixed(2)}`;
+
+/** Side PnL tint: green only when that side actually made money (flat is not a win). */
+const sidePnlTone = (pnl: number, trades: number) =>
+  trades === 0 ? "text-slate-400" : pnl > 0 ? "text-emerald-600" : "text-rose-600";
 
 interface TradeRow {
   _id: string;
@@ -100,10 +98,11 @@ export function Layer2DataPanel({
   const data = useMemo(() => {
     if (closed.length === 0) return null;
 
-    // Shared book analytics (session × direction, worst cells, top losers,
-    // per-session/per-side/per-reason, totals) — one source shared with the
-    // live panel so the two books can never drift. Win definition is
-    // (pnlUsd ?? 0) > 0, matching bookStats/liveStats and the mining export.
+    // Shared book analytics (per-session/per-side/per-reason, totals) — one
+    // source shared with the live panel so the two books can never drift. Win
+    // definition is (pnlUsd ?? 0) > 0, matching bookStats/liveStats and the
+    // mining export. The worst-cell / top-loser lists this aggregator also
+    // returns are rendered by the live panel only.
     const agg = summarizeBook(closed as any);
     if (!agg) return null;
     const totalPnl = agg.totalPnl;
@@ -143,6 +142,10 @@ export function Layer2DataPanel({
     const perSession = agg.perSession.map((s) => ({
       session: s.key,
       trades: s.trades,
+      longs: s.longs,
+      shorts: s.shorts,
+      longPnl: s.longPnl,
+      shortPnl: s.shortPnl,
       wins: s.wins,
       winRate: s.winRate,
       pnl: s.pnl,
@@ -174,13 +177,6 @@ export function Layer2DataPanel({
       avgR: r.avgR,
       winRate: r.winRate,
     }));
-
-    // Session × direction cross-tab — surfaces losing cells that hide inside
-    // profitable sessions. Worst first (any sign).
-    const perSessionDirection = agg.perSessionDirection;
-    const worstSessionDir = agg.worstCells;
-    // Keep the full row type for the worst-trades table below.
-    const worstTrades = agg.worstTrades as unknown as TradeRow[];
 
     // Duration bucket breakdown
     const durMap = new Map<string, TradeRow[]>();
@@ -307,9 +303,6 @@ export function Layer2DataPanel({
       shorts: sideStats(shorts, agg.shorts),
       perReason,
       perDuration,
-      perSessionDirection,
-      worstSessionDir,
-      worstTrades,
       highScore: {
         count: highScore.length,
         winRate: highScore.length
@@ -561,6 +554,12 @@ export function Layer2DataPanel({
               <tr className="text-slate-400 text-left border-b border-white/30">
                 <th className="pb-1 pr-2">Session</th>
                 <th className="pb-1 pr-2">Trades</th>
+                <th className="pb-1 pr-2" title="long trades · realized long PnL">
+                  Long
+                </th>
+                <th className="pb-1 pr-2" title="short trades · realized short PnL">
+                  Short
+                </th>
                 <th className="pb-1 pr-2">Win Rate</th>
                 <th className="pb-1 pr-2">PnL</th>
                 <th className="pb-1">Avg R</th>
@@ -573,6 +572,18 @@ export function Layer2DataPanel({
                     {s.session}
                   </td>
                   <td className="py-1 pr-2">{s.trades}</td>
+                  <td className="py-1 pr-2 whitespace-nowrap">
+                    <span className="text-slate-600">{s.longs}</span>
+                    <span className={cn("ml-1 text-[10px] font-medium", sidePnlTone(s.longPnl, s.longs))}>
+                      {s.longs > 0 ? signedUsd(s.longPnl) : "—"}
+                    </span>
+                  </td>
+                  <td className="py-1 pr-2 whitespace-nowrap">
+                    <span className="text-slate-600">{s.shorts}</span>
+                    <span className={cn("ml-1 text-[10px] font-medium", sidePnlTone(s.shortPnl, s.shorts))}>
+                      {s.shorts > 0 ? signedUsd(s.shortPnl) : "—"}
+                    </span>
+                  </td>
                   <td className="py-1 pr-2">
                     <span
                       className={cn(
@@ -586,10 +597,10 @@ export function Layer2DataPanel({
                   <td
                     className={cn(
                       "py-1 pr-2 font-medium",
-                      s.pnl >= 0 ? "text-emerald-600" : "text-red-500",
+                      s.pnl >= 0 ? "text-emerald-600" : "text-rose-600",
                     )}
                   >
-                    {s.pnl >= 0 ? "+" : ""}${s.pnl.toFixed(2)}
+                    {signedUsd(s.pnl)}
                   </td>
                   <td className="py-1">
                     <span
@@ -602,144 +613,6 @@ export function Layer2DataPanel({
                       {s.avgR.toFixed(2)}
                     </span>
                   </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </GlassCard>
-
-      {/* ── Worst Session × Direction ── */}
-      <GlassCard className="p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <Flame className="size-4 text-red-500" />
-          <p className="text-xs font-medium text-slate-600">
-            Worst Performer — Session × Direction
-          </p>
-        </div>
-        {data.worstSessionDir.length > 0 ? (
-          <>
-            <p className="text-[11px] text-slate-500 mb-2">
-              The cells below lose money — every other session × side cell is
-              net positive. Worst first.
-            </p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-[11px]">
-                <thead>
-                  <tr className="text-slate-400 text-left border-b border-white/30">
-                    <th className="pb-1 pr-2">Session</th>
-                    <th className="pb-1 pr-2">Side</th>
-                    <th className="pb-1 pr-2">Trades</th>
-                    <th className="pb-1 pr-2">Win Rate</th>
-                    <th className="pb-1 pr-2">PnL</th>
-                    <th className="pb-1">Avg R</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.worstSessionDir.map((c, i) => (
-                    <tr
-                      key={c.session + c.side}
-                      className={
-                        "border-b border-white/20" +
-                        (i === 0 ? " bg-red-50/60" : "")
-                      }
-                    >
-                      <td className="py-1 pr-2 font-medium text-slate-700 capitalize">
-                        {c.session}
-                      </td>
-                      <td className="py-1 pr-2">
-                        <span
-                          className={cn(
-                            "rounded px-1.5 py-0.5 text-[10px] font-bold",
-                            c.side === "LONG"
-                              ? "bg-emerald-100 text-emerald-700"
-                              : "bg-rose-100 text-rose-700",
-                          )}
-                        >
-                          {c.side}
-                        </span>
-                      </td>
-                      <td className="py-1 pr-2">{c.trades}</td>
-                      <td className="py-1 pr-2 font-medium text-red-500">
-                        {c.winRate.toFixed(0)}%
-                      </td>
-                      <td className="py-1 pr-2 font-bold text-red-600">
-                        {c.pnl >= 0 ? "+" : "−"}${Math.abs(c.pnl).toFixed(2)}
-                      </td>
-                      <td className="py-1 font-medium text-red-500">
-                        {c.avgR.toFixed(2)}R
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        ) : (
-          <p className="text-[11px] text-emerald-600">
-            No session × side cell is net-negative — the worst cell is{" "}
-            <span className="font-semibold capitalize">
-              {data.perSessionDirection[0]?.session}{" "}
-              {data.perSessionDirection[0]?.side}
-            </span>{" "}
-            at {data.perSessionDirection[0]?.pnl >= 0 ? "+" : "−"}$
-            {Math.abs(data.perSessionDirection[0]?.pnl ?? 0).toFixed(2)}.
-          </p>
-        )}
-      </GlassCard>
-
-      {/* ── Worst Trades ── */}
-      <GlassCard className="p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <TrendingDown className="size-4 text-rose-500" />
-          <p className="text-xs font-medium text-slate-600">
-            Worst Trades — Top {data.worstTrades.length} Losers
-          </p>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
-            <thead>
-              <tr className="text-slate-400 text-left border-b border-white/30">
-                <th className="pb-1 pr-2">Coin</th>
-                <th className="pb-1 pr-2">Side</th>
-                <th className="pb-1 pr-2">Session</th>
-                <th className="pb-1 pr-2">R</th>
-                <th className="pb-1 pr-2">PnL</th>
-                <th className="pb-1 pr-2">Entry (PHT)</th>
-                <th className="pb-1">Exit</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.worstTrades.map((t) => (
-                <tr key={String(t._id)} className="border-b border-white/20">
-                  <td className="py-1 pr-2 font-semibold text-slate-700">
-                    {t.coin}
-                  </td>
-                  <td className="py-1 pr-2">
-                    <span
-                      className={cn(
-                        "rounded px-1.5 py-0.5 text-[10px] font-bold",
-                        t.type === "LONG"
-                          ? "bg-emerald-100 text-emerald-700"
-                          : "bg-rose-100 text-rose-700",
-                      )}
-                    >
-                      {t.type}
-                    </span>
-                  </td>
-                  <td className="py-1 pr-2 text-slate-500 capitalize">
-                    {t.session || "?"}
-                  </td>
-                  <td className="py-1 pr-2 font-medium text-red-500">
-                    {(t.realizedR ?? 0).toFixed(2)}R
-                  </td>
-                  <td className="py-1 pr-2 font-bold text-red-600">
-                    −${Math.abs(t.pnlUsd).toFixed(2)}
-                  </td>
-                  <td className="py-1 pr-2 text-slate-500">
-                    {phtOf(t.entryTime)}
-                  </td>
-                  <td className="py-1 text-slate-500">{t.reason || "—"}</td>
                 </tr>
               ))}
             </tbody>

@@ -618,8 +618,10 @@ const schema = defineSchema(
     // read by the LIVE entry path (with an on-tick recompute fallback when the
     // newest row is missing/older than the cadence, so a deploy never has to
     // wait for midnight). Buckets are the evidence; the gate only reads
-    // `blocked` (trades >= minTrades && sumR <= minProfitR). Paper entries do
-    // NOT read this table — paper is the sensor and stays open.
+    // `blocked`, which covers BOTH refusals: an unproven bucket
+    // (trades < minTrades, `insufficient`) and a measured loss
+    // (sumR <= minProfitR). Paper entries do NOT read this table — paper is
+    // the sensor and stays open.
     // Pure math: src/lib/session-breaker.ts.
     sessionBreakerState: defineTable({
       day: v.string(), // YYYY-MM-DD (UTC)
@@ -636,6 +638,9 @@ const schema = defineSchema(
           wins: v.number(),
           sumR: v.number(),
           winRate: v.union(v.number(), v.null()),
+          // Optional because rows written before 2026-10-22 carry neither.
+          insufficient: v.optional(v.boolean()), // trades < minTrades
+          minTrades: v.optional(v.number()),
           blocked: v.boolean(),
         }),
       ),
@@ -720,12 +725,16 @@ const schema = defineSchema(
       breakerEnabled: v.optional(v.boolean()),
       breakerMinWr: v.optional(v.number()),
       breakerMaxDailyLossPct: v.optional(v.number()),
-      // LIVE circuit breaker (2026-09-10): N consecutive losses pause live
-      // entries for a cooldown, then the scan resumes. State persisted on
-      // the liveAccount doc (see liveAccount.liveBreakerPausedUntil).
+      // LIVE circuit breaker (2026-09-10, manual re-arm 2026-10-22): N
+      // consecutive losses (default 6) DISARM live entries until an operator
+      // re-arms. State persisted on the liveAccount doc (see
+      // liveAccount.liveBreakerManualDisarmedAt). liveBreakerManualReArm
+      // false falls back to the legacy timed cooldown.
       liveBreakerEnabled: v.optional(v.boolean()),
       liveBreakerMaxLossStreak: v.optional(v.number()),
       liveBreakerCooldownMin: v.optional(v.number()),
+      liveBreakerManualReArm: v.optional(v.boolean()),
+      liveBreakerRearmOnSession: v.optional(v.boolean()),
       // SESSION PROFITABILITY BREAKER (2026-10-20): PAPER measures, LIVE acts.
       // The paper ledger is bucketed by (session, side); a bucket with at
       // least sessionBreakerMinTrades closes is closed to LIVE entries while
@@ -891,6 +900,18 @@ const schema = defineSchema(
       // divergence) weigh advisorWeakWeight. Both = 1 = uniform.
       advisorStrongWeight: v.optional(v.number()),
       advisorWeakWeight: v.optional(v.number()),
+      // PER-FAMILY ADVISOR SWITCHES (2026-10-23, one panel button each).
+      // Unset = ON, so rows written before these knobs existed keep the exact
+      // shipped detector. A disabled family computes its flags (the panel still
+      // displays them) but casts 0 votes and writes no reason string, so it can
+      // neither veto alone nor contribute toward a confluence threshold. Read
+      // by advisorConfigFrom(), which both advisor ticks and the engines share.
+      advisorMomDivEnabled: v.optional(v.boolean()),   // StochRSI/RSI divergence
+      advisorObvEnabled: v.optional(v.boolean()),      // OBV divergence
+      advisorAdEnabled: v.optional(v.boolean()),       // A/D-line divergence
+      advisorCmfEnabled: v.optional(v.boolean()),      // CMF divergence
+      advisorVwapEnabled: v.optional(v.boolean()),     // VWAP-stretch exhaustion
+      advisorThinZoneEnabled: v.optional(v.boolean()), // thin-volume-zone exhaustion
       // Metadata
       updatedAt: v.number(), // last update timestamp
       updatedBy: v.optional(v.string()), // who updated it
@@ -927,6 +948,11 @@ const schema = defineSchema(
       // pausedUntil in the past + no fresh post-trigger losses = re-armed.
       liveBreakerPausedUntil: v.optional(v.number()),
       liveBreakerTriggeredAt: v.optional(v.number()),
+      // MANUAL DISARM (2026-10-22): stamped when the breaker trips in its
+      // default manual mode. While present, EVERY live entry is vetoed — no
+      // cooldown, no calendar reset. Only rearmLiveBreaker() clears it (and
+      // stamps liveBreakerTriggeredAt = now so the old streak cannot re-trip).
+      liveBreakerManualDisarmedAt: v.optional(v.number()),
       enabledSince: v.optional(v.number()),
       firstEnabledAt: v.optional(v.number()),
       totalEnabledMs: v.optional(v.number()),
@@ -1237,6 +1263,11 @@ const schema = defineSchema(
     })
       .index("by_status", ["status"])
       .index("by_status_entryTime", ["status", "entryTime"]) // closed list (desc)
+      // CLOSES BY EXIT TIME (2026-10-22): the loss-streak breaker must read the
+      // closes that happened LAST, not the rows whose entries are newest. A
+      // position entered 20 entries ago but closed today is invisible to an
+      // entry-ordered window — and it can be the close that completes a streak.
+      .index("by_status_exitTime", ["status", "exitTime"])
       .index("by_coin_signalTime", ["coin", "signalTime"]), // entry dedupe key (same rule as paper)
 
     // ── Layer 2: Signal Log (every signal for audit trail) ──
