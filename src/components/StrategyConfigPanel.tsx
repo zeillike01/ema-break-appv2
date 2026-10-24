@@ -1560,7 +1560,10 @@ export function StrategyConfigPanel() {
             </div>
             <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
               Off = the family still computes its flags, but casts 0 votes and writes no reason text, so it can
-              neither veto alone nor help reach a confluence threshold. Applies to the 4H and 1H tick of this book.
+              neither veto alone nor help reach a confluence threshold.
+              {book === "paper"
+                ? " The 4H and 1H ticks read the PAPER book's config, so this is the row that decides the votes."
+                : " The 4H and 1H ticks read the PAPER book's config — a switch saved here is stored but does not change the votes."}
               {!advisorEnabled && " The layer itself is Off, so nothing vetoes yet."}
             </p>
             <details className="mt-1.5">
