@@ -1523,6 +1523,30 @@ const schema = defineSchema(
     // nothing to do". Every entry gate in the stack fails OPEN on missing
     // input; this is what makes a stalled gate visible instead of silent.
     // See src/lib/heartbeat.ts for the thresholds and the reasoning.
+    // ── LIVE BREAKER EVENT LOG (2026-10-23) — durable record of every TRIP and
+    // RELEASE of the loss-streak breaker. The breaker's state lives on the
+    // liveAccount doc (overwritten in place) and the human-readable line lives
+    // in lastScanResult (a single string, replaced on the next tick), so
+    // without this table a release could not be reviewed once trading resumed.
+    // Only TRANSITIONS are recorded — never the per-tick veto — so the table
+    // grows by a few rows a month and needs no pruning.
+    liveBreakerEvents: defineTable({
+      at: v.number(), // when the transition was written, ms epoch
+      kind: v.string(), // "trip" | "release"
+      trigger: v.string(), // "loss-streak" | "next-session"
+      reason: v.string(), // the exact line the operator sees in the scan summary
+      lossStreak: v.number(), // consecutive losses at the moment of the event
+      // Session evidence — release rows only: which session was judged, what it
+      // closed at, and how long the book had been disarmed.
+      session: v.optional(v.string()),
+      sessionStart: v.optional(v.number()),
+      sessionEnd: v.optional(v.number()),
+      closes: v.optional(v.number()),
+      netR: v.optional(v.number()),
+      minCloses: v.optional(v.number()),
+      disarmedForMs: v.optional(v.number()),
+    }).index("by_at", ["at"]),
+
     cronHeartbeats: defineTable({
       job: v.string(), // the crons.cron(...) job name
       lastRunAt: v.number(), // when that tick last STARTED, ms epoch

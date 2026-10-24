@@ -589,6 +589,44 @@ export const getLiveRecentClosedByExit = internalQuery({
   },
 });
 
+/**
+ * Durable breaker transition log (2026-10-23).
+ *
+ * The breaker's own state is three fields on the liveAccount doc, and its
+ * reason string is a single `lastScanResult` value replaced every tick — so a
+ * trip or a release used to leave no reviewable record after 15 minutes.
+ * These rows are the audit trail: one per transition, written by the entry
+ * tick, read by the panel/diagnostics. Never called on an ordinary tick.
+ */
+export const recordLiveBreakerEvent = internalMutation({
+  args: {
+    at: v.number(),
+    kind: v.string(), // "trip" | "release"
+    trigger: v.string(), // "loss-streak" | "next-session"
+    reason: v.string(),
+    lossStreak: v.number(),
+    session: v.optional(v.string()),
+    sessionStart: v.optional(v.number()),
+    sessionEnd: v.optional(v.number()),
+    closes: v.optional(v.number()),
+    netR: v.optional(v.number()),
+    minCloses: v.optional(v.number()),
+    disarmedForMs: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.insert("liveBreakerEvents", args);
+  },
+});
+
+/** Newest breaker transitions first — the audit trail for trips and releases. */
+export const getLiveBreakerEvents = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(100, Math.max(1, args.limit ?? 20));
+    return await ctx.db.query("liveBreakerEvents").withIndex("by_at").order("desc").take(limit);
+  },
+});
+
 /** Raw dump of the whole live ledger — used by mining exportTrades so the
  *  Claude backtest dump covers REAL trades alongside paper books. */
 export const getLiveTradesRaw = query({

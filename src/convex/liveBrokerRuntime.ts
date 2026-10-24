@@ -2349,6 +2349,19 @@ export const liveEntryTick = action({
               liveBreakerTriggeredAt: breaker.triggeredAt,
               liveBreakerManualDisarmedAt: breaker.disarmedAt,
             }).catch(() => {});
+            // DURABLE TRANSITION (2026-10-23): the state above is overwritten
+            // in place and lastScanResult is replaced next tick, so without
+            // this row the trip that froze the book leaves no reviewable trace.
+            // Logging never blocks the freeze: the veto is already persisted.
+            await ctx
+              .runMutation(internal.liveEngine.recordLiveBreakerEvent, {
+                at: now,
+                kind: "trip",
+                trigger: "loss-streak",
+                reason: breaker.reason,
+                lossStreak: breaker.lossStreak,
+              })
+              .catch(() => {});
           }
 
           // NEXT-SESSION RELEASE (2026-10-23): a manual-mode disarm is released
@@ -2357,6 +2370,10 @@ export const liveEntryTick = action({
           // book takes no entries, so its own P&L stops producing sessions and
           // a live-fed release would never fire. A failed read leaves the veto
           // in place: arming is the risky move, so it fails closed.
+          // Kept so a RELEASE row can record WHICH session justified it: the
+          // verdict is the whole point of the audit row, and re-deriving it
+          // later would mean re-reading a ledger that has since moved on.
+          let releaseEvidence: any = null;
           const release = breaker.shouldTrip
             ? { shouldRearm: false, reason: "trip registered this tick" }
             : await ctx
@@ -2365,13 +2382,14 @@ export const liveEntryTick = action({
                   now,
                   minCloses: cfg.sessionBreakerMinTrades,
                 })
-                .then((evidence) =>
-                  shouldRearmOnSession(
+                .then((evidence) => {
+                  releaseEvidence = evidence;
+                  return shouldRearmOnSession(
                     cfg,
                     { disarmedAt: breaker.disarmedAt, triggeredAt: breaker.triggeredAt },
                     evidence,
-                  ),
-                )
+                  );
+                })
                 .catch(() => ({
                   shouldRearm: false,
                   reason: "session evidence read failed — still disarmed",
@@ -2386,6 +2404,23 @@ export const liveEntryTick = action({
               liveBreakerPausedUntil: null,
               liveBreakerTriggeredAt: now,
             }).catch(() => {});
+            await ctx
+              .runMutation(internal.liveEngine.recordLiveBreakerEvent, {
+                at: now,
+                kind: "release",
+                trigger: "next-session",
+                reason: release.reason,
+                lossStreak: breaker.lossStreak,
+                // The evidence that justified arming a live-money book.
+                session: releaseEvidence?.label,
+                sessionStart: releaseEvidence?.start,
+                sessionEnd: releaseEvidence?.end,
+                closes: releaseEvidence?.closes,
+                netR: releaseEvidence?.netR,
+                minCloses: releaseEvidence?.minCloses,
+                disarmedForMs: breaker.disarmedAt != null ? now - breaker.disarmedAt : undefined,
+              })
+              .catch(() => {});
             breakerRearmNote = `CIRCUIT BREAKER auto re-armed: ${release.reason}`;
             results.push(breakerRearmNote);
           } else {
