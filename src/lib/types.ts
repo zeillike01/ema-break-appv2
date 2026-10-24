@@ -60,6 +60,11 @@ export interface Signal {
   reason: string;
   /** Price of the confirming Higher Low (LONG) or Lower High (SHORT) swing */
   structurePrice?: number;
+  /** DEFERRED ENTRY (opt-in labs, 2026-10-23): set when this entry was re-timed
+   *  by the deferred-entry rule instead of taken on the signal bar. `extreme`
+   *  is the over-extended high (SHORT) / low (LONG) the stop anchors to, and
+   *  `waitedBars` is how long it stayed parked. Absent on ordinary signals. */
+  deferral?: { extreme: number; guard: number; waitedBars: number };
 }
 
 /** Backtest trade result */

@@ -4,6 +4,7 @@ import { scanDisplacementSignals, DISPLACEMENT_DEFAULTS } from "./displacement";
 import { rsiSeries } from "./htf-advisor";
 import { COSTS, clampRiskFrac } from "./costs";
 import { rLockBarStep, rLockEnabled } from "./r-lock";
+import { deferSignals, type DeferralConfig } from "./deferred-entry";
 
 export interface BacktestConfig {
   pivotLookback: number;
@@ -65,6 +66,14 @@ export interface BacktestConfig {
   exitSlipPct?: number;
   /** Funding cost, % of notional per full 8h window held, always adverse (default 0) */
   fundingPctPer8h?: number;
+  /** OPT-IN deferred entry (2026-10-23, labs only). When set, a scanned signal
+   *  that fires while price is stretched (VWAP distance + oscillator extreme)
+   *  is PARKED instead of entered, and re-issued at the bar where the turn
+   *  confirms (lower high + histogram peak fading, or cancelled on a guard
+   *  break). Unset = the shipped engine, unchanged. The deferred trade's stop
+   *  anchors to the parked extreme (Signal.deferral), so the comparison prices
+   *  the same idea rather than a different risk. */
+  entryDeferral?: DeferralConfig;
   /** "signal" (default) = confirmed pivots only; "hybrid" = also enter fresh-break candidates pre-confirmation */
   entryMode?: "signal" | "hybrid";
   /** hybrid: max bars between the EMA break and a candidate pivot to qualify for early entry (default 6) */
@@ -212,7 +221,7 @@ export function runBacktest(
       : undefined;
 
   // Find signals
-  const signals =
+  const rawSignals =
     cfg.signalCore === "displacement"
       ? scanDisplacementSignals(klines15m, klines4h, {
           kAtr: cfg.kAtr ?? DISPLACEMENT_DEFAULTS.kAtr,
@@ -226,6 +235,13 @@ export function runBacktest(
       : cfg.variant === "reversal"
         ? scanReversalSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotMaxAge ?? 12, htfOpts)
         : scanForSignals(klines15m, klines4h, cfg.pivotLookback, cfg.filterType, cfg.ema15m, cfg.pivotRightLookback, htfOpts);
+
+  // DEFERRED ENTRY (opt-in): re-time the scanned signals BEFORE any gate reads
+  // them. With `entryDeferral` unset this is the identical array, so no other
+  // lab's numbers move.
+  const signals = cfg.entryDeferral
+    ? deferSignals(rawSignals, klines15m, cfg.entryDeferral).signals
+    : rawSignals;
 
   /** Advisor / lab veto read — see BacktestConfig.entryVeto. No-op when unset. */
   function vetoBlocks(sig: Signal): boolean {
@@ -395,6 +411,17 @@ export function runBacktest(
 
   function computeStop(sig: Signal): { sl: number; dist: number } {
     const nomDist = sig.price * (cfg.stopLossPercent / 100);
+    // DEFERRED entry: the idea is void once price reclaims the parked extreme,
+    // so the stop sits just beyond it. The 3x-nominal guard below still applies
+    // (a deferred fill far from the extreme falls back to nominal risk instead
+    // of pretending to a tiny stop).
+    if (sig.deferral && sig.deferral.extreme > 0) {
+      const sl = sig.type === "LONG"
+        ? sig.deferral.extreme * (1 - cfg.stopLossPercent / 100)
+        : sig.deferral.extreme * (1 + cfg.stopLossPercent / 100);
+      const dist = Math.abs(sig.price - sl);
+      if (dist <= nomDist * 3) return { sl, dist };
+    }
     if ((cfg.slAnchorStructure || cfg.entryStyle === "retest") && sig.structurePrice && sig.structurePrice > 0) {
       const sl = sig.type === "LONG"
         ? sig.structurePrice * (1 - cfg.stopLossPercent / 100)

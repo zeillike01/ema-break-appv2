@@ -130,7 +130,7 @@ describe("advanceParked — wait / enter / cancel", () => {
   it("waits when the lower high formed but the histogram has not turned", () => {
     const r = advanceParked(shortBars, seriesWith(histRising), setup, 11);
     expect(r.action).toBe("wait");
-    expect(r.action === "wait" && r.reason).toMatch(/histogram not weakening/);
+    expect(r.action === "wait" && r.reason).toMatch(/has not printed a green peak/);
   });
 
   it("enters on a confirmed lower high plus 2-3 fading histogram bars", () => {
@@ -221,9 +221,9 @@ describe("histogramTurning — the 2-3 candle rule", () => {
 });
 
 describe("config keys stay aligned with the documented defaults", () => {
-  it("uses 15m-scale defaults (3% stretch, RSI 70, 24-bar VWAP, 2-bar pivots)", () => {
-    expect(DEFERRAL_DEFAULTS.overExtendVwapPct).toBe(3);
-    expect(DEFERRAL_DEFAULTS.overExtendRsi).toBe(70);
+  it("uses 15m-scale defaults (1.5% stretch, RSI 65, 24-bar VWAP, 2-bar pivots)", () => {
+    expect(DEFERRAL_DEFAULTS.overExtendVwapPct).toBe(1.5);
+    expect(DEFERRAL_DEFAULTS.overExtendRsi).toBe(65);
     expect(DEFERRAL_DEFAULTS.vwapBars).toBe(24);
     expect(DEFERRAL_DEFAULTS.pivotLookback).toBe(2);
   });

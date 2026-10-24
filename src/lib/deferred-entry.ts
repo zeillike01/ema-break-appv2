@@ -24,14 +24,17 @@
  * same functions, so the backtest measures the shipped rule rather than a
  * lookalike. Series are built once per pair by buildDeferralSeries().
  */
-import type { Kline } from "./types";
+import type { Kline, Signal } from "./types";
 import { calculateMACD } from "./strategy";
 import { rsiSeries } from "./htf-advisor";
 
 export interface DeferralConfig {
-  /** % from rolling VWAP that counts as stretched (default 3). */
+  /** % from rolling VWAP that counts as stretched. Measured on the cached
+   *  90-day window: |dist| p97 is ~1.1% on BTC and ~1.8% on alts, so 3% fired
+   *  on 0.08% of bars and the rule never engaged. 1.5% sits just inside p99. */
   overExtendVwapPct: number;
-  /** Short-side oscillator extreme; the long side mirrors it (100 - this). */
+  /** Short-side oscillator extreme; the long side mirrors it (100 - this).
+   *  65 = RSI(7)'s top decile, which is where exhaustion actually prints. */
   overExtendRsi: number;
   rsiPeriod: number;
   /** Bars in the rolling VWAP window. */
@@ -40,6 +43,19 @@ export interface DeferralConfig {
   histBars: number;
   /** Bars on each side of a pivot for confirmation (2 = classic swing). */
   pivotLookback: number;
+  /** The PEAK after the lower high must sit 2-3 closed candles back (operator
+   *  rule) and every candle since must fade. */
+  peakLagMin: number;
+  peakLagMax: number;
+  /** How far back to search for that histogram peak. */
+  peakLookbackBars: number;
+  /** Require a GREEN peak for a SHORT / RED trough for a LONG ("peak green
+   *  histogram"); false accepts a fade from either side of zero. */
+  requirePeakSign: boolean;
+  /** true (default) = only park signals that fire while STRETCHED. false =
+   *  defer every signal (diagnostic: prices the timing rule alone, without the
+   *  stretch gate, so the two effects can be told apart). */
+  requireStretch?: boolean;
   /** How far back to look for the guard level's pivot. */
   guardLookbackBars: number;
   macdFast: number;
@@ -48,12 +64,16 @@ export interface DeferralConfig {
 }
 
 export const DEFERRAL_DEFAULTS: DeferralConfig = {
-  overExtendVwapPct: 3,
-  overExtendRsi: 70,
+  overExtendVwapPct: 1.5,
+  overExtendRsi: 65,
   rsiPeriod: 7,
   vwapBars: 24,
   histBars: 3,
   pivotLookback: 2,
+  peakLagMin: 2,
+  peakLagMax: 3,
+  peakLookbackBars: 10,
+  requirePeakSign: true,
   guardLookbackBars: 24,
   // 6/14/10 — the same MACD the 4H advisor uses, so "histogram" means one
   // thing across the stack instead of drifting per layer.
@@ -216,6 +236,45 @@ export function histogramTurning(
   return true;
 }
 
+/**
+ * The histogram PEAK then fade the operator described: after the lower high,
+ * the histogram prints a local peak (green for a short / red for a long), and
+ * 2-3 closed candles later it is weakening — every candle after the peak is
+ * weaker than the one before.
+ *
+ * `fromIdx` is the lower-high pivot: the peak has to arrive AFTER the turn, so
+ * an old peak from before the structure broke cannot qualify.
+ */
+export function histogramPeakThenFade(
+  hist: number[],
+  idx: number,
+  side: "LONG" | "SHORT",
+  cfg: DeferralConfig = DEFERRAL_DEFAULTS,
+  fromIdx = 0,
+): { ok: boolean; lag: number; peak: number } {
+  const lo = Math.max(0, idx - cfg.peakLookbackBars, fromIdx);
+  if (idx - lo < cfg.peakLagMin) return { ok: false, lag: 0, peak: NaN };
+  let peakIdx = lo;
+  for (let i = lo; i <= idx; i++) {
+    if (!Number.isFinite(hist[i])) return { ok: false, lag: 0, peak: NaN };
+    if (side === "SHORT" ? hist[i] > hist[peakIdx] : hist[i] < hist[peakIdx]) peakIdx = i;
+  }
+  const lag = idx - peakIdx;
+  const peak = hist[peakIdx];
+  if (lag < cfg.peakLagMin || lag > cfg.peakLagMax) return { ok: false, lag, peak };
+  // "peak GREEN histogram" (mirror: red trough for a long) — a fade that never
+  // crossed zero is momentum noise, not an exhaustion print.
+  if (cfg.requirePeakSign && (side === "SHORT" ? !(peak > 0) : !(peak < 0))) {
+    return { ok: false, lag, peak };
+  }
+  for (let i = peakIdx + 1; i <= idx; i++) {
+    if (side === "SHORT" ? !(hist[i] < hist[i - 1]) : !(hist[i] > hist[i - 1])) {
+      return { ok: false, lag, peak };
+    }
+  }
+  return { ok: true, lag, peak };
+}
+
 export type AdvanceResult =
   | { action: "wait"; reason: string }
   | { action: "enter"; barIndex: number; reason: string }
@@ -253,8 +312,12 @@ export function advanceParked(
       isPivot(bars, pivotIdx, "high", lb) &&
       bars[pivotIdx].high < setup.extreme;
     if (!lowerHigh) return { action: "wait", reason: "no confirmed lower high yet" };
-    if (!histogramTurning(series.hist, idx, "SHORT", cfg.histBars)) {
-      return { action: "wait", reason: "lower high formed, histogram not weakening yet" };
+    const fade = histogramPeakThenFade(series.hist, idx, "SHORT", cfg, pivotIdx);
+    if (!fade.ok) {
+      return {
+        action: "wait",
+        reason: `lower high formed, histogram has not printed a green peak ${cfg.peakLagMin}-${cfg.peakLagMax} bars back and faded since`,
+      };
     }
     return {
       action: "enter",
@@ -275,12 +338,85 @@ export function advanceParked(
     isPivot(bars, pivotIdx, "low", lb) &&
     bars[pivotIdx].low > setup.extreme;
   if (!higherLow) return { action: "wait", reason: "no confirmed higher low yet" };
-  if (!histogramTurning(series.hist, idx, "LONG", cfg.histBars)) {
-    return { action: "wait", reason: "higher low formed, histogram not strengthening yet" };
+  const fade = histogramPeakThenFade(series.hist, idx, "LONG", cfg, pivotIdx);
+  if (!fade.ok) {
+    return {
+      action: "wait",
+      reason: `higher low formed, histogram has not printed a red trough ${cfg.peakLagMin}-${cfg.peakLagMax} bars back and risen since`,
+    };
   }
   return {
     action: "enter",
     barIndex: idx,
     reason: `higher low at ${bars[pivotIdx].low.toFixed(6)} above ${setup.extreme.toFixed(6)} + histogram rising ${cfg.histBars} bars`,
   };
+}
+
+/** Result of re-timing one signal list. */
+export interface DeferralReport {
+  /** Signals that fired stretched and were parked. */
+  deferred: number;
+  /** Parked setups that never confirmed (guard break / new extreme / end of data). */
+  cancelled: number;
+  /** Bars each entered setup waited (for the lab's wait-time distribution). */
+  waits: number[];
+}
+
+/**
+ * Re-time a scanned signal list through the deferred-entry rule.
+ *
+ * Not stretched → the signal is passed through UNCHANGED (the shipped engine),
+ * stretched → it is parked and either re-issued at the confirming bar (with the
+ * parked extreme for stop anchoring) or dropped. `wait` is bounded only by the
+ * data: the rule has no timer by design.
+ */
+export function deferSignals(
+  signals: Signal[],
+  bars: Kline[],
+  cfg: DeferralConfig = DEFERRAL_DEFAULTS,
+): { signals: Signal[]; report: DeferralReport } {
+  const series = buildDeferralSeries(bars, cfg);
+  const out: Signal[] = [];
+  const report: DeferralReport = { deferred: 0, cancelled: 0, waits: [] };
+
+  for (const sig of signals) {
+    const side = sig.type;
+    const read = stretchAt(bars, series, sig.index, side, cfg);
+    if (cfg.requireStretch !== false && !read.extended) {
+      out.push(sig);
+      continue;
+    }
+    const setup = parkSetup(bars, side, sig.index, cfg);
+    if (!setup) {
+      out.push(sig); // no measurable guard → nothing to wait on; ship as-is
+      continue;
+    }
+    report.deferred += 1;
+    let resolved = false;
+    for (let j = sig.index + 1; j < bars.length; j++) {
+      const step = advanceParked(bars, series, setup, j, cfg);
+      if (step.action === "wait") continue;
+      resolved = true;
+      if (step.action === "enter") {
+        report.waits.push(j - sig.index);
+        out.push({
+          ...sig,
+          index: j,
+          time: bars[j].closeTime,
+          price: bars[j].close,
+          reason: `${sig.reason} · deferred ${j - sig.index} bars: ${step.reason}`,
+          deferral: {
+            extreme: setup.extreme,
+            guard: setup.guard,
+            waitedBars: j - sig.index,
+          },
+        });
+      } else {
+        report.cancelled += 1;
+      }
+      break;
+    }
+    if (!resolved) report.cancelled += 1; // never confirmed before the data ended
+  }
+  return { signals: out, report };
 }
