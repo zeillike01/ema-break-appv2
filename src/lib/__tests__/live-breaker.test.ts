@@ -5,6 +5,7 @@ import {
   measureCompletedSessionSince,
   sessionWindowAt,
   shouldRearmOnSession,
+  withRearmNote,
   type LiveBreakerTrade,
 } from "../live-breaker";
 
@@ -393,5 +394,30 @@ describe("shouldRearmOnSession", () => {
       evidence(9),
     );
     expect(rel.shouldRearm).toBe(false);
+  });
+});
+
+describe("withRearmNote", () => {
+  it("leaves a status untouched when no re-arm happened this tick", () => {
+    expect(withRearmNote("SESSION BLOCKED — no entry scan: x", null)).toBe(
+      "SESSION BLOCKED — no entry scan: x",
+    );
+    expect(withRearmNote("POSITION CAP REACHED — 10 of 10 open", undefined)).toBe(
+      "POSITION CAP REACHED — 10 of 10 open",
+    );
+  });
+
+  it("prefixes the release line so an auto re-arm is never silent", () => {
+    const note = "CIRCUIT BREAKER auto re-armed: late closed at +9.10R over 16 paper closes — re-armed";
+    expect(withRearmNote("SESSION BLOCKED — no entry scan: x", note)).toBe(
+      `${note} · SESSION BLOCKED — no entry scan: x`,
+    );
+    // Every terminal branch shares this one shape: release first, status second.
+    expect(withRearmNote("TICK FAILED — boom", note).startsWith(note)).toBe(true);
+  });
+
+  it("cannot be applied twice by accident: the prefix is the whole note", () => {
+    const note = "CIRCUIT BREAKER auto re-armed: ny closed at +2.40R over 12 paper closes — re-armed";
+    expect(withRearmNote(note, note)).toBe(`${note} · ${note}`);
   });
 });

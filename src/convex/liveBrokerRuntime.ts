@@ -80,7 +80,7 @@ import {
 } from "../lib/coin-priority";
 import { computeOrderSize, expectedExitPrice, estimateExit, expectedMarketExitPrice, recordLiveCloseWrite, maxSafeLeverage, dealSidesFor, matchLiveDealVolume, matchPositionEntry, nameExitFromFill, LIVE_TAKER_FEE } from "../lib/live-math";
 import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
-import { computeLiveBreakerState, shouldRearmOnSession } from "../lib/live-breaker";
+import { computeLiveBreakerState, shouldRearmOnSession, withRearmNote } from "../lib/live-breaker";
 import { toMexcSymbol, fromMexcSymbol } from "../lib/tracked-pairs";
 const MEXC_HOST = "https://contract.mexc.com";
 const COOLDOWN_MS = 60 * 60_000; // 1h cooldown between entries per pair (same as paper)
@@ -2258,6 +2258,12 @@ export const liveEntryTick = action({
     // Set when the breaker released this tick, so the summary below says so:
     // an auto re-arm is a live-money event and must not be silent.
     let breakerRearmNote: string | null = null;
+    // EVERY terminal write of lastScanResult goes through this. The re-arm runs
+    // before the scan, so any early return between it and the summary would
+    // otherwise replace the release line with its own status — observed live
+    // 2026-10-24 00:03Z: the book auto re-armed and the page read only
+    // "SESSION BLOCKED", i.e. it looked like a book that was never disarmed.
+    const scanNote = (text: string) => withRearmNote(text, breakerRearmNote);
     let entryCount = 0;
     // Pairs actually evaluated this tick (not rows in `results`, which also
     // carries diagnostic lines). See the summary note in the scan loop.
@@ -2427,7 +2433,9 @@ export const liveEntryTick = action({
       // mean a silent zero-pair scan reported as success. Surface it instead
       // of appearing to run normally while the marketData cron is down.
       if (freshMetrics.length === 0) {
-        const note = `LAYER 1 METRICS STALE — no pair metrics newer than ${STALE_METRICS_MAX_AGE_MS / 60_000} min; scan skipped (check the marketData cron)`;
+        const note = scanNote(
+          `LAYER 1 METRICS STALE — no pair metrics newer than ${STALE_METRICS_MAX_AGE_MS / 60_000} min; scan skipped (check the marketData cron)`,
+        );
         await ctx
           .runMutation(api.liveEngine.setLiveMeta, { lastScanAt: now, lastScanResult: note })
           .catch(() => {});
@@ -2467,7 +2475,7 @@ export const liveEntryTick = action({
         sessionBreaker as any,
       );
       if (sessionPrison.skip && priorPrison.skip) {
-        const note = `SESSION BLOCKED — no entry scan: ${sessionPrison.reason}`;
+        const note = scanNote(`SESSION BLOCKED — no entry scan: ${sessionPrison.reason}`);
         await ctx
           .runMutation(api.liveEngine.setLiveMeta, { lastScanAt: now, lastScanResult: note })
           .catch(() => {});
@@ -2534,7 +2542,7 @@ export const liveEntryTick = action({
       } catch (e: any) {
         await ctx.runMutation(api.liveEngine.setLiveMeta, {
           lastScanAt: now,
-          lastScanResult: `BALANCE FETCH FAILED — ${e?.message ?? e}`,
+          lastScanResult: scanNote(`BALANCE FETCH FAILED — ${e?.message ?? e}`),
         });
         return { status: "error", scanned: 0, entries: 0, results: [String(e?.message ?? e)] };
       }

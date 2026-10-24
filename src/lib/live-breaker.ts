@@ -379,3 +379,18 @@ export function shouldRearmOnSession(
     reason: `${evidence.label} closed at +${evidence.netR.toFixed(2)}R over ${evidence.closes} paper closes — re-armed`,
   };
 }
+
+/**
+ * Prefix a terminal scan status with the breaker release that happened on the
+ * same tick.
+ *
+ * The auto re-arm runs BEFORE the scan, so every path that writes
+ * lastScanResult afterwards (session prison, stale metrics, balance failure,
+ * cap reached, tick failed, normal summary) has to carry it. When it did not,
+ * the 2026-10-24 00:03Z tick released a disarmed book and the Live page showed
+ * only "SESSION BLOCKED" — indistinguishable from a book that was never
+ * disarmed. Pure so that property is unit-tested instead of retyped per branch.
+ */
+export function withRearmNote(text: string, rearmNote: string | null | undefined): string {
+  return rearmNote ? `${rearmNote} · ${text}` : text;
+}
