@@ -223,6 +223,13 @@ export function computeLiveBreakerState(
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
+/**
+ * How far back the session-verdict walk may start. Bounds the walked sessions
+ * to ~150, so the 400-session guard can never stop the walk short of `now`
+ * (see measureCompletedSessionSince). 30 days is also the longest a disarmed
+ * book can plausibly sit before the release is judged on stale evidence.
+ */
+const SESSION_VERDICT_WINDOW_MS = 30 * DAY_MS;
 /** Session start hours in UTC — identical to trade-context.sessionOf(). */
 const SESSION_START_HOUR = [0, 7, 13, 17, 22];
 const SESSION_LABEL = ["asia", "london", "ldn-ny", "ny", "late"];
@@ -281,8 +288,17 @@ export function measureCompletedSessionSince(
   // Every session that has CLOSED since the trip, oldest -> newest. The
   // trip's own session is written off: the book was trading into the very
   // losses that disarmed it, so its P&L is the evidence that FAILED.
+  //
+  // The walk starts at the LATER of (a) the end of the trip's session and
+  // (b) 30 days ago. The verdict is always the NEWEST completed session, so
+  // nothing older than that window can be the verdict — and skipping it keeps
+  // the 400-session guard from truncating BEFORE `now` on a trip older than
+  // ~80 days. Without the floor that truncation made the function judge a
+  // months-old session (and could arm the book on it).
+  const tripEnd = sessionWindowAt(tripAt).end;
+  const walkFrom = Math.max(tripEnd, now - SESSION_VERDICT_WINDOW_MS);
   const completed: SessionWindow[] = [];
-  let cursor = sessionWindowAt(tripAt).end;
+  let cursor = sessionWindowAt(walkFrom).start;
   for (let i = 0; i < 400; i++) {
     const win = sessionWindowAt(cursor);
     if (win.end > now) break; // still open — not evidence yet

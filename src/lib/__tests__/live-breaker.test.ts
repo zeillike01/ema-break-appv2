@@ -316,6 +316,27 @@ describe("measureCompletedSessionSince", () => {
     expect(ev!.profitable).toBe(false); // unproven is not safe
   });
 
+  it("judges the NEWEST session even when the trip is far older than the walk guard", () => {
+    // A book disarmed for 200 days used to stop walking at the 400-session
+    // safety cap (~80 days) and report that months-old session as the verdict.
+    // The walk now starts no earlier than 30 days back, so `now` is always
+    // reachable and the freshest completed session is the one judged.
+    const oldTrip = at(9, 18) - 200 * 24 * H;
+    const now = at(23, 59);
+    const closes = [
+      close(2, 0, 1.1), // asia, same day
+      close(14, 0, 0.7), // ldn-ny, same day
+    ];
+    const ev = measureCompletedSessionSince(oldTrip, now, closes, 1)!;
+    // 23:59 sits in `late` (22:00-24:00), which is still open; the newest
+    // CLOSED session is ny (17:00-22:00), with no closes → step back to the
+    // newest one that closed a trade: ldn-ny, TODAY.
+    expect(ev.label).toBe("ldn-ny");
+    expect(ev.end).toBe(at(17));
+    expect(now - ev.end).toBeLessThan(24 * H);
+    expect(ev.closes).toBe(1);
+  });
+
   it("skips closes with no usable R", () => {
     const ev = measureCompletedSessionSince(
       trip,

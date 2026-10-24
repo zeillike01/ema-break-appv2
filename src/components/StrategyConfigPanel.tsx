@@ -788,7 +788,7 @@ export function StrategyConfigPanel() {
       !(await askLiveConfirm(
         `4H advisor family — ${f.label} → ${next ? "ON" : "OFF"}. ` +
           `${next ? `Strength: ${f.strong}` : `Weakness (why it may be worth off): ${f.weak}`}` +
-          `\n\nApplies to the 4H and 1H tick of this book.`,
+          `\n\nThe 4H and 1H advisor ticks always read the PAPER book's config, so this switch only changes the votes when saved on the paper book.`,
       ))
     )
       return;
