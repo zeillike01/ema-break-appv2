@@ -69,6 +69,7 @@
  */
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { requireOperator } from "./users";
 
 /** Rows per archive document (see schema.paperLedgerArchive). */
 const ARCHIVE_PART = 100;
@@ -172,6 +173,7 @@ export const resetBookData = mutation({
     includeSignalLog: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
+    await requireOperator(ctx);
     const reason = args.reason;
     const result: {
       paper?: {

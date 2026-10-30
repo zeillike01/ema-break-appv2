@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getLiveLedgerCounts, resetBookData } from "../../convex/reset";
+
+// resetBookData is operator-gated (2026-10-30). These tests invoke its handler
+// directly, so stub an allowlisted identity for the gate to admit.
+beforeEach(() => {
+  vi.stubEnv("OPERATOR_EMAILS", "operator@example.com");
+});
 
 class MockQuery {
   private readonly table: string;
@@ -39,6 +45,9 @@ describe("resetBookData", () => {
         insert: async () => "archive-id",
         patch: async () => undefined,
         delete: async () => undefined,
+      },
+      auth: {
+        getUserIdentity: async () => ({ subject: "user|test", email: "operator@example.com" }),
       },
     } as unknown as any;
 
@@ -110,7 +119,18 @@ function makeLiveCtx(tables: Record<string, any[]>) {
     },
   };
 
-  return { ctx: { db } as any, queried, inserted, deleted, patched };
+  return {
+    ctx: {
+      db,
+      auth: {
+        getUserIdentity: async () => ({ subject: "user|test", email: "operator@example.com" }),
+      },
+    } as any,
+    queried,
+    inserted,
+    deleted,
+    patched,
+  };
 }
 
 describe("resetBookData — live book (the Live page reset button)", () => {

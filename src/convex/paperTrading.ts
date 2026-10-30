@@ -19,6 +19,7 @@ import {
 } from "./_generated/server";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
 import { api, internal } from "./_generated/api";
+import { requireOperator } from "./users";
 import type { Kline } from "../lib/types";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { latestTradeTimeByCoin, bookSeedBalance } from "../lib/trade-utils";
@@ -49,7 +50,6 @@ import {
 import {
   A_PLUS_BOOK,
   LAYER2_BOOK,
-  SHORT_ENTRY_BOOK,
   STATS_BOOKS,
 } from "../lib/books";
 import {
@@ -705,33 +705,6 @@ export const ensureLayer2Stats = mutation({
 });
 
 /**
- * SHORT BOOK header stats — the same one-doc contract as layer2.
- *
- * Deliberately its OWN query rather than a generic `{book}` parameter: the two
- * panels must never be able to read each other's summary, and `foldBookStats`
- * already keys the doc by the trade's own book (SHORT_ENTRY_BOOK is in
- * STATS_BOOKS), so a close in the short book maintains this doc with no extra
- * wiring.
- */
-export const getShortStats = query({
-  args: {},
-  handler: async (ctx) =>
-    await ctx.db
-      .query("bookStats")
-      .withIndex("by_book", (q) => q.eq("book", SHORT_ENTRY_BOOK))
-      .first(),
-});
-
-/** Seed/refresh the short book's stats doc (idempotent, cheap when present). */
-export const ensureShortStats = mutation({
-  args: {},
-  handler: async (ctx) => {
-    await recomputeBookStats(ctx, SHORT_ENTRY_BOOK);
-    return true;
-  },
-});
-
-/**
  * Rebuild the cooldowns document from trade history.
  *
  * The document is DERIVED state — one entry per symbol the engine has touched,
@@ -1007,12 +980,6 @@ export const ensureLayer2Account = mutation({
   handler: async (ctx) => ensureBookAccountRecord(ctx, LAYER2_BOOK),
 });
 
-/** Ensure the short-entry book's own paperAccount exists (created once). */
-export const ensureShortEntryAccount = mutation({
-  args: {},
-  handler: async (ctx) => ensureBookAccountRecord(ctx, SHORT_ENTRY_BOOK),
-});
-
 /** The Layer 2 book's own account (balance = start + its own closed P&L). */
 export const getLayer2Account = query({
   args: {},
@@ -1020,20 +987,6 @@ export const getLayer2Account = query({
     ctx.db
       .query("paperAccount")
       .withIndex("by_name", (q) => q.eq("name", LAYER2_BOOK))
-      .first(),
-});
-
-/**
- * The short book's own account. The driver reads it every 15m pass for the two
- * things sizing depends on — balance (equity → risk) and `enabled` (the book's
- * kill switch) — so it is a separate query rather than a UI-only convenience.
- */
-export const getShortAccount = query({
-  args: {},
-  handler: async (ctx) =>
-    ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q) => q.eq("name", SHORT_ENTRY_BOOK))
       .first(),
 });
 
@@ -1437,11 +1390,6 @@ export const insertTrade = mutation({
     openInterestDelta: v.optional(v.number()),
     oiAtEntry: v.optional(v.number()),
     bidAskImbalance: v.optional(v.number()),
-    // Depth churn at entry (2026-09-16, cancel-to-trade stress gauge) — see
-    // schema note. Absent until the pair has two consecutive L1 snapshots.
-    churnPctAtEntry: v.optional(v.number()),
-    churnRatioAtEntry: v.optional(v.number()),
-    churnTradedUsdAtEntry: v.optional(v.number()),
     consecutiveStreak: v.optional(v.number()),
     rollingWr20: v.optional(v.number()),
     drawdownPct: v.optional(v.number()),
@@ -1456,7 +1404,7 @@ export const insertTrade = mutation({
     // lab can price it on the recorded book.
     btcBetaAtEntry: v.optional(v.number()),
     netBtcBetaAtEntry: v.optional(v.number()),
-    // H4 shadow tags + UBI (2026-09-23, audit fix): WITHOUT these in the
+    // H4 shadow tags (2026-09-23, audit fix): WITHOUT these in the
     // validator, v.object silently STRIPPED them from every paper entry —
     // the forward-test tags never landed on paperTrades (live rows were
     // unaffected: recordLiveEntry declares all five). Same fields as schema.
@@ -1473,12 +1421,6 @@ export const insertTrade = mutation({
     // an undeclared d1StochK rejects the whole insertTrade call (no entry, and
     // processPair reports an error string that no journal records).
     d1StochK: v.optional(v.number()),
-    ubiAtDecision: v.optional(v.number()),
-    // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
-    // mean pairwise 15m-return correlation (4h window). Inserted via ...args.
-    lockstepAtDecision: v.optional(v.number()),
-    lockstep3hAtDecision: v.optional(v.number()),
-    lockstep3hComputedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const book = args.book ?? "main";
@@ -1737,12 +1679,6 @@ export const closeTrade = mutation({
     btcMoveDuringTrade: v.optional(v.number()),
     ethMoveDuringTrade: v.optional(v.number()),
     pairVsBtc1h: v.optional(v.number()),
-    // Depth churn at exit (2026-09-18) — pairs with churnPctAtEntry so the
-    // delta across the trade's life is computable. Undefined when the L1 tick
-    // has no reading for the pair (same fail-open rule as entry).
-    churnPctAtExit: v.optional(v.number()),
-    churnRatioAtExit: v.optional(v.number()),
-    churnTradedUsdAtExit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const trade = await ctx.db.get(args.id);
@@ -1802,9 +1738,6 @@ export const closeTrade = mutation({
       // value, and that one is the only row still OPEN. Write it only when a
       // caller actually supplies a reading.
       ...(args.pairVsBtc1h != null ? { pairVsBtc1h: args.pairVsBtc1h } : {}),
-      churnPctAtExit: args.churnPctAtExit,
-      churnRatioAtExit: args.churnRatioAtExit,
-      churnTradedUsdAtExit: args.churnTradedUsdAtExit,
     });
     // BUGFIX: patch the trade's OWN book's balance — previously every close
     // patched the MAIN account, leaking all books' P&L into the main balance.
@@ -2064,6 +1997,7 @@ export const closeTradeManual = action({
 export const clearBtcFields = mutation({
   args: {},
   handler: async (ctx) => {
+    await requireOperator(ctx);
     const all = await ctx.db.query("paperTrades").collect();
     let patched = 0;
     for (const trade of all) {

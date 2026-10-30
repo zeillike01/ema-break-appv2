@@ -18,13 +18,17 @@ import { v } from "convex/values";
 import { action, internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { scheduleEntryRecordByKey, scheduleExecRecord } from "./executionRecord";
+import { requireOperator } from "./users";
 import type { Kline } from "../lib/types";
 import { htfVerdictOf } from "../lib/mexc/mexcFetchers";
 import {
+  relayAllTickers,
   relayHtfRaw,
   relayKlines,
+  relayKlinesBatch,
   relayTickerPrice,
 } from "./marketFetch";
+import { timedTick } from "./tickTiming";
 import { computeAtrPct } from "../lib/mexc/indicators";
 import { newestClosedBarOpen } from "./htfCache";
 import { CHOP_GATE_DEFAULTS, chopGateVerdict } from "../lib/chop-gate";
@@ -88,21 +92,12 @@ import {
   betaCapBlocks,
 } from "../lib/btc-beta";
 // H4 shadow tags (2026-09-23) — record-only forward-test instrumentation.
-import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiGateBlocks, ubiShadowTags } from "../lib/h4-shadow";
+import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
 import { d1ShadowTags } from "../lib/d1-shadow";
-import { nvctConfigFromSettings, nvctTag } from "../lib/nvct";
-import {
-  lockstep3hShadowTags,
-  lockstepShadowTags,
-  universeLsi3h,
-  type LockstepState,
-} from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
 import { getD1ShadowCached } from "./d1ShadowCache";
 import { ltf5mGateBlocks, ltf5mShadowTag } from "../lib/ltf5m";
 import { stallShadowTags } from "../lib/stall-shadow";
-import { getNvctShadowCached } from "./nvctShadowCache";
-import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 // Resilient journal writes (2026-10-02) — see src/lib/resilient-batch-write.ts.
 import { bisectBatchWrite, writeErrorMessage } from "../lib/resilient-batch-write";
 // ── Constants ──
@@ -1325,32 +1320,17 @@ export const updateConfig = mutation({
     h4PullbackBigBlock: v.optional(v.boolean()),
     h4PullbackDeadBlock: v.optional(v.boolean()),
     rsiHeatMax: v.optional(v.number()),
-    // UBI GATE (2026-09-25, BOTH books — user "wire UBI in the live"):
-    // ubiGateEnabled blocks LONG entries while the universe-breadth reading
-    // (share of tracked pairs whose 15m EMA50 rose over 4h) is below
-    // `ubiLongMax`. Defaults resolve in layer2-signal.resolveConfig: OFF
-    // (tag-only — the veto was rolled back 2026-09-28, UBI_LSI_JOURNAL.md §8)
-    // with ubiLongMax = −0.2 (the L1 replay's measured veto line). A missing
-    // reading fails OPEN inside ubiGateBlocks. SHORTs are deliberately
-    // untouched — the lab measured shorts into broad downtrends as winners.
-    ubiGateEnabled: v.optional(v.boolean()),
-    ubiLongMax: v.optional(v.number()),
     // LTF 5M CONFLUENCE GATE (2026-09-26, both books): ltf5mGateEnabled
     // blocks LONG entries when the last CLOSED 5m bar closed below its 5m
     // EMA20 (src/lib/ltf5m.ts). Default resolves ON in resolveConfig; the
     // gate fails OPEN on missing/short 5m series.
     ltf5mGateEnabled: v.optional(v.boolean()),
-    // NVCT (2026-09-25): record-only 4h tags. These settings affect the
-    // shadow read and its tag ONLY — there is intentionally no NVCT veto.
-    nvctShadowEnabled: v.optional(v.boolean()),
-    nvctNormPeriod: v.optional(v.number()),
-    nvctAtrPeriod: v.optional(v.number()),
-    nvctAbsThresh: v.optional(v.number()),
-    nvctImpThresh: v.optional(v.number()),
-    nvctSmoothSpan: v.optional(v.union(v.null(), v.number())),
-    nvctRequireBodyAgreement: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
+    // Operator gate (2026-10-30): this mutation rewrites risk, slot caps, the
+    // breakers and every entry gate. It used to be callable with no identity
+    // at all — knowing the deployment URL was enough.
+    await requireOperator(ctx);
     const { book, ...rest } = args;
     const name = CONFIG_BOOK_NAME(book);
     const existing = await readConfigRow(ctx, name);
@@ -1409,7 +1389,14 @@ export const updateConfig = mutation({
     }
     if (Object.keys(sharedUpdates).length > 0) {
       const other = await readConfigRow(ctx, otherName);
-      if (other) await ctx.db.patch(other._id, sharedUpdates);
+      // updatedAt is a PER-BOOK field (PER_BOOK_CONFIG_KEYS), so the loop above
+      // drops it — yet the mirrored row's gates DID change, leaving the panel
+      // reporting a save older than the values it shows (2026-10-26: paper
+      // saved 04:43, the Live tab still said 04:31). Stamp it in the same write
+      // so both books agree on when the shared half last moved.
+      if (other) {
+        await ctx.db.patch(other._id, { ...sharedUpdates, updatedAt: updates.updatedAt });
+      }
     }
 
     // WHERE EACH PER-BOOK FIELD IS ACTUALLY READ (2026-10-21 second pass): the
@@ -1457,6 +1444,7 @@ export const updateConfig = mutation({
 export const resetConfig = mutation({
   args: { book: v.optional(v.union(v.literal("paper"), v.literal("live"))) },
   handler: async (ctx, args) => {
+    await requireOperator(ctx);
     const name = CONFIG_BOOK_NAME(args.book);
     const existing = await readConfigRow(ctx, name);
     // SHARED GATES (2026-10-21): a reset is a save of every default, so it has
@@ -1581,13 +1569,6 @@ export const logRejections = mutation({
         // decision record was dead 2026-09-29 02:03 → 2026-10-02 because the
         // builder emitted d1StochK while every validator/table predated it.
         d1StochK: v.optional(v.number()),
-        // UBI at decision time (2026-09-23, audit fix): was silently dropped
-        // before this field was declared — decisions stored no UBI reading.
-        ubiAtDecision: v.optional(v.number()),
-        // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts).
-        lockstepAtDecision: v.optional(v.number()),
-        lockstep3hAtDecision: v.optional(v.number()),
-        lockstep3hComputedAt: v.optional(v.number()),
       }),
     ),
     timestamp: v.number(),
@@ -1667,6 +1648,28 @@ export const getRecentSignals = query({
   },
 });
 
+/**
+ * PAGED DECISION LOG (2026-10-24) — the replay feed.
+ *
+ * getRecentSignals() reads the newest N rows, which at ~4k rows/day is only a
+ * day and a half. A counterfactual replay needs weeks, so this pages backwards
+ * on the by_timestamp index. Read-only, same rows, bounded page size.
+ */
+export const getSignalsPage = query({
+  args: { before: v.optional(v.number()), limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(2000, Math.max(1, args.limit ?? 1000));
+    if (args.before == null) {
+      return await ctx.db.query("strategySignals").withIndex("by_timestamp").order("desc").take(limit);
+    }
+    return await ctx.db
+      .query("strategySignals")
+      .withIndex("by_timestamp", (q) => q.lt("timestamp", args.before!))
+      .order("desc")
+      .take(limit);
+  },
+});
+
 // ── Helpers ──
 
 function sessionOf(ms: number): string {
@@ -1720,15 +1723,6 @@ export interface RejectionRow {
   // Daily StochRSI %K (2026-09-28 candidate; declared 2026-10-02 after its
   // absence killed every rejection batch — see the logRejections note).
   d1StochK?: number;
-  // UBI at decision time (2026-09-23, audit fix): was silently stripped by
-  // the logRejections validator (undclared arg) — same bug class as the
-  // paper insertTrade gap. Recorded on rows only when a reading existed.
-  ubiAtDecision?: number;
-  // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
-  // same contract, recorded only when the shared bucket carried a reading.
-  lockstepAtDecision?: number;
-  lockstep3hAtDecision?: number;
-  lockstep3hComputedAt?: number;
 }
 
 /**
@@ -1849,12 +1843,12 @@ async function processPair(
    * Never read by a gate; undefined only while the book has no closed trades.
    */
   bookContext?: { rollingWr20?: number; consecutiveStreak?: number },
-  /** Shared per-tick UBI reading (2026-09-23, shadow-only — ubiCache.ts). */
-  ubiState?: UniverseShadowTick | null,
-  /** Shared per-tick 4h LSI reading (2026-09-24, shadow-only — src/lib/lockstep.ts). */
-  lsiState?: LockstepState | null,
-  /** Shared per-tick 3h LSI candidate reading (shadow-only). */
-  lsi3hState?: LockstepState | null,
+  /**
+   * Prefetched 15m series for this pair (2026-10-28, action-compute opt — see
+   * the prefetch in strategyTickRun). Missing = read it exactly as before.
+   * Same bars the per-pair read would return; only the action boundary moved.
+   */
+  prefetchedBars?: Map<string, Kline[]>,
 ): Promise<{ pair: string; result: string }> {
   try {
     // Check cooldown — was there a recent trade on this pair?
@@ -1902,8 +1896,13 @@ async function processPair(
     // the ban's real-money effect is unchanged, while the ledger keeps
     // collecting the evidence that would justify lifting it.
 
-    // Fetch 15m candles for EMA computation (400 bars ≈ 4.2 days)
-    const klines = await relayKlines(ctx, pair, "15m", EMA_KLINE_BARS);
+    // Fetch 15m candles for EMA computation (400 bars ≈ 4.2 days).
+    // PREFETCHED (2026-10-28): the tick reads every eligible pair's series in
+    // batched actions before this loop, so the common path is a Map lookup. A
+    // pair with no prefetched entry (batch failure, or excluded because it was
+    // skipped above) reads its own series exactly as before.
+    const klines =
+      prefetchedBars?.get(pair) ?? (await relayKlines(ctx, pair, "15m", EMA_KLINE_BARS));
     if (klines.length < EMA_MIN_BARS) {
       // PLUMBING-SKIP RECORD (2026-10-06): a short feed used to leave no trace
       // at all — the decision record only starts once a score vector exists,
@@ -1991,20 +1990,6 @@ async function processPair(
     // or scores: the tags ride on the decision record and the entry row so the
     // forward test can price each candidate filter at journal time.
     const h4Shadow = await getH4ShadowCached(ctx, pair);
-    // NVCT (2026-09-25): 4h closed-bar SHADOW tag only. The six-month sweep
-    // cleared 0/144 arms at the promotion bar, so this deliberately never
-    // calls nvctBlocksSide() and cannot reject a candidate.
-    const nvctConfig = nvctConfigFromSettings({
-      enabled: cfg.nvctShadowEnabled,
-      normPeriod: cfg.nvctNormPeriod,
-      atrPeriod: cfg.nvctAtrPeriod,
-      absThresh: cfg.nvctAbsThresh,
-      impThresh: cfg.nvctImpThresh,
-      smoothSpan: cfg.nvctSmoothSpan,
-      requireBodyAgreement: cfg.nvctRequireBodyAgreement,
-    });
-    const nvct = nvctConfig ? await getNvctShadowCached(ctx, pair, nvctConfig) : null;
-    const nvctTags = nvct ? [nvctTag(nvct.signal)] : [];
     const shadowRsi7 = rsi7FromCloses(closes);
     const shadowSide: "LONG" | "SHORT" | null =
       signal.side ?? (signal.longScore >= signal.shortScore ? "LONG" : "SHORT");
@@ -2013,40 +1998,13 @@ async function processPair(
       extAtrApprox(shadowSide, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct) <
         PULLBACK_EXT_ATR;
     const shadow = evalShadowTags({ h4: h4Shadow, rsi7: shadowRsi7, pullback: shadowPullback });
-    // UBI side-alignment tag (2026-09-23, SHADOW-ONLY — ubiShadowTags never
-    // blocks): LONG while UBI < 0 / SHORT while UBI > 0 = the lab's losing
-    // alignment; the tag accumulates the forward record.
-    const shadowSideForUbi: "LONG" | "SHORT" | null =
-      signal.side ?? (signal.longScore >= signal.shortScore ? "LONG" : "SHORT");
-    const ubiTags =
-      shadowSideForUbi != null
-        ? ubiShadowTags(
-            ubiState?.value != null
-              ? { value: ubiState.value, pairs: ubiState.pairs ?? 0, computedAt: ubiState.computedAt }
-              : null,
-            shadowSideForUbi,
-          )
-        : [];
-    // LSI lockstep tag (2026-09-24, SHADOW-ONLY — src/lib/lockstep.ts):
-    // LONG/SHORT taken while the universe's 15m returns moved as one block.
-    // The drawdown-structure axis UBI cannot see. Never blocks.
-    const shadowSideForLsi: "LONG" | "SHORT" | null =
-      signal.side ?? (signal.longScore >= signal.shortScore ? "LONG" : "SHORT");
-    // The reading arrives either as its own argument (lsiState) or attached to
-    // the tick's UBI object (ubiCache.getUbiCached carries the LSI half so one
-    // call per tick serves both indicators). Take whichever is present.
-    const lsi: LockstepState | null =
-      lsiState ?? (ubiState as { lsi?: LockstepState | null } | null | undefined)?.lsi ?? null;
-    const lsi3h: LockstepState | null = universeLsi3h(lsi3hState, ubiState);
-    const lsiTags = shadowSideForLsi != null ? lockstepShadowTags(lsi, shadowSideForLsi) : [];
-    const lsi3hTags = shadowSideForLsi != null ? lockstep3hShadowTags(lsi3h, shadowSideForLsi) : [];
     // D1 SHADOW TAGS v3 (2026-09-26, record-only — src/lib/d1-shadow.ts):
     // the two family-sweep survivors (rejection-wick, dead-zone), bar-guarded
     // cached (~1 fetch per pair per UTC day, shared with live). Tags only —
     // nothing here blocks or scores; the forward record is the tiebreaker
     // between artifact and regime-dependent edge (phase-3 lab verdict).
     const d1 = await getD1ShadowCached(ctx, pair);
-    const d1Tags = d1ShadowTags(d1, shadowSideForLsi ?? "LONG");
+    const d1Tags = d1ShadowTags(d1, shadowSide ?? "LONG");
     // LTF 5M CONFLUENCE GATE (2026-09-26, both books — src/lib/ltf5m.ts):
     // fetch ~40 closed 5m bars for candidates that reach this point, tag the
     // decision either way, and block LONGs whose minute-scale structure has
@@ -2077,15 +2035,12 @@ async function processPair(
           })
         : [];
     const shadowFields = {
-      shadowTags: [...shadow.tags, ...ubiTags, ...lsiTags, ...lsi3hTags, ...nvctTags, ...d1Tags.tags, ...(ltf5mTag ? [ltf5mTag] : []), ...advTags],
+      shadowTags: [...shadow.tags, ...d1Tags.tags, ...(ltf5mTag ? [ltf5mTag] : []), ...advTags],
       ...(d1 ? { d1UpWickPct: d1.upWickPct, d1R5Pct: d1.r5Pct, ...(d1.dStochK != null ? { d1StochK: d1.dStochK } : {}) } : {}),
       // null readings stay null — a missing reading is never rendered as zero.
       ...(shadow.h4RangePct != null ? { shadowH4RangePct: shadow.h4RangePct } : {}),
       ...(shadow.h4VolLog2 != null ? { shadowH4VolLog2: shadow.h4VolLog2 } : {}),
       ...(shadow.rsi7 != null ? { shadowRsi7: shadow.rsi7 } : {}),
-      ...(ubiState?.value != null ? { ubiAtDecision: ubiState.value } : {}),
-      ...(lsi ? { lockstepAtDecision: lsi.value } : {}),
-      ...(lsi3h ? { lockstep3hAtDecision: lsi3h.value, lockstep3hComputedAt: lsi3h.computedAt } : {}),
     };
 
     // ── DECISION RECORD (2026-09-23) ──────────────────────────────────────
@@ -2180,22 +2135,6 @@ async function processPair(
         pair,
         result: `${pair}: no signal (L:${signal.longScore.toFixed(1)} S:${signal.shortScore.toFixed(1)})${signal.stretchBlocked ? " · EMA-stretch veto" : ""}${signal.rsiLongBlocked ? " · RSI wick veto" : ""}${signal.trendBlocked ? " · trend-gate veto" : ""}`,
       };
-    }
-
-    // UBI GATE (2026-09-25, wired into the paper book on the same default as
-    // live): block LONGs while most pairs' 15m EMA50 is falling. Pure +
-    // unit-tested (src/lib/h4-shadow.ts ubiGateBlocks); a missing reading
-    // fails open, and the decision above still records ubiAtDecision + tag.
-    const ubiBlock = ubiGateBlocks({
-      ubi:
-        ubiState?.value != null
-          ? { value: ubiState.value, pairs: ubiState.pairs ?? 0, computedAt: ubiState.computedAt }
-          : null,
-      side: signal.side,
-      cfg: { ubiGateEnabled: cfg.ubiGateEnabled, ubiLongMax: cfg.ubiLongMax },
-    });
-    if (ubiBlock) {
-      return { pair, result: `${pair}: ${signal.side} blocked — ${ubiBlock}` };
     }
 
     // LTF 5M CONFLUENCE GATE (2026-09-26, both books — src/lib/ltf5m.ts):
@@ -2324,19 +2263,20 @@ async function processPair(
       };
     }
 
-    // LONG-SLOPE MIN (2026-09-16, PAPER ONLY — quality lab, 11.8 months,
-    // parity exact): residual poison = LONGs while BTC's 4h EMA75 slope is
-    // up but feeble (0→+1% over 18 bars). Cohort −0.199/t across 1,217 trades,
-    // negative in ALL FOUR quarters; removing it flips the 11.8-month book
-    // −69.1 → +172.6R. SHORT stays untouched by measurement. PAPER-ONLY by
-    // user decision: liveBroker never reads this knob — the variant string
-    // stays layer2-v4 until the forward record earns the live bump.
+    // LONG-SLOPE MIN (2026-09-16 — quality lab, 11.8 months, parity exact):
+    // residual poison = LONGs while BTC's 4h EMA75 slope is up but feeble
+    // (0→+1% over 18 bars). Cohort −0.199/t across 1,217 trades, negative in
+    // ALL FOUR quarters; removing it flips the 11.8-month book −69.1 →
+    // +172.6R. SHORT stays untouched by measurement.
+    // BOTH BOOKS since 2026-10-25 (user: "live should copy paper settings"):
+    // liveBrokerRuntime reads the same knob at the same place, so the books no
+    // longer differ on which one pays for a down tape's long-side refusals.
     // 0/undefined = off; fail-open when the regime verdict is missing.
     const longSlopeMin = (cfg as any).btcRegimeLongSlopeMin as number | undefined;
     if (longSlopeMin && longSlopeMin > 0 && btcRegime && signal.side === "LONG" && btcRegime.slopePct < longSlopeMin) {
       return {
         pair,
-        result: `${pair}: LONG blocked — BTC 4h slope ${btcRegime.slopePct.toFixed(2)}% < +${longSlopeMin}% (long-slope minimum, paper experiment)`,
+        result: `${pair}: LONG blocked — BTC 4h slope ${btcRegime.slopePct.toFixed(2)}% < +${longSlopeMin}% (long-slope minimum)`,
       };
     }
 
@@ -2479,8 +2419,19 @@ async function processPair(
       }
     }
 
-    // Get current price for entry
-    const entryPrice = await relayTickerPrice(ctx, pair);
+    // Get current price for entry.
+    //
+    // FALLBACK (2026-10-28): a failed per-pair read used to skip the candidate
+    // ("plumbing: no price") even though the batched universe snapshot carries
+    // the same last price for every symbol in ONE request. The per-pair read
+    // stays primary on purpose — that is the price a market order would see a
+    // moment later, and substituting a tick-start snapshot would change every
+    // paper fill. This only rescues a transient read error.
+    let entryPrice = await relayTickerPrice(ctx, pair).catch(() => 0);
+    if (!entryPrice || entryPrice <= 0) {
+      const snapshot = await relayAllTickers(ctx).catch(() => null);
+      entryPrice = snapshot?.get(pair)?.last ?? 0;
+    }
     if (!entryPrice || entryPrice <= 0) {
       // Same labelling rule as the manual switch above: this return shape does
       // not match the veto regex, so the row would otherwise be blank.
@@ -2661,12 +2612,6 @@ async function processPair(
       btcBetaAtEntry: entryBeta,
       netBtcBetaAtEntry:
         entryBeta != null && exposure ? +exposure.net.toFixed(4) : undefined,
-      // Depth churn at entry (2026-09-16): the stress gauge readings from
-      // this tick's Layer-1 snapshot. Undefined before the second tick —
-      // journals treat missing as "no reading", never as zero.
-      ...(metrics.churnPct !== undefined ? { churnPctAtEntry: metrics.churnPct } : {}),
-      ...(metrics.churnRatio !== undefined ? { churnRatioAtEntry: metrics.churnRatio } : {}),
-      ...(metrics.churnTradedUsd !== undefined ? { churnTradedUsdAtEntry: metrics.churnTradedUsd } : {}),
       // H4 shadow tags (2026-09-23): record-only, see src/lib/h4-shadow.ts.
       ...shadowFields,
       // STALL tags (2026-10-06): decision-time tags plus the entry-time
@@ -2976,6 +2921,45 @@ export const strategyTickRun = internalAction({
       .runQuery(api.paperTrading.getLayer2OpenRisk, {})
       .catch(() => []);
 
+    // BATCHED 15m PREFETCH (2026-10-28, action-compute opt). Every pair that
+    // reaches processPair reads the same 400x15m series, and each read used to
+    // be its OWN relay action — ~34 per tick, each billed separately (the
+    // caller waits, the callee runs). Read them once, in a handful of batched
+    // actions, and hand processPair the series in memory.
+    //
+    // PURE TRANSPORT: same fetcher, same interval, same bar count, same pacer.
+    // The list is exactly the pairs that would reach the fetch — cooldown and
+    // the open-position lock return BEFORE it (see processPair), so those pairs
+    // are excluded here and still skip with zero reads.
+    //
+    // Failure is per series: a null entry means "no prefetched series" and
+    // processPair falls back to its own read, so a batch failure costs hops,
+    // never a signal. Chunked so one action's return value stays small.
+    const prefetchPairs = freshMetrics
+      .map((m: any) => String(m.pair))
+      .filter((p: string) => {
+        if (openCoinSet.has(p)) return false;
+        const last = recentTrades.get(p);
+        return !(last && now - last < COOLDOWN_MS);
+      });
+    const prefetchedBars = new Map<string, Kline[]>();
+    const PREFETCH_CHUNK = 10;
+    for (let i = 0; i < prefetchPairs.length; i += PREFETCH_CHUNK) {
+      const chunk = prefetchPairs.slice(i, i + PREFETCH_CHUNK);
+      try {
+        const series = await relayKlinesBatch(
+          ctx,
+          chunk.map((coin: string) => ({ coin, interval: "15m", bars: EMA_KLINE_BARS })),
+        );
+        series.forEach((bars, k) => {
+          if (bars && bars.length > 0) prefetchedBars.set(chunk[k], bars);
+        });
+      } catch (e: any) {
+        // fall through: processPair reads its own series
+        console.warn(`[layer2] 15m prefetch chunk failed: ${e?.message ?? e}`);
+      }
+    }
+
     // HTF advisor state: newest advisorTicks doc read ONCE per run, then
     // indexed per pair inside processPair — zero extra MEXC calls per pair.
     // FRESHNESS GATE: only enforce when the doc is newer than
@@ -3037,12 +3021,6 @@ export const strategyTickRun = internalAction({
     }
 
 
-    // UBI SHADOW CONTEXT (2026-09-23, record-only — DD_REDUCTION_JOURNAL):
-    // the Universe Breadth Index is computed at most once per 30 min and
-    // SHARED across both books (src/convex/ubiCache.ts). Nothing gates on it;
-    // the side-alignment tag rides the decision/entry rows so the forward
-    // record accumulates under the standing promotion bar.
-    const ubiState = await getUbiCached(ctx, freshMetrics.map((m: any) => m.pair));
     // FACTOR-EXPOSURE CAP (2026-09-23) — mirrors liveBroker. Disabled by
     // default (maxNetBtcBeta = 0): the tick then measures nothing and
     // fetches no BTC bars. Armed, it seeds the book's signed net beta from
@@ -3071,7 +3049,7 @@ export const strategyTickRun = internalAction({
       const batchSinks: { rejection?: RejectionRow }[] = batch.map(() => ({}));
       const batchResults = await Promise.all(
         batch.map((metrics: any, i: number) =>
-          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime, exposure, batchSinks[i], bookContext, ubiState)
+          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime, exposure, batchSinks[i], bookContext, prefetchedBars)
         ),
       );
       for (let i = 0; i < batchResults.length; i++) {
@@ -3181,24 +3159,25 @@ export const strategyTick = action({
     signals: number;
     entries: number;
     results: string[];
-  }> => {
-    try {
-      return await ctx.runAction(internal.strategyEngine.strategyTickRun, args);
-    } catch (e: any) {
-      const msg = String(e?.message ?? e).slice(0, 300);
-      await ctx
-        .runMutation(internal.strategyEngine.recordPaperScanStatus, {
-          scanned: 0,
-          signals: 0,
-          entries: 0,
-          blocked: 0,
-          note: `TICK FAILED — ${msg}`,
-        })
-        .catch(() => {});
-      await ctx.runMutation(api.strategyEngine.releaseStrategyTickLock, {}).catch(() => {});
-      throw e;
-    }
-  },
+  }> =>
+    timedTick(ctx, "layer2-strategy", async () => {
+      try {
+        return await ctx.runAction(internal.strategyEngine.strategyTickRun, args);
+      } catch (e: any) {
+        const msg = String(e?.message ?? e).slice(0, 300);
+        await ctx
+          .runMutation(internal.strategyEngine.recordPaperScanStatus, {
+            scanned: 0,
+            signals: 0,
+            entries: 0,
+            blocked: 0,
+            note: `TICK FAILED — ${msg}`,
+          })
+          .catch(() => {});
+        await ctx.runMutation(api.strategyEngine.releaseStrategyTickLock, {}).catch(() => {});
+        throw e;
+      }
+    }),
 });
 
 // ── Signal Logging Mutation ──
@@ -3216,10 +3195,6 @@ export const logSignal = mutation({
     d1R5Pct: v.optional(v.number()),
     // Daily StochRSI %K (2026-10-02): same declaration fix as logRejections.
     d1StochK: v.optional(v.number()),
-    ubiAtDecision: v.optional(v.number()),
-    lockstepAtDecision: v.optional(v.number()),
-    lockstep3hAtDecision: v.optional(v.number()),
-    lockstep3hComputedAt: v.optional(v.number()),
     pair: v.string(),
     side: v.string(),
     entryPrice: v.number(),
@@ -3375,23 +3350,6 @@ export const resolveLayer2Exits = action({
     }
     if (shadowUpdated) results.push(`shadow: ${shadowUpdated} leg(s) advanced`);
     const EXIT_SLIP_BPS = 3; // 3 bps exit slippage on SL
-
-    // Depth churn AT EXIT (2026-09-18). marketDataTick already computes the
-    // gauge every 5 minutes; this only READS the newest L1 tick, and only
-    // when something actually closes — holding ticks pay nothing and no
-    // exchange call is added. Memoised across the close loop within a tick.
-    let l1Pairs: Map<string, any> | undefined;
-    const latestL1For = async (pair: string): Promise<any | null> => {
-      if (!l1Pairs) {
-        const m = new Map<string, any>();
-        try {
-          const states: any[] = await ctx.runQuery(api.strategyEngine.getAllStrategyStates, {});
-          for (const s of states) m.set(s.pair, s);
-        } catch { /* fail-open: no exit reading, same rule as entry */ }
-        l1Pairs = m;
-      }
-      return l1Pairs.get(pair) ?? null;
-    };
 
     // Full-life 15m history cache, filled lazily ONLY when a trade closes.
     // Deep fetch is sized to the oldest OPEN trade on the pair (+20 bars
@@ -3553,12 +3511,6 @@ export const resolveLayer2Exits = action({
           now,
         );
 
-        // Depth churn at the moment of exit. Pairs with churnPctAtEntry so
-        // the delta across the trade's life is derivable — which is the
-        // whole reason for recording it (does the book pull away BEFORE the
-        // move that kills the trade?).
-        const exitChurn = await latestL1For(trade.coin);
-
         await ctx.runMutation(api.paperTrading.closeTrade, {
           id: trade._id,
           exitPrice,
@@ -3582,9 +3534,6 @@ export const resolveLayer2Exits = action({
           volDelta,
           btcMoveDuringTrade,
           ethMoveDuringTrade,
-          churnPctAtExit: exitChurn?.churnPct,
-          churnRatioAtExit: exitChurn?.churnRatio,
-          churnTradedUsdAtExit: exitChurn?.churnTradedUsd,
         });
 
         // EXECUTION RECORD (Stage 3): stop trigger vs stop fill, liq level and
