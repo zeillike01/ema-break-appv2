@@ -14,3 +14,10 @@ data/lab/luxalgo/results-4y/*_equity.csv
 data/lab/luxalgo/results-4y/*_trades.csv
 .env.prod.local
 /freebuff-sites-build/
+
+# Local run scratch: market-data dumps, dev-server logs, generated screenshots.
+/tmp/
+/.preview/
+data/klines/
+data/lab/2sided-l1/
+/artifacts/
