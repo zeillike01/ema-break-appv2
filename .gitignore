@@ -21,3 +21,4 @@ data/lab/luxalgo/results-4y/*_trades.csv
 data/klines/
 data/lab/2sided-l1/
 /artifacts/
+/sites.manifest.json
