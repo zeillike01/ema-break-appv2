@@ -3,7 +3,7 @@ import { layer1MetricsValidator } from "../../convex/marketData";
 import schema from "../../convex/schema";
 
 /**
- * Guard for the 2026-09-16 P0: the depth-churn fields were added to the
+ * Guard for the 2026-09-16 P0: a pair-metric field was added to the
  * Layer-1 tick WRITER (marketDataTick → recordLayer1Tick args) but not to the
  * mutation's validator. Convex validators throw on undeclared fields, so every
  * batched tick write failed and the whole Layer-1 table went stale (all pairs
@@ -46,13 +46,6 @@ const writerSends = [
   "candleRangePct",
   "vol24h",
   "oi",
-  "churnPct",
-  "churnRatio",
-  "churnTradedUsd",
-  // 2026-09-22: the churn denominator's REAL window (was an assumed 5 bars).
-  // Adding it to the writer without adding it here is the P0 shape this file
-  // exists to catch — see the header.
-  "churnWindowMin",
 ] as const;
 
 // ── Tests ──
@@ -76,16 +69,8 @@ describe("recordLayer1Tick validator", () => {
     }
   });
 
-  it("accepts the optional fields the writer may add (flowValid, fundingValid, oi, churn*)", () => {
-    for (const f of [
-      "flowValid",
-      "fundingValid",
-      "oi",
-      "churnPct",
-      "churnRatio",
-      "churnTradedUsd",
-      "churnWindowMin",
-    ]) {
+  it("accepts the optional fields the writer may add (flowValid, fundingValid, oi)", () => {
+    for (const f of ["flowValid", "fundingValid", "oi"]) {
       expect(mutationFields[f], `missing optional field: ${f}`).toBeDefined();
       expect(mutationFields[f].isOptional, `${f} must be v.optional`).toBe("optional");
     }

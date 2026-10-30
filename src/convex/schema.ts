@@ -216,24 +216,6 @@ const schema = defineSchema(
       oiAtEntry: v.optional(v.number()),
       bidAskImbalance: v.optional(v.number()), // bid volume / (bid+ask) ratio 0-1
       liquidationProx: v.optional(v.number()), // distance % to nearest liquidation cluster
-      // DEPTH CHURN at entry (2026-09-16, cancel-to-trade stress gauge):
-      // book rewritten-fraction + churned÷traded in the ~5-min window before
-      // the entry, and the traded notional that window (context: thin-tape
-      // churn is normal; churn on heavy tape is the stress signal).
-      churnPctAtEntry: v.optional(v.number()),
-      churnRatioAtEntry: v.optional(v.number()),
-      churnTradedUsdAtEntry: v.optional(v.number()),
-      // ── Depth churn at EXIT (2026-09-18) ──
-      // The ENTRY reading alone cannot answer the interesting question: does
-      // the book degrade AHEAD of the move that kills the trade? That needs
-      // the same gauge sampled again at the close, so a trade carries both
-      // endpoints and the delta is derivable (exit − entry). The value is
-      // read from the newest L1 tick when the position closes, so it costs one
-      // index read per closing tick — nothing on holding ticks, and no extra
-      // exchange call (marketDataTick already computed it).
-      churnPctAtExit: v.optional(v.number()),
-      churnRatioAtExit: v.optional(v.number()),
-      churnTradedUsdAtExit: v.optional(v.number()),
       // ── Tier 4: portfolio risk (logged at entry) ──
       consecutiveStreak: v.optional(v.number()), // +N = N consecutive wins, -N = N losses
       drawdownPct: v.optional(v.number()), // current drawdown % from equity peak
@@ -262,17 +244,6 @@ const schema = defineSchema(
       // src/lib/h4-shadow.ts). Nothing reads them to block or score; a lab
       // prices each tag's forward record at journal time (lab:shadowcheck).
       shadowTags: v.optional(v.array(v.string())),
-      // UBI at decision time (2026-09-23, shadow-only): Universe Breadth
-      // Index in [-1, +1] — share of tracked pairs with a rising 15m EMA50
-      // (4h slope) minus the falling share. Missing = no reading that bucket.
-      ubiAtDecision: v.optional(v.number()),
-      // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
-      // Lockstep Index in [-1, +1] — mean pairwise 15m-return correlation
-      // over the last 4h across the universe. The drawdown axis UBI cannot
-      // see: structure, not direction. Same contract: missing = no reading.
-      lockstepAtDecision: v.optional(v.number()),
-      lockstep3hAtDecision: v.optional(v.number()),
-      lockstep3hComputedAt: v.optional(v.number()),
       shadowH4RangePct: v.optional(v.number()), // null = no 4h reading (fail-open)
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
@@ -362,23 +333,6 @@ const schema = defineSchema(
           // entries use for their 4h delta. Optional: only present when the
           // universe fetch succeeded.
           oi: v.optional(v.number()),
-          // DEPTH CHURN (2026-09-16, cancel-to-trade stress gauge): fraction
-          // of the resting book notional rewritten since the previous tick,
-          // and the churned÷traded ratio (cancels are not reported by MEXC —
-          // inferred from consecutive depth snapshots vs the 1m traded
-          // notional). Optional: absent until the pair has two consecutive
-          // usable snapshots (fail-open, missing reading = no stress signal).
-          churnPct: v.optional(v.number()),
-          churnRatio: v.optional(v.number()),
-          // Traded notional (USDT) over the churn window — kept so journal
-          // arms can separate "quiet tape" from "busy tape" at equal churn.
-          churnTradedUsd: v.optional(v.number()),
-          // Minutes the churn divisor ACTUALLY covered (2026-09-22). The
-          // divisor used to be a hardcoded 5 bars while the numerator spanned
-          // whatever gap the previous tick left, so a skipped tick inflated
-          // churnRatio silently. Recorded now so a reader can tell a 5-minute
-          // reading from a 15-minute one instead of having to assume.
-          churnWindowMin: v.optional(v.number()),
         }),
       ),
     }).index("by_timestamp", ["timestamp"]),
@@ -399,19 +353,6 @@ const schema = defineSchema(
       // It used to share this document, which meant every acquire/release had
       // to load the whole ~26 KB depth-ladder map just to read one number.
       scanLockUntil: v.optional(v.number()),
-      // Previous tick's top-20 depth ladder per pair ([price, size] pairs) —
-      // the "before" snapshot the churn gauge diffs against. Compact arrays,
-      // not objects, to keep the single-doc write small.
-      depthLadder: v.optional(
-        v.record(
-          v.string(),
-          v.object({
-            bids: v.array(v.array(v.number())),
-            asks: v.array(v.array(v.number())),
-            fetchedAt: v.number(),
-          }),
-        ),
-      ),
       funding: v.optional(
         v.record(
           v.string(),
@@ -473,32 +414,6 @@ const schema = defineSchema(
       fetchedAt: v.number(),
     }).index("by_coin", ["coin"]),
 
-    // ── TAKER-DEAL ACCUMULATOR (2026-10-16, short-entry net volume) ──
-    // MEXC klines carry no taker-buy volume, so the net-volume module's
-    // source (a) was unreachable and every 4H bar fell back to the
-    // close-location split (quality medium/low). The deals endpoint DOES
-    // carry the taker side per trade (T: 1 = buy taker), so a 15-min cron
-    // polls it and folds rows into per-bar buckets here. `state` is the
-    // pure accumulator's serialisable state (see src/lib/short-entry/
-    // deals-accumulator.ts); completeness is self-validated at read time by
-    // comparing bucket totals against the bar's kline volume, so a missed
-    // poll demotes that bar to the fallback instead of mis-scoring it.
-    shortTakerVolume: defineTable({
-      coin: v.string(),
-      state: v.object({
-        m15: v.record(
-          v.string(),
-          v.object({ buy: v.number(), sell: v.number() }),
-        ),
-        h4: v.record(
-          v.string(),
-          v.object({ buy: v.number(), sell: v.number() }),
-        ),
-        seenIds: v.array(v.string()),
-      }),
-      updatedAt: v.number(),
-    }).index("by_coin", ["coin"]),
-
     // ── BTC 4h regime verdict cache — bar-guarded (2026-09-16, cron I/O opt) ──
     // The layer2 / proxy / live entry gates all classify BTC's macro regime
     // from the SAME 4h EMA75 slope, and each engine re-fetched 240×4h bars on
@@ -514,6 +429,25 @@ const schema = defineSchema(
       ema: v.number(), // BTC 4h EMA75 at that bar
       slopePct: v.number(), // EMA75 slope over 18 bars (%)
       regime: v.string(), // "up" | "down" | "chop"
+      // FINE-TUNE AXES (2026-10-28, record-only): computed once per closed 4h bar
+      // here, then copied onto every downBlockShadow row. Depth separated the
+      // refused cohort far more than the slope's level in the 10-28 replay.
+      runBars: v.optional(v.number()), // consecutive closed 4h bars in this label
+      slopeDeltaPct: v.optional(v.number()), // slope[t] − slope[t−1], percentage points
+      // REGIME RUN LOG (2026-10-28, record-only): the last few 4h labels as runs,
+      // so the down-block card can show park/resume as a sequence instead of one
+      // current state. Bounded (≤ 8 runs) and rewritten only when the verdict is
+      // refetched — same doc, no index, no extra read on the card path.
+      recentRuns: v.optional(
+        v.array(
+          v.object({
+            regime: v.string(),
+            startedAt: v.number(),
+            bars: v.number(),
+            slopePct: v.number(),
+          }),
+        ),
+      ),
       fetchedAt: v.number(),
     }),
 
@@ -530,21 +464,6 @@ const schema = defineSchema(
       fetchedAt: v.number(),
     })
       .index("by_pair", ["pair"])
-      .index("by_fetched", ["fetchedAt"]),
-
-    // ── NVCT SHADOW CACHE (2026-09-25) ──
-    // One reading per pair / 4h bar / NVCT config. The config key is part of
-    // the row because changing a threshold must invalidate a cached reading;
-    // the reading is only a label for the forward shadow record, never a gate.
-    nvctShadowCache: defineTable({
-      pair: v.string(),
-      configKey: v.string(),
-      barOpenTime: v.number(),
-      signal: v.optional(v.string()),
-      fetchedAt: v.number(),
-    })
-      .index("by_pair", ["pair"])
-      .index("by_pair_config", ["pair", "configKey"])
       .index("by_fetched", ["fetchedAt"]),
 
     // ── D1 SHADOW CACHE v3 (2026-09-26) ──
@@ -565,24 +484,6 @@ const schema = defineSchema(
     })
       .index("by_pair", ["pair"])
       .index("by_fetched", ["fetchedAt"]),
-
-    // ── UBI SHADOW CACHE (2026-09-23) ──
-    // One shared Universe Breadth Index reading per 30-min bucket
-    // (src/convex/ubiCache.ts): share of tracked pairs whose 15m EMA50 rose
-    // over the last 4h minus the share that fell. SHADOW-ONLY — recorded on
-    // decision/entry rows, no gate reads it. Pruned at 8 days.
-    ubiCache: defineTable({
-      // Optional as of 2026-09-24: one bucket can carry either reading alone
-      // (UBI needs a 60-bar EMA history, LSI a 16-bar window — a fresh
-      // universe can satisfy either, both, or neither; fail-open either way).
-      value: v.optional(v.number()), // UBI in [-1, +1]
-      pairs: v.optional(v.number()), // pairs contributing to UBI
-      lockstep: v.optional(v.number()), // LSI in [-1, +1] (src/lib/lockstep.ts)
-      lockstepPairs: v.optional(v.number()), // pairs contributing to LSI
-      lockstep3h: v.optional(v.number()), // candidate 3h LSI in [-1, +1]
-      lockstep3hPairs: v.optional(v.number()), // pairs contributing to 3h LSI
-      computedAt: v.number(),
-    }).index("by_computedAt", ["computedAt"]),
 
     // ── Layer 2 cooldown tracker (I/O optimization, 2026-09) ──
     // Exactly ONE document in this table. Per-pair last-signal time lives in
@@ -669,26 +570,6 @@ const schema = defineSchema(
         }),
       ),
     }).index("by_day", ["day"]),
-
-    // Short-only entry engine state, one row per coin (paper book "short").
-    // `state` is the pure EngineState from src/lib/short-entry/engine.ts,
-    // stored as JSON so the state machine stays the single source of truth.
-    shortEntryState: defineTable({
-      symbol: v.string(),
-      state: v.any(),
-      updatedAt: v.number(),
-      // Driver idempotency keys (2026-10-17): the open time of the newest
-      // CLOSED bar each pass has already applied. A retried or double-fired
-      // cron must not re-run the same candle — the cancel rule counts bars
-      // since the CHOCH, so a double apply would age a setup twice as fast as
-      // the market and cancel it early.
-      last4hBar: v.optional(v.number()),
-      last15mBar: v.optional(v.number()),
-      // Step log of the most recent pass, kept for the diagnostics panel. The
-      // pure engine already produces one per tick; without this it existed only
-      // inside the action's return value and was gone a second later.
-      logs: v.optional(v.array(v.any())),
-    }).index("by_symbol", ["symbol"]),
 
     // ── Layer 2: Configurable Strategy Parameters ──
     strategyConfig: defineTable({
@@ -953,6 +834,13 @@ const schema = defineSchema(
       // cooldown, no calendar reset. Only rearmLiveBreaker() clears it (and
       // stamps liveBreakerTriggeredAt = now so the old streak cannot re-trip).
       liveBreakerManualDisarmedAt: v.optional(v.number()),
+      // STREAK RESET (2026-10-24): the loss streak is DERIVED from the ledger
+      // (computeLiveLossStreak), never stored — so no counter can be zeroed.
+      // This stamp is the operator's reset line: every close that exited
+      // before it is excluded from the streak, and anything that exits after
+      // it counts from 0 again. The closed rows themselves are untouched, so
+      // the audit trail still shows the losses that were written off.
+      liveBreakerStreakResetAt: v.optional(v.number()),
       enabledSince: v.optional(v.number()),
       firstEnabledAt: v.optional(v.number()),
       totalEnabledMs: v.optional(v.number()),
@@ -1029,6 +917,12 @@ const schema = defineSchema(
       totalPnl: v.number(),
       totalFeesUsd: v.number(),
       realizedRSum: v.number(),
+      // GROSS PnL LEGS (2026-10-28) — profit factor is sum(wins) / sum(losses)
+      // in USD; `totalPnl` alone cannot recover the ratio. Optional so a doc
+      // written before this shipped still reads: the next close rebuilds it
+      // via recomputeLiveStats (markLiveClosed detects the missing fields).
+      grossWinUsd: v.optional(v.number()),
+      grossLossUsd: v.optional(v.number()),
       updatedAt: v.number(),
     }),
 
@@ -1199,13 +1093,6 @@ const schema = defineSchema(
       longScore: v.optional(v.number()),
       shortScore: v.optional(v.number()),
       dayOfWeek: v.optional(v.number()), // 0=Sun … 6=Sat (UTC)
-      // Depth churn at entry / exit (same gauges as paper).
-      churnPctAtEntry: v.optional(v.number()),
-      churnRatioAtEntry: v.optional(v.number()),
-      churnTradedUsdAtEntry: v.optional(v.number()),
-      churnPctAtExit: v.optional(v.number()),
-      churnRatioAtExit: v.optional(v.number()),
-      churnTradedUsdAtExit: v.optional(v.number()),
       // Excursion profile at close (retrace / give-back tuning data).
       mfeR: v.optional(v.number()),
       maeR: v.optional(v.number()),
@@ -1236,15 +1123,6 @@ const schema = defineSchema(
       // Same contract as paperTrades: which candidate filters WOULD have
       // fired at entry. Data, not rules — no gate reads these.
       shadowTags: v.optional(v.array(v.string())),
-      // UBI at decision time (2026-09-23, shadow-only): Universe Breadth
-      // Index in [-1, +1] — share of tracked pairs with a rising 15m EMA50
-      // (4h slope) minus the falling share. Missing = no reading that bucket.
-      ubiAtDecision: v.optional(v.number()),
-      // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
-      // mean pairwise 15m-return correlation (4h window) — see paperTrades.
-      lockstepAtDecision: v.optional(v.number()),
-      lockstep3hAtDecision: v.optional(v.number()),
-      lockstep3hComputedAt: v.optional(v.number()),
       shadowH4RangePct: v.optional(v.number()),
       shadowH4VolLog2: v.optional(v.number()),
       shadowRsi7: v.optional(v.number()),
@@ -1315,18 +1193,57 @@ const schema = defineSchema(
       // Daily StochRSI %K (2026-10-02): see the logRejections note — its
       // absence in the write surfaces killed the decision record for 3 days.
       d1StochK: v.optional(v.number()),
-      ubiAtDecision: v.optional(v.number()),
-      // LSI at decision time (2026-09-24, shadow-only - src/lib/lockstep.ts):
-      // Lockstep Index in [-1, +1], the mean pairwise 15m-return correlation of
-      // the tracked universe. Rides decision rows so the forward test can cut
-      // the record by the universe's STRUCTURE, not only its direction.
-      lockstepAtDecision: v.optional(v.number()),
-
-      // 3H LSI uses the same shadow-only universe-structure reading, with its
-      // own lookback and cache-computed timestamp for forward-test auditing.
-      lockstep3hAtDecision: v.optional(v.number()),
-      lockstep3hComputedAt: v.optional(v.number()),
     }).index("by_timestamp", ["timestamp"]),
+
+    // ── DOWN-BLOCK FORWARD TEST (2026-10-25) ──
+    // One row per (pair, side, 4h bucket) that the BTC 4h DOWN-BLOCK refused —
+    // the FIRST print in the bucket, which is the setup a trader could have
+    // taken. Written by a capture cron from the strategySignals log (that log
+    // stores entryPrice = 0 on rejection rows, so the price is recovered from
+    // the klines at settle time), then settled once by a resolver cron against
+    // the pre-registered bracket in lib/down-block-forward.ts (1.5% stop, 1R
+    // target, 16-bar window, first touch, stop wins ties). RECORD ONLY: no
+    // gate, threshold or entry reads this table.
+    downBlockShadow: defineTable({
+      key: v.string(), // `${pair}:${side}:${4hBucket}` — the dedupe key
+      pair: v.string(),
+      side: v.string(), // "LONG" | "SHORT"
+      signalBarClose: v.number(), // closeTime of the 15m signal bar
+      decisionAt: v.number(), // tick timestamp that printed the veto
+      resolveAt: v.number(), // signalBarClose + 4h — earliest settle attempt
+      status: v.string(), // "open" | "settled"
+      shortScore: v.number(),
+      longScore: v.number(),
+      flowBias: v.number(),
+      rsi7: v.optional(v.number()),
+      btcSlopePct: v.optional(v.number()), // the 4h EMA75 slope at decision
+      // FINE-TUNE AXES (2026-10-28, record-only). Copied from the regime cache at
+      // capture, so the cut is fixed when the refusal happens and cannot drift
+      // with a later re-read of the BTC series. Absent on rows captured before
+      // this date; the card's cut table starts where they begin.
+      btcRegimeRunBars: v.optional(v.number()), // bars into the down run (1 = flip bar)
+      btcSlopeDeltaPct: v.optional(v.number()), // slope change vs the prior bar
+      // ANTI-CHASE SPLIT (2026-10-26, record-only): the two readings that
+      // separated winning from losing refused SHORTs in the 10-25 block.
+      // Absent on rows captured before this date, which is why the split's
+      // cohorts start later than the record itself (see down-block-forward.ts).
+      emaSpreadPct: v.optional(v.number()), // (emaFast − emaSlow) / emaSlow × 100
+      h4RangePct: v.optional(v.number()), // last closed 4h bar's range, % of price
+      veto: v.string(), // the engine's own sentence
+      entryPx: v.optional(v.number()), // signal-bar close, filled at settle
+      result: v.optional(v.string()), // "stop" | "target" | "time" | "unresolved"
+      r: v.optional(v.number()), // signed risk units at the 1.5% stop
+      mfePct: v.optional(v.number()),
+      maePct: v.optional(v.number()),
+      markPct: v.optional(v.number()),
+      settlePx: v.optional(v.number()),
+      barsUsed: v.optional(v.number()),
+      settledAt: v.optional(v.number()),
+      attempts: v.number(), // settle attempts; 6 unreadable rows are closed as unresolved
+    })
+      .index("by_key", ["key"])
+      .index("by_decisionAt", ["decisionAt"])
+      .index("by_status_resolveAt", ["status", "resolveAt"]),
 
     // ── PROXY SIGNAL MONITOR (2026-09-14) ──
     // One row per (pair, side, 15m signal bar) the proxy scanner evaluated,
@@ -1551,6 +1468,11 @@ const schema = defineSchema(
       job: v.string(), // the crons.cron(...) job name
       lastRunAt: v.number(), // when that tick last STARTED, ms epoch
       runs: v.number(), // total starts seen since the table was created
+      // Wall-clock of the most recent COMPLETED run, for the jobs that stamp
+      // it (2026-10-28: initially the Layer 1 tick). Optional on purpose: a job
+      // that does not report one, and every row written before this field
+      // existed, simply has no duration — never a 0 that reads as "instant".
+      lastDurationMs: v.optional(v.number()),
     }).index("by_job", ["job"]),
   },
   {

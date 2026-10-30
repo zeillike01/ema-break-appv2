@@ -6,6 +6,13 @@ import { defineConfig } from "vite";
 
 const PREVIEW_HOST = "pv-755967619231-dec099b8-cb0e-4263-b30a-70e6c35a0a81.style.dev";
 
+// Cloud preview hostnames rotate per worktree. The current one is supplied at
+// run time (PREVIEW_HOST=... npm run preview) so no rotation is ever committed
+// to the repo, and the exact-host allowlist stays exact.
+const ALLOWED_HOSTS = process.env.PREVIEW_HOST
+  ? [PREVIEW_HOST, process.env.PREVIEW_HOST]
+  : [PREVIEW_HOST];
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), vlyPlugin(), tailwindcss()],
@@ -98,7 +105,7 @@ export default defineConfig({
     hmr: false,
     // Allow the exact persistent preview hostname only; do not open a blanket
     // allowlist via true or a broad style.dev wildcard.
-    allowedHosts: [PREVIEW_HOST],
+    allowedHosts: ALLOWED_HOSTS,
   },
   // Serve the already-built app from dist through the persistent preview.
   preview: {
@@ -106,6 +113,6 @@ export default defineConfig({
     port: 3000,
     strictPort: true,
     // Preview mode has its own host-validation middleware.
-    allowedHosts: [PREVIEW_HOST],
+    allowedHosts: ALLOWED_HOSTS,
   },
 });

@@ -66,9 +66,22 @@
  * stand and the shipped gate now matches them.
  *
  * ── UNIVERSE (drives every per-pair cost) ──
- * 20 pairs → 25 (2026-09-11) → 28 (2026-09-15 non-crypto: USOIL/XAU/TESLA)
- * → 31 (2026-09-16 tokenized: SPCX/NVDA/XAG). Every per-pair line below is
- * quoted AT 31 PAIRS — re-derive before re-tuning cadences.
+ * 20 pairs → 25 (2026-09-11) → 31 (mid-Sep, while the six non-crypto perps
+ * were listed) → 40 (2026-10-21 PUMP/VIRTUAL twins) → **34 (2026-10-26: six
+ * laggards deleted — INJ, DOT, APT, TAO, DASH, WLD; see the header note in
+ * tracked-pairs.ts for the evidence)**. The six non-crypto perps
+ * were DELETED from the universe on 2026-09-26 (see tracked-pairs.ts), so no
+ * cron fetches them. Every per-pair line below is quoted AT 31 PAIRS from the
+ * 2026-09-22 audit — scale its per-pair terms by the current count /31 for
+ * today's list (the batched ticker and fixed per-tick costs do not scale), or
+ * re-derive before re-tuning cadences.
+ *
+ * NO REGISTRATION BELOW NAMES A COIN. Every per-pair job (layer1-market-data,
+ * layer2-strategy, live-entry, the advisors, the down-block capture) iterates
+ * `LAYER1_PAIRS` at runtime, so a pair is added or removed in exactly one
+ * place and the crons follow with no edit here — including the per-coin list
+ * the "Run now" buttons use. The 40-pair cost quotes below are therefore an
+ * UPPER BOUND at today's 34 pairs.
  *
  * Free tier: 1M calls/month. Per-pair MEXC load is the number that actually
  * matters. At 31 pairs: L1 ≈ 31 × 3 + 1 batched ≈ 94 requests/tick — 27,072/
@@ -101,8 +114,6 @@
  * Changes made:
  *   - layer1-market-data 5m → 15m bar-aligned: −541K/month (the only cut with
  *     a non-marginal payoff; see the note at the registration).
- *   - the churn denominator is now the REAL window, not a hardcoded 5 bars
- *     (latent bug: a skipped tick inflated churnRatio ~2-3x unmarked).
  *
  * Examined and deliberately NOT changed:
  *   - proxy-entry/exit-tick while the proxy book is disabled: proxyTick returns
@@ -186,10 +197,8 @@ if (CRONS_ENABLED) {
   // boundary, which is also a 5m boundary. The strategy tick reads the NEWEST
   // layer1Ticks doc, so the doc it reads is the :00/:15/:30/:45 one in BOTH
   // grids, at the same 3-minute age. The :05/:10/:20/:25/:35/:40/:50/:55 ticks
-  // therefore produced documents that NO ENTRY EVER READS — they existed only
-  // to feed the churn gauge, which is a display-only field (Layer2DataPanel's
-  // Calm/Normal/Elevated/Theater buckets; no gate, no score term, and no
-  // journal uses it).
+  // therefore produced documents that NO ENTRY EVER READS — they fed only a
+  // display-only field (since deleted), never a gate, score term or journal.
   //
   // The freshness guarantee is unchanged, not relaxed: ≤3-min-old snapshot at
   // every entry minute, in both grids. What DOES change is the margin against a
@@ -202,13 +211,10 @@ if (CRONS_ENABLED) {
   // requests/day, i.e. ~812K → ~271K per month: a 541K/month cut against a 1M
   // free tier, from ~81% of the quota to ~27%.
   //
-  // The churn denominator had to be fixed FIRST (see churnWindowBars): it was a
-  // hardcoded 5 × 1m bars against a numerator that spans the real tick gap, so
-  // a cadence change alone would have silently tripled every churnRatio.
   crons.cron(
     "layer1-market-data",
     "0,15,30,45 * * * *",
-    api.marketData.marketDataTick,
+    api.marketDataNode.marketDataTick,
     // `cron: true` = "this invocation came from the scheduler". These three
     // actions are also reachable from the panel's "Run now", and the heartbeat
     // only accepts the flag so a manual run can never stand in for a live cron
@@ -288,6 +294,45 @@ if (CRONS_ENABLED) {
     { cron: true },
   );
 
+  // ── DOWN-BLOCK FORWARD TEST (2026-10-25) ──
+  // RECORD ONLY. The BTC 4h DOWN-BLOCK refuses both sides in a down regime on
+  // a historical cohort; these two jobs price that decision FORWARD so the
+  // gate can be judged on setups it never saw.
+  //   · capture :05/:20/:35/:50 — two minutes behind the :03 entry cluster, so
+  //     the rows are already written. Zero MEXC calls. It reads ONE doc and
+  //     returns while the BTC regime is not down (measured 2026-10-25: that is
+  //     most of the day, and re-scanning the signal window on those ticks was
+  //     ~64k doc reads/day for a window that cannot hold a print). In a down
+  //     regime it does one bounded signal read plus one exact dedupe read, and
+  //     skips the dedupe read at all when the tick printed no refusal. The
+  //     FIRST print per (pair, side, 4h bucket) is the record; the 4h lookback
+  //     only matters on the flip into a down regime, and a capture outage
+  //     longer than that loses those prints — liveness is part of the record.
+  //   · resolve :11 hourly — resolution walks CLOSED bars, so the outcome is
+  //     identical at any cadence; due rows arrive in one burst per 4h bucket
+  //     (~30 pairs) with none between, so hourly costs ~30 fetches around each
+  //     boundary instead of parking a MEXC read on every entry tick.
+  //     :11 is chosen because :08 belongs to proxy-exit and :03/:18/:33/:48 to
+  //     the entry cluster: this job must never share a minute with a MEXC-heavy
+  //     tick it would then compete with for rate-limit headroom.
+  // Both jobs beat a heartbeat row (src/lib/heartbeat.ts) — capture through the
+  // thin cron wrapper, because a mutation cannot record one itself. A stalled
+  // capture and a quiet tape look identical on the card, so the dead-man's
+  // switch is the only thing that tells them apart.
+  // Nothing in the trading path reads the table (see convex/downBlockShadow.ts).
+  crons.cron(
+    "down-block-shadow-capture",
+    "5,20,35,50 * * * *",
+    internal.downBlockShadow.captureDownBlockCron,
+    {},
+  );
+  crons.cron(
+    "down-block-shadow-resolve",
+    "11 * * * *",
+    internal.downBlockShadow.resolveDownBlockShadow,
+    {},
+  );
+
   // ── HTF ADVISOR (2026-09-08) ──
   // 4H divergence / volume-exhaustion layer read by strategyTick. Bar-
   // ALIGNED to the 4H close (1 min after 00/04/08/12/16/20 UTC) — every
@@ -319,15 +364,13 @@ if (CRONS_ENABLED) {
     cron: true,
   });
 
-  // ── SHORT BOOK — RETIRED 2026-10-22 ──
-  // The short book's three registrations (short-taker-volume, short-entry-4h,
-  // short-entry-15m) were removed with the book. Its modules, tables and panel
-  // are deliberately kept — the operator asked for a stop, not a deletion — but
-  // nothing schedules it now: no 4H arming, no 15m fills/exits, no deals poll.
-  // It therefore cannot write a ledger row on a clock, and its paperAccount is
-  // disarmed (`enabled: false`), which is the engine's own kill switch, so even
-  // a manual "Run now" enters nothing. Re-arming needs BOTH: these
-  // registrations restored AND shortEntry.setShortBookEnabled(true).
+  // ── SHORT BOOK — DELETED 2026-10-29 ──
+  // The short book is GONE: modules (src/lib/short-entry/, convex/shortEntry.ts,
+  // shortTakerVolume.ts, shortTakerVolumeStore.ts), its tables, its panel, its
+  // paperAccount queries and the four relay actions only it used. Its three
+  // registrations (short-taker-volume, short-entry-4h, short-entry-15m) were
+  // removed on 2026-10-22. Nothing below may reintroduce them; restoring the
+  // book means restoring the files from git.
 
   // ── LIVE MEXC ENGINE (separate page/route, same Layer 2 auto-bot) ──
   // Entries mirror paper layer2-strategy (15m cadence, identical scoring
@@ -345,6 +388,12 @@ if (CRONS_ENABLED) {
     {},
   );
 
+  //
+  // DOWN-BLOCK SKIP (2026-10-28): in a "down" regime with the block on, no side
+  // of no pair can enter, so the tick returns before the exchange balance read
+  // and before the per-pair scan (liveBrokerRuntime.liveEntryTick). PAPER keeps
+  // scanning on purpose — it is the sensor the block's forward record is cut
+  // from (downBlockShadow reads the paper rejections).
   crons.cron(
     "live-entry",
     "3,18,33,48 * * * *",
@@ -398,10 +447,16 @@ if (CRONS_ENABLED) {
     {},
   );
 
+  // ── LIVE SCHEDULED ARM — REMOVED 2026-10-28 ──
+  // Its one-shot fired 2026-10-26 19:50Z and armed the book. The registration
+  // is deleted rather than left to fire every Oct 26 and no-op; the dated
+  // rationale lives in the journal, not in a live cron table.
+
+
   // ── LIVE CLOSE-ANALYTICS BACKFILL (2026-09-23) ──
   // Fills the paper-parity close-side fields on live rows that lack them
-  // (excursion profile, MFE capture, duration, vol delta, cross-asset move,
-  // churn at exit). "Missing any of those three" is the work queue, a few rows
+  // (excursion profile, MFE capture, duration, vol delta, cross-asset move).
+  // "Missing any of those three" is the work queue, a few rows
   // per run, and it is idempotent with no cursor — a missed run simply resumes
   // next time. No-op once caught up. This is a RECORDING job: it changes no
   // gate, no threshold and no entry, and it never touches an open position.

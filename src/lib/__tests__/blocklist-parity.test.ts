@@ -22,9 +22,9 @@ describe("blocklistUnion", () => {
   });
 
   it("is monotone: adding a pair to either side can only grow the list", () => {
-    const base = blocklistUnion(["ENA", "JASMY"], []);
-    const grewLeft = blocklistUnion(["ENA", "JASMY", "ONDO"], []);
-    const grewRight = blocklistUnion(["ENA", "JASMY"], ["ONDO"]);
+    const base = blocklistUnion(["JASMY", "PONS"], []);
+    const grewLeft = blocklistUnion(["JASMY", "PONS", "ONDO"], []);
+    const grewRight = blocklistUnion(["JASMY", "PONS"], ["ONDO"]);
     expect(grewLeft).toEqual(grewRight); // symmetric — neither book is special
     for (const p of base) expect(grewLeft).toContain(p);
     expect(grewLeft.length).toBe(base.length + 1);
@@ -34,11 +34,11 @@ describe("blocklistUnion", () => {
     // The live row blocks 21 pairs; the paper row blocks 2. If the paper row is
     // edited to drop one of its own pairs, the live pair still blocks it.
     const live = ["ADA", "ONDO", "XRP"];
-    const paper = ["ENA", "ADA"];
+    const paper = ["JASMY", "ADA"];
     const union = blocklistUnion(paper, live);
     expect(union).toContain("ADA"); // blocked by live, cannot be dropped by paper
-    expect(union).toContain("ENA"); // blocked by paper, kept
-    expect(union).toEqual(["ADA", "ENA", "ONDO", "XRP"]);
+    expect(union).toContain("JASMY"); // blocked by paper, kept
+    expect(union).toEqual(["ADA", "JASMY", "ONDO", "XRP"]);
     // And it agrees with a single shared list, so the two books can never
     // disagree about a pair either list has ever carried.
     expect(blocklistUnion(union, live)).toEqual(union);
@@ -46,18 +46,22 @@ describe("blocklistUnion", () => {
   });
 
   it("takes a full union without duplicating", () => {
-    // The real pair of stored lists: the paper row's 2 is a strict subset of
-    // the live row's 21, so the union is the live list — 21, not 23.
+    // 2026-10-26 (user): BOTH stored rows are now empty — coin priority is the
+    // only live filter, so the exemption list is a pure mechanism with nothing
+    // armed. The de-dup contract still has to hold at real size: the paper book
+    // trades every tracked coin, so the very next coin that ranks losing is
+    // what repopulates this list.
     const live = [
-      "ADA", "JASMY", "PYTH", "WIF", "PENDLE", "DOT", "LINK", "XRP", "RENDER",
-      "SEI", "WLD", "ONDO", "ZEC", "ARB", "PONS", "USOIL", "XAU", "TESLA",
-      "SPCX", "NVDA", "XAG",
+      "ADA", "ARB", "DOT", "JASMY", "LINK", "ONDO", "PENDLE", "PONS",
+      "PYTH", "RENDER", "SEI", "WIF", "WLD", "XRP", "ZEC",
     ];
-    const paper = ["ENA", "JASMY"];
+    const paper: string[] = [];
     const union = blocklistUnion(paper, live);
-    expect(union.length).toBe(22); // JASMY appears once; ENA is paper-only
+    expect(union).toEqual(live);
+    expect(union.length).toBe(15);
     expect(new Set(union).size).toBe(union.length);
-    expect(union).toContain("ENA");
+    // And an empty pair of rows resolves to "nothing blocked", not a default.
+    expect(blocklistUnion([], [])).toEqual([]);
   });
 });
 

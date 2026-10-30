@@ -48,8 +48,13 @@ export function GlassCard({ icon, title, subtitle, children, className, action }
   return (
     <GlassPanel className={cn("p-4 sm:p-6", className)}>
       {(title || action) && (
-        <div className="flex items-start justify-between gap-3 mb-4">
-          <div className="flex items-center gap-3 min-w-0">
+        /* MOBILE (2026-10-28): the action slot used to be `shrink-0` beside the
+           title, so a wide action (two buttons, an input + button, a chip row)
+           squeezed the title/subtitle to a sliver on a phone — and the action
+           itself was clipped rather than wrapped. Below `sm` the action now
+           drops under the header at full width; above it nothing changes. */
+        <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             {icon && (
               <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/80 bg-gradient-to-br from-sky-400/15 via-white/40 to-indigo-500/15 text-sky-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.95),0_4px_12px_-2px_rgba(14,165,233,0.12)]">
                 {icon}
@@ -66,7 +71,9 @@ export function GlassCard({ icon, title, subtitle, children, className, action }
               )}
             </div>
           </div>
-          {action && <div className="shrink-0">{action}</div>}
+          {action && (
+            <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">{action}</div>
+          )}
         </div>
       )}
       {children}

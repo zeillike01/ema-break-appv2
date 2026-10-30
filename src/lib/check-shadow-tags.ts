@@ -2,7 +2,7 @@
  * SHADOW TAG REVIEW — the journal-time check for the record-only forward test.
  *
  * `bun run lab:shadowcheck` (read-only) audits how the candidate entry
- * filters (src/lib/h4-shadow.ts and the NVCT shadow tags) WOULD have acted on
+ * filters (src/lib/h4-shadow.ts) WOULD have acted on
  * everything the books
  * have done since they were wired: for each tag, the entered trades that
  * carry it, their R, and what the book would have looked like with the tag's
@@ -36,9 +36,6 @@ type Trade = {
 
 const mean = (xs: number[]): number => (xs.length === 0 ? NaN : xs.reduce((a, b) => a + b, 0) / xs.length);
 const f2 = (x: number): string => (Number.isFinite(x) ? x.toFixed(2) : "  -  ");
-const NVCT_PREFIX = "nvct-";
-const NVCT_NONE = `${NVCT_PREFIX}none`;
-const isNvctSignalTag = (tag: string): boolean => tag.startsWith(NVCT_PREFIX) && tag !== NVCT_NONE;
 
 function load(table: string): Trade[] {
   const out = execSync(`bunx convex data ${table} --limit 3000 --format jsonLines`, {
@@ -101,17 +98,6 @@ function main(): void {
       console.log(`    ${tag.padEnd(26)} ${n}`);
     }
 
-    // NVCT is a forward label, not a deletion rule. Keep `nvct-none` in the
-    // coverage count, but never treat it as a bad cohort: it means the
-    // indicator produced no signal. The actual NVCT signal cohorts are priced
-    // below against the complementary tagged book, exactly like every other
-    // shadow family.
-    const nvctRows = tagged.filter((t) => t.shadowTags!.some((tag) => tag.startsWith(NVCT_PREFIX)));
-    const nvctSignalRows = closed.filter((t) => t.shadowTags!.some(isNvctSignalTag));
-    console.log(
-      `  NVCT shadow coverage: ${nvctRows.length}/${tagged.length} tagged rows · ${nvctSignalRows.length} closed rows with an NVCT signal`,
-    );
-
     if (closed.length === 0) {
       console.log("  no closed tagged trades yet — forward record still accumulating.");
       continue;
@@ -121,8 +107,6 @@ function main(): void {
     console.log(`  closed tagged book: n=${closed.length} netR ${f2(baseNet)} R/t ${f2(mean(closed.map(rOf)))}`);
 
     for (const tag of [...allTags.keys()]) {
-      // `none` is a coverage/control label, not a candidate deletion cohort.
-      if (tag === NVCT_NONE) continue;
       const withTag = closed.filter((t) => t.shadowTags!.includes(tag));
       const without = closed.filter((t) => !t.shadowTags!.includes(tag));
       if (withTag.length === 0) continue;

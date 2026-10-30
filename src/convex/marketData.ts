@@ -10,193 +10,22 @@
  *   - Funding rate
  *   - 24h volume
  *
- * Runs every 5 min via cron. Results are stored as ONE `layer1Ticks` doc
- * per tick (all pairs in a single write — the 20-per-pair marketMetrics
- * upserts were the biggest function-call line on the free-tier meter).
- * Layer 2 (strategyEngine.ts) reads the newest layer1Ticks doc.
+ * THE TICK MOVED to ./marketDataNode.ts (2026-10-28): it needs the Node
+ * runtime, both because MEXC's WAF 403s the default runtime's fetch (see
+ * marketRelay.ts) and because routing ~110 reads per tick through ~110
+ * separate relay actions billed both sides of every hop. A Node module may
+ * only define actions, so everything DB-facing — the queries, the batched
+ * write, the slow-variable cache and the run-guard lease — stays HERE, and
+ * the tick calls it exactly as before. Results are still ONE `layer1Ticks`
+ * doc per tick; Layer 2 (strategyEngine.ts) reads the newest one.
  *
- * Uses shared fetchers from src/lib/mexc/mexcFetchers.ts.
+ * Runs every 15 min via cron (crons.ts -> api.marketDataNode.marketDataTick).
  */
 
 import { v } from "convex/values";
-import { action, mutation, query } from "./_generated/server";
-import { api, internal } from "./_generated/api";
-import type { ActionCtx } from "./_generated/server";
-import {
-  relayAllTickers,
-  relayContractSize,
-  relayDepth,
-  relayFundingWithStatus,
-  relayKlines,
-  relayRecentTrades,
-  relayTicker,
-} from "./marketFetch";
-import {
-  computeBookMetrics,
-  computeDepthChurn,
-  computeFlowMetrics,
-  computeAtrPct,
-  computeCandleRangePct,
-  churnWindowBars,
-} from "../lib/mexc/metrics";
+import { internalMutation, mutation, query } from "./_generated/server";
+import { api } from "./_generated/api";
 import { tryAcquireLease } from "../lib/strategy-utils";
-
-// The tracked universe lives in one shared module (src/lib/tracked-pairs.ts)
-// — the backend scanner AND the frontend's Manual Entry picker import it, so
-// the picker can never drift from what the crons scan (and the client never
-// needs a Convex round-trip to learn the list).
-import { LAYER1_PAIRS } from "../lib/tracked-pairs";
-
-// Batch size for MEXC API calls (avoid rate limits)
-const BATCH_SIZE = 4;
-const BATCH_DELAY_MS = 300;
-
-// Slow-variable cache TTLs (2026-09): funding rates change ~every 8h and
-// contract sizes almost never — re-fetching both for all 20 pairs every 5 min
-// was ~40 wasted MEXC calls per tick (~33% of Layer 1's network meter). The
-// singleton layer1Cache doc holds per-pair entries with these TTLs; only stale
-// pairs get re-fetched.
-const FUNDING_TTL_MS = 8 * 60 * 60 * 1000;
-const CONTRACT_TTL_MS = 24 * 60 * 60 * 1000;
-// Bump this when the funding endpoint/normalization changes. Each cached
-// entry is then revalidated once, while a legitimate zero rate remains valid.
-const FUNDING_CACHE_VERSION = 3;
-
-// Run-guard lease (2026-09): marketDataTick (~100+ MEXC calls + batch delays)
-// can outlast the 5-min cron cadence on a slow API day, and the next fire
-// would overlap and re-fetch everything. Same lease pattern as strategyTick:
-// TTL above the cadence so at most one cron fire is skipped, and a crashed
-// tick's lease auto-expires (see acquireLayer1TickLock).
-const L1_TICK_LEASE_MS = 8 * 60 * 1000;
-
-// ── Compute Metrics for One Pair ──
-
-async function computeMetricsForPair(
-  ctx: Pick<ActionCtx, "runAction">,
-  coin: string,
-  cachedFunding: number | undefined,
-  cachedContractSize: number | undefined,
-  cachedTicker: { last: number; volume24: number } | undefined,
-  // `fetchedAt` is the previous ladder's own stamp, and it is what makes the
-  // churn window CORRECT rather than assumed — see churnWindowBars.
-  prevLadder: { bids: number[][]; asks: number[][]; fetchedAt?: number } | undefined,
-): Promise<{
-  pair: string;
-  spreadPct: number;
-  imbalance: number;
-  flowBias: number;
-  flowValid?: boolean; // false = empty 5s flow window (see metrics.ts)
-  fundingRate: number;
-  fundingValid: boolean;
-  contractSize: number;
-  atrPct: number;
-  candleRangePct: number;
-  vol24h: number;
-  churnPct: number | undefined;
-  churnRatio: number | undefined;
-  churnTradedUsd: number | undefined;
-  /** The window the churn divisor actually covered, in minutes. */
-  churnWindowMin: number | undefined;
-  depthBids: number[][];
-  depthAsks: number[][];
-  fetchedAt: number;
-} | null> {
-  try {
-    // Funding + contract size come from the slow-variable cache when fresh
-    // (8h / 24h TTLs); undefined means stale/missing → fetch now. Ticker
-    // (last/volume24) comes from the batch universe snapshot (2026-09-10);
-    // undefined = snapshot failed this tick → per-pair fetch fallback. The
-    // remaining fast-moving fetches (depth/trades/klines) run every tick.
-    const [depth, trades, klines, ticker, funding, contractSize] = await Promise.all([
-      relayDepth(ctx, coin),
-      relayRecentTrades(ctx, coin),
-      relayKlines(ctx, coin, "1m", 100),
-      cachedTicker !== undefined
-        ? Promise.resolve(cachedTicker)
-        : relayTicker(ctx, coin),
-      cachedFunding !== undefined
-        ? Promise.resolve({ rate: cachedFunding, ok: true })
-        : relayFundingWithStatus(ctx, coin),
-      cachedContractSize !== undefined ? Promise.resolve(cachedContractSize) : relayContractSize(ctx, coin),
-    ]);
-
-    const book = computeBookMetrics(depth.bids, depth.asks, contractSize);
-    const flow = computeFlowMetrics(trades);
-    const atrPctVal = computeAtrPct(klines, 14);
-    const lastCandle = klines[klines.length - 1];
-    const rangePct = lastCandle ? computeCandleRangePct(lastCandle) : 0;
-
-    // Persist only what the strategy engine actually reads. The intermediate
-    // fields (bestBid/ask, depths, 5s buy/sell, lastPrice, klineCount) are
-    // still computed in-memory to derive spread/imbalance/flowBias, but
-    // storing them just bloated every doc read+write by ~25% for zero use.
-    // DEPTH CHURN (2026-09-16): diff vs the previous tick's ladder ÷ the
-    // traded notional OVER THE SAME WINDOW.
-    // Fail-open: no previous ladder → undefined (engine treats as no signal).
-    let churnPct: number | undefined;
-    let churnRatio: number | undefined;
-    // Traded notional (USDT) over the churn window: trailing CLOSED 1m bars
-    // covering the ACTUAL gap since the previous ladder, not a hardcoded 5.
-    // `vol` is contracts (× price × contractSize → USDT); `amount` would
-    // double-convert. Computed once, reused for both churnRatio and
-    // churnTradedUsd. Before 2026-09-22 this was a fixed `slice(-5)`, which
-    // silently inflated the ratio whenever a tick was skipped (the run-guard
-    // lease skips the successor of a slow run) and would have tripled it on
-    // any cadence change — see churnWindowBars.
-    let churnTradedUsd: number | undefined;
-    let churnWindowMin: number | undefined;
-    if (prevLadder && prevLadder.bids.length + prevLadder.asks.length > 0) {
-      const windowBars = churnWindowBars(
-        prevLadder.fetchedAt ? Date.now() - prevLadder.fetchedAt : NaN,
-        klines.length,
-      );
-      churnWindowMin = windowBars;
-      const tradedNotional = klines
-        .slice(-windowBars)
-        .reduce((s, k) => s + k.close * k.volume * contractSize, 0);
-      const churn = computeDepthChurn(
-        {
-          bids: prevLadder.bids.map(([price, size]) => ({ price, size })),
-          asks: prevLadder.asks.map(([price, size]) => ({ price, size })),
-        },
-        depth,
-        contractSize,
-        tradedNotional,
-      );
-      if (churn) {
-        churnPct = churn.churnPct;
-        churnRatio = churn.churnRatio;
-        churnTradedUsd = tradedNotional;
-      }
-    }
-    return {
-      pair: coin,
-      spreadPct: book.spreadPct,
-      imbalance: book.imbalance,
-      flowBias: flow.bias,
-      // SILENCE vs BALANCE (2026-09-22): `false` means the 5s flow window
-      // caught no trades, so flowBias is the 0 default rather than a reading.
-      // Without this the engine cannot distinguish "balanced flow" from "no
-      // data", and the short-flow gate was vetoing on the latter.
-      flowValid: flow.valid,
-      fundingRate: funding.rate,
-      fundingValid: funding.ok,
-      contractSize,
-      atrPct: atrPctVal,
-      candleRangePct: rangePct,
-      vol24h: ticker.volume24,
-      churnPct,
-      churnRatio,
-      churnTradedUsd,
-      churnWindowMin,
-      depthBids: depth.bids.map((l) => [l.price, l.size]),
-      depthAsks: depth.asks.map((l) => [l.price, l.size]),
-      fetchedAt: Date.now(),
-    };
-  } catch {
-    return null; // never block Layer 1 on a single pair failure
-  }
-}
 
 // ── Queries ──
 // Layer 1 single source of truth is the NEWEST layer1Ticks doc (one write per
@@ -211,38 +40,6 @@ export const getLatestLayer1Tick = query({
       .withIndex("by_timestamp")
       .order("desc")
       .first();
-  },
-});
-
-/**
- * Depth-churn gauges for one pair at a specific moment (2026-09-23).
- *
- * The batched L1 export (exportLayer1Ticks) carries only the nine scoring
- * fields, so the churn gauges were unreachable by time — which is why the
- * live book could record churn at entry (from the scan's own metrics) but had
- * no way to record it at the close. This resolves the newest tick at or before
- * `atMs` and returns that pair's churn trio, so a backfill that runs hours
- * later still reads the window the close actually saw rather than today's tape.
- * Returns null when the tick or the pair's reading is absent — a missing
- * reading is never rendered as zero.
- */
-export const getLayer1ChurnAt = query({
-  args: { pair: v.string(), atMs: v.number() },
-  handler: async (ctx, args) => {
-    const tick: any = await ctx.db
-      .query("layer1Ticks")
-      .withIndex("by_timestamp", (q) => q.lte("timestamp", args.atMs))
-      .order("desc")
-      .first();
-    const m: any = tick?.metrics?.[args.pair];
-    if (!m) return null;
-    return {
-      timestamp: tick.timestamp,
-      churnPct: m.churnPct,
-      churnRatio: m.churnRatio,
-      churnTradedUsd: m.churnTradedUsd,
-      churnWindowMin: m.churnWindowMin,
-    };
   },
 });
 
@@ -442,8 +239,7 @@ export const getOiContext = query({
 // schema by src/lib/__tests__/layer1tick-validator.test.ts. Convex validators
 // THROW on undeclared fields, so a field added to the tick writer but not to
 // this object would reject EVERY tick write, all pairs at once (P0 caught
-// 2026-09-16: the churn fields were added to computeMetricsForPair but not
-// here — the fix and the regression test land together).
+// 2026-09-16 — the fix and the regression test landed together).
 export const layer1MetricsValidator = v.object({
   spreadPct: v.number(),
   imbalance: v.number(),
@@ -455,10 +251,6 @@ export const layer1MetricsValidator = v.object({
   candleRangePct: v.number(),
   vol24h: v.number(),
   oi: v.optional(v.number()), // MEXC holdVol snapshot (contracts)
-  churnPct: v.optional(v.number()), // Depth churn (cancel-to-trade gauge)
-  churnRatio: v.optional(v.number()), // Churned ÷ traded notional
-  churnTradedUsd: v.optional(v.number()), // Traded notional over the window
-  churnWindowMin: v.optional(v.number()), // …and the window it actually covered
 });
 
 export const recordLayer1Tick = mutation({
@@ -480,6 +272,28 @@ export const getLayer1Cache = query({
   args: {},
   handler: async (ctx) => {
     return await ctx.db.query("layer1Cache").first();
+  },
+});
+
+/**
+ * ONE-SHOT: drop the legacy `depthLadder` blob (2026-10-25).
+ *
+ * The depth-churn gauge was deleted, and this field was its only writer and
+ * its only reader. Nothing writes it any more, but the doc it lives on is
+ * still fetched WHOLE by every Layer-1 tick (`getLayer1Cache`), so the stale
+ * ladders — ~22 KB of the ~26 KB document, per the lease note below — keep
+ * being paid for on every tick. Safe to re-run: no-ops once the field is gone.
+ */
+export const dropLegacyDepthLadder = internalMutation({
+  args: {},
+  handler: async (ctx): Promise<string> => {
+    const doc: any = await ctx.db.query("layer1Cache").first();
+    if (!doc || doc.depthLadder === undefined) return "already clean";
+    // `as any`: the field is no longer in the schema, so the generated Patch
+    // type rejects it — patching it to undefined is exactly how Convex DELETES
+    // an existing field, and the resulting document validates.
+    await ctx.db.patch(doc._id, { depthLadder: undefined } as any);
+    return "dropped legacy depthLadder";
   },
 });
 
@@ -530,9 +344,9 @@ export const releaseLayer1TickLock = mutation({
  * 2026-09-16 (Database I/O audit): the tick passes BOTH the doc `_id` and the
  * already-merged maps, because it read this singleton earlier in the same run.
  * Passing the id skips this mutation's own `first()` read — the saving is
- * caller-side (58.5 KB → 29.3 KB per tick measured). The id path requires ALL
- * three sections (see the guard) so a partial call can never drop state; the
- * read-then-merge path is retained for partial callers and the first tick.
+ * caller-side. The id path requires BOTH sections (see the guard) so a partial
+ * call can never drop state; the read-then-merge path is retained for partial
+ * callers and the first tick.
  */
 export const saveLayer1Cache = mutation({
   args: {
@@ -550,29 +364,14 @@ export const saveLayer1Cache = mutation({
     contractSize: v.optional(
       v.record(v.string(), v.object({ size: v.number(), fetchedAt: v.number() })),
     ),
-    // Previous tick's depth ladders (the churn gauge's "before" snapshots).
-    depthLadder: v.optional(
-      v.record(
-        v.string(),
-        v.object({
-          bids: v.array(v.array(v.number())),
-          asks: v.array(v.array(v.number())),
-          fetchedAt: v.number(),
-        }),
-      ),
-    ),
   },
   handler: async (ctx, args) => {
     const patch: {
       funding?: Record<string, { rate: number; fetchedAt: number; version?: number }>;
       contractSize?: Record<string, { size: number; fetchedAt: number }>;
-      depthLadder?: Record<string, { bids: number[][]; asks: number[][]; fetchedAt: number }>;
     } = {};
     if (args.funding) patch.funding = args.funding;
     if (args.contractSize) patch.contractSize = args.contractSize;
-    // Ladders REPLACE (not merge) — each tick's ladders supersede the last
-    // entirely; merging stale pairs would create false multi-window diffs.
-    if (args.depthLadder) patch.depthLadder = args.depthLadder;
 
     // Fast path: caller already read the singleton earlier in the same run and
     // passes the FULL merged maps. Measured 2026-09-17: the saving is entirely
@@ -581,14 +380,14 @@ export const saveLayer1Cache = mutation({
     // per tick). replace() vs patch() meter IDENTICALLY here (both load the
     // stored doc to version the write — verified on live logs), so this uses
     // patch(): same bytes, and it can never delete a section a caller failed
-    // to pass. GUARD: the id path only runs when all three sections arrived;
+    // to pass. GUARD: the id path only runs when BOTH sections arrived;
     // a partial call falls through to the read-merge path below, so a future
-    // caller can never wipe funding/contract/ladder state by omission.
+    // caller can never wipe funding/contract state by omission.
 
-    if (args.id && args.funding !== undefined && args.contractSize !== undefined && args.depthLadder !== undefined) {
-      // All three sections arrived → the maps ARE the full document state;
+    if (args.id && args.funding !== undefined && args.contractSize !== undefined) {
+      // Both sections arrived → the maps ARE the full document state;
       // patch verbatim (same metered bytes as replace, cannot delete a field).
-      if (patch.funding || patch.contractSize || patch.depthLadder) {
+      if (patch.funding || patch.contractSize) {
         await ctx.db.patch(args.id, patch);
       }
       return;
@@ -599,233 +398,11 @@ export const saveLayer1Cache = mutation({
       const merged: typeof patch = {};
       if (patch.funding) merged.funding = { ...doc.funding, ...patch.funding };
       if (patch.contractSize) merged.contractSize = { ...doc.contractSize, ...patch.contractSize };
-      if (patch.depthLadder) merged.depthLadder = patch.depthLadder;
-      if (merged.funding || merged.contractSize || merged.depthLadder) {
+      if (merged.funding || merged.contractSize) {
         await ctx.db.patch(doc._id, merged);
       }
     } else {
       await ctx.db.insert("layer1Cache", patch);
-    }
-  },
-});
-
-// ── Main Action: Layer 1 Tick ──
-
-export const marketDataTick = action({
-  // `cron` is passed ONLY by the cron registration in crons.ts. This action is
-  // also wired to the panel's "Run now"; a manual run that moved the heartbeat
-  // would light up a dead cron's row. See src/lib/heartbeat.ts.
-  args: { cron: v.optional(v.boolean()) },
-  handler: async (ctx, args): Promise<{ status: string; pairs: number; errors: number }> => {
-    // Stamped only when the SCHEDULER invoked us — proves the cron fired even
-    // if this run then throws. Never allowed to break the tick.
-    if (args.cron) {
-      await ctx.runMutation(internal.heartbeat.record, { job: "layer1-market-data" }).catch(() => {});
-    }
-
-    let successCount = 0;
-    let errorCount = 0;
-
-    // Run-guard lease (2026-09): mirrors strategyTick. A slow tick (MEXC rate
-    // limiting, ~100+ calls + batch delays) can outlast the 5-min cron cadence;
-    // without the lease the next fire overlaps and re-fetches everything twice.
-    const lease: any = await ctx.runMutation(api.marketData.acquireLayer1TickLock, {
-      leaseMs: L1_TICK_LEASE_MS,
-    });
-    if (!lease.locked) {
-      return { status: "skip", pairs: 0, errors: 0 };
-    }
-
-    // Full-universe ticker snapshot (2026-09-10, consolidated): ONE batch
-    // call now feeds THREE consumers that each used to make their own calls —
-    //   1. OI snapshot (holdVol) — the 2026-09-09 full-universe fetch that
-    //      already existed here,
-    //   2. vol24h — previously a per-pair fetchTicker call inside
-    //      computeMetricsForPair (20 extra MEXC calls per tick),
-    //   3. entryPrice — the strategy tick's per-pair ticker fetch now reads
-    //      this snapshot instead (see strategyEngine.processPair).
-    // Best-effort: a failed fetch leaves the maps empty and every consumer
-    // falls back to its previous per-pair behavior (fail-open).
-    let oiMap: Record<string, number> = {};
-    let tickerMap: Record<string, { last: number; volume24: number }> = {};
-    try {
-      const uni = await relayAllTickers(ctx);
-      for (const [coin, t] of uni) {
-        tickerMap[coin] = { last: t.last, volume24: t.volume24 };
-        if (t.holdVol != null) oiMap[coin] = t.holdVol;
-      }
-    } catch {
-      oiMap = {};
-      tickerMap = {};
-    }
-
-    try {
-      // I/O optimization (2026-09): ONE layer1Ticks doc per 5-min tick instead
-      // of 20 per-pair marketMetrics upserts (~5.7k writes/day → 288/day), and
-      // funding/contract-size fetched once per TTL instead of every tick. The
-      // fast-moving fetches (depth/trades/klines/ticker) are still batched
-      // exactly the same — only slow variables are cached and only the DB
-      // writes collapse. Readers (strategyEngine) consume the newest tick,
-      // same fields.
-      const metricsMap: Record<
-        string,
-        {
-          spreadPct: number;
-          imbalance: number;
-          flowBias: number;
-          fundingRate: number;
-          fundingValid: boolean;
-          atrPct: number;
-          candleRangePct: number;
-          vol24h: number;
-          churnPct?: number;
-          churnRatio?: number;
-          churnTradedUsd?: number;
-          /** Minutes the churn divisor actually covered (not an assumption). */
-          churnWindowMin?: number;
-        }
-      > = {};
-
-      // Load the slow-variable cache once per tick (single doc read).
-      const cache: any = await ctx.runQuery(api.marketData.getLayer1Cache, {});
-      const fundingCache: Record<string, { rate: number; fetchedAt: number; version?: number }> =
-        cache?.funding ?? {};
-      const contractCache: Record<string, { size: number; fetchedAt: number }> =
-        cache?.contractSize ?? {};
-      // Previous tick's depth ladders — the churn gauge's "before" snapshot.
-      // `fetchedAt` rides along because the churn denominator has to span the
-      // SAME window the ladder did (see churnWindowBars).
-      const prevLadders: Record<string, { bids: number[][]; asks: number[][]; fetchedAt?: number }> =
-        cache?.depthLadder ?? {};
-      const newLadders: Record<string, { bids: number[][]; asks: number[][]; fetchedAt: number }> = {};
-      const newFunding: Record<string, { rate: number; fetchedAt: number; version: number }> = {};
-      const newContract: Record<string, { size: number; fetchedAt: number }> = {};
-
-      // Process pairs in batches to respect MEXC rate limits
-      for (let b = 0; b < LAYER1_PAIRS.length; b += BATCH_SIZE) {
-        const batch = LAYER1_PAIRS.slice(b, b + BATCH_SIZE);
-
-        const results = await Promise.all(
-          batch.map(async (pair) => {
-            try {
-              const now = Date.now();
-              const funding = fundingCache[pair];
-              const contract = contractCache[pair];
-              const fundingFresh =
-                funding != null &&
-                funding.version === FUNDING_CACHE_VERSION &&
-                now - funding.fetchedAt < FUNDING_TTL_MS;
-              const contractFresh =
-                contract != null && now - contract.fetchedAt < CONTRACT_TTL_MS;
-
-              const metrics = await computeMetricsForPair(
-                ctx,
-                pair,
-                fundingFresh ? funding.rate : undefined,
-                contractFresh ? contract.size : undefined,
-                tickerMap[pair],
-                prevLadders?.[pair],
-              );
-              if (metrics) {
-                metricsMap[metrics.pair] = {
-                  spreadPct: metrics.spreadPct,
-                  imbalance: metrics.imbalance,
-                  flowBias: metrics.flowBias,
-                  fundingRate: metrics.fundingRate,
-                  fundingValid: metrics.fundingValid,
-                  atrPct: metrics.atrPct,
-                  candleRangePct: metrics.candleRangePct,
-                  vol24h: metrics.vol24h,
-                  ...(metrics.churnPct !== undefined ? { churnPct: metrics.churnPct } : {}),
-                  ...(metrics.churnRatio !== undefined ? { churnRatio: metrics.churnRatio } : {}),
-                  ...(metrics.churnTradedUsd !== undefined ? { churnTradedUsd: metrics.churnTradedUsd } : {}),
-                  ...(metrics.churnWindowMin !== undefined ? { churnWindowMin: metrics.churnWindowMin } : {}),
-                  ...(oiMap[metrics.pair] != null ? { oi: oiMap[metrics.pair] } : {}),
-                };
-                // Keep this tick's ladder as the next churn "before" snapshot.
-                newLadders[pair] = { bids: metrics.depthBids, asks: metrics.depthAsks, fetchedAt: metrics.fetchedAt };
-                // Record refetches so they're persisted once, after the loop.
-                if (!fundingFresh && metrics.fundingValid) {
-                  newFunding[pair] = {
-                    rate: metrics.fundingRate,
-                    fetchedAt: metrics.fetchedAt,
-                    version: FUNDING_CACHE_VERSION,
-                  };
-                }
-                if (!contractFresh) {
-                  newContract[pair] = { size: metrics.contractSize, fetchedAt: metrics.fetchedAt };
-                }
-                return { ok: true };
-              }
-              return { ok: false };
-            } catch {
-              return { ok: false };
-            }
-          }),
-        );
-
-        for (const r of results) {
-          if (r.ok) successCount++;
-          else errorCount++;
-        }
-
-        // Delay between batches
-        if (b + BATCH_SIZE < LAYER1_PAIRS.length) {
-          await new Promise((r) => setTimeout(r, BATCH_DELAY_MS));
-        }
-      }
-
-      // Persist refetched slow variables + this tick's depth ladders in ONE
-      // write (ladders always write — every tick supersedes the last).
-      //
-      // 2026-09-16/17 (I/O re-audit): the fast path is now genuinely used.
-      // The tick read this singleton at the top of the run (fundingCache/
-      // contractCache/prevLadders), so it already holds the OLD maps — it
-      // spreads them over the fresh entries in memory and passes the FULL
-      // merged maps plus the doc id. That skips the mutation's own `first()`
-      // read (the actual saving: 2 doc reads per tick → 1; 58.5 KB → 29.3 KB).
-      // Patch semantics: the maps merge over stored state — the spreads keep
-      // every stored funding/contract entry alive across ladder-only ticks
-      // AND satisfy the mutation's all-three-sections guard. Ladders replace
-      // by design (each tick supersedes the last); funding/contract merge per
-      // pair. Only marketDataTick writes this doc (lease-gated, single
-      // writer), so the in-memory snapshot cannot be stale.
-      const cacheId = cache?._id as import("./_generated/dataModel").Id<"layer1Cache"> | undefined;
-      if (cacheId && (Object.keys(newFunding).length > 0 || Object.keys(newContract).length > 0 || Object.keys(newLadders).length > 0)) {
-        await ctx.runMutation(api.marketData.saveLayer1Cache, {
-          id: cacheId,
-          funding: { ...fundingCache, ...newFunding },
-          contractSize: { ...contractCache, ...newContract },
-          depthLadder: Object.keys(newLadders).length > 0 ? newLadders : undefined,
-        });
-      } else if (Object.keys(newFunding).length > 0 || Object.keys(newContract).length > 0 || Object.keys(newLadders).length > 0) {
-        // Fallback: cache doc missing (first tick ever) — the mutation's
-        // read-merge insert path handles it.
-        await ctx.runMutation(api.marketData.saveLayer1Cache, {
-          funding: Object.keys(newFunding).length > 0 ? newFunding : undefined,
-          contractSize: Object.keys(newContract).length > 0 ? newContract : undefined,
-          depthLadder: Object.keys(newLadders).length > 0 ? newLadders : undefined,
-        });
-      }
-
-      // Single batched write for the whole tick (skip if every pair failed).
-      if (Object.keys(metricsMap).length > 0) {
-        await ctx.runMutation(api.marketData.recordLayer1Tick, {
-          timestamp: Date.now(),
-          metrics: metricsMap,
-        });
-      }
-
-      return {
-        status: errorCount === LAYER1_PAIRS.length ? "all-failed" : "ok",
-        pairs: successCount,
-        errors: errorCount,
-      };
-    } finally {
-      // Release the run-guard lease so the next cron fire can proceed. On a
-      // hard crash this is skipped; the lease auto-expires after
-      // L1_TICK_LEASE_MS and the following fire steals it.
-      await ctx.runMutation(api.marketData.releaseLayer1TickLock, {}).catch(() => {});
     }
   },
 });

@@ -161,7 +161,7 @@ The 208 never-taken paper signals are not a mystery: the live broker runs a long
 | `longSessions` | `[]` (all five) | `asia, london, ny, late` — **`ldn-ny` blocked** | LONG entries in the London–NY overlap are refused |
 | `advisor1hEnabled` | **absent → off** (`=== true` in `resolveConfig`) | **true**, btc mode, 3.5v LONG | a live-only 1H advisor layer — see `MISSED_GATES_JOURNAL.md` §2b: it fired **0 of 49** recorded hours |
 | `h4PullbackBigBlock` / `h4PullbackDeadBlock` | **true / true** | absent (default off) | live is the PERMISSIVE book on the 4H pullback clauses |
-| `btcRegimeLongSlopeMin` | 1 | absent | paper is the STRICTER book on BTC long-slope |
+| `btcRegimeLongSlopeMin` | 1 | absent → **now read (2026-10-25)** | paper was the STRICTER book on BTC long-slope; `processPairLive` never read the knob, so the down-block was live's only long blocker. Closed by wiring the same floor into the live path (0 = off, fail-open). |
 | `htfGateLong/Short` + `htfLongEma` | true/true, 4h EMA75 | true/true, 4h EMA75 | identical |
 | `btcRegimeEnabled` / `btcRegimeDownBlock` | true / true | true / true | identical (both enforce in `strategyEngine` and `processPairLive`) |
 | `allowLong` / `allowShort` | true / true | true / true | identical — the 0-short live book is signal scarcity in this window, not a switch |

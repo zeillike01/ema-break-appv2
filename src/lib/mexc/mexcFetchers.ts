@@ -340,43 +340,6 @@ export async function fetchRecentTrades(coin: string): Promise<{
   }));
 }
 
-/**
- * Fetch recent deals WITH the exchange's own deal id (`i`), for the
- * taker-deal accumulator (src/lib/short-entry/deals-accumulator.ts).
- *
- * `fetchRecentTrades` cannot serve the accumulator: it drops the deal id, and
- * the accumulator's dedupe depends on a stable per-deal key — overlapping
- * polls must recognise a row they have already counted, or every poll would
- * double-count the rows it shares with the previous one and the bucket totals
- * would silently exceed the bar's kline volume.
- *
- * MEXC caps this endpoint at 100 rows per call (measured 2026-10-16: ~36s of
- * BTC trades, 7-13 min on quiet pairs), so a poll cadence that is too slow
- * for a pair's trade rate leaves gaps. Those gaps are caught at READ time by
- * validatedSplit (bucket totals must match the bar's kline volume), which
- * demotes the affected bar to the close-location fallback — so a missed poll
- * degrades quality instead of corrupting it.
- */
-export async function fetchDeals(coin: string): Promise<{
-  id: string;
-  size: number;
-  time: number;
-  takerBuy: boolean;
-}[]> {
-  const json = await fetchJsonRetry(
-    `${MEXC_BASE}/api/v1/contract/deals/${toMexcSymbol(coin)}?limit=100`,
-  );
-  if (!json.success || !Array.isArray(json.data)) return [];
-  return json.data.map((t: any, i: number) => ({
-    // `i` is the exchange deal id; the index fallback only guards a
-    // malformed row, and such a row is at worst double-counted once.
-    id: t.i != null ? String(t.i) : `${t.t}-${i}`,
-    size: parseFloat(t.v),
-    time: Number(t.t),
-    takerBuy: t.T === 1, // 1 = buy taker, 2 = sell taker
-  }));
-}
-
 /** Fetch the current perpetual funding rate from MEXC Futures. */
 export async function fetchFundingRateWithStatus(
   coin: string,

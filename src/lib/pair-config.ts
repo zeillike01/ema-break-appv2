@@ -16,7 +16,7 @@ export interface PairConfig {
   confirmTf: string;
   /** EMA period on the confirmation timeframe */
   confirmEma: number;
-  /** Pivot lookback for HL/LH detection (LB5 best quality; ENA kept at LB4) */
+  /** Pivot lookback for HL/LH detection (LB5 best quality) */
   pivotLookback: number;
 }
 
@@ -47,7 +47,6 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
   // Newly added coins (volume-spike data gathering)
   AVAX:     { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
   DOT:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
-  ENA:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
   DOGE:     { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
   LINK:     { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },
   SUI:      { ema15m: 41, ema4h: 75, slPct: 0.003, tpPct: 0.012, maxLev: 50, riskPct: 0.025, confirmTf: "3m", confirmEma: 31, pivotLookback: 10 },

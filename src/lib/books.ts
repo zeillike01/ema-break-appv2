@@ -41,11 +41,10 @@ export const LAYER2_BOOK = "layer2";
 export const A_PLUS_BOOK = "aplus";
 
 /**
- * The short-only entry book: src/lib/short-entry/engine.ts (paper mode).
- * Registered here so its paperTrades rows, paperAccount and bookStats doc
- * agree with the other books.
+ * 2026-10-29: the short-only entry book was DELETED (modules, tables, panel and
+ * its paperAccount queries). It is deliberately absent from STATS_BOOKS — a tag
+ * with no registry entry is the exact silent-credit bug this file guards.
  */
-export const SHORT_ENTRY_BOOK = "short";
 
 /** Every book that maintains its own bookStats doc (see foldBookStats). */
-export const STATS_BOOKS: readonly string[] = [LAYER2_BOOK, A_PLUS_BOOK, SHORT_ENTRY_BOOK];
+export const STATS_BOOKS: readonly string[] = [LAYER2_BOOK, A_PLUS_BOOK];

@@ -4,7 +4,7 @@
  *
  * Deletes nothing yet. Sweeps SEVEN indicator families computed on DAILY
  * bars over the audited full-stack engine's 92-day baseline (same chassis as
- * the h4gate/lsi/d1-structure labs: backtest.ts, R-lock, costs, confirmLag).
+ * the h4gate/d1-structure labs: backtest.ts, R-lock, costs, confirmLag).
  * Each family is bucketed per trade (closed 1d bars only, pointer walk, no
  * look-ahead) and reported as R/t/WR/n per bucket, then every promising band
  * is tested as a static deletion with a paired-day t and the matched-random

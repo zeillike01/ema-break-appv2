@@ -153,20 +153,6 @@ const FIELDS: FieldDef[] = [
   // blocks BOTH sides (80 = lab default; 0 = off). The three boolean H4
   // gates live in their own switch section above.
   { key: "rsiHeatMax", label: "RSI heat ceiling (0 = off)", type: "number", min: 0, max: 95, step: 1, group: "Filters" },
-  // UBI (2026-09-25 gate → ROLLED BACK to tag-only 2026-09-28, default OFF):
-  // the veto blocked LONGs while universe breadth (share of tracked pairs
-  // whose 15m EMA50 rose over 4h) was below this line. -0.2 = the L1 replay's
-  // veto line; -1 effectively off. The on/off switch is ubiGateEnabled.
-  // See UBI_LSI_JOURNAL.md §8 for why the veto was reverted.
-  { key: "ubiLongMax", label: "UBI gate - block LONGs below (‑1 = off)", type: "number", min: -1, max: 0, step: 0.05, group: "Filters" },
-  // NVCT shadow recorder (2026-09-25): 4h closed-bar tags only. No NVCT
-  // control on this panel blocks an entry; the 6-month sweep cleared 0/144
-  // arms at the promotion bar. norm=50 follows the spec's 1h+ guidance.
-  { key: "nvctNormPeriod", label: "NVCT 4h · norm SMA", type: "number", min: 5, max: 100, step: 1, group: "Filters" },
-  { key: "nvctAtrPeriod", label: "NVCT 4h · ATR SMA", type: "number", min: 5, max: 50, step: 1, group: "Filters" },
-  { key: "nvctAbsThresh", label: "NVCT · absorption threshold", type: "number", min: 0, max: 5, step: 0.05, group: "Filters" },
-  { key: "nvctImpThresh", label: "NVCT · impulse threshold", type: "number", min: 0, max: 5, step: 0.05, group: "Filters" },
-  { key: "nvctSmoothSpan", label: "NVCT · smoothing EMA (blank = off)", type: "number", min: 1, max: 20, step: 1, group: "Filters", emptyIsNull: true },
   // HTF gate EMA periods — see the HTF 1H gate section for what each vetoes.
   { key: "htfShortEma", label: "HTF gate EMA · short", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
   { key: "htfLongEma", label: "HTF gate EMA · long", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
@@ -400,11 +386,6 @@ export function StrategyConfigPanel() {
   const [h4VolClimaxBlock, setH4VolClimaxBlock] = useState(true);
   const [h4PullbackBigBlock, setH4PullbackBigBlock] = useState(true);
   const [h4PullbackDeadBlock, setH4PullbackDeadBlock] = useState(true);
-  // UBI (2026-09-25 gate → ROLLED BACK to tag-only 2026-09-28): the veto
-  // blocked LONGs while universe breadth (share of tracked pairs whose 15m
-  // EMA50 rose over 4h) was below `ubiLongMax`. Now opt-IN — default OFF.
-  const [ubiGateEnabled, setUbiGateEnabled] = useState(false);
-  // NVCT shadow recorder settings are persisted by the shared config save path.
   const [h4GateSaving, setH4GateSaving] = useState(false);
   const [h4GateFlash, setH4GateFlash] = useState<string | null>(null);
   // Hard EMA trend gates (2026-09-10, paper + live shared): LONG requires
@@ -496,7 +477,7 @@ export function StrategyConfigPanel() {
   const [running, setRunning] = useState<"layer1" | "layer2" | "funding" | "compare" | "advisor" | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const runLayer1 = useAction(api.marketData.marketDataTick);
+  const runLayer1 = useAction(api.marketDataNode.marketDataTick);
   const runLayer2 = useAction(api.strategyEngine.strategyTick);
   const runAdvisor = useAction(api.advisor.advisorTick as any);
   const backfillFunding = useAction(api.paperTrading.backfillFundingRates as any);
@@ -526,7 +507,6 @@ export function StrategyConfigPanel() {
     setH4VolClimaxBlock((config as any).h4VolClimaxBlock !== false);
     setH4PullbackBigBlock((config as any).h4PullbackBigBlock !== false);
     setH4PullbackDeadBlock((config as any).h4PullbackDeadBlock !== false);
-    setUbiGateEnabled((config as any).ubiGateEnabled === true);
     setLongTrendGate((config as any).longTrendGate !== false);
     setShortTrendGate((config as any).shortTrendGate !== false);
     setBreakerEnabled((config as any).breakerEnabled !== false);
@@ -891,7 +871,7 @@ export function StrategyConfigPanel() {
 
   // H4 quality gates (2026-09-23): one toggle per lab filter. Both books
   // share the same lab defaults; a flip writes the boolean to the book's row.
-  const toggleH4Gate = async (key: "h4VolClimaxBlock" | "h4PullbackBigBlock" | "h4PullbackDeadBlock" | "ubiGateEnabled", cur: boolean, set: (v: boolean) => void) => {
+  const toggleH4Gate = async (key: "h4VolClimaxBlock" | "h4PullbackBigBlock" | "h4PullbackDeadBlock", cur: boolean, set: (v: boolean) => void) => {
     if (!(await askLiveConfirm("Changing an H4 quality gate — these block entries after extreme 4h bars / RSI heat (see the journal labs)."))) return;
     const next = !cur;
     set(next);
@@ -1225,7 +1205,9 @@ export function StrategyConfigPanel() {
           </p>
         </div>
         {/* Engine readout */}
-        <div className="flex items-center justify-between rounded-2xl border border-white/70 bg-white/50 px-4 py-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] text-xs text-slate-600 backdrop-blur-md">
+        {/* MOBILE (2026-10-28): the SL/TP readout is one long mono string — on a
+            phone it now wraps under the EMA label instead of overflowing. */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl border border-white/70 bg-white/50 px-4 py-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] text-xs text-slate-600 backdrop-blur-md">
           <span className="font-semibold text-slate-700">EMA {local.emaFast ?? "?"}/{local.emaSlow ?? "?"}</span>
           <span className="font-mono font-bold text-slate-900 tracking-tight">
             SL {local.stopLossPct ?? "?"}% · TP{" "}

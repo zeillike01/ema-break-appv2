@@ -79,6 +79,130 @@ export function btcRegimeFromKlines(kl: Kline[]): BtcRegime | undefined {
   return { ema: now, slopePct, regime };
 }
 
+/**
+ * The verdict PLUS the two readings the down-block forward record is cut by
+ * (2026-10-28). Same closed-bar contract as `btcRegimeFromKlines`; both extra
+ * readings describe the SAME newest closed bar, so a label, its depth and its
+ * direction can never describe different bars.
+ *
+ * `runBars` is the depth: how many consecutive closed 4h bars the current label
+ * has held (1 = the bar it flipped on). `slopeDeltaPct` is the direction: the
+ * slope change against the previous closed bar, in percentage points. The
+ * 2026-10-28 replay found the block's refused expectancy moves with DEPTH far
+ * more than with the slope's level, and that direction flips sign between
+ * windows — neither is a gate, both are record fields.
+ *
+ * Null (not 0) when a reading cannot be computed: a missing previous bar must
+ * never be rendered as "flat".
+ */
+export interface BtcRegimeContext extends BtcRegime {
+  runBars: number | null;
+  slopeDeltaPct: number | null;
+}
+
+export function btcRegimeContext(kl: Kline[]): BtcRegimeContext | undefined {
+  if (!kl || kl.length < BTC_REGIME_MIN_BARS) return undefined;
+  const closes = kl.map((k) => k.close);
+  const e = emaSeeded(closes, BTC_REGIME_EMA);
+
+  const slopeAt = (i: number): number => {
+    if (i - BTC_REGIME_LOOKBACK < 0) return NaN;
+    const now = e[i];
+    const before = e[i - BTC_REGIME_LOOKBACK];
+    if (!Number.isFinite(now) || !Number.isFinite(before) || before <= 0) return NaN;
+    return (100 * (now - before)) / before;
+  };
+  const labelOf = (s: number): "up" | "down" | "chop" =>
+    s > BTC_REGIME_TH_PCT ? "up" : s < -BTC_REGIME_TH_PCT ? "down" : "chop";
+
+  const i = kl.length - 2; // newest CLOSED bar (see the contract above)
+  const slopePct = slopeAt(i);
+  if (!Number.isFinite(slopePct)) return undefined;
+  const regime = labelOf(slopePct);
+
+  // Depth: walk back while the label holds. Bounded at the last bar that can
+  // produce a slope, so a long run cannot read past the EMA's first reading.
+  let runBars = 1;
+  for (let j = i - 1; j >= BTC_REGIME_EMA + BTC_REGIME_LOOKBACK; j--) {
+    const s = slopeAt(j);
+    if (!Number.isFinite(s) || labelOf(s) !== regime) break;
+    runBars++;
+  }
+
+  const prev = slopeAt(i - 1);
+  return {
+    ema: e[i]!,
+    slopePct,
+    regime,
+    runBars,
+    slopeDeltaPct: Number.isFinite(prev) ? slopePct - prev : null,
+  };
+}
+
+/**
+ * THE RUN LOG (2026-10-28) — the last few labels as runs, for the card's strip.
+ *
+ * Pure, and derived from the SAME series, thresholds and indices as
+ * `btcRegimeContext`, so a strip segment can never disagree with the label it
+ * sits beside. The walk stops at `BTC_REGIME_EMA + BTC_REGIME_LOOKBACK`, the
+ * first index the depth counter in `btcRegimeContext` also accepts — that is
+ * what makes the newest run's `bars` equal that call's `runBars` exactly,
+ * truncation at the window edge included.
+ *
+ * `startedAt` is the first bar's openTime INSIDE the analysed window. A run
+ * older than the window is truncated, never invented: `bars` counts only what
+ * this series can prove. Chronological, oldest first.
+ */
+export interface BtcRegimeRun {
+  regime: "up" | "down" | "chop";
+  /** openTime of the run's first bar in the window. */
+  startedAt: number;
+  /** Closed bars in the run, truncated at the window's edge. */
+  bars: number;
+  /** Slope at the run's newest bar, % — the reading that decided its label. */
+  slopePct: number;
+}
+
+export function btcRegimeRuns(kl: Kline[], limit = 8): BtcRegimeRun[] {
+  if (!kl || kl.length < BTC_REGIME_MIN_BARS) return [];
+  const newest = kl.length - 2; // newest CLOSED bar (same contract as above)
+  const first = BTC_REGIME_EMA + BTC_REGIME_LOOKBACK;
+  if (newest < first) return [];
+
+  const e = emaSeeded(
+    kl.map((k) => k.close),
+    BTC_REGIME_EMA,
+  );
+  const slopeAt = (i: number): number => {
+    const now = e[i],
+      before = e[i - BTC_REGIME_LOOKBACK];
+    if (!Number.isFinite(now) || !Number.isFinite(before) || before <= 0) return NaN;
+    return (100 * (now - before)) / before;
+  };
+  const labelOf = (s: number): BtcRegimeRun["regime"] =>
+    s > BTC_REGIME_TH_PCT ? "up" : s < -BTC_REGIME_TH_PCT ? "down" : "chop";
+
+  const runs: BtcRegimeRun[] = [];
+  let end = newest;
+  let start = newest;
+  let label = labelOf(slopeAt(newest));
+  for (let i = newest - 1; i >= first; i--) {
+    const l = labelOf(slopeAt(i));
+    if (l === label) {
+      start = i;
+      continue;
+    }
+    runs.push({ regime: label, startedAt: kl[start]!.openTime, bars: end - start + 1, slopePct: slopeAt(end) });
+    end = i;
+    start = i;
+    label = l;
+  }
+  runs.push({ regime: label, startedAt: kl[start]!.openTime, bars: end - start + 1, slopePct: slopeAt(end) });
+  runs.reverse();
+  const max = Math.max(1, Math.floor(limit));
+  return runs.length > max ? runs.slice(runs.length - max) : runs;
+}
+
 export const BTC_REGIME_TF_MS = 4 * 60 * 60 * 1000;
 
 /**
@@ -149,4 +273,25 @@ export function btcRegimeBlocks(regime: "up" | "down" | "chop", side: "LONG" | "
  * Layer2-only by measurement. */
 export function btcRegimeDownBlocks(regime: "up" | "down" | "chop"): boolean {
   return regime === "down";
+}
+
+/**
+ * Whether the DOWN-BLOCK makes a WHOLE entry scan pointless (2026-10-28).
+ *
+ * `btcRegimeDownBlocks` is regime-only: in "down" it refuses BOTH sides for
+ * EVERY pair. So when the block is enabled and the verdict is "down", no
+ * candidate in that scan can enter — a per-pair scan would fetch its series and
+ * run its full gate chain only to be refused at the same gate. Callers that pay
+ * per pair can test this FIRST.
+ *
+ * Fail-open, exactly like the gate it mirrors: no verdict (missing or stale
+ * cache, failed fetch) is NOT a down verdict, so the scan runs normally.
+ */
+export function btcDownBlockSkipsScan(
+  regime: BtcRegime | undefined,
+  downBlockEnabled: boolean | undefined,
+): boolean {
+  if (downBlockEnabled !== true) return false;
+  if (!regime) return false;
+  return btcRegimeDownBlocks(regime.regime);
 }

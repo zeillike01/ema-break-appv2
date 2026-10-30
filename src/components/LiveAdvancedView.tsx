@@ -147,29 +147,6 @@ export function LiveAdvancedView() {
 
   return (
     <div className="space-y-4">
-      {/* ── Overall ── */}
-      <GlassCard className="p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <BarChart3 className="size-4 text-violet-500" />
-          <p className="text-xs font-medium text-slate-600">Overall Performance (live)</p>
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-          <Stat label="Trades" value={`${data.total}`} />
-          <Stat label="Win Rate" value={`${data.winRate.toFixed(1)}%`} color={data.winRate >= 50 ? "green" : "red"} />
-          <Stat
-            label="Realized PnL"
-            value={`${data.totalPnl >= 0 ? "+" : "−"}$${Math.abs(data.totalPnl).toFixed(2)}`}
-            color={data.totalPnl >= 0 ? "green" : "red"}
-          />
-          <Stat label="Est. Fees" value={`$${data.totalFees.toFixed(2)}`} color="slate" />
-          <Stat
-            label="Net"
-            value={`${data.net >= 0 ? "+" : "−"}$${Math.abs(data.net).toFixed(2)}`}
-            color={data.net >= 0 ? "green" : "red"}
-          />
-        </div>
-      </GlassCard>
-
       {/* ── BTC Regime & Behavior ── */}
       <BtcRegimeCard closedTrades={closed} />
 
@@ -180,7 +157,7 @@ export function LiveAdvancedView() {
           <p className="text-xs font-medium text-slate-600">Session Breakdown</p>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
+          <table className="w-full min-w-[560px] text-[11px]">
             <thead>
               <tr className="text-slate-400 text-left border-b border-white/30">
                 <th className="pb-1 pr-2">Session</th>
@@ -245,7 +222,7 @@ export function LiveAdvancedView() {
               The cells below lose money — every other session × side cell is net positive. Worst first.
             </p>
             <div className="overflow-x-auto">
-              <table className="w-full text-[11px]">
+              <table className="w-full min-w-[560px] text-[11px]">
                 <thead>
                   <tr className="text-slate-400 text-left border-b border-white/30">
                     <th className="pb-1 pr-2">Session</th>
@@ -299,7 +276,7 @@ export function LiveAdvancedView() {
           <p className="text-xs font-medium text-slate-600">Worst Trades — Top {data.worstTrades.length} Losers</p>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
+          <table className="w-full min-w-[560px] text-[11px]">
             <thead>
               <tr className="text-slate-400 text-left border-b border-white/30">
                 <th className="pb-1 pr-2">Coin</th>
@@ -356,7 +333,7 @@ export function LiveAdvancedView() {
           <p className="text-xs font-medium text-slate-600">Per-Pair Performance ({data.perPair.length} pairs)</p>
         </div>
         <div className="overflow-x-auto max-h-64 overflow-y-auto">
-          <table className="w-full text-[11px]">
+          <table className="w-full min-w-[560px] text-[11px]">
             <thead>
               <tr className="text-slate-400 text-left sticky top-0 bg-white/70 backdrop-blur border-b border-white/30">
                 <th className="pb-1 pr-2">Pair</th>
@@ -434,6 +411,128 @@ export function LiveAdvancedView() {
         computes from klines at exit.
       </p>
     </div>
+  );
+}
+
+/**
+ * The live book's "Overall Performance" summary, mounted OUTSIDE
+ * LiveAdvancedView (2026-10-28) so /live shows it on load instead of hiding it
+ * behind the "Advanced data" toggle.
+ *
+ * Fed by the aggregate `getLiveClosedStats` doc — the same one the page header
+ * already subscribes to — so making it permanently visible does NOT turn on the
+ * whole-ledger read that the collapsed section exists to avoid.
+ *
+ * The paper card's eighth tile (Funding Cost) is absent on purpose: live rows
+ * only carry `fundingCostUsd` when the close-side analytics backfill has filled
+ * it, and the aggregate doc does not accumulate it, so the tile would silently
+ * understate the cost.
+ */
+export interface LivePerformanceStats {
+  closedCount: number;
+  wins: number;
+  losses: number;
+  totalPnl: number;
+  totalFees: number;
+  avgR: number;
+  winRate: number;
+  /** Sum of winning USD (profit factor's numerator), null on a pre-2026-10-28 doc. */
+  grossWin: number | null;
+  /** Sum of losing USD as a POSITIVE number (profit factor's denominator). */
+  grossLoss: number | null;
+}
+
+type StatTone = "green" | "red" | "amber" | "slate" | "default";
+
+export function LivePerformanceCard({
+  stats,
+  loading = false,
+}: {
+  stats: LivePerformanceStats | null | undefined;
+  loading?: boolean;
+}) {
+  const pending = loading || stats == null;
+  const s: LivePerformanceStats = stats ?? {
+    closedCount: 0,
+    wins: 0,
+    losses: 0,
+    totalPnl: 0,
+    totalFees: 0,
+    avgR: 0,
+    winRate: 0,
+    grossWin: 0,
+    grossLoss: 0,
+  };
+  // Absent gross legs (a backend that predates the fields) must read "—",
+  // never a silent ∞ from a zero denominator: missing ≠ no losses.
+  const grossWin = s.grossWin;
+  const grossLoss = s.grossLoss;
+  const profitFactor =
+    grossWin == null || grossLoss == null
+      ? null
+      : grossLoss > 0
+        ? grossWin / grossLoss
+        : s.wins > 0
+          ? Infinity
+          : null;
+  const net = s.totalPnl - s.totalFees;
+  const shown = (v: string) => (pending ? "…" : v);
+  const tone = (ok: boolean, good: StatTone = "green", bad: StatTone = "red"): StatTone =>
+    pending ? "default" : ok ? good : bad;
+  const pfTone: StatTone =
+    pending || profitFactor == null
+      ? "default"
+      : profitFactor >= 1.5
+        ? "green"
+        : profitFactor >= 1
+          ? "amber"
+          : "red";
+
+  return (
+    <GlassCard className="mb-4 p-4">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <BarChart3 className="size-4 text-violet-500" />
+        <p className="text-xs font-medium text-slate-600">Overall Performance (live)</p>
+        <span className="ml-auto text-[10px] text-slate-400">
+          {pending ? "loading…" : `${s.closedCount} closed · all-time ledger`}
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7">
+        <Stat label="Trades" value={shown(String(s.closedCount))} />
+        <Stat
+          label="Win Rate"
+          value={shown(`${s.winRate.toFixed(1)}%`)}
+          color={tone(s.winRate >= 50)}
+        />
+        <Stat
+          label="Realized PnL"
+          value={shown(`${s.totalPnl >= 0 ? "+" : "−"}$${Math.abs(s.totalPnl).toFixed(2)}`)}
+          color={tone(s.totalPnl >= 0)}
+        />
+        <Stat
+          label="Profit Factor"
+          value={shown(
+            profitFactor == null ? "—" : profitFactor === Infinity ? "∞" : profitFactor.toFixed(2),
+          )}
+          color={pfTone}
+        />
+        <Stat
+          label="Avg R"
+          value={shown(`${s.avgR >= 0 ? "+" : ""}${s.avgR.toFixed(2)}`)}
+          color={tone(s.avgR >= 0)}
+        />
+        <Stat label="Est. Fees" value={shown(`$${s.totalFees.toFixed(2)}`)} color="slate" />
+        <Stat
+          label="Net (fees)"
+          value={shown(`${net >= 0 ? "+" : "−"}$${Math.abs(net).toFixed(2)}`)}
+          color={tone(net >= 0)}
+        />
+      </div>
+      <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
+        Net subtracts the estimated exchange fees only. Funding cost is not folded in: live closes record it only when
+        the close-side analytics backfill has filled it, so including it here would understate the cost.
+      </p>
+    </GlassCard>
   );
 }
 

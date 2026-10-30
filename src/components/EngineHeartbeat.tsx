@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import {
   HEARTBEAT_JOBS,
   formatHeartbeatAge,
+  formatHeartbeatDuration,
   heartbeatStatus,
 } from "@/lib/heartbeat";
 import { Activity, AlertTriangle } from "lucide-react";
@@ -26,7 +27,13 @@ import { Activity, AlertTriangle } from "lucide-react";
  * the same as "ok": a cron that has never fired is an older problem than one
  * that stopped.
  */
-type HeartbeatRow = { job: string; lastRunAt: number; runs: number };
+type HeartbeatRow = {
+  job: string;
+  lastRunAt: number;
+  runs: number;
+  /** Wall-clock of the last completed run; null/absent for jobs that don't stamp it. */
+  lastDurationMs?: number | null;
+};
 
 export function EngineHeartbeat({ className }: { className?: string }) {
   const rows = useQuery(api.heartbeat.list) as HeartbeatRow[] | undefined;
@@ -92,6 +99,9 @@ export function EngineHeartbeat({ className }: { className?: string }) {
               title={
                 `${job.job} · ${job.book} · every ${job.everyMin}m · flags after ${job.staleAfterMin}m` +
                 (row ? ` · fired ${row.runs}×` : " · never stamped") +
+                (row?.lastDurationMs != null
+                  ? ` · last run took ${formatHeartbeatDuration(row.lastDurationMs)}`
+                  : "") +
                 `. If it goes quiet: ${job.consequence}`
               }
               className={cn(
@@ -132,6 +142,11 @@ export function EngineHeartbeat({ className }: { className?: string }) {
                 )}
               >
                 {status === "never" ? "never" : age}
+                {/* Duration rides the same span so the row keeps its shape on a
+                    phone: no extra column to squeeze the label for. */}
+                {row?.lastDurationMs != null
+                  ? ` · ${formatHeartbeatDuration(row.lastDurationMs)}`
+                  : ""}
               </span>
             </div>
           );

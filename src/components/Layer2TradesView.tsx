@@ -4,7 +4,7 @@
  * I/O model (2026-09): this view never subscribes to the full layer2 book.
  *   - Header stats (Balance / Return / Closed / Win Rate) come from ONE
  *     precomputed `bookStats` doc, maintained server-side on every close.
- *   - The Closed Trades table is keyset-paginated server-side (20/page) via
+ *   - The Closed Trades table is keyset-paginated server-side (5/page) via
  *     Convex's opaque cursors over (book, status, entryTime).
  *   - Open positions stay on the small index-scoped open-only query.
  *   - Open PnL is a 5-min action poll that only runs with open positions.
@@ -38,7 +38,7 @@ import {
 import { Activity, ArrowUpRight, Brain, Clock, ListOrdered, Loader2, Square, Zap } from "lucide-react";
 
 const START_BALANCE = 150;
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 5;
 // Freshness bar must clear the L1 tick's ACTUAL cadence (2026-09-27): the
 // layer1 tick fires every 15 min (bar-aligned, measured 192 rows/48h), so an
 // 8-minute threshold flagged "data stale" for ~half of every cycle on a
@@ -405,7 +405,7 @@ export function Layer2TradesView() {
         ) : (
           <>
           <div className="hidden overflow-x-auto rounded-2xl border border-white/60 bg-white/30 backdrop-blur-xl md:block">
-            <table className="w-full border-separate border-spacing-0">
+            <table className="w-full min-w-[1000px] border-separate border-spacing-0">
               <FrostHead>
                 <Th>Coin</Th>
                 <Th>Side</Th>
@@ -589,7 +589,7 @@ export function Layer2TradesView() {
         ) : (
           <>
             <div className="hidden max-h-[28rem] overflow-x-auto overflow-y-auto rounded-xl border border-white/30 md:block">
-              <table className="w-full border-separate border-spacing-0">
+              <table className="w-full min-w-[1080px] border-separate border-spacing-0">
                 <FrostHead>
                   <Th>Coin</Th>
                   <Th>Side</Th>
@@ -729,7 +729,7 @@ export function Layer2TradesView() {
           </p>
         ) : (
           <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-white/30">
-            <table className="w-full border-separate border-spacing-0">
+            <table className="w-full min-w-[640px] border-separate border-spacing-0">
               <FrostHead>
                 <Th>Pair</Th>
                 <Th>Side</Th>

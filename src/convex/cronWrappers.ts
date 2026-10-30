@@ -29,10 +29,15 @@ import { v } from "convex/values";
 import { action, internalAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { manualCloseAck } from "../lib/live-math";
+import { timedTick } from "./tickTiming";
 
 export const liveEntryCron = internalAction({
   args: {},
-  handler: async (ctx): Promise<{ status: string; scanned: number; entries: number; results: string[] }> => {
+  // Duration rides the wrapper, not the body (2026-10-28): the handler has
+  // several early returns and a later refactor must not be able to silently
+  // stop the measurement. See convex/tickTiming.ts.
+  handler: async (ctx): Promise<{ status: string; scanned: number; entries: number; results: string[] }> =>
+    timedTick(ctx, "live-entry", async () => {
     // silent: this pass runs inline here — it must not stamp the dedicated
     // live-intent-reconcile heartbeat row (see liveReconcile.ts).
     //
@@ -88,13 +93,15 @@ export const liveEntryCron = internalAction({
       ...result,
       results: [...result.results, ...(brackets.results ?? [])],
     };
-  },
+    }),
 });
 
 /** live-exit: stamp liveness, then run the tick exactly as before. */
 export const liveExitCron = internalAction({
   args: {},
-  handler: async (ctx): Promise<{ status: string; checked: number; closed: number; results: string[] }> => {
+  // Same timing wrapper as live-entry above.
+  handler: async (ctx): Promise<{ status: string; checked: number; closed: number; results: string[] }> =>
+    timedTick(ctx, "live-exit", async () => {
     // Never allowed to break the tick: a heartbeat is observability.
     await ctx.runMutation(internal.heartbeat.record, { job: "live-exit" }).catch(() => {});
     // Resolve accepted-but-unsettled closes before the exit worker can issue
@@ -131,7 +138,7 @@ export const liveExitCron = internalAction({
       );
     }
     return { ...result, closed: landed, results };
-  },
+    }),
 });
 
 /**

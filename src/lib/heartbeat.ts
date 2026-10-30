@@ -212,9 +212,37 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     // unordered scan. No entry gate becomes more permissive.
     failOpen: false,
   },
+  // DOWN-BLOCK FORWARD TEST (2026-10-25). Neither job can change a trade — the
+  // record is read by one card and nothing else. They are registered anyway
+  // because their failure is the quiet kind: a dead capture leaves a card that
+  // says "no refusals recorded yet", and a dead resolver leaves "N open", and
+  // both read as a calm tape rather than as a broken job. For a forward test the
+  // silence IS the data loss, so it gets a clock.
+  {
+    job: "down-block-shadow-capture",
+    label: "DOWN-BLOCK refusal capture",
+    book: "paper",
+    everyMin: 20,
+    // 2.5 cadences: one missed fire is scheduler jitter, two is a stall.
+    staleAfterMin: 50,
+    consequence:
+      "the DOWN-BLOCK forward test stops collecting refusals — the record silently loses the days it exists for",
+    failOpen: false,
+  },
+  {
+    job: "down-block-shadow-resolve",
+    label: "DOWN-BLOCK forward settle",
+    book: "paper",
+    everyMin: 60,
+    staleAfterMin: 150,
+    consequence:
+      "refused setups never get an outcome — the record fills up with open rows and answers nothing",
+    failOpen: false,
+  },
 ];
 
 const BY_JOB = new Map(HEARTBEAT_JOBS.map((j) => [j.job, j]));
+
 
 export function heartbeatJob(job: string): HeartbeatJob | undefined {
   return BY_JOB.get(job);
@@ -244,6 +272,23 @@ export function heartbeatStatus(
   // Clock skew / a future stamp reads as fresh rather than alarming.
   if (age < 0) return "ok";
   return age > heartbeatStaleMs(job) ? "stale" : "ok";
+}
+
+/**
+ * "8.4s" · "1m 35s" — one decimal under a minute, whole seconds above it.
+ *
+ * This is a DURATION (how long a tick ran), not an age, so it is deliberately
+ * not formatHeartbeatAge: "1.4s" is information about cost, while "1s" would
+ * round the interesting part away. Missing/negative reads as a dash, never 0s.
+ */
+export function formatHeartbeatDuration(ms: number | undefined | null): string {
+  if (ms == null || !Number.isFinite(Number(ms)) || Number(ms) < 0) return "—";
+  const totalSecs = Number(ms) / 1000;
+  if (totalSecs < 60) return `${totalSecs.toFixed(1)}s`;
+  const secs = Math.round(totalSecs);
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  return rem === 0 ? `${mins}m` : `${mins}m ${String(rem).padStart(2, "0")}s`;
 }
 
 /** "45s" · "12m" · "3h 04m" · "2d 06h" — coarse on purpose (it's an age, not a clock). */

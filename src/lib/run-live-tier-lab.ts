@@ -6,7 +6,7 @@
  * closed, 12.0 days, 2026-09-13 -> 09-25, 32 coins. Books: layer2 433, proxy 40,
  * live 115. Outcome: +0.304R/trade, 48.2% win, PF 1.575, +176.9R net.
  *
- * WHAT IS MINED. The ledger's decision-time fields -- churn, book imbalance, OI,
+ * WHAT IS MINED. The ledger's decision-time fields -- book imbalance, OI,
  * spread, slippage, pair-vs-BTC, and the 4H EMA LEVELS the bot itself recorded
  * (htfEma20_4h / htfEma50_4h, 580/588 coverage) -- plus everything computable
  * from the klines that were CLOSED at the signal: distance to eight EMAs across
@@ -371,9 +371,9 @@ async function main(): Promise<void> {
       days: Number(spanDays.toFixed(1)), droppedForThinHistory: droppedByCoin, bookStats: allStats,
     },
     method: {
-      mined: "Ledger decision-time fields (churn, imbalance, OI, spread, slippage, pair-vs-BTC, and the bot's own htfEma20_4h/htfEma50_4h levels) plus kline-mined distance to 8 EMAs across 15m/1h/4h, 4 slopes, and 15m-vs-1h / 15m-vs-4h slope agreement.",
+      mined: "Ledger decision-time fields (imbalance, OI, spread, slippage, pair-vs-BTC, and the bot's own htfEma20_4h/htfEma50_4h levels) plus kline-mined distance to 8 EMAs across 15m/1h/4h, 4 slopes, and 15m-vs-1h / 15m-vs-4h slope agreement.",
       readAt: "signalTime exactly. The last 15m bar CLOSED when the bot decided. An earlier draft added 900_000ms, which selects the bar closing a quarter-hour AFTER the decision; that has been removed.",
-      excluded: "mfeR, maeR, mfeCaptureRatio, timeToMfe, timeToMae, trailPeakR, btcMoveDuringTrade, churn*AtExit, volDelta, shadowR, realizedR, reason. Blocked at import by assertCausalFeatureList().",
+      excluded: "mfeR, maeR, mfeCaptureRatio, timeToMfe, timeToMae, trailPeakR, btcMoveDuringTrade, volDelta, shadowR, realizedR, reason. Blocked at import by assertCausalFeatureList().",
       screening: `Train half only, |Fisher z| > sqrt(2*ln k) = ${barZ.toFixed(2)} over k=${trainScreen.length} screened. Feature selection is a fitted step, so running it on the full book would leak the test half into the feature set.`,
       fit: "Model is fit on the train half and grades only the test half. No test record influences a weight or a feature choice.",
       null: `A tier is a trade-count reduction, so it is priced against ${NULL_ARMS} random subsets of identical size from the SAME test half.`,

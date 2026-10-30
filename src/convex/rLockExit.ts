@@ -76,6 +76,7 @@
 
 import { action, internalAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
+import { timedTick } from "./tickTiming";
 import { toMexcSymbol } from "../lib/tracked-pairs";
 import { fetchAllTickers, fetchTickerPrice, fetchKlines } from "../lib/mexc/mexcFetchers";
 import {
@@ -306,6 +307,8 @@ async function priceMapFor(pairs: string[]): Promise<Map<string, number>> {
  */
 export const layer2ExitTick = action({
   args: {},
+  // Duration rides the wrapper so every early return is measured (2026-10-28;
+  // see convex/tickTiming.ts). The body is unchanged.
   handler: async (ctx): Promise<{
     status: string;
     checked: number;
@@ -313,7 +316,8 @@ export const layer2ExitTick = action({
     locked: number;
     peakAdvanced: number;
     results: string[];
-  }> => {
+  }> =>
+    timedTick(ctx, "layer2-exit-tick", async () => {
     // Heartbeat first (src/lib/heartbeat.ts) — recorded before the no-armed-
     // trades early return, so an idle book still shows a live clock.
     await ctx.runMutation(internal.heartbeat.record, { job: "layer2-exit-tick" }).catch(() => {});
@@ -490,7 +494,7 @@ export const layer2ExitTick = action({
       peakAdvanced,
       results: [...results, ...(base?.results ?? [])],
     };
-  },
+    }),
 });
 
 /**
@@ -517,6 +521,7 @@ export const layer2ExitTick = action({
  */
 export const liveRLockTick = internalAction({
   args: {},
+  // Same timing wrapper as layer2ExitTick above.
   handler: async (ctx): Promise<{
     status: string;
     checked: number;
@@ -524,7 +529,8 @@ export const liveRLockTick = internalAction({
     locked: number;
     peakAdvanced: number;
     results: string[];
-  }> => {
+  }> =>
+    timedTick(ctx, "live-rlock-tick", async () => {
     // Heartbeat first (src/lib/heartbeat.ts). This is the highest-value row on
     // the board: the exchange SL never moves, so a stalled ratchet means an
     // armed winner is silently still stopped at its original −1R.
@@ -868,5 +874,5 @@ export const liveRLockTick = internalAction({
       peakAdvanced,
       results,
     };
-  },
+    }),
 });

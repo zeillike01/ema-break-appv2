@@ -145,11 +145,11 @@ describe("the Convex deployment definition constructs eagerly", () => {
     await expect(import("../../convex/crons")).resolves.toBeTruthy();
   });
 
-  it("leaves the retired short book unscheduled and un-tracked", async () => {
-    // 2026-10-22: the short book was stopped, not deleted. Its modules and
-    // tables stay (see the registry test below), but nothing may schedule it:
-    // a resurrected registration would start writing `short` ledger rows that
-    // the 14-day prune does not cover (it is layer2-only).
+  it("keeps the DELETED short book out of every registry", async () => {
+    // 2026-10-29: the short book was deleted (modules, tables, panel, account
+    // queries). This test is the tripwire: if any piece is resurrected, its
+    // `short` ledger rows would have no account, no stats doc and no prune —
+    // a silent credit bug (see src/lib/books.ts).
     const previous = process.env.CRONS_ENABLED;
     process.env.CRONS_ENABLED = "1";
     vi.resetModules();
@@ -159,43 +159,27 @@ describe("the Convex deployment definition constructs eagerly", () => {
       for (const job of ["short-taker-volume", "short-entry-4h", "short-entry-15m"]) {
         expect(Object.keys(registrations), `still scheduled: ${job}`).not.toContain(job);
       }
-      const { heartbeatJob } = await import("../heartbeat");
-      for (const job of ["short-taker-volume", "short-entry-4h", "short-entry-15m"]) {
-        expect(heartbeatJob(job), `still tracked: ${job}`).toBeUndefined();
+      const books = await import("../books");
+      expect("SHORT_ENTRY_BOOK" in books).toBe(false);
+      expect(books.STATS_BOOKS).not.toContain("short");
+
+      const schema = await import("../../convex/schema");
+      const tables = Object.keys((schema.default as { tables: Record<string, unknown> }).tables);
+      for (const gone of ["shortTakerVolume", "shortEntryState"]) {
+        expect(tables, `table still declared: ${gone}`).not.toContain(gone);
       }
-      // The layer2 and live clocks must be untouched by the retirement.
+
+      const paper = await import("../../convex/paperTrading");
+      for (const gone of ["getShortStats", "ensureShortStats", "getShortAccount", "ensureShortEntryAccount"]) {
+        expect(paper, `paperTrading.${gone} still exists`).not.toHaveProperty(gone);
+      }
+      // The layer2 and live clocks must be untouched by the deletion.
       expect(registrations["layer2-strategy"]).toBeTruthy();
       expect(registrations["live-entry"]).toBeTruthy();
     } finally {
       if (previous === undefined) delete process.env.CRONS_ENABLED;
       else process.env.CRONS_ENABLED = previous;
       vi.resetModules();
-    }
-  });
-
-  it("keeps the short book inside the shared ledger registry", async () => {
-    // The failure this guards is SILENT (see src/lib/books.ts): a tag that is
-    // not in STATS_BOOKS gets no summary doc, so its P&L is credited to the
-    // balance but never appears in the header stats.
-    const { SHORT_ENTRY_BOOK, STATS_BOOKS } = await import("../books");
-    expect(STATS_BOOKS).toContain(SHORT_ENTRY_BOOK);
-    const paper = await import("../../convex/paperTrading");
-    for (const fn of [
-      "getShortStats",
-      "ensureShortStats",
-      "getShortAccount",
-      "ensureShortEntryAccount",
-    ]) {
-      expect(paper, `missing paperTrading.${fn}`).toHaveProperty(fn);
-    }
-    const driver = await import("../../convex/shortEntry");
-    for (const fn of [
-      "fourHourTick",
-      "fifteenMinTick",
-      "getEngineStates",
-      "getShortOpenPnl",
-    ]) {
-      expect(driver, `missing shortEntry.${fn}`).toHaveProperty(fn);
     }
   });
 });
