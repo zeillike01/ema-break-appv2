@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveConfig, resolvePaperConfig } from "../layer2-signal";
+import { DEFAULT_CONFIG, resolveConfig, resolvePaperConfig } from "../layer2-signal";
 
 /**
  * REGRESSION (2026-10-31). resolveConfig rebuilds the config from an explicit
@@ -44,5 +44,15 @@ describe("BTC regime gates survive config resolution", () => {
     });
     expect(cfg.btcRegimeEnabled).toBe(true);
     expect(cfg.btcRegimeDownBlock).toBe(true);
+  });
+
+  it("keeps every shipped DEFAULT_CONFIG key for a legacy/empty row", () => {
+    const resolved = resolveConfig({});
+    const missing = Object.keys(DEFAULT_CONFIG).filter(
+      (key) =>
+        !Object.prototype.hasOwnProperty.call(resolved, key) ||
+        Reflect.get(resolved, key) === undefined,
+    );
+    expect(missing).toEqual([]);
   });
 });
