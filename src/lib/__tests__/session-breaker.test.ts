@@ -7,6 +7,8 @@ import {
   sessionBreakerBlock,
   sessionBreakerDayKey,
   sessionBreakerReason,
+  sessionScanVerdict,
+  type SessionScanConfig,
   sessionWindowCarryOf,
   sessionWindowCutoff,
   statsWithCarry,
@@ -43,8 +45,8 @@ const bucket = (state: ReturnType<typeof computeSessionBreaker>, session: string
   state.buckets.find((b) => b.session === session && b.side === side);
 
 /**
- * The blocked buckets that actually hold closes — the grid always seeds all
- * ten session × side buckets, so the raw list includes zero-evidence ones too.
+ * The blocked buckets that actually hold closes, sorted — the grid seeds every
+ * session × side, so a raw list always includes the zero-evidence ones too.
  */
 const measuredBlocked = (state: ReturnType<typeof computeSessionBreaker>) =>
   state.blocked.filter((b) => b.trades > 0).map((b) => `${b.session}|${b.side}`);
@@ -124,8 +126,8 @@ describe("computeSessionBreaker — profitability verdict", () => {
   });
 
   it("refuses a bucket below the minimum trade count — unproven, not unprofitable", () => {
-    // Real money is not a licence to test a thin sample. It must be labelled
-    // as missing evidence, never as a loss.
+    // 2026-10-22 operator rule: live spends real money, so a thin sample is a
+    // refusal. It must be labelled as missing evidence, never as a loss.
     const state = computeSessionBreaker(
       Array.from({ length: 9 }, () => close("ny", "LONG", 1)),
       cfg(),
@@ -141,7 +143,7 @@ describe("computeSessionBreaker — profitability verdict", () => {
     );
   });
 
-  it("seeds the full session × side grid so a never-measured cohort cannot be traded", () => {
+  it("emits the full session × side grid so a never-measured cohort cannot be traded", () => {
     const state = computeSessionBreaker([], cfg(), NOW);
     expect(state.buckets).toHaveLength(10);
     expect(state.blocked).toHaveLength(10);
@@ -164,7 +166,20 @@ describe("computeSessionBreaker — profitability verdict", () => {
     expect(sessionBreakerReason(empty)).toBe(
       "session has too little evidence: ny SHORT 0 paper close(s) < 10",
     );
+    // And it refuses a live entry exactly like a losing bucket does.
     expect(sessionBreakerBlock(state, "ny", "SHORT")).toBeDefined();
+  });
+
+  it("keeps a proven-profitable bucket open while the unproven grid stays closed", () => {
+    const state = computeSessionBreaker(
+      Array.from({ length: 10 }, () => close("ny", "SHORT", 0.5)),
+      cfg(),
+      NOW,
+    );
+    const proven = bucket(state, "ny", "SHORT")!;
+    expect(proven.insufficient).toBe(false);
+    expect(proven.blocked).toBe(false);
+    expect(state.blocked).toHaveLength(9);
   });
 
   it("does not let one side condemn the other in the same session", () => {
@@ -178,6 +193,7 @@ describe("computeSessionBreaker — profitability verdict", () => {
     );
     expect(bucket(state, "asia", "SHORT")!.blocked).toBe(true);
     expect(bucket(state, "asia", "LONG")!.blocked).toBe(false);
+    expect(bucket(state, "asia", "LONG")!.insufficient).toBe(false);
   });
 
   it("honours a higher profit floor", () => {
@@ -199,11 +215,13 @@ describe("computeSessionBreaker — profitability verdict", () => {
     expect(measuredBlocked(state)).toEqual([]);
   });
 
-  it("ages closes out of the verdict window and falls back to unproven", () => {
+  it("re-arms by aging closes out of the window", () => {
     const recent = Array.from({ length: 10 }, () => close("late", "SHORT", -0.5, 1));
     expect(measuredBlocked(computeSessionBreaker(recent, cfg(), NOW))).toEqual(["late|SHORT"]);
 
     const old = Array.from({ length: 10 }, () => close("late", "SHORT", -0.5, 15 * 24));
+    // The losing closes age out; the bucket does not re-open — it falls back to
+    // unproven (0 closes), which the grid refuses too.
     const state = computeSessionBreaker(old, cfg(), NOW);
     expect(bucket(state, "late", "SHORT")!.trades).toBe(0);
     expect(bucket(state, "late", "SHORT")!.insufficient).toBe(true);
@@ -258,7 +276,7 @@ describe("sessionBreakerBlock", () => {
     expect(sessionBreakerBlock(state, "ny", "SHORT")?.insufficient).toBe(true);
   });
 
-  it("fails open only on a missing/empty snapshot or an unknown side", () => {
+  it("fails open on a missing/empty snapshot or an unknown side", () => {
     expect(sessionBreakerBlock(null, "late", "SHORT")).toBeUndefined();
     expect(sessionBreakerBlock({ blocked: [] }, "late", "SHORT")).toBeUndefined();
     expect(sessionBreakerBlock(state, "late", "ERROR")).toBeUndefined();
@@ -356,6 +374,82 @@ describe("bookBalanceWithCarry", () => {
 
   it("falls back to the plain ledger balance with no carry", () => {
     expect(bookBalanceWithCarry(150, 10)).toBeCloseTo(160, 9);
+  });
+});
+
+describe("sessionScanVerdict — whole-tick session prison (live only)", () => {
+  const scanCfg = (over: Partial<SessionScanConfig> = {}): SessionScanConfig => ({
+    allowLong: true,
+    allowShort: true,
+    longSessions: [],
+    shortSessions: [],
+    ...over,
+  });
+  const blockedBoth = {
+    blocked: [
+      { session: "london", side: "LONG" as const, trades: 12, wins: 4, sumR: -1.84, winRate: 1 / 3, blocked: true },
+      { session: "london", side: "SHORT" as const, trades: 33, wins: 12, sumR: -2.34, winRate: 36 / 100, blocked: true },
+    ],
+  };
+
+  it("skips only when BOTH sides are impossible", () => {
+    expect(sessionScanVerdict(scanCfg(), "london", blockedBoth).skip).toBe(true);
+    expect(sessionScanVerdict(scanCfg(), "asia", blockedBoth).skip).toBe(false);
+  });
+
+  it("names both vetoes in the summary line", () => {
+    const v = sessionScanVerdict(scanCfg(), "london", blockedBoth);
+    expect(v.longBlockedBy).toBe("session not profitable: london LONG -1.84R over 12 trades");
+    expect(v.shortBlockedBy).toBe("session not profitable: london SHORT -2.34R over 33 trades");
+    expect(v.reason).toContain("london");
+    expect(v.reason).toContain("LONG blocked");
+    expect(v.reason).toContain("SHORT blocked");
+  });
+
+  it("treats an unproven bucket as a refusal, without calling it a loss", () => {
+    const thinBoth = {
+      blocked: [
+        { session: "late", side: "LONG" as const, trades: 3, wins: 3, sumR: 4.49, winRate: 1, insufficient: true, minTrades: 10, blocked: true },
+        { session: "late", side: "SHORT" as const, trades: 17, wins: 6, sumR: -2.23, winRate: 6 / 17, blocked: true },
+      ],
+    };
+    const v = sessionScanVerdict(scanCfg(), "late", thinBoth);
+    expect(v.skip).toBe(true);
+    expect(v.longBlockedBy).toBe("session has too little evidence: late LONG 3 paper close(s) < 10");
+    expect(v.shortBlockedBy).toContain("session not profitable: late SHORT");
+  });
+
+  it("one blocked side is not a prison — the other side can still enter", () => {
+    const oneSide = { blocked: [blockedBoth.blocked[0]!] };
+    const v = sessionScanVerdict(scanCfg(), "london", oneSide);
+    expect(v.skip).toBe(false);
+    expect(v.longBlockedBy).not.toBeNull();
+    expect(v.shortBlockedBy).toBeNull();
+    expect(v.reason).toBe("");
+  });
+
+  it("both sides disabled in config is a prison with no breaker at all", () => {
+    const v = sessionScanVerdict(scanCfg({ allowLong: false, allowShort: false }), "ny", null);
+    expect(v.skip).toBe(true);
+    expect(v.longBlockedBy).toBe("long disabled");
+    expect(v.shortBlockedBy).toBe("short disabled");
+  });
+
+  it("an allowlist that excludes the session on both sides is a prison", () => {
+    const v = sessionScanVerdict(
+      scanCfg({ longSessions: ["asia"], shortSessions: ["ny"] }),
+      "london",
+      null,
+    );
+    expect(v.skip).toBe(true);
+    expect(v.longBlockedBy).toContain("london not in the long allowlist");
+    expect(v.shortBlockedBy).toContain("london not in the short allowlist");
+  });
+
+  it("fails OPEN on a missing snapshot (fail-open = run the scan)", () => {
+    expect(sessionScanVerdict(scanCfg(), "london", null).skip).toBe(false);
+    expect(sessionScanVerdict(scanCfg(), "london", undefined).skip).toBe(false);
+    expect(sessionScanVerdict(scanCfg(), "london", { blocked: [] }).skip).toBe(false);
   });
 });
 

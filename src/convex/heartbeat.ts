@@ -54,6 +54,33 @@ export const record = internalMutation({
 });
 
 /**
+ * Stamp how long the scan took, WITHOUT touching `runs` or `lastRunAt`.
+ *
+ * Called at the END of a tick, so it is deliberately not the recorder above:
+ * `record` means "the cron started" and must stay monotonic at the top of the
+ * handler (see this module's header). This is pure measurement — action compute
+ * is billed on wall-clock, so a tick's own duration is the only honest
+ * before/after for a cost change, and it must be visible somewhere a human
+ * reads. Best-effort: callers swallow failures.
+ *
+ * No row (a job whose recorder has not run yet) is a no-op, not an insert — a
+ * duration without a start time is not a heartbeat.
+ */
+export const recordDuration = internalMutation({
+  args: { job: v.string(), durationMs: v.number() },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("cronHeartbeats")
+      .withIndex("by_job", (q) => q.eq("job", args.job))
+      .first();
+    if (!existing) return null;
+    const ms = Math.max(0, Math.round(args.durationMs));
+    await ctx.db.patch(existing._id, { lastDurationMs: ms });
+    return ms;
+  },
+});
+
+/**
  * Every heartbeat row, newest first. The panel joins this against
  * HEARTBEAT_JOBS — a job with no row here means the tick has never run since
  * the table existed, which is reported as "never", not "ok".
@@ -63,7 +90,13 @@ export const list = query({
   handler: async (ctx) => {
     const rows = await ctx.db.query("cronHeartbeats").collect();
     return rows
-      .map((r) => ({ job: r.job, lastRunAt: r.lastRunAt, runs: r.runs }))
+      .map((r) => ({
+        job: r.job,
+        lastRunAt: r.lastRunAt,
+        runs: r.runs,
+        // null (not undefined) so the client renders "no reading" as a dash.
+        lastDurationMs: r.lastDurationMs ?? null,
+      }))
       .sort((a, b) => b.lastRunAt - a.lastRunAt);
   },
 });

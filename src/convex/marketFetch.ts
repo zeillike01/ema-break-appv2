@@ -48,6 +48,21 @@ export function relayKlines(
   return pacedRelay(() => ctx.runAction(internal.marketRelay.klines, { coin, interval, bars, endMs }));
 }
 
+/**
+ * Batched kline read (2026-10-28, action-compute opt): ONE relay action for a
+ * list of series instead of one action per series.
+ *
+ * Same fetcher, same pacer, same bar data — only the action boundary is
+ * shared, so this cannot change a signal. A failed series comes back as `null`
+ * at its index and the caller falls back to its per-pair read.
+ */
+export function relayKlinesBatch(
+  ctx: Pick<ActionCtx, "runAction">,
+  requests: { coin: string; interval: string; bars: number; endMs?: number }[],
+): Promise<(Kline[] | null)[]> {
+  return pacedRelay(() => ctx.runAction(internal.marketRelay.klinesBatch, { requests }));
+}
+
 export function relayTickerPrice(ctx: Pick<ActionCtx, "runAction">, coin: string): Promise<number> {
   return pacedRelay(() => ctx.runAction(internal.marketRelay.tickerPrice, { coin }));
 }

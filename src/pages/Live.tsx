@@ -21,9 +21,10 @@ import { GlassCard, GlassPanel } from "@/components/GlassPanel";
 import { ArchiveControls } from "@/components/ArchiveControls";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { EngineHeartbeat } from "@/components/EngineHeartbeat";
-import { CoinPriorityStrip } from "@/components/CoinPriorityStrip";
+import { CoinPriorityCard } from "@/components/CoinPriorityCard";
+import { DownBlockForwardCard } from "@/components/DownBlockForwardCard";
 import { LiveLedgerReset } from "@/components/LiveLedgerReset";
-import { LiveAdvancedView } from "@/components/LiveAdvancedView";
+import { LiveAdvancedView, LivePerformanceCard } from "@/components/LiveAdvancedView";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -70,6 +71,10 @@ import {
 const UI_DEFAULT_LEVERAGE = 20;
 const UI_DEFAULT_RISK_PCT = 1;
 const UI_DEFAULT_MAX_OPEN = 3;
+// Closed-trades table: 5 rows per page. The query below still returns one
+// bounded recent slice (≤100 rows) per open page — the pager only decides how
+// many of those stored rows are on screen at once.
+const CLOSED_PAGE_SIZE = 5;
 
 function StatTile({
   label,
@@ -127,6 +132,7 @@ export default function Live() {
   const [alsoDefaults, setAlsoDefaults] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [stopping, setStopping] = useState(false);
+  const [closedPage, setClosedPage] = useState(0);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const ensureStartedRef = useRef(false);
 
@@ -157,11 +163,20 @@ export default function Live() {
   // bounded recent slice. Use the aggregate count for win/loss math so the
   // headline never compares total wins with only the first 100 rows.
   const closed = stats?.closedCount ?? closedTrades.length;
-  const wins = stats?.wins ?? 0;
   const pnl = stats?.totalPnl ?? 0;
   const fees = stats?.totalFees ?? 0;
-  const winRate = stats && stats.closedCount > 0 ? stats.winRate : 0;
+  // No wins / win-rate locals here any more: they were only rendered by the
+  // account strip, which now duplicates nothing — the performance card at the
+  // top of the page owns the win rate (2026-10-28).
   const netStats = stats?.closedCount ?? closed;
+
+  // Closed-trades pager. The page index is clamped on every render (rather
+  // than in an effect) so a ledger that shrinks — a reset, a prune, or just a
+  // page refresh mid-view — can never strand the table on an empty page.
+  const closedPageCount = Math.max(1, Math.ceil(closedTrades.length / CLOSED_PAGE_SIZE));
+  const closedPageIdx = Math.min(closedPage, closedPageCount - 1);
+  const closedPageStart = closedPageIdx * CLOSED_PAGE_SIZE;
+  const closedPageRows = closedTrades.slice(closedPageStart, closedPageStart + CLOSED_PAGE_SIZE);
 
   const handleStart = async () => {
     setConfirmStart(false);
@@ -311,6 +326,11 @@ export default function Live() {
           subtitle="Real USDT futures orders · same Layer 2 bot as paper · runs in parallel"
         />
 
+        {/* ── Overall performance — deliberately OUTSIDE the "Advanced data"
+             toggle so it is visible the moment /live opens. Fed by the one
+             aggregate stats doc the header already reads, so it stays cheap. ── */}
+        <LivePerformanceCard stats={stats as any} loading={statsLoading} />
+
         {/* ── Command strip: status + arm/stop ── */}
         <GlassPanel className="mb-4 p-4 sm:p-5">
           <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
@@ -401,8 +421,12 @@ export default function Live() {
           </div>
         </GlassPanel>
 
-        {/* ── Account stats ── */}
-        <div className="mb-4 grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-6">
+        {/* ── Account strip ──
+             ONLY the values the performance card above does not carry. Wins /
+             losses, win rate, realized PnL and the fetched row count used to sit
+             here too — they printed the same numbers twice on one screen
+             (2026-10-28). The record now lives in one place: the card at the top. ── */}
+        <div className="mb-4 grid grid-cols-2 gap-2.5 lg:max-w-xl">
           <Stat
             label="Exchange equity"
             value={usd(balanceUsd)}
@@ -411,15 +435,6 @@ export default function Live() {
             icon={<Wallet className="size-3.5 text-sky-500" />}
           />
           <Stat label="Open positions" value={`${openTrades.length} / ${maxOpen}`} sub={`cap ${maxOpen} concurrent`} />
-          <Stat label="Closed (fetched)" value={closedTradesLoading ? "…" : closedTrades.length} sub={netStats !== closedTrades.length && !closedTradesLoading ? `${netStats} all-time` : undefined} />
-          <Stat label="Wins / Losses" value={statsLoading ? "…" : closed > 0 ? `${wins} / ${closed - wins}` : "—"} />
-          <Stat label="Win rate" value={statsLoading ? "…" : closed > 0 ? `${winRate.toFixed(0)}%` : "—"} />
-          <Stat
-            label="Realized PnL"
-            value={statsLoading ? "…" : pnl !== 0 ? signedUsd(pnl) : "$0.00"}
-            tone={pnl >= 0 ? "up" : pnl < 0 ? "down" : "flat"}
-            sub={fees > 0 ? `est. fees ${signedUsd(fees)}` : undefined}
-          />
         </div>
 
         {/* ── Risk settings ── */}
@@ -640,7 +655,16 @@ export default function Live() {
               : "Live ledger starts empty until the first real trade closes"
           }
           className="mb-4"
-          action={<ArchiveControls book="live" />}
+          action={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {closedTrades.length > 0 && (
+                <span className="text-[10px] text-slate-400">
+                  {closedPageStart + 1}–{closedPageStart + closedPageRows.length} of {closedTrades.length}
+                </span>
+              )}
+              <ArchiveControls book="live" />
+            </div>
+          }
         >
           {closedTradesLoading ? (
             <p className="flex items-center justify-center gap-2 py-10 text-xs text-slate-400">
@@ -653,7 +677,7 @@ export default function Live() {
           ) : (
             <>
               <div className="space-y-2 md:hidden">
-                {closedTrades.map((t: any) => {
+                {closedPageRows.map((t: any) => {
                   const isWin = (t.pnlUsd ?? 0) > 0;
                   return (
                     <div key={t._id} className="rounded-xl border border-white/50 bg-white/35 p-3">
@@ -695,7 +719,7 @@ export default function Live() {
                   <Th>Closed (PHT)</Th>
                 </FrostHead>
                 <tbody>
-                  {closedTrades.map((t: any, i: number) => {
+                  {closedPageRows.map((t: any, i: number) => {
                     const isWin = (t.pnlUsd ?? 0) > 0;
                     return (
                       <tr key={t._id} className={cn(i % 2 === 1 && "bg-white/20", "transition-colors hover:bg-white/40")}>
@@ -733,6 +757,29 @@ export default function Live() {
                 </tbody>
               </table>
               </div>
+              {closedPageCount > 1 && (
+                <div className="mt-3 flex items-center justify-center gap-1.5">
+                  <PagerBtn onClick={() => setClosedPage(0)} disabled={closedPageIdx === 0} label="«" />
+                  <PagerBtn
+                    onClick={() => setClosedPage(Math.max(0, closedPageIdx - 1))}
+                    disabled={closedPageIdx === 0}
+                    label="‹ Prev"
+                  />
+                  <span className="px-2 text-[11px] font-medium text-slate-500 tabular-nums">
+                    {closedPageIdx + 1} / {closedPageCount}
+                  </span>
+                  <PagerBtn
+                    onClick={() => setClosedPage(Math.min(closedPageCount - 1, closedPageIdx + 1))}
+                    disabled={closedPageIdx >= closedPageCount - 1}
+                    label="Next ›"
+                  />
+                  <PagerBtn
+                    onClick={() => setClosedPage(closedPageCount - 1)}
+                    disabled={closedPageIdx >= closedPageCount - 1}
+                    label="»"
+                  />
+                </div>
+              )}
             </>
           )}
         </GlassCard>
@@ -755,7 +802,7 @@ export default function Live() {
             </span>
             <p className="text-sm font-semibold tracking-tight text-slate-800">Advanced data (live)</p>
             <span className="ml-auto hidden sm:block text-[10px] text-slate-400">
-              Session × direction · worst trades · per-pair — same analytics as paper
+              Session · per-pair · exit-reason analytics
             </span>
             <Button
               size="sm"
@@ -835,16 +882,30 @@ export default function Live() {
             </div>
           </div>
 
-          {/* Coin priority — the paper-measured ranking that ORDERS this
-              book's scan (profitable coins first). Read-only: it never blocks. */}
-          <CoinPriorityStrip />
-
           {/* Cron liveness — every gate in this stack fails OPEN on missing
               data, so a stalled tick is invisible in the results above. */}
           <InlineErrorBoundary label="Engine heartbeat">
             <EngineHeartbeat />
           </InlineErrorBoundary>
         </GlassPanel>
+
+        {/* Coin priority — the paper-measured ranking that ORDERS this book's
+            scan (profitable coins first) and blocks the losing tier while the
+            LIVE row's block switch is armed. */}
+        <div className="mb-4">
+          <InlineErrorBoundary label="Coin priority">
+            <CoinPriorityCard />
+          </InlineErrorBoundary>
+        </div>
+
+        {/* DOWN-BLOCK forward test — what the BTC 4h macro veto refused, priced
+            with a fixed bracket from the moment recording started. Record only:
+            no gate, size or entry reads it. */}
+        <div className="mb-4">
+          <InlineErrorBoundary label="DOWN-BLOCK forward test">
+            <DownBlockForwardCard />
+          </InlineErrorBoundary>
+        </div>
 
         {/* ── Parity notes ── */}
         <GlassPanel className="p-4">
@@ -917,6 +978,26 @@ export default function Live() {
         </AlertDialogContent>
       </AlertDialog>
     </main>
+  );
+}
+
+function PagerBtn({
+  onClick,
+  disabled,
+  label,
+}: {
+  onClick: () => void;
+  disabled: boolean;
+  label: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className="rounded-lg border border-white/50 bg-white/40 px-2.5 py-1 text-[11px] font-medium text-slate-500 backdrop-blur-sm transition-colors hover:bg-white/70 disabled:opacity-40"
+    >
+      {label}
+    </button>
   );
 }
 

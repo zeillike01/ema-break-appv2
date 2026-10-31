@@ -15,7 +15,7 @@
  *         gate chain, which is what "why did the advisors allow it" means.
  *
  * WHY THE JOIN MATTERS. The core export cannot answer "what did the advisors
- * say" because ubiAtDecision / lockstep* / shadowH4* are on 56 of 426 layer2
+ * say" because shadowH4* fields are on 56 of 426 layer2
  * rows. The signals table carries those on EVERY decision row. Joining on
  * (pair, side, signal bar) gives the full decision state for every trade.
  *
@@ -56,8 +56,7 @@ type Signal = {
   spreadPct: number; atrPct: number;
   entered: boolean; signalBarClose?: number; veto?: string;
   shadowTags?: string[]; shadowH4RangePct?: number; shadowH4VolLog2?: number;
-  shadowRsi7?: number; ubiAtDecision?: number;
-  lockstepAtDecision?: number; lockstep3hAtDecision?: number;
+  shadowRsi7?: number;
 };
 
 const f2 = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : "-");

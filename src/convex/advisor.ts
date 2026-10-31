@@ -210,6 +210,33 @@ export function advisorConfigFrom(config: any) {
       typeof config?.advisorWeakWeight === "number"
         ? config.advisorWeakWeight
         : 0.5,
+    // Per-family switches (2026-10-23): one panel button per vote family.
+    // Unset = ON, so a row written before these knobs existed resolves to the
+    // shipped detector unchanged. Forwarded to BOTH ticks (4H and 1H).
+    advisorMomDivEnabled:
+      typeof config?.advisorMomDivEnabled === "boolean"
+        ? config.advisorMomDivEnabled
+        : true,
+    advisorObvEnabled:
+      typeof config?.advisorObvEnabled === "boolean"
+        ? config.advisorObvEnabled
+        : true,
+    advisorAdEnabled:
+      typeof config?.advisorAdEnabled === "boolean"
+        ? config.advisorAdEnabled
+        : true,
+    advisorCmfEnabled:
+      typeof config?.advisorCmfEnabled === "boolean"
+        ? config.advisorCmfEnabled
+        : true,
+    advisorVwapEnabled:
+      typeof config?.advisorVwapEnabled === "boolean"
+        ? config.advisorVwapEnabled
+        : true,
+    advisorThinZoneEnabled:
+      typeof config?.advisorThinZoneEnabled === "boolean"
+        ? config.advisorThinZoneEnabled
+        : true,
     // MACD family (2026-09-10): enabled + normal weight (1) by default —
     // the lab's measured best integration for the 6/14/10 proposal.
     advisorMacdEnabled:
@@ -526,6 +553,15 @@ export const advisorTick = action({
             advisorRsiExtreme: rsiExtreme,
             advisorStrongWeight: strongWeight,
             advisorWeakWeight: weakWeight,
+            // Per-family switches (2026-10-23): MUST be forwarded explicitly —
+            // this call passes a hand-built subset, so an omitted knob silently
+            // falls back to the module default and the panel button does nothing.
+            advisorMomDivEnabled: cfg.advisorMomDivEnabled,
+            advisorObvEnabled: cfg.advisorObvEnabled,
+            advisorAdEnabled: cfg.advisorAdEnabled,
+            advisorCmfEnabled: cfg.advisorCmfEnabled,
+            advisorVwapEnabled: cfg.advisorVwapEnabled,
+            advisorThinZoneEnabled: cfg.advisorThinZoneEnabled,
             advisorMacdEnabled: cfg.advisorMacdEnabled,
             // 1H layer (2026-09-12): the weight is baked into the stored vote
             // counts at tick time, so the hourly tick must read the 1H-only

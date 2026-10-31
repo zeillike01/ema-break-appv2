@@ -13,7 +13,6 @@ import {
   TrendingUp,
   TrendingDown,
   Clock,
-  Flame,
   Target,
   Shield,
   Zap,
@@ -21,22 +20,20 @@ import {
   Loader2,
 } from "lucide-react";
 
-const phtOf = (ms: number) =>
-  new Intl.DateTimeFormat("en-PH", {
-    timeZone: "Asia/Manila",
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(new Date(ms));
-
 function avg(vals: number[]) {
   return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
 }
 function sum(vals: number[]) {
   return vals.reduce((a, b) => a + b, 0);
 }
+
+/** `+$12.34` / `−$5.67` — the signed-USD shape the other cards use. */
+const signedUsd = (v: number) =>
+  `${v >= 0 ? "+" : "−"}$${Math.abs(v).toFixed(2)}`;
+
+/** Side PnL tint: green only when that side actually made money (flat is not a win). */
+const sidePnlTone = (pnl: number, trades: number) =>
+  trades === 0 ? "text-slate-400" : pnl > 0 ? "text-emerald-600" : "text-rose-600";
 
 interface TradeRow {
   _id: string;
@@ -71,10 +68,6 @@ interface TradeRow {
   durationBucket: string;
   entryTime: number;
   dayOfWeek: number;
-  // Depth churn at entry (2026-09-16 gauge) — absent on pre-gauge trades
-  churnPctAtEntry?: number;
-  churnRatioAtEntry?: number;
-  churnTradedUsdAtEntry?: number;
 }
 
 export function Layer2DataPanel({
@@ -100,10 +93,11 @@ export function Layer2DataPanel({
   const data = useMemo(() => {
     if (closed.length === 0) return null;
 
-    // Shared book analytics (session × direction, worst cells, top losers,
-    // per-session/per-side/per-reason, totals) — one source shared with the
-    // live panel so the two books can never drift. Win definition is
-    // (pnlUsd ?? 0) > 0, matching bookStats/liveStats and the mining export.
+    // Shared book analytics (per-session/per-side/per-reason, totals) — one
+    // source shared with the live panel so the two books can never drift. Win
+    // definition is (pnlUsd ?? 0) > 0, matching bookStats/liveStats and the
+    // mining export. The worst-cell / top-loser lists this aggregator also
+    // returns are rendered by the live panel only.
     const agg = summarizeBook(closed as any);
     if (!agg) return null;
     const totalPnl = agg.totalPnl;
@@ -143,6 +137,10 @@ export function Layer2DataPanel({
     const perSession = agg.perSession.map((s) => ({
       session: s.key,
       trades: s.trades,
+      longs: s.longs,
+      shorts: s.shorts,
+      longPnl: s.longPnl,
+      shortPnl: s.shortPnl,
       wins: s.wins,
       winRate: s.winRate,
       pnl: s.pnl,
@@ -175,13 +173,6 @@ export function Layer2DataPanel({
       winRate: r.winRate,
     }));
 
-    // Session × direction cross-tab — surfaces losing cells that hide inside
-    // profitable sessions. Worst first (any sign).
-    const perSessionDirection = agg.perSessionDirection;
-    const worstSessionDir = agg.worstCells;
-    // Keep the full row type for the worst-trades table below.
-    const worstTrades = agg.worstTrades as unknown as TradeRow[];
-
     // Duration bucket breakdown
     const durMap = new Map<string, TradeRow[]>();
     for (const t of closed) {
@@ -190,61 +181,6 @@ export function Layer2DataPanel({
       arr.push(t);
       durMap.set(d, arr);
     }
-    // DEPTH CHURN cohorts (2026-09-16): entries grouped by the cancel-to-
-    // trade stress gauge reading stamped at entry. churnRatio ≈1 = the
-    // visible book exists to trade; ≫1 = book exists to be seen (quote
-    // flicker / spoof-style repainting). Bands calibrate as the journal
-    // fills; "no reading" = pre-gauge trades or pairs without two
-    // consecutive L1 snapshots yet.
-    const churnBands: {
-      label: string;
-      hint: string;
-      test: (t: TradeRow) => boolean;
-    }[] = [
-      {
-        label: "Calm",
-        hint: "ratio < 2",
-        test: (t) => (t.churnRatioAtEntry ?? Infinity) < 2,
-      },
-      {
-        label: "Normal",
-        hint: "2 ≤ ratio < 5",
-        test: (t) => {
-          const r = t.churnRatioAtEntry;
-          return r != null && r >= 2 && r < 5;
-        },
-      },
-      {
-        label: "Elevated",
-        hint: "5 ≤ ratio < 15",
-        test: (t) => {
-          const r = t.churnRatioAtEntry;
-          return r != null && r >= 5 && r < 15;
-        },
-      },
-      {
-        label: "Theater",
-        hint: "ratio ≥ 15",
-        test: (t) => (t.churnRatioAtEntry ?? -1) >= 15,
-      },
-    ];
-    const perChurn = churnBands.map((b) => {
-      const ts = closed.filter((t) => t.churnRatioAtEntry != null && b.test(t));
-      const w = ts.filter((t) => (t.pnlUsd ?? 0) > 0).length;
-      return {
-        label: b.label,
-        hint: b.hint,
-        count: ts.length,
-        winRate: ts.length ? (w / ts.length) * 100 : 0,
-        pnl: sum(ts.map((t) => t.pnlUsd)),
-        avgR: avg(ts.map((t) => t.realizedR)),
-        avgChurnPct: avg(ts.map((t) => t.churnPctAtEntry ?? 0)),
-      };
-    });
-    const churnCoverage = closed.filter(
-      (t) => t.churnRatioAtEntry != null,
-    ).length;
-
     const perDuration = [...durMap.entries()].map(([bucket, ts]) => ({
       bucket,
       count: ts.length,
@@ -307,9 +243,6 @@ export function Layer2DataPanel({
       shorts: sideStats(shorts, agg.shorts),
       perReason,
       perDuration,
-      perSessionDirection,
-      worstSessionDir,
-      worstTrades,
       highScore: {
         count: highScore.length,
         winRate: highScore.length
@@ -335,10 +268,8 @@ export function Layer2DataPanel({
         fees: hasFees,
         funding: hasFunding,
         btc: hasBtc,
-        churn: churnCoverage,
         total: closed.length,
       },
-      perChurn,
     };
   }, [closed]);
 
@@ -374,7 +305,7 @@ export function Layer2DataPanel({
             Overall Performance
           </p>
         </div>
-        <div className="grid grid-cols-4 md:grid-cols-8 gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-8">
           <Stat label="Trades" value={`${data.total}`} />
           <Stat
             label="Win Rate"
@@ -439,7 +370,7 @@ export function Layer2DataPanel({
             Trade Quality (MFE / MAE / Capture)
           </p>
         </div>
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Stat
             label="Avg MFE"
             value={`${data.avgMfe.toFixed(2)}R`}
@@ -514,7 +445,7 @@ export function Layer2DataPanel({
               Score Correlation
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-lg bg-violet-50/50 border border-violet-200/40 px-3 py-2">
               <p className="text-[9px] text-violet-500 uppercase mb-1">
                 High Score (&gt;20)
@@ -556,11 +487,17 @@ export function Layer2DataPanel({
           </p>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
+          <table className="w-full min-w-[520px] text-[11px]">
             <thead>
               <tr className="text-slate-400 text-left border-b border-white/30">
                 <th className="pb-1 pr-2">Session</th>
                 <th className="pb-1 pr-2">Trades</th>
+                <th className="pb-1 pr-2" title="long trades · realized long PnL">
+                  Long
+                </th>
+                <th className="pb-1 pr-2" title="short trades · realized short PnL">
+                  Short
+                </th>
                 <th className="pb-1 pr-2">Win Rate</th>
                 <th className="pb-1 pr-2">PnL</th>
                 <th className="pb-1">Avg R</th>
@@ -573,6 +510,18 @@ export function Layer2DataPanel({
                     {s.session}
                   </td>
                   <td className="py-1 pr-2">{s.trades}</td>
+                  <td className="py-1 pr-2 whitespace-nowrap">
+                    <span className="text-slate-600">{s.longs}</span>
+                    <span className={cn("ml-1 text-[10px] font-medium", sidePnlTone(s.longPnl, s.longs))}>
+                      {s.longs > 0 ? signedUsd(s.longPnl) : "—"}
+                    </span>
+                  </td>
+                  <td className="py-1 pr-2 whitespace-nowrap">
+                    <span className="text-slate-600">{s.shorts}</span>
+                    <span className={cn("ml-1 text-[10px] font-medium", sidePnlTone(s.shortPnl, s.shorts))}>
+                      {s.shorts > 0 ? signedUsd(s.shortPnl) : "—"}
+                    </span>
+                  </td>
                   <td className="py-1 pr-2">
                     <span
                       className={cn(
@@ -586,10 +535,10 @@ export function Layer2DataPanel({
                   <td
                     className={cn(
                       "py-1 pr-2 font-medium",
-                      s.pnl >= 0 ? "text-emerald-600" : "text-red-500",
+                      s.pnl >= 0 ? "text-emerald-600" : "text-rose-600",
                     )}
                   >
-                    {s.pnl >= 0 ? "+" : ""}${s.pnl.toFixed(2)}
+                    {signedUsd(s.pnl)}
                   </td>
                   <td className="py-1">
                     <span
@@ -609,144 +558,6 @@ export function Layer2DataPanel({
         </div>
       </GlassCard>
 
-      {/* ── Worst Session × Direction ── */}
-      <GlassCard className="p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <Flame className="size-4 text-red-500" />
-          <p className="text-xs font-medium text-slate-600">
-            Worst Performer — Session × Direction
-          </p>
-        </div>
-        {data.worstSessionDir.length > 0 ? (
-          <>
-            <p className="text-[11px] text-slate-500 mb-2">
-              The cells below lose money — every other session × side cell is
-              net positive. Worst first.
-            </p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-[11px]">
-                <thead>
-                  <tr className="text-slate-400 text-left border-b border-white/30">
-                    <th className="pb-1 pr-2">Session</th>
-                    <th className="pb-1 pr-2">Side</th>
-                    <th className="pb-1 pr-2">Trades</th>
-                    <th className="pb-1 pr-2">Win Rate</th>
-                    <th className="pb-1 pr-2">PnL</th>
-                    <th className="pb-1">Avg R</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.worstSessionDir.map((c, i) => (
-                    <tr
-                      key={c.session + c.side}
-                      className={
-                        "border-b border-white/20" +
-                        (i === 0 ? " bg-red-50/60" : "")
-                      }
-                    >
-                      <td className="py-1 pr-2 font-medium text-slate-700 capitalize">
-                        {c.session}
-                      </td>
-                      <td className="py-1 pr-2">
-                        <span
-                          className={cn(
-                            "rounded px-1.5 py-0.5 text-[10px] font-bold",
-                            c.side === "LONG"
-                              ? "bg-emerald-100 text-emerald-700"
-                              : "bg-rose-100 text-rose-700",
-                          )}
-                        >
-                          {c.side}
-                        </span>
-                      </td>
-                      <td className="py-1 pr-2">{c.trades}</td>
-                      <td className="py-1 pr-2 font-medium text-red-500">
-                        {c.winRate.toFixed(0)}%
-                      </td>
-                      <td className="py-1 pr-2 font-bold text-red-600">
-                        {c.pnl >= 0 ? "+" : "−"}${Math.abs(c.pnl).toFixed(2)}
-                      </td>
-                      <td className="py-1 font-medium text-red-500">
-                        {c.avgR.toFixed(2)}R
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        ) : (
-          <p className="text-[11px] text-emerald-600">
-            No session × side cell is net-negative — the worst cell is{" "}
-            <span className="font-semibold capitalize">
-              {data.perSessionDirection[0]?.session}{" "}
-              {data.perSessionDirection[0]?.side}
-            </span>{" "}
-            at {data.perSessionDirection[0]?.pnl >= 0 ? "+" : "−"}$
-            {Math.abs(data.perSessionDirection[0]?.pnl ?? 0).toFixed(2)}.
-          </p>
-        )}
-      </GlassCard>
-
-      {/* ── Worst Trades ── */}
-      <GlassCard className="p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <TrendingDown className="size-4 text-rose-500" />
-          <p className="text-xs font-medium text-slate-600">
-            Worst Trades — Top {data.worstTrades.length} Losers
-          </p>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
-            <thead>
-              <tr className="text-slate-400 text-left border-b border-white/30">
-                <th className="pb-1 pr-2">Coin</th>
-                <th className="pb-1 pr-2">Side</th>
-                <th className="pb-1 pr-2">Session</th>
-                <th className="pb-1 pr-2">R</th>
-                <th className="pb-1 pr-2">PnL</th>
-                <th className="pb-1 pr-2">Entry (PHT)</th>
-                <th className="pb-1">Exit</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.worstTrades.map((t) => (
-                <tr key={String(t._id)} className="border-b border-white/20">
-                  <td className="py-1 pr-2 font-semibold text-slate-700">
-                    {t.coin}
-                  </td>
-                  <td className="py-1 pr-2">
-                    <span
-                      className={cn(
-                        "rounded px-1.5 py-0.5 text-[10px] font-bold",
-                        t.type === "LONG"
-                          ? "bg-emerald-100 text-emerald-700"
-                          : "bg-rose-100 text-rose-700",
-                      )}
-                    >
-                      {t.type}
-                    </span>
-                  </td>
-                  <td className="py-1 pr-2 text-slate-500 capitalize">
-                    {t.session || "?"}
-                  </td>
-                  <td className="py-1 pr-2 font-medium text-red-500">
-                    {(t.realizedR ?? 0).toFixed(2)}R
-                  </td>
-                  <td className="py-1 pr-2 font-bold text-red-600">
-                    −${Math.abs(t.pnlUsd).toFixed(2)}
-                  </td>
-                  <td className="py-1 pr-2 text-slate-500">
-                    {phtOf(t.entryTime)}
-                  </td>
-                  <td className="py-1 text-slate-500">{t.reason || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </GlassCard>
-
       {/* ── Per-Pair Performance ── */}
       <GlassCard className="p-4">
         <div className="flex items-center gap-2 mb-3">
@@ -756,7 +567,7 @@ export function Layer2DataPanel({
           </p>
         </div>
         <div className="overflow-x-auto max-h-72 overflow-y-auto">
-          <table className="w-full text-[11px]">
+          <table className="w-full min-w-[720px] text-[11px]">
             <thead>
               <tr className="text-slate-400 text-left sticky top-0 bg-white/70 backdrop-blur border-b border-white/30">
                 <th className="pb-1 pr-2">Pair</th>
@@ -835,7 +646,7 @@ export function Layer2DataPanel({
             Exit Reason Breakdown
           </p>
         </div>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {data.perReason.map((r) => (
             <div
               key={r.reason}
@@ -869,7 +680,7 @@ export function Layer2DataPanel({
           <p className="text-xs font-medium text-slate-600 mb-2">
             Duration Distribution
           </p>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {data.perDuration.map((d) => (
               <div
                 key={d.bucket}
@@ -891,88 +702,12 @@ export function Layer2DataPanel({
         </GlassCard>
       )}
 
-      {/* ── Depth Churn at Entry ── */}
-      <GlassCard className="p-4">
-        <div className="flex items-center gap-2 mb-1">
-          <Flame className="size-4 text-amber-500" />
-          <p className="text-xs font-medium text-slate-600">
-            Depth Churn at Entry
-          </p>
-        </div>
-        <p className="text-[10px] text-slate-400 mb-3">
-          Cancel-to-trade stress gauge on the visible book. Low ratio = book
-          exists to trade; high ratio = book exists to be seen (quote flicker /
-          spoof-style repainting).
-        </p>
-        <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
-            <thead>
-              <tr className="text-slate-400 text-left border-b border-white/30">
-                <th className="pb-1 pr-2">Book State</th>
-                <th className="pb-1 pr-2">Trades</th>
-                <th className="pb-1 pr-2">Win Rate</th>
-                <th className="pb-1 pr-2">PnL</th>
-                <th className="pb-1 pr-2">Avg R</th>
-                <th className="pb-1">Avg Churn</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.perChurn.map((c) => (
-                <tr key={c.label} className="border-b border-white/20">
-                  <td className="py-1 pr-2">
-                    <span className="font-semibold text-slate-700">
-                      {c.label}
-                    </span>
-                    <span className="ml-1 text-slate-400">({c.hint})</span>
-                  </td>
-                  <td className="py-1 pr-2 text-slate-600">{c.count}</td>
-                  <td className="py-1 pr-2 text-slate-600">
-                    {c.count ? `${c.winRate.toFixed(0)}%` : "—"}
-                  </td>
-                  <td
-                    className={cn(
-                      "py-1 pr-2 font-medium",
-                      c.count === 0
-                        ? "text-slate-400"
-                        : c.pnl >= 0
-                          ? "text-emerald-600"
-                          : "text-red-500",
-                    )}
-                  >
-                    {c.count === 0
-                      ? "—"
-                      : `${c.pnl >= 0 ? "+" : "−"}$${Math.abs(c.pnl).toFixed(2)}`}
-                  </td>
-                  <td
-                    className={cn(
-                      "py-1 pr-2",
-                      c.count === 0
-                        ? "text-slate-400"
-                        : c.avgR >= 0
-                          ? "text-emerald-600"
-                          : "text-red-500",
-                    )}
-                  >
-                    {c.count === 0
-                      ? "—"
-                      : `${c.avgR >= 0 ? "+" : ""}${c.avgR.toFixed(2)}R`}
-                  </td>
-                  <td className="py-1 text-slate-500">
-                    {c.count ? `${(c.avgChurnPct * 100).toFixed(0)}%` : "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </GlassCard>
-
       {/* ── Enrichment Coverage ── */}
       <GlassCard className="p-4">
         <p className="text-xs font-medium text-slate-600 mb-2">
           Enrichment Data Coverage
         </p>
-        <div className="grid grid-cols-5 gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <CoverageBar
             label="MFE/MAE"
             have={data.enrichmentCoverage.mfe}
@@ -991,11 +726,6 @@ export function Layer2DataPanel({
           <CoverageBar
             label="BTC Move"
             have={data.enrichmentCoverage.btc}
-            total={data.enrichmentCoverage.total}
-          />
-          <CoverageBar
-            label="Churn"
-            have={data.enrichmentCoverage.churn}
             total={data.enrichmentCoverage.total}
           />
         </div>

@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { resolveConfig, resolvePaperConfig } from "../layer2-signal";
+
+// resolveConfig is an explicit ALLOWLIST. The failure mode these lock is not a
+// wrong value but a MISSING one: an engine reads `(cfg as any).knob`, gets
+// undefined, and the gate silently never fires. That is exactly what happened
+// to btcRegimeDownBlock/btcRegimeLongSlopeMin until 2026-10-25.
+describe("resolveConfig — BTC regime knobs", () => {
+  it("passes stored regime values through instead of dropping them", () => {
+    const cfg = resolveConfig({
+      btcRegimeEnabled: true,
+      btcRegimeDownBlock: true,
+      btcRegimeLongSlopeMin: 1,
+    });
+    expect(cfg.btcRegimeEnabled).toBe(true);
+    expect(cfg.btcRegimeDownBlock).toBe(true);
+    expect(cfg.btcRegimeLongSlopeMin).toBe(1);
+  });
+
+  it("honours a stored false (the operator can turn the down-block off)", () => {
+    expect(resolveConfig({ btcRegimeDownBlock: false }).btcRegimeDownBlock).toBe(false);
+    expect(resolveConfig({ btcRegimeEnabled: false }).btcRegimeEnabled).toBe(false);
+  });
+
+  it("defaults: side gate on, down-block off, long-slope floor off", () => {
+    const cfg = resolveConfig(null);
+    expect(cfg.btcRegimeEnabled).toBe(true);
+    expect(cfg.btcRegimeDownBlock).toBe(false);
+    expect(cfg.btcRegimeLongSlopeMin).toBe(0);
+  });
+
+  it("carries htfTf, validated — a stored '1h' is no longer silently '4h'", () => {
+    expect(resolveConfig({ htfTf: "1h" }).htfTf).toBe("1h");
+    expect(resolveConfig({ htfTf: "4h" }).htfTf).toBe("4h");
+    expect(resolveConfig({ htfTf: "2h" as any }).htfTf).toBe("4h");
+    expect(resolveConfig(null).htfTf).toBe("4h");
+  });
+
+  it("the paper resolver keeps them (it is the allowlist plus the funding override)", () => {
+    const cfg = resolvePaperConfig({ btcRegimeDownBlock: true, btcRegimeLongSlopeMin: 1 });
+    expect(cfg.btcRegimeDownBlock).toBe(true);
+    expect(cfg.btcRegimeLongSlopeMin).toBe(1);
+    expect(cfg.fundingMode).toBe("off");
+  });
+
+  it("never returns undefined for a knob the engines read", () => {
+    const cfg = resolveConfig({}) as any;
+    for (const key of ["btcRegimeEnabled", "btcRegimeDownBlock", "btcRegimeLongSlopeMin", "htfTf"]) {
+      expect(cfg[key], key).not.toBeUndefined();
+    }
+  });
+});

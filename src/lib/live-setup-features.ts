@@ -5,11 +5,11 @@
  * more than enough to overfit 581 trades, so this module does two things:
  *
  *   1. CLASSIFIES. Everything the bot already measured AT the decision is
- *      causal: atrPctAtEntry, bidAskImbalance, churnPctAtEntry,
- *      churnRatioAtEntry, oiAtEntry, pairVsBtc1h, btcChange1h, btcTrendAtEntry,
+ *      causal: atrPctAtEntry, bidAskImbalance, oiAtEntry, pairVsBtc1h,
+ *      btcChange1h, btcTrendAtEntry,
  *      htfTrend1h, regime, session, distToSwingSr, the scores, and the
- *      `*AtDecision` shadow-gate reads (ubiAtDecision, lockstepAtDecision,
- *      lockstep3hAtDecision, shadowH4VolLog2, shadowH4RangePct, shadowRsi7).
+ *      `*AtDecision` shadow-gate reads (shadowH4VolLog2, shadowH4RangePct,
+ *      shadowRsi7).
  *      Those ARE the gate and advisor behaviour at entry, which is the only
  *      version of it a live score is allowed to see.
  *
@@ -21,7 +21,7 @@
  *
  * Everything measured DURING or AFTER the trade (mfeR, maeR,
  * mfeCaptureRatio, timeToMfe, timeToMae, trailPeakR, btcMoveDuringTrade,
- * churn*AtExit, volDelta, shadowR, realizedR, reason) is excluded and the
+ * volDelta, shadowR, realizedR, reason) is excluded and the
  * guard is the same one the paper contract uses, so a leaked field throws
  * rather than quietly inflating a result.
  */
@@ -48,23 +48,20 @@ export type LiveTrade = {
   btcChange1h?: number; btcTrendAtEntry?: string; htfTrend1h?: string;
   regime?: string; session?: string; dayOfWeek?: number; durationBucket?: string;
   longScore?: number; shortScore?: number;
-  churnPctAtEntry?: number; churnRatioAtEntry?: number; churnTradedUsdAtEntry?: number;
   pairVsBtc1h?: number;
-  ubiAtDecision?: number; lockstepAtDecision?: number; lockstep3hAtDecision?: number;
   shadowH4VolLog2?: number; shadowH4RangePct?: number; shadowRsi7?: number;
   shadowTags?: string[];
   // post-hoc -- present on the record, never used as a predictor
   mfeR?: number; maeR?: number; mfeCaptureRatio?: number;
   timeToMfe?: number; timeToMae?: number; trailPeakR?: number;
   btcMoveDuringTrade?: number; ethMoveDuringTrade?: number;
-  volDelta?: number; churnPctAtExit?: number; shadowR?: number;
+  volDelta?: number; shadowR?: number;
 };
 
 /** Decision-time fields carried on the trade record itself. */
 export const LOGGED_CAUSAL: Record<string, string[]> = {
   volatility: ["atrPctAtEntry", "volPct", "volAtEntry", "volRatioAtEntry"],
   micro: ["bidAskImbalance", "spreadPct", "entrySlippageBps", "oiAtEntry", "fundingRate"],
-  flow: ["churnPctAtEntry", "churnRatioAtEntry"],
   btc: ["btcChange1h", "pairVsBtc1h"],
   levels: ["distToSwingSr"],
   /** Distance to the 4H EMAs using the bot's OWN recorded levels, not mined. */
@@ -75,7 +72,6 @@ export const LABELLED_CAUSAL: Record<string, string[]> = {
   btc: ["btcTrendAtEntry"],
   htf: ["htfTrend1h", "regime"],
   session: ["session"],
-  breadth: ["lockstepAtDecision", "lockstep3hAtDecision", "ubiAtDecision"],
   shadowGate: ["shadowH4VolLog2", "shadowH4RangePct", "shadowRsi7"],
 };
 

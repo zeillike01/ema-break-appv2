@@ -11,8 +11,8 @@
  * full window. Mechanism: a 15m break firing while the minute-scale
  * structure has already rolled over is a fade, not a continuation.
  *
- * CONTRACT (mirrors ubiGateBlocks): pure + unit-tested; LONG-only (the short
- * book was never tested against this signal — untouched, like UBI's shorts);
+ * CONTRACT: pure + unit-tested; LONG-only (the short
+ * book was never tested against this signal — untouched);
  * fails OPEN when the 5m series is missing or too short (a data outage must
  * never become a silent full halt); disabled by a single config flag which
  * the engines resolve with the `!== false` default-ON convention.

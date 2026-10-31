@@ -61,6 +61,7 @@ type BreakerBucketLike = {
   wins: number;
   sumR: number;
   winRate: number | null;
+  /** Under the sample floor: no verdict is possible, so live is refused too. */
   insufficient?: boolean;
   minTrades?: number;
   blocked: boolean;
@@ -152,20 +153,6 @@ const FIELDS: FieldDef[] = [
   // blocks BOTH sides (80 = lab default; 0 = off). The three boolean H4
   // gates live in their own switch section above.
   { key: "rsiHeatMax", label: "RSI heat ceiling (0 = off)", type: "number", min: 0, max: 95, step: 1, group: "Filters" },
-  // UBI (2026-09-25 gate → ROLLED BACK to tag-only 2026-09-28, default OFF):
-  // the veto blocked LONGs while universe breadth (share of tracked pairs
-  // whose 15m EMA50 rose over 4h) was below this line. -0.2 = the L1 replay's
-  // veto line; -1 effectively off. The on/off switch is ubiGateEnabled.
-  // See UBI_LSI_JOURNAL.md §8 for why the veto was reverted.
-  { key: "ubiLongMax", label: "UBI gate - block LONGs below (‑1 = off)", type: "number", min: -1, max: 0, step: 0.05, group: "Filters" },
-  // NVCT shadow recorder (2026-09-25): 4h closed-bar tags only. No NVCT
-  // control on this panel blocks an entry; the 6-month sweep cleared 0/144
-  // arms at the promotion bar. norm=50 follows the spec's 1h+ guidance.
-  { key: "nvctNormPeriod", label: "NVCT 4h · norm SMA", type: "number", min: 5, max: 100, step: 1, group: "Filters" },
-  { key: "nvctAtrPeriod", label: "NVCT 4h · ATR SMA", type: "number", min: 5, max: 50, step: 1, group: "Filters" },
-  { key: "nvctAbsThresh", label: "NVCT · absorption threshold", type: "number", min: 0, max: 5, step: 0.05, group: "Filters" },
-  { key: "nvctImpThresh", label: "NVCT · impulse threshold", type: "number", min: 0, max: 5, step: 0.05, group: "Filters" },
-  { key: "nvctSmoothSpan", label: "NVCT · smoothing EMA (blank = off)", type: "number", min: 1, max: 20, step: 1, group: "Filters", emptyIsNull: true },
   // HTF gate EMA periods — see the HTF 1H gate section for what each vetoes.
   { key: "htfShortEma", label: "HTF gate EMA · short", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
   { key: "htfLongEma", label: "HTF gate EMA · long", type: "number", min: 5, max: 200, step: 1, group: "Filters" },
@@ -253,6 +240,105 @@ const FIELDS: FieldDef[] = [
   { key: "advisorMacdSignal", label: "MACD signal EMA", type: "number", min: 2, max: 30, step: 1, group: "Advisor" },
 ];
 
+/**
+ * 4H ADVISOR — PER-FAMILY SWITCHES (2026-10-23).
+ *
+ * The advisor is one master knob today (`advisorEnabled`) over nine signal
+ * families that all vote into the same per-side counter. This table gives each
+ * family its own button, so an operator can disarm ONE tell without disarming
+ * the layer — and reads the measured strength/weakness of each veto instead of
+ * a single "vote pool" line.
+ *
+ * Contract (src/lib/htf-advisor.ts, advisorFamilyToggles):
+ *   · unset = ON, so every row written before this table existed is unchanged;
+ *   · a disabled family still COMPUTES its flags (the veto readout keeps
+ *     showing them) but casts 0 votes and writes no reason string — so it can
+ *     neither veto alone nor add collateral toward a confluence threshold;
+ *   · the flag is shared by the 4H and the 1H tick (same detector, same row).
+ *
+ * `weightKey` = families whose arm condition is a WEIGHT (SmartVol / RSI-Div):
+ * switching those on writes weight 1 when the stored weight is 0, switching
+ * them off writes 0 — otherwise the boolean alone would be a no-op knob.
+ */
+const ADVISOR_FAMILIES = [
+  {
+    key: "advisorMomDivEnabled",
+    label: "StochRSI div",
+    w: "w 0.5 · 2",
+    defaultOn: true,
+    strong: "the only family that reads momentum directly; its BULLISH half is classed strong (2 votes) because every short it flagged at a 4H bottom lost — it can veto a short alone.",
+    weak: "needs an R=2-confirmed pivot, so it reports ~2 bars late; its bearish half is classed weak (0.5) precisely because it fired at continuation points and blocked winners (WLD +6.3R, XRP +5.3R).",
+  },
+  {
+    key: "advisorObvEnabled",
+    label: "OBV div",
+    w: "w 0.5 · 2",
+    defaultOn: true,
+    strong: "volume-confirmed divergence — the volume line refusing to make the new extreme is the best independent partner for CMF, and the bullish half is strong.",
+    weak: "OBV is cumulative, so one thin-book wash print can bend the line for days; the bearish half is weak class and rarely decides a LONG veto on its own.",
+  },
+  {
+    key: "advisorAdEnabled",
+    label: "A/D div",
+    w: "w 1 · 2",
+    defaultOn: true,
+    strong: "close-location weighted: separates 'sold into the close' from 'faded intraday' without needing a volume spike.",
+    weak: "also cumulative, and it double-counts CMF's information (both are close-location × volume) — it mostly adds collateral, not independent evidence.",
+  },
+  {
+    key: "advisorCmfEnabled",
+    label: "CMF div",
+    w: "w 1 · 2",
+    defaultOn: true,
+    strong: "bounded (−1..1) and windowed (20 bars), so stale prints cannot poison it; the cleanest 'pressure is flattening' read and half of the VWAP-exhaustion test.",
+    weak: "weakest standalone divergence in the family (PEPE 67%, ADA 55%) — at weight 1 it only ever matters in confluence.",
+  },
+  {
+    key: "advisorVwapEnabled",
+    label: "VWAP stretch",
+    w: "w 1",
+    defaultOn: true,
+    strong: "the only family that measures DISTANCE from value instead of a shape, so it needs no pivot confirmation and can fire on the exhaustion bar itself.",
+    weak: "three conditions must agree (stretch > 3%, oscillator > 70, CMF sign) — rare on 4H; in a real trend the stretch stays stretched, so it can veto the strongest part of a run.",
+  },
+  {
+    key: "advisorThinZoneEnabled",
+    label: "Thin zone",
+    w: "w 1 · 2",
+    defaultOn: true,
+    strong: "reads the volume profile directly — entries into a bucket nobody traded get unwound. The SHORT side is the measured pure winner (0 wins on 10 vetoed shorts): 2 votes, vetoes alone.",
+    weak: "a 96-bar profile is slow to update and useless on recent listings; the LONG side is only a tell with confluence (20% WR at 2 votes, 38% as a single veto).",
+  },
+  {
+    key: "advisorMacdEnabled",
+    label: "MACD 6/14/10",
+    w: "w 1",
+    defaultOn: true,
+    strong: "a second, slower momentum read plus fresh histogram flips the pivot-based flags cannot see — measured +$62.49 marginal on the shipped stack.",
+    weak: "flips fire ~3x more often than divergences and live on the same bar scale as the entry TF, so many are noise around zero; one full-stack replay found this whole family net-negative on an entry family (deletes 583 trades worth +54R).",
+  },
+  {
+    key: "advisorSmartVolEnabled",
+    label: "SmartVol MACD",
+    w: "w 0 · off",
+    defaultOn: false,
+    weightKey: "advisorSmartVolWeight",
+    strong: "flow-weighted MACD: the strongest veto-family lift measured on this book (+0.036–0.052 net/t at w=1, all four arms positive) and it cuts max drawdown 66R → 55–57R.",
+    weak: "failed the pre-registered day-clustered null bar (t ≤ 1.2) — a random same-day/same-side veto scores as well. It trims losing legacy-veto trades; it does not time better.",
+  },
+  {
+    key: "advisorRsiDivEnabled",
+    label: "RSI-Div",
+    w: "w 0 · off",
+    defaultOn: false,
+    weightKey: "advisorRsiDivWeight",
+    strong: "fast/slow RSI differential catches momentum rotting while price still holds — the shape the StochRSI pivot detector reports late.",
+    weak: "trigger arms lost badly (−0.04..−0.06 net/t, 2× churn); the advisor arm is a faint hint with no dose-response and nulls ≈ 0.",
+  },
+] as const;
+
+type AdvisorFamilyKey = (typeof ADVISOR_FAMILIES)[number]["key"];
+
 export function StrategyConfigPanel() {
   // Per-book controls (2026-09-08): the panel edits ONE book at a time.
   // Defaults to Live — paper is the data-gathering book and stays untouched
@@ -268,6 +354,8 @@ export function StrategyConfigPanel() {
   const gateWarnings = config ? gateReachabilityWarnings(resolveConfig(config)) : [];
   const liveAccount = useQuery(api.liveEngine.getLiveAccount as any);
   const updateConfig = useMutation(api.strategyEngine.updateConfig);
+  // Manual breaker re-arm (2026-10-22) — the ONLY way out of a disarmed book.
+  const rearmLiveBreaker = useMutation(api.liveEngine.rearmLiveBreaker as any);
   const resetConfig = useMutation(api.strategyEngine.resetConfig);
 
   const [local, setLocal] = useState<Record<string, number | string>>({});
@@ -298,11 +386,6 @@ export function StrategyConfigPanel() {
   const [h4VolClimaxBlock, setH4VolClimaxBlock] = useState(true);
   const [h4PullbackBigBlock, setH4PullbackBigBlock] = useState(true);
   const [h4PullbackDeadBlock, setH4PullbackDeadBlock] = useState(true);
-  // UBI (2026-09-25 gate → ROLLED BACK to tag-only 2026-09-28): the veto
-  // blocked LONGs while universe breadth (share of tracked pairs whose 15m
-  // EMA50 rose over 4h) was below `ubiLongMax`. Now opt-IN — default OFF.
-  const [ubiGateEnabled, setUbiGateEnabled] = useState(false);
-  // NVCT shadow recorder settings are persisted by the shared config save path.
   const [h4GateSaving, setH4GateSaving] = useState(false);
   const [h4GateFlash, setH4GateFlash] = useState<string | null>(null);
   // Hard EMA trend gates (2026-09-10, paper + live shared): LONG requires
@@ -329,6 +412,9 @@ export function StrategyConfigPanel() {
   const [chopGateEnabled, setChopGateEnabled] = useState(false);
   const liveBreaker = {
     enabled: liveBreakerEnabled,
+    // MANUAL DISARM (2026-10-22): stamped by the entry tick after N
+    // consecutive losses. While set, no entry is taken until Re-arm.
+    disarmedAt: (liveAccount as any)?.liveBreakerManualDisarmedAt ?? null,
     pausedUntil: (liveAccount as any)?.liveBreakerPausedUntil ?? null,
     triggeredAt: (liveAccount as any)?.liveBreakerTriggeredAt ?? null,
   };
@@ -344,6 +430,10 @@ export function StrategyConfigPanel() {
   // Which verdicts gate the HOURLY layer. "" = unset = share the 4H mode
   // (advisor1hMode is an optional override, so blank is meaningful).
   const [advisor1hMode, setAdvisor1hMode] = useState<"pair" | "btc" | "both" | "">("");
+  // Per-family switches (2026-10-23): keyed by config field, optimistic on
+  // click. A missing key falls back to the family's defaultOn, so the panel
+  // never renders "all off" while the config query is still loading.
+  const [advisorFamily, setAdvisorFamily] = useState<Partial<Record<AdvisorFamilyKey, boolean>>>({});
   const advisor1hState = useQuery(api.advisor.getAdvisorState as any, { interval: "1h" });
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -365,6 +455,17 @@ export function StrategyConfigPanel() {
     | { sessionBreakerEnabled?: boolean }
     | undefined;
   const gateArmed = liveConfig?.sessionBreakerEnabled !== false;
+  // The card's copy reads the RESOLVED live threshold (not a hardcoded 6), so a
+  // config change can never leave the breaker description claiming the wrong
+  // number.
+  const liveBreakerThreshold =
+    ((liveConfig as any)?.liveBreakerMaxLossStreak as number | undefined) ?? 6;
+  const liveBreakerManualReArm =
+    (liveConfig as any)?.liveBreakerManualReArm !== false;
+  // Next-session release (2026-10-23): read so the card's copy matches what the
+  // entry tick will actually do — a disarm CAN end without a click.
+  const liveBreakerRearmOnSession =
+    (liveConfig as any)?.liveBreakerRearmOnSession !== false;
   const bucketFor = (session: string, side: "LONG" | "SHORT") =>
     sessionBreaker?.buckets?.find((b) => b.session === session && b.side === side);
   const [pendingConfirm, setPendingConfirm] = useState<{
@@ -376,7 +477,7 @@ export function StrategyConfigPanel() {
   const [running, setRunning] = useState<"layer1" | "layer2" | "funding" | "compare" | "advisor" | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const runLayer1 = useAction(api.marketData.marketDataTick);
+  const runLayer1 = useAction(api.marketDataNode.marketDataTick);
   const runLayer2 = useAction(api.strategyEngine.strategyTick);
   const runAdvisor = useAction(api.advisor.advisorTick as any);
   const backfillFunding = useAction(api.paperTrading.backfillFundingRates as any);
@@ -406,7 +507,6 @@ export function StrategyConfigPanel() {
     setH4VolClimaxBlock((config as any).h4VolClimaxBlock !== false);
     setH4PullbackBigBlock((config as any).h4PullbackBigBlock !== false);
     setH4PullbackDeadBlock((config as any).h4PullbackDeadBlock !== false);
-    setUbiGateEnabled((config as any).ubiGateEnabled === true);
     setLongTrendGate((config as any).longTrendGate !== false);
     setShortTrendGate((config as any).shortTrendGate !== false);
     setBreakerEnabled((config as any).breakerEnabled !== false);
@@ -417,6 +517,24 @@ export function StrategyConfigPanel() {
     setAdvisorMode((config as any).advisorMode ?? "both");
     setAdvisor1hEnabled((config as any).advisor1hEnabled === true);
     setAdvisor1hMode((config as any).advisor1hMode ?? "");
+    // Unset = ON for the six detector families; the two weight-armed families
+    // (SmartVol / RSI-Div) also need weight > 0 to cast anything, so their
+    // button reflects the RESOLVED state rather than the raw boolean.
+    setAdvisorFamily({
+      advisorMomDivEnabled: (config as any).advisorMomDivEnabled !== false,
+      advisorObvEnabled: (config as any).advisorObvEnabled !== false,
+      advisorAdEnabled: (config as any).advisorAdEnabled !== false,
+      advisorCmfEnabled: (config as any).advisorCmfEnabled !== false,
+      advisorVwapEnabled: (config as any).advisorVwapEnabled !== false,
+      advisorThinZoneEnabled: (config as any).advisorThinZoneEnabled !== false,
+      advisorMacdEnabled: (config as any).advisorMacdEnabled !== false,
+      advisorSmartVolEnabled:
+        (config as any).advisorSmartVolEnabled === true &&
+        Number((config as any).advisorSmartVolWeight ?? 0) > 0,
+      advisorRsiDivEnabled:
+        (config as any).advisorRsiDivEnabled !== false &&
+        Number((config as any).advisorRsiDivWeight ?? 0) > 0,
+    });
     // EMPTY array = unrestricted (default). Stored docs written before this
     // feature exist lack the fields, so fall back to [].
     setLongSessions((config as any).longSessions ?? []);
@@ -505,6 +623,18 @@ export function StrategyConfigPanel() {
     } catch (e: any) {
       setLiveBreakerEnabled(!next);
       setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setSessionSaving(false);
+    }
+  };
+
+  const rearmBreaker = async () => {
+    setSessionSaving(true);
+    try {
+      await rearmLiveBreaker({} as any);
+      setSessionFlash(`live breaker re-armed · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setSessionFlash(`re-arm failed: ${e?.message ?? "try again"}`);
     } finally {
       setSessionSaving(false);
     }
@@ -627,6 +757,41 @@ export function StrategyConfigPanel() {
     }
   };
 
+  // Per-family switch (2026-10-23). The confirmation names the family's
+  // measured strength/weakness at the moment of the click — the point of the
+  // split is to know WHAT you are disarming, not just that you disarmed it.
+  const toggleAdvisorFamily = async (f: (typeof ADVISOR_FAMILIES)[number]) => {
+    const current = advisorFamily[f.key] ?? f.defaultOn;
+    const next = !current;
+    const weightKey = (f as any).weightKey as string | undefined;
+    if (
+      !(await askLiveConfirm(
+        `4H advisor family — ${f.label} → ${next ? "ON" : "OFF"}. ` +
+          `${next ? `Strength: ${f.strong}` : `Weakness (why it may be worth off): ${f.weak}`}` +
+          `\n\nThe 4H and 1H advisor ticks always read the PAPER book's config, so this switch only changes the votes when saved on the paper book.`,
+      ))
+    )
+      return;
+    setAdvisorFamily((prev) => ({ ...prev, [f.key]: next }));
+    setAdvisorSaving(true);
+    try {
+      const patch: Record<string, any> = { [f.key]: next };
+      // Weight-armed families: the boolean alone is a no-op knob, so arm them
+      // at weight 1 and disarm at 0 (a custom weight above 0 is preserved).
+      if (weightKey) {
+        const cur = Number((local as any)[weightKey] ?? 0);
+        patch[weightKey] = next ? (cur > 0 ? cur : 1) : 0;
+      }
+      await updateConfig({ book, ...patch } as any);
+      setAdvisorFlash(`${f.label} ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setAdvisorFamily((prev) => ({ ...prev, [f.key]: current }));
+      setAdvisorFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setAdvisorSaving(false);
+    }
+  };
+
   const handleRunAdvisor = async () => {
     setRunning("advisor");
     setRunOutput(["Running HTF advisor (4H divergence + volume-exhaustion scan for all tracked pairs)..."]);
@@ -706,7 +871,7 @@ export function StrategyConfigPanel() {
 
   // H4 quality gates (2026-09-23): one toggle per lab filter. Both books
   // share the same lab defaults; a flip writes the boolean to the book's row.
-  const toggleH4Gate = async (key: "h4VolClimaxBlock" | "h4PullbackBigBlock" | "h4PullbackDeadBlock" | "ubiGateEnabled", cur: boolean, set: (v: boolean) => void) => {
+  const toggleH4Gate = async (key: "h4VolClimaxBlock" | "h4PullbackBigBlock" | "h4PullbackDeadBlock", cur: boolean, set: (v: boolean) => void) => {
     if (!(await askLiveConfirm("Changing an H4 quality gate — these block entries after extreme 4h bars / RSI heat (see the journal labs)."))) return;
     const next = !cur;
     set(next);
@@ -1040,7 +1205,9 @@ export function StrategyConfigPanel() {
           </p>
         </div>
         {/* Engine readout */}
-        <div className="flex items-center justify-between rounded-2xl border border-white/70 bg-white/50 px-4 py-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] text-xs text-slate-600 backdrop-blur-md">
+        {/* MOBILE (2026-10-28): the SL/TP readout is one long mono string — on a
+            phone it now wraps under the EMA label instead of overflowing. */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl border border-white/70 bg-white/50 px-4 py-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] text-xs text-slate-600 backdrop-blur-md">
           <span className="font-semibold text-slate-700">EMA {local.emaFast ?? "?"}/{local.emaSlow ?? "?"}</span>
           <span className="font-mono font-bold text-slate-900 tracking-tight">
             SL {local.stopLossPct ?? "?"}% · TP{" "}
@@ -1339,18 +1506,63 @@ export function StrategyConfigPanel() {
                   </p>
                 </div>
               )}
-              <p className="mt-1.5 text-[10px] leading-relaxed text-slate-400">
-                Vote pool: RSI/OBV/A-D/CMF divergence · VWAP stretch · thin zones ·
-                <span className="font-semibold text-slate-600"> MACD(6,14,10) divergence + histogram flips</span> (weight 1 —
-                lab: +$62.49 marginal · SHORT bull-div bucket 0% WR). Params tunable in the Advisor group above.
-              </p>
-              <p className="mt-1.5 text-[10px] leading-relaxed text-slate-400">
-                Vote pool: RSI/OBV/A-D/CMF divergence · VWAP stretch · thin zones ·
-                <span className="font-semibold text-slate-600"> MACD(6,14,10) divergence + histogram flips</span> (weight 1 —
-                lab: +$62.49 marginal, SHORT bull-div 0% WR). Tune in the Advisor group above.
-              </p>
             </div>
           )}
+          {/* PER-FAMILY SWITCHES (2026-10-23): rendered even when the layer is
+              Off, so a family can be pre-configured before arming. */}
+          <div className="mt-2.5 rounded-xl border border-white/60 bg-white/35 p-2">
+            <div className="mb-1.5 flex items-baseline justify-between gap-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Vote families</p>
+              <span className="text-[9px] text-slate-400">
+                {ADVISOR_FAMILIES.filter((f) => advisorFamily[f.key] ?? f.defaultOn).length}/{ADVISOR_FAMILIES.length} voting
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {ADVISOR_FAMILIES.map((f) => {
+                const on = advisorFamily[f.key] ?? f.defaultOn;
+                return (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => toggleAdvisorFamily(f)}
+                    disabled={advisorSaving}
+                    title={`${on ? "ON" : "OFF"} · strength: + ${f.strong} · weakness: − ${f.weak}`}
+                    className={cn(
+                      "rounded-lg border px-2 py-1.5 text-left text-[10px] font-bold leading-tight transition-all disabled:opacity-50",
+                      on
+                        ? "border-sky-300/60 bg-sky-500/15 text-sky-700"
+                        : "border-slate-300/50 bg-slate-500/10 text-slate-500",
+                    )}
+                  >
+                    {f.label}
+                    <span className="block text-[9px] font-normal opacity-70">{f.w}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
+              Off = the family still computes its flags, but casts 0 votes and writes no reason text, so it can
+              neither veto alone nor help reach a confluence threshold.
+              {book === "paper"
+                ? " The 4H and 1H ticks read the PAPER book's config, so this is the row that decides the votes."
+                : " The 4H and 1H ticks read the PAPER book's config — a switch saved here is stored but does not change the votes."}
+              {!advisorEnabled && " The layer itself is Off, so nothing vetoes yet."}
+            </p>
+            <details className="mt-1.5">
+              <summary className="cursor-pointer text-[10px] font-medium text-slate-500">
+                Strength &amp; weakness of each veto
+              </summary>
+              <ul className="mt-1 space-y-1">
+                {ADVISOR_FAMILIES.map((f) => (
+                  <li key={f.key} className="text-[9px] leading-snug text-slate-500">
+                    <span className="font-semibold text-slate-600">{f.label}</span>{" "}
+                    <span className="text-emerald-700">+ {f.strong}</span>{" "}
+                    <span className="text-rose-700">− {f.weak}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </div>
           {advisorEnabled && advisorState && advisorState.vetoed.length > 0 && (
             <div className="mt-2.5 max-h-36 space-y-1.5 overflow-y-auto rounded-xl border border-white/50 bg-white/35 p-2">
               {advisorState.vetoed.slice(0, 10).map((v: any) => (
@@ -1690,13 +1902,34 @@ export function StrategyConfigPanel() {
               <div>
                 <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Loss-streak breaker · live</h4>
                 <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                  After 3 consecutive losses, ALL entry signals are vetoed for 12 hours. The scan resumes
-                  automatically when the cooldown ends (a fresh post-cooldown loss re-trips it); exits and
-                  SL/TP protection always stay active.
+                  After {liveBreakerThreshold} consecutive losses the live book is DISARMED: every entry
+                  signal is vetoed.{" "}
+                  {liveBreakerManualReArm
+                    ? liveBreakerRearmOnSession
+                      ? "Two things release it: the Re-arm button, or the first session after the trip closing profitable on the PAPER book (the trip's own session is written off)."
+                      : "Only the Re-arm button releases it — not a timer, not a win, not a new day."
+                    : "It resumes when its cooldown ends, unless a fresh post-trigger loss re-trips it."}{" "}
+                  Exits and SL/TP protection always stay active.
                 </p>
                 {(() => {
+                  const disarmedAt = liveBreaker.disarmedAt;
+                  if (typeof disarmedAt === "number") {
+                    return (
+                      <p className="mt-1 text-[11px] font-semibold text-rose-600">
+                        DISARMED — {liveBreakerThreshold} consecutive losses (tripped{" "}
+                        {new Date(disarmedAt).toLocaleString()}). No entries until you re-arm
+                        {liveBreakerManualReArm && liveBreakerRearmOnSession
+                          ? ", or until a session after the trip closes profitable on paper"
+                          : ""}
+                        .
+                      </p>
+                    );
+                  }
                   const until = liveBreaker.pausedUntil;
-                  const active = typeof until === "number" && until > Date.now();
+                  const active =
+                    !liveBreakerManualReArm &&
+                    typeof until === "number" &&
+                    until > Date.now();
                   if (active) {
                     const mins = Math.ceil(((until as number) - Date.now()) / 60000);
                     const hrs = Math.floor(mins / 60), rem = mins % 60;
@@ -1708,23 +1941,35 @@ export function StrategyConfigPanel() {
                   }
                   return (
                     <p className="mt-1 text-[11px] text-slate-500">
-                      {liveBreaker.triggeredAt ? `Last trip ${new Date(liveBreaker.triggeredAt).toLocaleString()} · ` : ""}Armed
+                      {liveBreaker.triggeredAt ? `Last breaker event ${new Date(liveBreaker.triggeredAt).toLocaleString()} · ` : ""}Armed
                     </p>
                   );
                 })()}
               </div>
-              <button
-                type="button"
-                onClick={toggleLiveBreaker}
-                className={cn(
-                  "shrink-0 rounded-xl border px-3 py-2 text-[10px] font-bold transition-all",
-                  liveBreakerEnabled
-                    ? "border-emerald-300/50 bg-emerald-500/10 text-emerald-700"
-                    : "border-slate-300/50 bg-slate-500/10 text-slate-600",
+              <div className="flex shrink-0 items-center gap-2">
+                {typeof liveBreaker.disarmedAt === "number" && (
+                  <button
+                    type="button"
+                    onClick={rearmBreaker}
+                    disabled={sessionSaving}
+                    className="rounded-xl border border-rose-300/60 bg-rose-500/15 px-3 py-2 text-[10px] font-bold text-rose-700 transition-all disabled:opacity-50"
+                  >
+                    Re-arm
+                  </button>
                 )}
-              >
-                {liveBreakerEnabled ? "On" : "Off"}
-              </button>
+                <button
+                  type="button"
+                  onClick={toggleLiveBreaker}
+                  className={cn(
+                    "rounded-xl border px-3 py-2 text-[10px] font-bold transition-all",
+                    liveBreakerEnabled
+                      ? "border-emerald-300/50 bg-emerald-500/10 text-emerald-700"
+                      : "border-slate-300/50 bg-slate-500/10 text-slate-600",
+                  )}
+                >
+                  {liveBreakerEnabled ? "On" : "Off"}
+                </button>
+              </div>
             </div>
           </section>
         )}
@@ -1996,7 +2241,7 @@ function SessionBreakerGrid({
         <span className="flex items-center gap-1.5">
           {buckets.length > 0 && (
             <span className="text-[10px] font-mono text-slate-400">
-              {closedCount}/{buckets.length} refused
+              {closedCount}/{buckets.length} closed
             </span>
           )}
           <span
@@ -2027,7 +2272,7 @@ function SessionBreakerGrid({
       <p className="mb-2 text-[11px] leading-relaxed text-slate-400">
         Paper R per session × side, last {lookbackDays}d.{" "}
         {armed
-          ? `A bucket with fewer than ${minTrades} paper closes is unproven and refuses LIVE entries; a measured bucket at or below ${minProfitR > 0 ? "+" : ""}${minProfitR}R is also refused. Paper keeps trading either way.`
+          ? `A bucket at or below ${minProfitR > 0 ? "+" : ""}${minProfitR}R refuses LIVE entries, and so does one under the ${minTrades}-close floor — live does not trade unproven sessions. Paper keeps trading both either way.`
           : "The gate is off, so no bucket is refused — the numbers are shown for reference."}
       </p>
       <div className="grid grid-cols-[2.4rem_repeat(5,minmax(0,1fr))] gap-1">
@@ -2059,12 +2304,14 @@ function SessionBreakerGrid({
                   key={s}
                   title={
                     !b
-                      ? `${s} ${side}: no paper closes in the window`
-                      : closed
-                        ? thin
-                          ? `${s} ${side}: ${b.trades} paper closes < ${minTrades} — unproven, LIVE entries refused`
-                          : `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — LIVE entries refused`
-                        : `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — open`
+                      ? `${s} ${side}: no paper closes in the window — unproven, LIVE entries refused`
+                      : closed && thin
+                        ? `${s} ${side}: ${b.trades} paper close(s) < ${b.minTrades ?? minTrades} — too little evidence, LIVE entries refused`
+                        : closed
+                          ? `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — LIVE entries refused`
+                          : thin
+                            ? `${s} ${side}: ${b.trades} paper close(s) — under the sample floor, allowed only because the gate is off`
+                            : `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — open`
                   }
                   className={cn(
                     "rounded-lg border px-0.5 py-1 text-center leading-tight",
@@ -2145,7 +2392,9 @@ function SessionRow({
             title={
               (active ? `${side} allowed in ${s} — click to block` : `${side} blocked in ${s} — click to allow`) +
               (gateClosed
-                ? ` · profit gate closed (${fmtBucketR(bucket!.sumR)} over ${bucket!.trades} closes)`
+                ? bucket!.insufficient || bucket!.trades < (bucket!.minTrades ?? 10)
+                  ? ` · profit gate closed (only ${bucket!.trades} paper close(s) — unproven)`
+                  : ` · profit gate closed (${fmtBucketR(bucket!.sumR)} over ${bucket!.trades} closes)`
                 : "")
             }
             className={cn(

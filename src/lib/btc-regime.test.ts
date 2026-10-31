@@ -3,10 +3,13 @@ import type { Kline } from "./types";
 import {
   BTC_REGIME_MIN_BARS,
   BTC_REGIME_TF_MS,
+  btcDownBlockSkipsScan,
   btcRegimeBlocks,
   btcRegimeCacheValid,
+  btcRegimeContext,
   btcRegimeDownBlocks,
   btcRegimeFromKlines,
+  btcRegimeRuns,
   emaSeeded,
   padFormingBar,
 } from "./btc-regime";
@@ -27,6 +30,82 @@ const bar = (close: number): Kline =>
 
 const series = (n: number, f: (i: number) => number): Kline[] =>
   Array.from({ length: n }, (_, i) => bar(f(i)));
+
+/** Same, but with a real bar clock so run starts are checkable. */
+const seriesAt = (n: number, f: (i: number) => number): Kline[] =>
+  Array.from({ length: n }, (_, i) => ({ ...bar(f(i)), openTime: i * BTC_REGIME_TF_MS }));
+
+describe("btcDownBlockSkipsScan (the live scan's read-the-sign-first guard)", () => {
+  const down = { regime: "down" as const, ema: 1, slopePct: -0.74 };
+  const up = { regime: "up" as const, ema: 1, slopePct: 0.6 };
+  const chop = { regime: "chop" as const, ema: 1, slopePct: 0.1 };
+
+  it("skips only when the block is enabled AND the verdict is down", () => {
+    expect(btcDownBlockSkipsScan(down, true)).toBe(true);
+    expect(btcDownBlockSkipsScan(up, true)).toBe(false);
+    expect(btcDownBlockSkipsScan(chop, true)).toBe(false);
+  });
+
+  it("never skips with the block off — one side is still allowed", () => {
+    expect(btcDownBlockSkipsScan(down, false)).toBe(false);
+    expect(btcDownBlockSkipsScan(down, undefined)).toBe(false);
+  });
+
+  it("fails open on a missing verdict, exactly like the gate it mirrors", () => {
+    expect(btcDownBlockSkipsScan(undefined, true)).toBe(false);
+  });
+
+  it("agrees with the gate: whenever it skips, BOTH sides are refused", () => {
+    for (const r of [down, up, chop]) {
+      if (!btcDownBlockSkipsScan(r, true)) continue;
+      for (const side of ["LONG", "SHORT"] as const) {
+        expect(btcRegimeBlocks(r.regime, side) || btcRegimeDownBlocks(r.regime)).toBe(true);
+      }
+    }
+  });
+});
+
+describe("btcRegimeRuns (the card's regime strip)", () => {
+  it("agrees with the classifier it is drawn beside", () => {
+    const kl = seriesAt(240, (i) => 100 * Math.pow(0.997, i));
+    const ctx = btcRegimeContext(kl)!;
+    const runs = btcRegimeRuns(kl);
+    expect(runs.length).toBeGreaterThan(0);
+    const last = runs[runs.length - 1]!;
+    // The strip's newest segment IS the live verdict — same label, same depth.
+    expect(last.regime).toBe(ctx.regime);
+    expect(last.bars).toBe(ctx.runBars);
+  });
+
+  it("is chronological, alternates labels, and counts real bars", () => {
+    const kl = seriesAt(240, (i) =>
+      100 * Math.pow(0.996, Math.min(i, 120)) * Math.pow(1.004, Math.max(0, i - 120)),
+    );
+    const runs = btcRegimeRuns(kl);
+    expect(runs.length).toBeGreaterThan(1);
+    for (let i = 1; i < runs.length; i++) {
+      expect(runs[i]!.startedAt).toBeGreaterThan(runs[i - 1]!.startedAt);
+      expect(runs[i]!.regime).not.toBe(runs[i - 1]!.regime);
+    }
+    for (const r of runs) {
+      expect(r.bars).toBeGreaterThan(0);
+      expect(Number.isFinite(r.slopePct)).toBe(true);
+    }
+  });
+
+  it("keeps only the newest `limit` runs", () => {
+    const kl = seriesAt(240, (i) =>
+      100 * Math.pow(0.996, Math.min(i, 120)) * Math.pow(1.004, Math.max(0, i - 120)),
+    );
+    expect(btcRegimeRuns(kl, 2).length).toBeLessThanOrEqual(2);
+    expect(btcRegimeRuns(kl, 1).length).toBe(1);
+  });
+
+  it("returns nothing for a series it cannot classify", () => {
+    expect(btcRegimeRuns([])).toEqual([]);
+    expect(btcRegimeRuns(series(50, (i) => 100 + i))).toEqual([]);
+  });
+});
 
 describe("btcRegimeFromKlines", () => {
   it("rising series → up (slope > +0.5%)", () => {

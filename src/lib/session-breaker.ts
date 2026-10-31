@@ -16,10 +16,21 @@
  * to decide when the bucket is healthy again.
  *
  * THE RULE. Bucket the paper ledger by (session, side) over the lookback
- * window. A bucket with fewer than `minTrades` closes is UNPROVEN and refused
- * for live entries — real money is not a licence to test a three-trade sample.
- * A bucket with enough closes is refused while its realized R is at or below
- * `minProfitR` (default 0 = "must be profitable").
+ * window. A bucket with at least `minTrades` closes is BLOCKED for live entries
+ * while its realized R is at or below `minProfitR` (default 0 = "must be
+ * profitable"). A bucket with FEWER closes than that is BLOCKED too: an
+ * unproven session is not a safe session, and live spends real money on the
+ * answer. `insufficient` records which of the two reasons applies, so the veto
+ * line says "too little evidence" instead of pretending the bucket lost money.
+ *
+ * WHY UNPROVEN CLOSES LIVE (2026-10-22, operator rule). "Fail open on a thin
+ * sample" was the wrong default for the book that pays for its mistakes: a
+ * 1-close bucket can look profitable by luck, and the live row is where that
+ * luck is paid for. Paper is unaffected (it is never blocked), so the missing
+ * evidence accrues anyway and the bucket re-opens as soon as the sample exists
+ * AND the record is profitable. The full session × side grid is emitted for
+ * the same reason — a (session, side) the paper book has never closed is a
+ * zero-evidence bucket, not an absent row nobody can refuse.
  *
  * RE-ARMING. Re-evaluated on the refresh cadence (12h) from a book that is
  * still trading, so a bucket re-opens as soon as its paper record turns
@@ -77,7 +88,7 @@ export interface SessionBreakerBucket {
   /**
    * True when the bucket has fewer than `minTrades` closes. `blocked` is true
    * as well (unproven ⇒ refused for live), but the reason is different — no
-   * amount of R makes a two-close bucket proven.
+   * amount of R makes a 2-close bucket proven.
    */
   insufficient?: boolean;
   /** The sample floor this bucket was judged against (diagnostics only). */
@@ -322,11 +333,12 @@ export function computeSessionBreaker(
     byKey.set(key, next);
   }
 
-  // FULL GRID: every session label × both sides gets a bucket, even when the
-  // paper book has never closed one. A missing bucket used to mean "no rule
-  // applies" — i.e. live was free to trade the one cohort with no evidence at
-  // all. Zero closes is the least evidence there is, so it is seeded here as
-  // unproven and therefore refused.
+  // FULL GRID (2026-10-22): every session label × both sides gets a bucket,
+  // even when the paper book has never closed one. A missing bucket used to
+  // mean "no rule applies" — i.e. live was free to trade the one cohort with
+  // no evidence at all. Zero closes is the least evidence there is, so it is
+  // seeded here as unproven; the grid is what makes that impossible to skip.
+  // Labels outside SESSION_LABELS (legacy/unknown rows) keep their buckets.
   for (const session of SESSION_LABELS) {
     for (const side of ["LONG", "SHORT"] as const) {
       const key = `${session}|${side}`;
@@ -347,7 +359,7 @@ export function computeSessionBreaker(
   const buckets = [...byKey.values()]
     .map((b) => {
       const sumR = +b.sumR.toFixed(4);
-      // TWO ways to be refused:
+      // TWO ways to be refused, and the order matters only for the label:
       //   · insufficient — fewer closes than the floor; the sample cannot
       //     support a verdict either way, so live does not bet on it.
       //   · unprofitable — enough closes and sumR <= minProfitR. `<=` on
@@ -379,9 +391,9 @@ export function computeSessionBreaker(
  * The bucket that forbids a LIVE entry on `session` + `side`, if any.
  *
  * Accepts either the full state or a precomputed blocked list so the entry
- * path can pass the per-tick snapshot straight through. Fails open only when
- * the snapshot itself is missing/empty or the side is unknown — never for a
- * present thin bucket.
+ * path can pass the per-tick snapshot straight through. Fails open ONLY on a
+ * missing/empty snapshot (no gate data at all) or an unknown side — an
+ * unproven bucket lives in `blocked` like any other refusal.
  */
 export function sessionBreakerBlock(
   state: SessionBreakerState | null | undefined | { blocked: SessionBreakerBucket[] },
@@ -396,8 +408,89 @@ export function sessionBreakerBlock(
 /** Human-readable veto line, in the engine's canonical `blocked — …` shape. */
 export function sessionBreakerReason(bucket: SessionBreakerBucket): string {
   if (bucket.insufficient) {
-    const floor = bucket.minTrades ?? SESSION_BREAKER_DEFAULTS.sessionBreakerMinTrades;
-    return `session has too little evidence: ${bucket.session} ${bucket.side} ${bucket.trades} paper close(s) < ${floor}`;
+    const floor = bucket.minTrades != null ? ` < ${bucket.minTrades}` : "";
+    return `session has too little evidence: ${bucket.session} ${bucket.side} ${bucket.trades} paper close(s)${floor}`;
   }
   return `session not profitable: ${bucket.session} ${bucket.side} ${bucket.sumR.toFixed(2)}R over ${bucket.trades} trades`;
+}
+
+// ── WHOLE-TICK SESSION PRISON (2026-10-22, cron I/O) ─────────────────────────
+//
+// The LIVE entry tick reads a 400-bar 15m series per pair before it can score
+// anything, and the session tests (manual allowlist + profitability breaker)
+// are applied to the SIGNAL — i.e. AFTER that fetch. When both sides are
+// impossible for the session of the bar the tick is about to evaluate, that
+// fetch can only end in a refusal: every one of the ~36 candidates is read
+// and then dropped by the same two lines.
+//
+// Measured on 2026-10-22: `london` was blocked on BOTH sides (paper LONG
+// −1.84R/12, SHORT −2.34R/33), so 24 ticks/day — 6 hours × 4 slots — spent
+// ~36 kline fetches each (plus the tick's own balance/position reads) to
+// produce zero entries. The cut below is the same shape as the existing
+// disabled-book and coin-priority pre-fetch vetoes: prove no candidate can
+// pass, then don't pay for the scan.
+//
+// NOT applied to the paper book: paper is the measuring instrument, and a
+// session it stops sampling is a session no gate can ever be re-validated on
+// (that is why the breaker is live-only in the first place).
+
+/** The live config fields that decide whether a side can enter a session. */
+export interface SessionScanConfig {
+  allowLong: boolean;
+  allowShort: boolean;
+  longSessions: readonly string[];
+  shortSessions: readonly string[];
+}
+
+export interface SessionScanVerdict {
+  /** True when NEITHER side can enter `session` — the tick has no work. */
+  skip: boolean;
+  /** Why LONG is impossible in this session (null = LONG may enter). */
+  longBlockedBy: string | null;
+  /** Why SHORT is impossible in this session (null = SHORT may enter). */
+  shortBlockedBy: string | null;
+  /** One line for the tick summary / lastScanResult; "" when not skipping. */
+  reason: string;
+}
+
+/** Why one side cannot enter `session`, or null when it may. */
+function sessionSideBlockedBy(
+  cfg: SessionScanConfig,
+  session: string,
+  side: SessionSide,
+  breaker: { blocked: SessionBreakerBucket[] } | null | undefined,
+): string | null {
+  if (side === "LONG" ? !cfg.allowLong : !cfg.allowShort) return `${side.toLowerCase()} disabled`;
+  const allow = side === "LONG" ? cfg.longSessions : cfg.shortSessions;
+  if (allow.length > 0 && !allow.includes(session)) {
+    return `${session} not in the ${side.toLowerCase()} allowlist`;
+  }
+  const bucket = sessionBreakerBlock(breaker, session, side);
+  return bucket ? sessionBreakerReason(bucket) : null;
+}
+
+/**
+ * Can any side enter `session`? Pure, and deliberately conservative in ONE
+ * direction: it only reports `skip` when BOTH sides are impossible, so the
+ * worst case of a stale/odd config is a tick that runs as it does today.
+ *
+ * Every input it reads is also read per candidate by the entry path itself
+ * (`allowLong`/`allowShort`, the session allowlists, `sessionBreakerBlock` on
+ * `entrySession`) — so a `skip` verdict means every candidate in that session
+ * would have been refused. Nothing here predicts a score, a price or a gate.
+ */
+export function sessionScanVerdict(
+  cfg: SessionScanConfig,
+  session: string,
+  breaker: { blocked: SessionBreakerBucket[] } | null | undefined,
+): SessionScanVerdict {
+  const longBlockedBy = sessionSideBlockedBy(cfg, session, "LONG", breaker);
+  const shortBlockedBy = sessionSideBlockedBy(cfg, session, "SHORT", breaker);
+  const skip = longBlockedBy != null && shortBlockedBy != null;
+  return {
+    skip,
+    longBlockedBy,
+    shortBlockedBy,
+    reason: skip ? `session ${session}: LONG blocked (${longBlockedBy}); SHORT blocked (${shortBlockedBy})` : "",
+  };
 }

@@ -15,6 +15,7 @@ const api = convexApi as typeof convexApi & {
 };
 Object.assign(api.liveEngine, {
   patchLiveTradePnl: internal.liveEngine.patchLiveTradePnl,
+  getLiveRecentClosedByExit: internal.liveEngine.getLiveRecentClosedByExit,
   setLiveMeta: internal.liveEngine.setLiveMeta,
   acquireLiveTickLock: internal.liveEngine.acquireLiveTickLock,
   releaseLiveTickLock: internal.liveEngine.releaseLiveTickLock,
@@ -44,29 +45,32 @@ import { LIVE_DEFAULT_MAX_OPEN_POSITIONS, LIVE_DEFAULT_RISK_PCT } from "./liveEn
 import { fetchKlines, fetchHtfTrend1hRaw, fetchHtfTrend4hRaw, htfVerdictOf, fetchTickerPrice, fetchAllTickers } from "../lib/mexc/mexcFetchers";
 import { computeAtrPct } from "../lib/mexc/indicators";
 import { newestClosedBarOpen } from "./htfCache";
-import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
+import {
+  btcDownBlockSkipsScan,
+  btcRegimeBlocks,
+  btcRegimeDownBlocks,
+  type BtcRegime,
+} from "../lib/btc-regime";
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { clampRiskPct } from "../lib/costs";
 import { contractMetaFull } from "../lib/contract-meta";
 import { entryGuardBlock, riskPctUnset, type ContractMeta } from "../lib/entry-guards";
 import { getBtcRegimeCached } from "./btcRegimeCache";
-import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses, ubiGateBlocks, ubiShadowTags } from "../lib/h4-shadow";
+import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
 import { scheduleExecRecord } from "./executionRecord";
 import { d1ShadowTags } from "../lib/d1-shadow";
-import { nvctConfigFromSettings, nvctTag } from "../lib/nvct";
 import { ltf5mGateBlocks, ltf5mShadowTag } from "../lib/ltf5m";
-import { lockstep3hShadowTags, lockstepShadowTags, universeLsi3h, type LockstepState } from "../lib/lockstep";
 import { getH4ShadowCached } from "./h4ShadowCache";
 import { getD1ShadowCached } from "./d1ShadowCache";
-import { getNvctShadowCached } from "./nvctShadowCache";
-import { getUbiCached, type UniverseShadowTick } from "./ubiCache";
 import { buildTradeEnrichment } from "./paperTrading";
 import { estimateBtcBeta, netBtcBeta, signedBeta, betaCapBlocks, BTC_BETA_FALLBACK } from "../lib/btc-beta";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
 import { resolveConfig, computeLayer2Signal, resolveFundingRate, evaluateChaseGuard, mergePendingSignal, type PendingSignal } from "../lib/layer2-signal";
+import { hydratePendingAnchors, describePendingDrops } from "../lib/pending-session";
 import {
   sessionBreakerBlock,
   sessionBreakerReason,
+  sessionScanVerdict,
   type SessionBreakerBucket,
 } from "../lib/session-breaker";
 import {
@@ -77,8 +81,8 @@ import {
 } from "../lib/coin-priority";
 import { computeOrderSize, expectedExitPrice, estimateExit, expectedMarketExitPrice, recordLiveCloseWrite, maxSafeLeverage, dealSidesFor, matchLiveDealVolume, matchPositionEntry, nameExitFromFill, LIVE_TAKER_FEE } from "../lib/live-math";
 import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
-import { computeLiveBreakerState } from "../lib/live-breaker";
-import { toMexcSymbol, fromMexcSymbol } from "../lib/tracked-pairs";
+import { computeLiveBreakerState, shouldRearmOnSession, withRearmNote } from "../lib/live-breaker";
+import { toMexcSymbol, fromMexcSymbol, isLiveTradable } from "../lib/tracked-pairs";
 const MEXC_HOST = "https://contract.mexc.com";
 const COOLDOWN_MS = 60 * 60_000; // 1h cooldown between entries per pair (same as paper)
 const STALE_METRICS_MAX_AGE_MS = 8 * 60_000; // same freshness gate as strategyEngine
@@ -1478,7 +1482,7 @@ export const probeLiveConnection = internalAction({
   args: {},
   handler: async (ctx) => {
     try {
-      const account: any = await ctx.runMutation(api.liveEngine.ensureLiveAccount, {});
+      const account: any = await ctx.runMutation(internal.liveEngine.ensureLiveAccountInternal, {});
       if (!creds()) {
         await ctx.runMutation(api.liveEngine.setLiveMeta, {
           lastProbeAt: Date.now(),
@@ -1581,9 +1585,6 @@ async function processPairLive(
   advisor1hMap?: Record<string, any> | null,
   btcRegime?: BtcRegime,
   btcCloses?: readonly { openTime: number; close: number }[],
-  ubiState?: UniverseShadowTick | null,
-  lsiState?: LockstepState | null,
-  lsi3hState?: LockstepState | null,
   /**
    * PAPER-fed session profitability snapshot (2026-10-20), shared by every
    * pair in the tick. `null`/`undefined` = gate off (fail open).
@@ -1606,6 +1607,18 @@ async function processPairLive(
   } | null,
 ): Promise<{ pair: string; result: string; entered: boolean; pending?: boolean }> {
   try {
+    // LIVE-UNIVERSE EXCLUSION (2026-10-25): a pair barred from this book (BTC)
+    // is refused before ANY read — no klines fetch, no signal, no entry. The
+    // scan list already filters it; this is the hard invariant at the one
+    // function that can spend live money.
+    if (!isLiveTradable(pair)) {
+      return {
+        pair,
+        result: `${pair}: skip — excluded from the live book (measured, not traded here)`,
+        entered: false,
+      };
+    }
+
     const lastTime = recentTimes.get(pair);
     if (lastTime && now - lastTime < COOLDOWN_MS) {
       const left = Math.round((COOLDOWN_MS - (now - lastTime)) / 60_000);
@@ -1638,6 +1651,27 @@ async function processPairLive(
       return { pair, result: `${pair}: blocked — ${coinPriorityReason(coinBlockEarly)}`, entered: false };
     }
 
+    // OPEN-POSITION LOCK, PRE-FETCH (2026-10-22, cron I/O): mirrors the paper
+    // engine's 2026-09-09 fix. A coin already held cannot enter, but this test
+    // used to run AFTER the 15m/5m klines, ticker-price and contract-meta reads,
+    // so every held coin cost up to four MEXC calls per tick to be refused
+    // (7 held on 2026-10-22 => ~670 requests/day; the cap is 10). Side is
+    // unknown pre-signal, hence the SKIP marker — the same shape the cooldown
+    // skip above uses. Trade-off, identical to paper's: the entered:false
+    // signal-log row for a locked coin is no longer written.
+    if (openCoinSet.has(pair)) {
+      await ctx
+        .runMutation(api.strategyEngine.logEntryError, {
+          pair,
+          side: "SKIP",
+          kind: "plumbing-skip",
+          message: "open live position (locked before fetch)",
+          timestamp: now,
+        })
+        .catch(() => {});
+      return { pair, result: `${pair}: skip — open live position`, entered: false };
+    }
+
     const klines = await fetchKlines(pair, "15m", EMA_KLINE_BARS);
     if (!klines || klines.length < EMA_MIN_BARS) {
       return { pair, result: `${pair}: skip (candles ${klines?.length ?? 0}/${EMA_MIN_BARS})`, entered: false };
@@ -1663,34 +1697,13 @@ async function processPairLive(
       };
     }
 
-    // NVCT (2026-09-25): forward-test label only. No NVCT veto is wired here
-    // because the six-month 4h sweep cleared none of its 144 arms.
-    const nvctConfig = nvctConfigFromSettings({
-      enabled: cfg.nvctShadowEnabled,
-      normPeriod: cfg.nvctNormPeriod,
-      atrPeriod: cfg.nvctAtrPeriod,
-      absThresh: cfg.nvctAbsThresh,
-      impThresh: cfg.nvctImpThresh,
-      smoothSpan: cfg.nvctSmoothSpan,
-      requireBodyAgreement: cfg.nvctRequireBodyAgreement,
-    });
-    const nvct = nvctConfig ? await getNvctShadowCached(ctx, pair, nvctConfig) : null;
-    const h4Shadow=await getH4ShadowCached(ctx,pair), shadowRsi7=rsi7FromCloses(closes), shadowPullback=extAtrApprox(signal.side,closes[closes.length-1]??0,signal.emaSlow,metrics.atrPct)<PULLBACK_EXT_ATR, shadow=evalShadowTags({h4:h4Shadow,rsi7:shadowRsi7,pullback:shadowPullback}), ubiTags=ubiShadowTags(ubiState?.value!=null?{value:ubiState.value,pairs:ubiState.pairs??0,computedAt:ubiState.computedAt}:null,signal.side), lsi=(lsiState??(ubiState as {lsi?:LockstepState|null}|null|undefined)?.lsi??null) as LockstepState|null, lsi3h=universeLsi3h(lsi3hState,ubiState), lsiTags=lockstepShadowTags(lsi,signal.side), shadowFields:any={shadowTags:[...shadow.tags,...ubiTags,...lsiTags,...lockstep3hShadowTags(lsi3h,signal.side),...(nvct ? [nvctTag(nvct.signal)] : [])]}; if(shadow.h4RangePct!=null)shadowFields.shadowH4RangePct=shadow.h4RangePct; if(shadow.h4VolLog2!=null)shadowFields.shadowH4VolLog2=shadow.h4VolLog2; if(shadow.rsi7!=null)shadowFields.shadowRsi7=shadow.rsi7; if(ubiState?.value!=null)shadowFields.ubiAtDecision=ubiState.value; if(lsi)shadowFields.lockstepAtDecision=lsi.value; if(lsi3h)Object.assign(shadowFields,{lockstep3hAtDecision:lsi3h.value,lockstep3hComputedAt:lsi3h.computedAt});
+    const h4Shadow=await getH4ShadowCached(ctx,pair), shadowRsi7=rsi7FromCloses(closes), shadowPullback=extAtrApprox(signal.side,closes[closes.length-1]??0,signal.emaSlow,metrics.atrPct)<PULLBACK_EXT_ATR, shadow=evalShadowTags({h4:h4Shadow,rsi7:shadowRsi7,pullback:shadowPullback}), shadowFields:any={shadowTags:[...shadow.tags]}; if(shadow.h4RangePct!=null)shadowFields.shadowH4RangePct=shadow.h4RangePct; if(shadow.h4VolLog2!=null)shadowFields.shadowH4VolLog2=shadow.h4VolLog2; if(shadow.rsi7!=null)shadowFields.shadowRsi7=shadow.rsi7;
         try{shadowFields.shadowTags.push(...advisorShadowTags({metrics:advisorMap?.[pair],btcMetrics:advisorMap?.BTC,side:signal.side,longThreshold:cfg.advisorLongThreshold,shortThreshold:cfg.advisorShortThreshold,mode:(cfg as any).advisorMode??"both"}));}catch{};
 
     const h4GateBlock = h4GateBlocks({ h4: h4Shadow, extAtr: extAtrApprox(signal.side, closes[closes.length - 1] ?? 0, signal.emaSlow, metrics.atrPct), rsi7: shadowRsi7, side: signal.side, cfg: { h4VolClimaxBlock: cfg.h4VolClimaxBlock, h4PullbackBigBlock: cfg.h4PullbackBigBlock, h4PullbackDeadBlock: cfg.h4PullbackDeadBlock, rsiHeatMax: cfg.rsiHeatMax } });
     if (h4GateBlock) {
 
       return { pair, result: `${pair}: ${signal.side} blocked — ${h4GateBlock}`, entered: false };
-    }
-    // UBI LIVE GATE (2026-09-25, user "wire UBI in the live"): block LONGs
-    // while the shared universe-breadth reading (share of tracked pairs whose
-    // 15m EMA50 rose over 4h) is below the lab's −0.2 line. Same tick reading
-    // the tag/ubiAtDecision above came from, so a blocked long is still
-    // journaled with its UBI number. Fails open when the reading is missing.
-    const ubiBlock = ubiGateBlocks({ ubi: ubiState?.value != null ? { value: ubiState.value, pairs: ubiState.pairs ?? 0, computedAt: ubiState.computedAt } : null, side: signal.side, cfg: { ubiGateEnabled: cfg.ubiGateEnabled, ubiLongMax: cfg.ubiLongMax } });
-    if (ubiBlock) {
-      return { pair, result: `${pair}: ${signal.side} blocked — ${ubiBlock}`, entered: false };
     }
     if (signal.side === "LONG" && !cfg.allowLong) {
       return { pair, result: `${pair}: LONG disabled`, entered: false };
@@ -1733,9 +1746,12 @@ async function processPairLive(
 
     // SESSION PROFITABILITY BREAKER (2026-10-20): PAPER measures, LIVE acts.
     // A (session, side) bucket whose paper record is not profitable refuses
-    // live entries. Gated on the SAME `entrySession` the live trade would be
-    // tagged with, and checked before the per-pair MEXC reads below. Fails
-    // OPEN when the snapshot is missing/disabled (sessionBreaker = null).
+    // live entries — and so does an UNPROVEN one (fewer than minTrades paper
+    // closes, 2026-10-22): a thin sample is not a licence to spend live money,
+    // and the veto line distinguishes the two cases. Gated on the SAME
+    // `entrySession` the live trade would be tagged with, and checked before
+    // the per-pair MEXC reads below. Fails OPEN only when the snapshot is
+    // missing/disabled (sessionBreaker = null) — never on a present bucket.
     const sessionBlock = sessionBreakerBlock(sessionBreaker as any, entrySession, signal.side);
     if (sessionBlock) {
       await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `session breaker: ${sessionBlock.session} ${sessionBlock.side} ${sessionBlock.sumR.toFixed(2)}R over ${sessionBlock.trades} trades` });
@@ -1747,10 +1763,6 @@ async function processPairLive(
     if(signal.side==="SHORT"&&cfg.shortFlowGate&&(metrics.flowBias??0)>=0){const f=typeof metrics.flowBias==="number"?metrics.flowBias.toFixed(2):String(metrics.flowBias??"?"),flowSilent=metrics.flowValid===false;return{pair,result:flowSilent?`${pair}: SHORT blocked — no flow reading`:`${pair}: SHORT blocked — no sell flow (${f})`,entered:false};}
     const htfGateOn=signal.side==="SHORT"?cfg.htfGateShort:cfg.htfGateLong, htfEma=signal.side==="SHORT"?cfg.htfShortEma:cfg.htfLongEma, htfTf=cfg.htfTf==="1h"?"1h":"4h";
     if(htfGateOn){const tfMs=htfTf==="1h"?60*60_000:4*60*60_000,expected=newestClosedBarOpen(tfMs,Date.now()),cached:any=await ctx.runQuery(api.htfCache.getHtf,{coin:pair,tf:htfTf,period:htfEma}).catch(()=>null);let htf:"up"|"down"|"flat"|undefined;if(cached&&cached.barOpenTime>=expected)htf=htfVerdictOf(cached);else{const raw=htfTf==="1h"?await fetchHtfTrend1hRaw(pair,htfEma):await fetchHtfTrend4hRaw(pair,htfEma);htf=raw?htfVerdictOf(raw):undefined;if(raw)await ctx.runMutation(api.htfCache.putHtf,{coin:pair,tf:htfTf,period:htfEma,barOpenTime:raw.barOpenTime,ema:raw.ema,close:raw.close}).catch(()=>{});}const label=htfTf==="1h"?"1H":"4H";if(signal.side==="SHORT"&&htf==="up")return{pair,result:`${pair}: SHORT blocked — last ${label} close ABOVE ${label} EMA ${htfEma} (HTF gate, price-vs-EMA)`,entered:false};if(signal.side==="LONG"&&htf==="down")return{pair,result:`${pair}: LONG blocked — last ${label} close BELOW ${label} EMA ${htfEma} (HTF gate, price-vs-EMA)`,entered:false};}
-    if (openCoinSet.has(pair)) {
-      await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: "plumbing: open live position" });
-      return { pair, result: `${pair}: skip — open live position`, entered: false };
-    }
     if (!(balanceUsd > 0)) {
       return { pair, result: `${pair}: skip — no USDT balance`, entered: false };
     }
@@ -1759,6 +1771,20 @@ async function processPairLive(
     }
     if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
       return { pair, result: `${pair}: ${signal.side} blocked — BTC DOWN-BLOCK`, entered: false };
+    }
+
+    // LONG-SLOPE MINIMUM (2026-10-25, live copies paper). The paper engine has
+    // enforced this since 09-16 while this path never read the knob — which made
+    // the DOWN-BLOCK the only long blocker in live, so paper's +1% floor was
+    // free there while live paid the whole long-side cost of a down tape. Same
+    // rule, same fail-open contract: a missing regime verdict allows the trade.
+    const longSlopeMin = (cfg as any).btcRegimeLongSlopeMin as number | undefined;
+    if (longSlopeMin && longSlopeMin > 0 && btcRegime && signal.side === "LONG" && btcRegime.slopePct < longSlopeMin) {
+      return {
+        pair,
+        result: `${pair}: LONG blocked — BTC 4h slope ${btcRegime.slopePct.toFixed(2)}% < +${longSlopeMin}% (long-slope minimum)`,
+        entered: false,
+      };
     }
 
     const entryPrice = await fetchTickerPrice(pair);
@@ -2029,17 +2055,12 @@ async function processPairLive(
       rLockAnchorPrice: entryPx,
       session: entrySession,
       exchangeStop,
-      // Paper parity, entry side (2026-09-23): the score vector and the churn
-      // gauges were previously sent only to strategySignals, so the trade row
-      // itself could not answer what the decision looked like.
+      // Paper parity, entry side (2026-09-23): the score vector was previously
+      // sent only to strategySignals, so the trade row itself could not answer
+      // what the decision looked like.
       longScore: signal.longScore,
       shortScore: signal.shortScore,
       dayOfWeek: new Date(now).getUTCDay(),
-      ...(metrics.churnPct !== undefined ? { churnPctAtEntry: metrics.churnPct } : {}),
-      ...(metrics.churnRatio !== undefined ? { churnRatioAtEntry: metrics.churnRatio } : {}),
-      ...(metrics.churnTradedUsd !== undefined
-        ? { churnTradedUsdAtEntry: metrics.churnTradedUsd }
-        : {}),
       // Factor-exposure cap (2026-09-23): the beta this entry was admitted on
       // and the book's signed net beta after it — undefined while the cap is
       // off, since no beta is measured then.
@@ -2232,11 +2253,20 @@ export const liveEntryTick = action({
     await ctx.runMutation(internal.heartbeat.record, { job: "live-entry" }).catch(() => {});
 
     const results: string[] = [];
+    // Set when the breaker released this tick, so the summary below says so:
+    // an auto re-arm is a live-money event and must not be silent.
+    let breakerRearmNote: string | null = null;
+    // EVERY terminal write of lastScanResult goes through this. The re-arm runs
+    // before the scan, so any early return between it and the summary would
+    // otherwise replace the release line with its own status — observed live
+    // 2026-10-24 00:03Z: the book auto re-armed and the page read only
+    // "SESSION BLOCKED", i.e. it looked like a book that was never disarmed.
+    const scanNote = (text: string) => withRearmNote(text, breakerRearmNote);
     let entryCount = 0;
     // Pairs actually evaluated this tick (not rows in `results`, which also
     // carries diagnostic lines). See the summary note in the scan loop.
     let scannedPairs = 0;
-    const account: any = await ctx.runMutation(api.liveEngine.ensureLiveAccount, {});
+    const account: any = await ctx.runMutation(internal.liveEngine.ensureLiveAccountInternal, {});
     const now = Date.now();
     if (!account.enabled) {
       // VISIBLE PAUSE (2026-10-21 audit): this branch used to write NOTHING, so
@@ -2281,20 +2311,43 @@ export const liveEntryTick = action({
         results.push(note);
       }
 
-      // LIVE CIRCUIT BREAKER (2026-09-10): N consecutive losses veto ALL
-      // entry signals for a cooldown (default 3 losses / 12h), then the scan
-      // resumes. Checked BEFORE the metrics fetch so a paused bot skips the
+      // LIVE CIRCUIT BREAKER (2026-09-10, manual re-arm 2026-10-22): N
+      // consecutive losses (default 6) DISARM live entries — every entry
+      // signal is vetoed. Released by the operator (rearmLiveBreaker) or by
+      // NEXT-SESSION evidence (2026-10-23, see shouldRearmOnSession); the
+      // legacy cooldown only applies when the manual switch is off. Checked
+      // BEFORE the metrics fetch so a paused bot skips the
       // whole scan (kline fetches included). Exit protection is unaffected —
       // liveExitTick is a separate cron and always runs. A new trip persists
       // pausedUntil/triggeredAt on the account doc so the cooldown survives
       // ticks; an expired cooldown re-arms unless FRESH post-trigger losses
       // re-trip it (see src/lib/live-breaker.ts for the state machine).
       if (cfg.liveBreakerEnabled) {
-        const recentClosed: any[] = await ctx.runQuery(api.liveEngine.getLiveClosedTrades, { limit: 20 });
+        // EXIT-ordered, not entry-ordered (2026-10-22): the streak must be
+        // counted over the closes that happened LAST; the ledger list's
+        // entry-ordered window can omit a slow position that just closed.
+        const recentClosed: any[] = await ctx.runQuery(
+          api.liveEngine.getLiveRecentClosedByExit,
+          { limit: 20 },
+        );
+        // STREAK RESET (2026-10-24): the streak is derived from the ledger, so
+        // the operator's reset line is applied here — every close that exited
+        // before it is written off and the count restarts at 0 on what exits
+        // after. The rows stay in the ledger and in every P&L total; only this
+        // breaker stops counting them.
+        const streakFloor = account.liveBreakerStreakResetAt ?? 0;
+        const streakClosed =
+          streakFloor > 0
+            ? recentClosed.filter((t: any) => (t.exitTime ?? 0) > streakFloor)
+            : recentClosed;
         const breaker = computeLiveBreakerState(
           cfg,
-          recentClosed,
-          { pausedUntil: account.liveBreakerPausedUntil, triggeredAt: account.liveBreakerTriggeredAt },
+          streakClosed,
+          {
+            pausedUntil: account.liveBreakerPausedUntil,
+            triggeredAt: account.liveBreakerTriggeredAt,
+            disarmedAt: account.liveBreakerManualDisarmedAt,
+          },
           now,
         );
         if (breaker.paused) {
@@ -2302,15 +2355,91 @@ export const liveEntryTick = action({
             await ctx.runMutation(api.liveEngine.setLiveMeta, {
               liveBreakerPausedUntil: breaker.pausedUntil,
               liveBreakerTriggeredAt: breaker.triggeredAt,
+              liveBreakerManualDisarmedAt: breaker.disarmedAt,
             }).catch(() => {});
+            // DURABLE TRANSITION (2026-10-23): the state above is overwritten
+            // in place and lastScanResult is replaced next tick, so without
+            // this row the trip that froze the book leaves no reviewable trace.
+            // Logging never blocks the freeze: the veto is already persisted.
+            await ctx
+              .runMutation(internal.liveEngine.recordLiveBreakerEvent, {
+                at: now,
+                kind: "trip",
+                trigger: "loss-streak",
+                reason: breaker.reason,
+                lossStreak: breaker.lossStreak,
+              })
+              .catch(() => {});
           }
-          const note = `CIRCUIT BREAKER — entries vetoed: ${breaker.reason}`;
-          await ctx.runMutation(api.liveEngine.setLiveMeta, {
-            lastScanAt: now,
-            lastScanResult: note,
-          }).catch(() => {});
 
-          return { status: "breaker", scanned: 0, entries: 0, results: [note] };
+          // NEXT-SESSION RELEASE (2026-10-23): a manual-mode disarm is released
+          // once a session AFTER the trip has CLOSED profitable on the paper
+          // ledger. The evidence is the sensor's, never live's — a disarmed
+          // book takes no entries, so its own P&L stops producing sessions and
+          // a live-fed release would never fire. A failed read leaves the veto
+          // in place: arming is the risky move, so it fails closed.
+          // Kept so a RELEASE row can record WHICH session justified it: the
+          // verdict is the whole point of the audit row, and re-deriving it
+          // later would mean re-reading a ledger that has since moved on.
+          let releaseEvidence: any = null;
+          const release = breaker.shouldTrip
+            ? { shouldRearm: false, reason: "trip registered this tick" }
+            : await ctx
+                .runQuery(internal.strategyEngine.readLiveBreakerSessionEvidence, {
+                  tripAt: breaker.triggeredAt ?? breaker.disarmedAt ?? now,
+                  now,
+                  minCloses: cfg.sessionBreakerMinTrades,
+                })
+                .then((evidence) => {
+                  releaseEvidence = evidence;
+                  return shouldRearmOnSession(
+                    cfg,
+                    { disarmedAt: breaker.disarmedAt, triggeredAt: breaker.triggeredAt },
+                    evidence,
+                  );
+                })
+                .catch(() => ({
+                  shouldRearm: false,
+                  reason: "session evidence read failed — still disarmed",
+                }));
+
+          if (release.shouldRearm) {
+            // The same clear rearmLiveBreaker() makes: triggeredAt = now marks
+            // the streak that tripped it as pre-trigger history, so the losses
+            // from before the disarm cannot re-trip the very next tick.
+            await ctx.runMutation(api.liveEngine.setLiveMeta, {
+              liveBreakerManualDisarmedAt: null,
+              liveBreakerPausedUntil: null,
+              liveBreakerTriggeredAt: now,
+            }).catch(() => {});
+            await ctx
+              .runMutation(internal.liveEngine.recordLiveBreakerEvent, {
+                at: now,
+                kind: "release",
+                trigger: "next-session",
+                reason: release.reason,
+                lossStreak: breaker.lossStreak,
+                // The evidence that justified arming a live-money book.
+                session: releaseEvidence?.label,
+                sessionStart: releaseEvidence?.start,
+                sessionEnd: releaseEvidence?.end,
+                closes: releaseEvidence?.closes,
+                netR: releaseEvidence?.netR,
+                minCloses: releaseEvidence?.minCloses,
+                disarmedForMs: breaker.disarmedAt != null ? now - breaker.disarmedAt : undefined,
+              })
+              .catch(() => {});
+            breakerRearmNote = `CIRCUIT BREAKER auto re-armed: ${release.reason}`;
+            results.push(breakerRearmNote);
+          } else {
+            const note = `CIRCUIT BREAKER — entries vetoed: ${breaker.reason} · ${release.reason}`;
+            await ctx.runMutation(api.liveEngine.setLiveMeta, {
+              lastScanAt: now,
+              lastScanResult: note,
+            }).catch(() => {});
+
+            return { status: "breaker", scanned: 0, entries: 0, results: [note] };
+          }
         }
       }
 
@@ -2343,16 +2472,72 @@ export const liveEntryTick = action({
         coinPriority,
       );
 
+      // LIVE-UNIVERSE EXCLUSION (2026-10-25, user decision): BTC is measured by
+      // this book, never traded by it — see LIVE_EXCLUDED_PAIRS in
+      // tracked-pairs.ts. Filtered on the SCAN list, not on `freshMetrics`.
+      // Enforced again in processPairLive, so a future caller cannot re-admit
+      // the pair.
+      const scanMetrics = freshMetrics.filter((m: any) => isLiveTradable(m.pair));
+      if (scanMetrics.length !== freshMetrics.length) {
+        const excluded = freshMetrics
+          .filter((m: any) => !isLiveTradable(m.pair))
+          .map((m: any) => m.pair);
+        results.push(
+          `live universe: ${excluded.join(", ")} excluded from entries (measured, not traded here)`,
+        );
+      }
+
       // VISIBLE DEGRADATION (audit fix 2026-09-11): all-stale metrics used to
       // mean a silent zero-pair scan reported as success. Surface it instead
       // of appearing to run normally while the marketData cron is down.
       if (freshMetrics.length === 0) {
-        const note = `LAYER 1 METRICS STALE — no pair metrics newer than ${STALE_METRICS_MAX_AGE_MS / 60_000} min; scan skipped (check the marketData cron)`;
+        const note = scanNote(
+          `LAYER 1 METRICS STALE — no pair metrics newer than ${STALE_METRICS_MAX_AGE_MS / 60_000} min; scan skipped (check the marketData cron)`,
+        );
         await ctx
           .runMutation(api.liveEngine.setLiveMeta, { lastScanAt: now, lastScanResult: note })
           .catch(() => {});
 
         return { status: "stale-metrics", scanned: 0, entries: 0, results: [note] };
+      }
+
+      // WHOLE-TICK SESSION PRISON (2026-10-22, cron I/O — see sessionScanVerdict).
+      // Every candidate is scored against the session of the bar that just
+      // closed, and in a session where BOTH sides are impossible (blocked
+      // bucket, disabled side, or an allowlist that excludes it) every one of
+      // them is refused by that same test — after paying a 400-bar fetch.
+      // Measured 2026-10-22: `london` blocked on both sides = 24 ticks/day x
+      // ~36 kline fetches for zero entries. The tick returns here instead, and
+      // says so in lastScanResult: a silent short-circuit is the failure mode a
+      // previous audit called out (a stopped book looked like a stale one).
+      // Fail-open: a missing snapshot or an unreadable session scans as before.
+      //
+      // TWO BARS, not one: the skip also has to hold for the PREVIOUS closed
+      // bar's session. fetchKlines returns whole bars and validateKlines does
+      // not reject a feed that is one bar behind, so a lagging pair can carry a
+      // signal from the prior session's bucket — and a whole-tick skip must not
+      // be able to swallow the one entry that would still have been allowed.
+      // Costs two boundary ticks per blocked block, which is the right trade.
+      const scanCfg = {
+        allowLong: cfg.allowLong !== false,
+        allowShort: cfg.allowShort !== false,
+        longSessions: cfg.longSessions ?? [],
+        shortSessions: cfg.shortSessions ?? [],
+      };
+      const newestBar = newestClosedBarOpen(15 * 60_000, now);
+      const scanSession = sessionOf(newestBar);
+      const sessionPrison = sessionScanVerdict(scanCfg, scanSession, sessionBreaker as any);
+      const priorPrison = sessionScanVerdict(
+        scanCfg,
+        sessionOf(newestBar - 15 * 60_000),
+        sessionBreaker as any,
+      );
+      if (sessionPrison.skip && priorPrison.skip) {
+        const note = scanNote(`SESSION BLOCKED — no entry scan: ${sessionPrison.reason}`);
+        await ctx
+          .runMutation(api.liveEngine.setLiveMeta, { lastScanAt: now, lastScanResult: note })
+          .catch(() => {});
+        return { status: "session-blocked", scanned: 0, entries: 0, results: [note] };
       }
 
       // HTF advisor state: newest advisorTicks doc read ONCE per tick, then
@@ -2376,10 +2561,6 @@ export const liveEntryTick = action({
         advisor1hState && now - advisor1hState.timestamp < ADVISOR_MAX_AGE_MS
           ? advisor1hState.metrics
           : null;
-      // UBI SHADOW CONTEXT (2026-09-23, record-only — ubiCache.ts): shared
-      // per-tick reading, at most one recompute per 30 min across both
-      // books. Shadow-only: no live gate reads it.
-      const ubiState = await getUbiCached(ctx, freshMetrics.map((m: any) => m.pair));
       // BTC regime verdict (layer2-v3): BTC's 4h series fetched ONCE per
       // tick, shared by every pair — zero extra per-entry MEXC calls.
       // Fail-open: undefined verdict leaves the gate inactive.
@@ -2405,6 +2586,31 @@ export const liveEntryTick = action({
           .catch(() => {});
       }
 
+      // DOWN-BLOCK SCAN SKIP (2026-10-28). btcRegimeDownBlocks refuses BOTH
+      // sides for EVERY pair in a "down" regime, so with the block enabled this
+      // tick cannot enter anything: the scan below would fetch ~33 fifteen-minute
+      // series, run the whole gate chain on each, and refuse every one at the
+      // same gate. Stop here instead - before the balance read and any price
+      // fetch.
+      //
+      // NOTHING IS DELAYED: the verdict is the same bar-guarded cache the gate
+      // reads (a few lines above), so scanning resumes on the first tick after a
+      // new 4h bar prints a non-"down" slope - exactly when the gate itself
+      // would allow an entry again. Fail-open like the gate: no verdict => no
+      // skip. Durable-intent recovery already ran in the cron wrapper BEFORE
+      // this tick, so an unresolved order is still settled. No record is lost
+      // either: this path wrote none (the DOWN-BLOCK gate returns without
+      // logPlumbingSkip, and the forward record reads PAPER).
+      if (btcRegime && btcDownBlockSkipsScan(btcRegime, (cfg as any).btcRegimeDownBlock)) {
+        const note = scanNote(
+          `0 scanned · BTC DOWN-BLOCK active (regime down, slope ${btcRegime.slopePct.toFixed(2)}%) — both sides refused, scan skipped`,
+        );
+        await ctx
+          .runMutation(api.liveEngine.setLiveMeta, { lastScanAt: now, lastScanResult: note })
+          .catch(() => {});
+        return { status: "down-block", scanned: 0, entries: 0, results: [note] };
+      }
+
       // Live equity from the exchange (never trusted from a stored doc).
       let balanceUsd = 0;
       let walletUsd = 0;
@@ -2415,7 +2621,7 @@ export const liveEntryTick = action({
       } catch (e: any) {
         await ctx.runMutation(api.liveEngine.setLiveMeta, {
           lastScanAt: now,
-          lastScanResult: `BALANCE FETCH FAILED — ${e?.message ?? e}`,
+          lastScanResult: scanNote(`BALANCE FETCH FAILED — ${e?.message ?? e}`),
         });
         return { status: "error", scanned: 0, entries: 0, results: [String(e?.message ?? e)] };
       }
@@ -2467,17 +2673,17 @@ export const liveEntryTick = action({
       // persisted map, pruning anchors that went stale (older than
       // signalMaxAgeMin) or whose pair is now open. The map is shared across
       // the tick and persisted back at the end.
-      const pendingSignals = new Map<string, PendingSignal>();
-      const storedPendings: Record<string, PendingSignal> = (account.pendingSignals ?? {}) as Record<
-        string,
-        PendingSignal
-      >;
-      for (const [coin, p] of Object.entries(storedPendings)) {
-        if (!p || typeof p.price !== "number" || typeof p.time !== "number" || typeof p.side !== "string") continue;
-        if (now - p.time > cfg.signalMaxAgeMin * 60_000) continue; // stale
-        if (openCoinSet.has(coin)) continue; // pair now open — no anchor needed
-        pendingSignals.set(coin, { side: p.side, price: p.price, time: p.time });
-      }
+      // SESSION BOUNDARY (2026-10-23): an anchor belongs to the session that
+      // produced it. Carrying one across a boundary made the new session's
+      // first signal get judged against the previous session's price (drift or
+      // staleness against a setup the new session never saw), so hydration
+      // clears cross-session anchors and the pair re-scans clean.
+      const pendingHydration = hydratePendingAnchors(
+        account.pendingSignals as Record<string, PendingSignal> | undefined,
+        { now, maxAgeMin: cfg.signalMaxAgeMin, isOpen: (coin) => openCoinSet.has(coin) },
+      );
+      const pendingSignals = pendingHydration.anchors;
+      const pendingDrops = describePendingDrops(pendingHydration.dropped);
 
       // Rolling error log (2026-09-08): count + first-3 summary for the tick
       // diagnostics, plus a full per-failure log (time/pair/message) that
@@ -2521,8 +2727,8 @@ export const liveEntryTick = action({
         // Per-pair errors are caught and counted — one bad fetch must never
         // kill the tick (parity with the normal scan's processPairLive).
         const dry: string[] = [];
-        for (let b = 0; b < freshMetrics.length; b += PARALLEL_BATCH_SIZE) {
-          const batch = freshMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
+        for (let b = 0; b < scanMetrics.length; b += PARALLEL_BATCH_SIZE) {
+          const batch = scanMetrics.slice(b, b + PARALLEL_BATCH_SIZE);
           const out = await Promise.all(
             batch.map(async (m: any) => {
               try {
@@ -2546,8 +2752,14 @@ export const liveEntryTick = action({
         await ctx.runMutation(api.liveEngine.setLiveMeta, {
           lastScanAt: now,
           lastScanResult:
+            // The auto re-arm runs BEFORE the scan, so this early return must
+            // carry it too: a disarmed book usually sits at the cap while its
+            // pre-trip positions run down, which is exactly when a release
+            // fires. A silent release there is indistinguishable from a book
+            // that was never disarmed.
+            (breakerRearmNote ? `${breakerRearmNote} · ` : "") +
             `POSITION CAP REACHED — ${cap.used} of ${cap.max} open · ${dry.length} candidates checked · ` +
-            `${pendingSignals.size} pending signal anchor(s) · ${errors.count} error(s)${note}`,
+            `${pendingSignals.size} pending signal anchor(s)${pendingDrops} · ${errors.count} error(s)${note}`,
           balanceUsd,
           walletBalanceUsd: walletUsd,
           pendingSignals: pendingSignals.size > 0 ? Object.fromEntries(pendingSignals) : undefined,
@@ -2567,7 +2779,7 @@ export const liveEntryTick = action({
       // negative. The second pass only starts if a slot is still free, so a
       // losing coin can never take the last slot from a profitable one in the
       // same tick. Within a pass the order is 14d net R, descending.
-      const { preferred, rest } = splitByCoinPriority(freshMetrics, coinPriority);
+      const { preferred, rest } = splitByCoinPriority(scanMetrics, coinPriority);
       // When the losing tier is BLOCKED (the shipped default), scanning it is
       // pure waste: every coin in it is refused by the pre-signal veto, so the
       // pass would fetch klines only to be skipped. Say so in the diagnostics
@@ -2623,9 +2835,6 @@ export const liveEntryTick = action({
                 advisor1hMap,
                 btcRegime,
                 btcCloses,
-                ubiState,
-                undefined,
-                undefined,
                 sessionBreaker,
                 coinPriority,
               ),
@@ -2659,9 +2868,11 @@ export const liveEntryTick = action({
         if (t != null) lastSignalTimes[coin] = t;
       }
       const summary =
+        (breakerRearmNote ? `${breakerRearmNote} · ` : "") +
         `${scannedPairs} scanned · ${entryCount} entered · ${errors.count} error(s)` +
         (errors.messages.length ? ` · ${errors.messages.join(" | ")}` : "") +
         ` · positions ${cap.used}/${cap.max}` +
+        pendingDrops +
         (exchangeOk ? "" : " · exchange position count unknown — ledger-only cap");
       await ctx.runMutation(api.liveEngine.setLiveMeta, {
         lastScanAt: now,
@@ -2685,7 +2896,11 @@ export const liveEntryTick = action({
       await ctx
         .runMutation(api.liveEngine.setLiveMeta, {
           lastScanAt: now,
-          lastScanResult: `TICK FAILED — ${msg.slice(0, 300)}`,
+          // A re-arm followed by a crash still happened; say so here too,
+          // otherwise the only trace is the account doc flipping to armed.
+          lastScanResult:
+            `TICK FAILED — ${msg.slice(0, 300)}` +
+            (breakerRearmNote ? ` · ${breakerRearmNote}` : ""),
         })
         .catch(() => {});
       throw e;
@@ -2712,7 +2927,7 @@ export const liveExitTick = action({
     const results: string[] = [];
     let closedCount = 0;
 
-    await ctx.runMutation(api.liveEngine.ensureLiveAccount, {});
+    await ctx.runMutation(internal.liveEngine.ensureLiveAccountInternal, {});
     const openTrades: any[] = await ctx.runQuery(api.liveEngine.getLiveOpenTrades);
     const now = Date.now();
     if (openTrades.length === 0) {

@@ -105,6 +105,7 @@ export const reconcileLiveIntents = internalAction({
   // The dedicated registration in crons.ts passes nothing and still beats.
   args: { silent: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
+    const startedAt = Date.now();
     if (!args.silent) {
       await ctx.runMutation(internal.heartbeat.record, { job: "live-intent-reconcile" }).catch(() => {});
     }
@@ -129,6 +130,17 @@ export const reconcileLiveIntents = internalAction({
       lastIntentPending: result.pending,
       lastIntentFailed: result.failed,
     }).catch(() => {});
+    // Duration for the DEDICATED cron only (2026-10-28): the live-entry and
+    // live-exit wrappers call this pass with `silent: true`, and their rows own
+    // their own timings. See convex/tickTiming.ts.
+    if (!args.silent) {
+      await ctx
+        .runMutation(internal.heartbeat.recordDuration, {
+          job: "live-intent-reconcile",
+          durationMs: Date.now() - startedAt,
+        })
+        .catch(() => {});
+    }
     return result;
   },
 });

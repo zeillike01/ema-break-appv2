@@ -4,7 +4,7 @@
  * I/O model (2026-09): this view never subscribes to the full layer2 book.
  *   - Header stats (Balance / Return / Closed / Win Rate) come from ONE
  *     precomputed `bookStats` doc, maintained server-side on every close.
- *   - The Closed Trades table is keyset-paginated server-side (20/page) via
+ *   - The Closed Trades table is keyset-paginated server-side (5/page) via
  *     Convex's opaque cursors over (book, status, entryTime).
  *   - Open positions stay on the small index-scoped open-only query.
  *   - Open PnL is a 5-min action poll that only runs with open positions.
@@ -21,6 +21,7 @@ import { MiningWindowCard } from "@/components/MiningWindowCard";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { LAYER1_PAIRS } from "@/lib/tracked-pairs";
+import { sessionOf } from "@/lib/trade-context";
 import { toast } from "sonner";
 import {
   Chip,
@@ -34,10 +35,10 @@ import {
   pht,
   signedUsd,
 } from "@/components/ui-kit";
-import { Activity, ArrowUpRight, Brain, ListOrdered, Loader2, Square, Zap } from "lucide-react";
+import { Activity, ArrowUpRight, Brain, Clock, ListOrdered, Loader2, Square, Zap } from "lucide-react";
 
 const START_BALANCE = 150;
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 5;
 // Freshness bar must clear the L1 tick's ACTUAL cadence (2026-09-27): the
 // layer1 tick fires every 15 min (bar-aligned, measured 192 rows/48h), so an
 // 8-minute threshold flagged "data stale" for ~half of every cycle on a
@@ -45,6 +46,27 @@ const PAGE_SIZE = 20;
 // a genuinely stalled cron (flags by ~two missed ticks) without crying wolf
 // between normal fires.
 const FRESH_METRICS_MAX_AGE_MS = 17 * 60_000;
+
+// Entry-session taxonomy — the SAME five labels the engine stamps on every
+// trade (sessionOf in trade-context.ts) and the breaker/Advanced Data tables
+// group by, so this chip can never disagree with the session a trade opening
+// right now would be tagged with.
+const SESSION_LABEL: Record<string, string> = {
+  asia: "Asia",
+  london: "London",
+  "ldn-ny": "Ldn–NY",
+  ny: "NY",
+  late: "Late",
+};
+
+/** UTC HH:MM — the clock the session buckets are actually cut on. */
+const utcClock = (ms: number) =>
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: "UTC",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(new Date(ms));
 
 const ageLabel = (at: number | undefined, now: number) => {
   if (!at) return "not seen";
@@ -269,6 +291,12 @@ export function Layer2TradesView() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Chip
+              tone="violet"
+              title="Current UTC-hour session — the label the engine stamps on entries (asia 00–07Z · london 07–13Z · ldn-ny 13–17Z · ny 17–22Z · late 22–24Z)"
+            >
+              <Clock className="size-3" /> {SESSION_LABEL[sessionOf(now)] ?? sessionOf(now)} · {utcClock(now)}Z
+            </Chip>
             <Chip tone="brand">
               <Activity className="size-3" /> cron every 15m
             </Chip>
@@ -377,7 +405,7 @@ export function Layer2TradesView() {
         ) : (
           <>
           <div className="hidden overflow-x-auto rounded-2xl border border-white/60 bg-white/30 backdrop-blur-xl md:block">
-            <table className="w-full border-separate border-spacing-0">
+            <table className="w-full min-w-[1000px] border-separate border-spacing-0">
               <FrostHead>
                 <Th>Coin</Th>
                 <Th>Side</Th>
@@ -561,7 +589,7 @@ export function Layer2TradesView() {
         ) : (
           <>
             <div className="hidden max-h-[28rem] overflow-x-auto overflow-y-auto rounded-xl border border-white/30 md:block">
-              <table className="w-full border-separate border-spacing-0">
+              <table className="w-full min-w-[1080px] border-separate border-spacing-0">
                 <FrostHead>
                   <Th>Coin</Th>
                   <Th>Side</Th>
@@ -701,7 +729,7 @@ export function Layer2TradesView() {
           </p>
         ) : (
           <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-white/30">
-            <table className="w-full border-separate border-spacing-0">
+            <table className="w-full min-w-[640px] border-separate border-spacing-0">
               <FrostHead>
                 <Th>Pair</Th>
                 <Th>Side</Th>

@@ -17,7 +17,6 @@
  * the paper book spent 57% of its entries on pairs live refuses).
  */
 
-import { UBI_GATE_LONG_MAX } from "./h4-shadow";
 import { clampRiskPct } from "./costs";
 import { volFloorBlocks } from "./vol-floor";
 import { wilderRsi } from "./wilder-rsi";
@@ -105,16 +104,22 @@ export interface StrategyConfig {
   // bucket on the closed layer2 sample, kept book +8.1R vs −0.75R as-run).
   // Set both per-side periods to 75 for the analyzer's proposed config.
   htfTf?: "1h" | "4h";
-  // ── BTC 4h REGIME GATES (2026-10-31) ──
-  // Both entry engines read these keys, but they were missing from this
-  // interface AND from resolveConfig's literal. The engines therefore tested
-  // `cfg.btcRegimeDownBlock` on an object that never carried it: the layer-2
-  // DOWN-BLOCK was skipped on every tick since it shipped (2026-09-14 paper,
-  // 2026-09-24 live) while the panel honestly displayed the stored `true`.
-  // Only an explicit stored false disarms; a row that predates the field
-  // resolves to the shipped posture (armed) instead of bypassing the veto.
+  // ── BTC 4H REGIME GATE (layer2-v3/v4) ─────────────────────────────────
+  // Read by BOTH entry engines (strategyEngine.processPair, liveBrokerRuntime
+  // .processPairLive); the verdict itself is computed once per tick in
+  // convex/btcRegimeCache.ts. `btcRegimeBlocks` blocks LONG in chop and SHORT
+  // in up; `btcRegimeDownBlock` extends that to BOTH sides while the slope is
+  // down (layer2-v4, run-layer2-grind-fix-lab); `btcRegimeLongSlopeMin` is the
+  // long-quality floor (LONGs need slope >= this, 0 = off) — paper-only until
+  // 2026-10-25, now read by both engines.
+  //
+  // 2026-10-25: these three were MISSING from resolveConfig below — it is an
+  // explicit allowlist, so the stored row was silently discarded and the
+  // down-block never fired on either book even though the
+  // "layer2-v4-downblock" migration had stamped `btcRegimeDownBlock: true`.
   btcRegimeEnabled: boolean;
   btcRegimeDownBlock: boolean;
+  btcRegimeLongSlopeMin: number;
   // ── 4H CHOPPINESS GATE (2026-09-22, both books, SHIPS OFF) ──
   // Blocks BOTH sides while the pair's own 4H Kaufman Efficiency Ratio
   // ER(period) — net move ÷ path length over the last `period` CLOSED 4h
@@ -202,14 +207,22 @@ export interface StrategyConfig {
   breakerEnabled: boolean;
   breakerMinWr: number;           // 0-1, default 0.30
   breakerMaxDailyLossPct: number; // 0-1, default 0.05
-  // LIVE CIRCUIT BREAKER (2026-09-10): N consecutive losses pause live
-  // entries for liveBreakerCooldownMin minutes, then the scan resumes. Pure
+  // LIVE CIRCUIT BREAKER (2026-09-10, manual re-arm 2026-10-22): N
+  // consecutive losses DISARM live entries until an operator re-arms
+  // (liveBreakerManualReArm, default true). The legacy timed cooldown
+  // (liveBreakerCooldownMin) only applies when the manual switch is off. Pure
   // logic in src/lib/live-breaker.ts; state persisted on the liveAccount doc
-  // (liveBreakerPausedUntil / liveBreakerTriggeredAt) so a cooldown survives
-  // ticks and cannot re-trip forever on stale streaks.
+  // (liveBreakerManualDisarmedAt / liveBreakerPausedUntil /
+  // liveBreakerTriggeredAt) so a disarm survives ticks and cannot re-arm on
+  // its own stale streak.
   liveBreakerEnabled: boolean;
   liveBreakerMaxLossStreak: number;
   liveBreakerCooldownMin: number;
+  liveBreakerManualReArm: boolean;
+  // Next-session release (2026-10-23, default true): a manual-mode disarm is
+  // also released once a session AFTER the trip closes profitable on the paper
+  // ledger. Explicit false restores the pure latch (operator re-arm only).
+  liveBreakerRearmOnSession: boolean;
   // SESSION PROFITABILITY BREAKER (2026-10-20): paper measures, LIVE enforces.
   // The paper ledger is bucketed by (session, side) over the lookback window;
   // a bucket with at least `sessionBreakerMinTrades` closes is closed to LIVE
@@ -392,21 +405,6 @@ export interface StrategyConfig {
   /** side-aligned RSI(7) ceiling, both sides; 0 = off. Lab default 80. */
   rsiHeatMax: number;
   /**
-   * UBI GATE (2026-09-25 → ROLLED BACK 2026-09-28, both books): TAG-ONLY
-   * again. When armed it blocked LONG entries while universe breadth (share
-   * of tracked pairs whose 15m EMA50 rose over 4h) was below `ubiLongMax`, but
-   * the L1 replay measured the −0.2 veto at paired-day t 0.96 vs the repo's
-   * 2.5 bar and the forward record contradicted it on both books, so the veto
-   * is now opt-IN — default OFF, only an explicit stored `true` arms it (a
-   * reset cannot silently re-arm it). `ubiLongMax` (−0.2) stays threshold-
-   * preserving; a missing reading still fails OPEN inside ubiGateBlocks (never
-   * a silent full halt). The shadow tag still records every decision.
-   * See UBI_LSI_JOURNAL.md §8.
-   */
-  ubiGateEnabled: boolean;
-  /** Block LONGs when UBI < this. −0.2 = lab default; −1 = effectively off. */
-  ubiLongMax: number;
-  /**
    * LTF 5M CONFLUENCE GATE (2026-09-26, both books): block LONG entries when
    * the last CLOSED 5m bar closed below its 5m EMA20 (minute-scale structure
    * rolled over before the 15m break). Lab evidence: run-ltf5m-92d-lab.ts —
@@ -416,21 +414,6 @@ export interface StrategyConfig {
    * series is missing/short (ltf5mGateBlocks); LONG-only by design.
    */
   ltf5mGateEnabled: boolean;
-  /**
-   * NVCT — Net Volume Candle Tension (2026-09-25), SHADOW-ONLY instrumentation.
-   * Both books stamp the newest CLOSED 4h NVCT tag on candidates and entries;
-   * no NVCT setting is a veto. The six-month 4h sweep cleared no arm at the
-   * pre-committed promotion bar, so a blocking gate is intentionally absent.
-   * `nvctSmoothSpan: null` means no EMA; the 4h default uses the spec's
-   * higher-timeframe normPeriod=50.
-   */
-  nvctShadowEnabled: boolean;
-  nvctNormPeriod: number;
-  nvctAtrPeriod: number;
-  nvctAbsThresh: number;
-  nvctImpThresh: number;
-  nvctSmoothSpan: number | null;
-  nvctRequireBodyAgreement: boolean;
 }
 
 /**
@@ -505,10 +488,15 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // in the old 0.3% SL era whose exit path was demonstrably broken (missed
   // hour-long TP windows). ENA is negative in both eras (-3.4R/8, -1.4R/6).
   // 2026-09-11: ARB re-added to the tradeable universe by user request and
-  // dropped from the default blocklist to match the stored config (live rows
-  // already govern themselves — they block only ENA + JASMY). ENA stays: it
-  // is both blocklisted and out of the tracked universe.
-  blocklist: ["ENA"],
+  // dropped from the default blocklist to match the stored config then in use.
+  // 2026-10-26 (user): the default AND both stored rows are EMPTY. ENA and the
+  // six stale entries (NVDA, SPCX, TESLA, USOIL, XAG, XAU — dropped from the
+  // universe on 2026-09-26) were purged first; the remaining 15 rows were then
+  // cleared too, so the live book follows ONE filter instead of two: coin
+  // priority ranks the scan (profitable tier only) and nothing is refused by
+  // name. The evidence above stands as history — the list is config-driven and
+  // currently empty.
+  blocklist: [],
   // HTF gate period: the 2026-09-13 era-long surrogate sweep
   // (run-layer2-4h-ema-sweep.ts, Mar 1 → Sep 12, layer2's own signal core +
   // the paper book's exit brackets) fixed the period at EMA75 on the 4h
@@ -521,12 +509,6 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   htfLongEma: 75,
   htfGateShort: true,
   htfGateLong: false,
-  // BTC 4h regime gates (2026-10-31): armed by default. The regime verdict has
-  // shipped ON since layer2-v3 and the DOWN-BLOCK has been stamped true on both
-  // layer-2 rows since layer2-v4, but THIS literal is the object the engines
-  // receive — omitting the fields silently disarmed the veto for seven weeks.
-  btcRegimeEnabled: true,
-  btcRegimeDownBlock: true,
   // 4H choppiness gate (2026-09-22): ships OFF — unproven until
   // run-4h-chop-gate-lab.ts clears its promotion bar. ER(10) on closed 4h
   // bars, floor 0.25 (the proposal's default; INJ's chop tape reads 0.14),
@@ -582,11 +564,20 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   breakerEnabled: true,
   breakerMinWr: 0.3,
   breakerMaxDailyLossPct: 0.05,
-  // Live breaker defaults (2026-09-10 user spec): 3 consecutive losses →
-  // 12h cooldown. Shipped OFF by default — the user arms it per book.
+  // Live breaker defaults (2026-10-22 user spec): 6 consecutive losses →
+  // HARD DISARM (no entries at all) until the operator clicks Re-arm.
+  // liveBreakerCooldownMin is the legacy timed pause, used only when
+  // liveBreakerManualReArm is explicitly false.
   liveBreakerEnabled: true,
-  liveBreakerMaxLossStreak: 3,
+  liveBreakerMaxLossStreak: 6,
   liveBreakerCooldownMin: 720,
+  liveBreakerManualReArm: true,
+  // Release on next-session evidence (2026-10-23). The book is disarmed for
+  // the remainder of the session that tripped it; the first session after that
+  // one has to CLOSE before it is judged, and a profitable close (net R > 0
+  // over >= sessionBreakerMinTrades paper closes) re-arms. A red session keeps
+  // the veto and the following session is judged instead — never a timer.
+  liveBreakerRearmOnSession: true,
   // Session profitability defaults (2026-10-20): 14-day lookback, judge a
   // bucket after 10 closes, require it to be strictly profitable (R > 0) for
   // live entries. Shipped ON; every threshold is exposed so the panel can
@@ -657,6 +648,15 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   noEmaTerm: false,
   stVeto: "off",
   shortTrendGate: true,
+  // BTC regime gate (2026-10-31): armed by default. The regime verdict has
+  // shipped ON since layer2-v3 and the DOWN-BLOCK has been stamped true on both
+  // layer-2 rows since layer2-v4, but THIS literal is the object the engines
+  // receive — omitting the fields silently disarmed the veto for seven weeks.
+  // Only an explicit stored false disarms; a row that predates the field
+  // resolves to the shipped posture (armed) instead of bypassing the veto.
+  btcRegimeEnabled: true,
+  btcRegimeDownBlock: true,
+  btcRegimeLongSlopeMin: 0,
   shortTakeProfitPct: null, // null = shorts use takeProfitPct (2R); live set to 2.25 (1.5R) 2026-09-09
   // R-lock trailing exit (2026-09-20): start 1.5R, 0.25R ratchet, 8R full
   // exit (max target raised 6R → 8R on 2026-09-27 — the measured plateau
@@ -682,28 +682,10 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   h4PullbackBigBlock: true,
   h4PullbackDeadBlock: true,
   rsiHeatMax: 80,
-  // UBI gate (2026-09-25 → ROLLED BACK 2026-09-28): tag-only again. The L1
-  // replay measured the −0.2 long-veto at paired-day t 0.96 vs the repo's 2.5
-  // bar (its only real effect was maxDD 960R vs 1,284R), and the forward
-  // record contradicted it on both books. Default is now OFF (opt-in), so a
-  // config reset can never silently re-arm the veto; the shadow tag still
-  // records every decision. See UBI_LSI_JOURNAL.md §8.
-  ubiGateEnabled: false,
-  ubiLongMax: UBI_GATE_LONG_MAX,
   // LTF 5m confluence gate (2026-09-26): wired ON for both books per the
   // user's call after the 92-day lab cleared every promotion bar. The gate
   // itself still fails open on missing 5m data.
   ltf5mGateEnabled: true,
-  // NVCT is measured as a 4h shadow tag, never as a gate. Defaults follow the
-  // user's 1h+ guidance (normPeriod 50); 4h was the only interval with full
-  // six-month cache coverage for the validation sweep.
-  nvctShadowEnabled: true,
-  nvctNormPeriod: 50,
-  nvctAtrPeriod: 14,
-  nvctAbsThresh: 1.5,
-  nvctImpThresh: 1.5,
-  nvctSmoothSpan: 3,
-  nvctRequireBodyAgreement: true,
 };
 
 /** Load a stored config record (any shape) with the shared defaults applied. */
@@ -751,19 +733,22 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     htfLongEma: c.htfLongEma ?? DEFAULT_CONFIG.htfLongEma,
     htfGateShort: c.htfGateShort ?? DEFAULT_CONFIG.htfGateShort,
     htfGateLong: c.htfGateLong ?? DEFAULT_CONFIG.htfGateLong,
+    // Stored by ensureLayer2GateMigration ("4h") and by the panel; anything
+    // unrecognised resolves to the measured default like everywhere else.
+    htfTf: c.htfTf === "1h" ? "1h" : "4h",
+    // BTC regime knobs: the allowlist must carry all three, or the engines
+    // silently lose the DOWN-BLOCK and the long-slope floor. An explicit
+    // stored false disarms; undefined resolves to the shipped posture (armed),
+    // so a row predating the field cannot bypass the veto by omission.
+    btcRegimeEnabled: c.btcRegimeEnabled !== false,
+    btcRegimeDownBlock: c.btcRegimeDownBlock !== false,
+    btcRegimeLongSlopeMin:
+      c.btcRegimeLongSlopeMin ?? DEFAULT_CONFIG.btcRegimeLongSlopeMin,
     chopGateEnabled: c.chopGateEnabled ?? DEFAULT_CONFIG.chopGateEnabled,
     chopGatePeriod: c.chopGatePeriod ?? DEFAULT_CONFIG.chopGatePeriod,
     chopGateFloor: c.chopGateFloor ?? DEFAULT_CONFIG.chopGateFloor,
     chopGateFloorLong: c.chopGateFloorLong ?? DEFAULT_CONFIG.chopGateFloorLong,
     chopGateFloorShort: c.chopGateFloorShort ?? DEFAULT_CONFIG.chopGateFloorShort,
-    // BTC 4h REGIME GATES (2026-10-31): MUST be mapped here. This literal is
-    // the object both entry engines test, and omitting these keys made the
-    // DOWN-BLOCK short-circuit on `undefined` forever — silently, while the
-    // stored row (and therefore the strategy panel) still said `true`. An
-    // explicit stored false disarms; undefined resolves to the shipped posture
-    // (armed), so a row predating the field cannot bypass the veto by omission.
-    btcRegimeEnabled: c.btcRegimeEnabled !== false,
-    btcRegimeDownBlock: c.btcRegimeDownBlock !== false,
     atrFloorPct: c.atrFloorPct ?? DEFAULT_CONFIG.atrFloorPct,
     // null is a MEANINGFUL value here ("inherit the shared floor"), so it must
     // survive resolution — `?? default` on a stored null would have flipped the
@@ -797,6 +782,12 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       c.liveBreakerMaxLossStreak ?? DEFAULT_CONFIG.liveBreakerMaxLossStreak,
     liveBreakerCooldownMin:
       c.liveBreakerCooldownMin ?? DEFAULT_CONFIG.liveBreakerCooldownMin,
+    // Manual re-arm (2026-10-22): stored value wins; anything but an explicit
+    // `false` resolves to the manual (disarm-until-re-armed) behaviour.
+    liveBreakerManualReArm:
+      c.liveBreakerManualReArm !== false,
+    liveBreakerRearmOnSession:
+      c.liveBreakerRearmOnSession !== false,
     // Session profitability breaker: numeric knobs pass through so an
     // operator can tune the window/sample/profit floor from the panel;
     // `enabled` resolves like every other switch (stored value wins).
@@ -920,46 +911,8 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       typeof c.rsiHeatMax === "number" && Number.isFinite(c.rsiHeatMax)
         ? c.rsiHeatMax
         : DEFAULT_CONFIG.rsiHeatMax,
-    // UBI gate: rolled back to tag-only (2026-09-28) — opt-IN, only an
-    // explicit stored true arms the veto (a reset cannot re-arm it silently).
-    // ubiLongMax stays threshold-preserving like rsiHeatMax (−1 never trips).
-    ubiGateEnabled: c.ubiGateEnabled === true,
-    ubiLongMax:
-      typeof c.ubiLongMax === "number" && Number.isFinite(c.ubiLongMax)
-        ? c.ubiLongMax
-        : DEFAULT_CONFIG.ubiLongMax,
     // LTF 5m gate: default-ON (only an explicit stored false turns it off).
-    // Deliberately the OPPOSITE convention from ubiGateEnabled, which is now
-    // opt-IN (default off) after its 2026-09-28 rollback.
     ltf5mGateEnabled: c.ltf5mGateEnabled !== false,
-    // NVCT shadow recorder. The enabled flag is deliberately independent of
-    // any live gate: true records a tag, false omits the extra 4h cache read.
-    nvctShadowEnabled: c.nvctShadowEnabled !== false,
-    nvctNormPeriod:
-      typeof c.nvctNormPeriod === "number" && Number.isInteger(c.nvctNormPeriod) && c.nvctNormPeriod > 0
-        ? c.nvctNormPeriod
-        : DEFAULT_CONFIG.nvctNormPeriod,
-    nvctAtrPeriod:
-      typeof c.nvctAtrPeriod === "number" && Number.isInteger(c.nvctAtrPeriod) && c.nvctAtrPeriod > 0
-        ? c.nvctAtrPeriod
-        : DEFAULT_CONFIG.nvctAtrPeriod,
-    nvctAbsThresh:
-      typeof c.nvctAbsThresh === "number" && Number.isFinite(c.nvctAbsThresh) && c.nvctAbsThresh >= 0
-        ? c.nvctAbsThresh
-        : DEFAULT_CONFIG.nvctAbsThresh,
-    nvctImpThresh:
-      typeof c.nvctImpThresh === "number" && Number.isFinite(c.nvctImpThresh) && c.nvctImpThresh >= 0
-        ? c.nvctImpThresh
-        : DEFAULT_CONFIG.nvctImpThresh,
-    // null is a meaningful user choice: no smoothing. Undefined/non-finite
-    // falls back to the default rather than silently disabling the EMA.
-    nvctSmoothSpan:
-      c.nvctSmoothSpan === null
-        ? null
-        : typeof c.nvctSmoothSpan === "number" && Number.isInteger(c.nvctSmoothSpan) && c.nvctSmoothSpan > 0
-          ? c.nvctSmoothSpan
-          : DEFAULT_CONFIG.nvctSmoothSpan,
-    nvctRequireBodyAgreement: c.nvctRequireBodyAgreement !== false,
   };
 }
 

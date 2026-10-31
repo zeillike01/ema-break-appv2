@@ -5,6 +5,109 @@ journal standard: every claim carries a VERIFICATION block.
 
 ---
 
+## 2026-10-26 — SIX LAGGARDS DELETED (40 → 34 pairs)
+
+**Request.** "Let's remove some coins in the list. Unprofitable or less quality
+signals. I want to remove at least 5 for now. Delete them in the cron jobs too."
+
+**Where a coin actually lives.** One constant: `LAYER1_PAIRS`
+(`src/lib/tracked-pairs.ts`). `crons.ts` names no coin — `layer1-market-data`,
+`layer2-strategy`, `live-entry`, both advisors and the down-block capture all
+iterate that list at runtime, so deleting an entry is the *only* edit that
+removes a pair from every scheduled job. The one exception is BTC, which the
+advisor adds explicitly as the regime leader (`ADVISOR_PAIRS`), and none of the
+six are BTC.
+
+**The two windows this was ranked on.** There is no longer single window long
+enough to judge a coin, so both were used:
+
+| window | source | what it is |
+|---|---|---|
+| **14 days** (10-10 → 10-24) | `paperTrading:getAllTradesRaw`, closed rows | the ledger the live book's coin-priority ranking already reads; pruned to 14d by `coin-priority-refresh` |
+| **22 days** (→ 10-05) | `TRADE_MINING_JOURNAL.md` §8 (730 rows, n≥10 coins) | the last full-book mining dump, before the ledger prune |
+| live, all time | `liveEngine:getLiveTradesRaw` (135 closed) | real money; too thin per coin (≤4 closes) to rank on, used only as a cross-check |
+
+**Rule.** Pooled R per trade over both windows, then win rate, then
+participation (`n` and closes in the last 14 days). Cut = negative expectancy
+in both windows, or ≈zero expectancy on a large sample, or a coin that is
+scanned every 15 minutes and simply never trades.
+
+**Deleted.**
+
+| coin | 14d paper | 22d mining | pooled | live | why it goes |
+|---|---|---|---|---|---|
+| **INJ** | −1.55R / 21n / 38% | −1.84R / 35n / 37% | 56n, **−0.061 R/t** | none | the only coin negative in **both** windows; the single member of the coin-priority `avoid` tier; worst long bleeder in the book (−7.14R / 7n) |
+| **DOT** | +3.98R / 4n | −3.33R / 19n / **31.6%** | 23n, +0.028 R/t | none | second-worst win rate in the universe on a real sample, and its own `PAIR_CONFIGS` entry says it was *never screened* |
+| **APT** | +7.40R / 21n / 52% | −0.58R / 38n / 39.5% | 59n, +0.116 R/t | −0.77R / 3n | the largest sample in the group producing nothing; the 14d recovery is why this is the **weakest** of the six cuts |
+| **TAO** | +0.29R / 22n / 41% | +8.45R / 41n / 46% | 63n, +0.139 R/t | none | the book's most-traded coin for no edge; the coin-priority doc's own worst-pair example (TAO −3.88R/14n on 2026-10-21) |
+| **DASH** | −1.02R / **1n** | n/a (added 10-21) | 1n | none | $9.8M 24h flow, the thinnest of the ten twins, and it has signalled once |
+| **WLD** | +1.45R / **1n** | <10n in 22d | 1n | none | 1 close in 14 days, <10 in 22: it costs a scan slot every tick and teaches the ranking nothing |
+
+**Runners-up, kept for now** (all positive but thin, in case a further trim is
+wanted): SOL (+0.09 R/t, 13n, 46% WR), PENGU (3 closes, $7.1M flow, live
+−0.62R), ZEC (4 closes, live −1.06R/2n — worst live coin), MUU (8 closes,
++0.11 R/t), LIT/RENDER (4 closes each).
+
+**How much this can actually move.** With sd ≈ 1R, a 56-close sample has
+SE ≈ 0.13R — so the whole table sits inside one standard error of zero. This is
+a **prune**, not an edge change: it stops paying ~6 pairs of scan I/O per tick
+and stops surfacing signals whose record is nil, and it cannot move P&L
+materially either way. No gate, threshold or exit rule changed.
+
+**Untouched on purpose.** `SEP11_25_SNAPSHOT` (the 2026-09-11 era freeze that
+~60 labs read — a live-list alias would rewrite every era cohort), and the
+per-coin friction/sizing maps (`PAIR_CONFIGS`, `SLIPPAGE_BPS_OVERRIDES`), which
+already hold untracked coins (PEPE, OP, JTO, GRASS, FLOKI) and are not
+universes: deleting keys there would silently change sizing fallbacks
+(`maxLev` 50 → 40) with nothing to gain.
+
+> ## VERIFICATION — six-coin prune
+> - date / harness / window / universe: 2026-10-26 · paper ledger 14 days
+>   (`paperTrading:getAllTradesRaw`, closed rows 10-10 → 10-24 — the window
+>   `coin-priority-refresh` keeps) + the 22-day trade-mining dump
+>   (TRADE_MINING_JOURNAL.md §8, 730 rows) + the live ledger
+>   (`liveEngine:getLiveTradesRaw`, 135 closed, all time) · universe before the
+>   cut: the 40 pairs of `LAYER1_PAIRS`.
+> - parity anchors: the 14-day per-coin numbers reproduce the live book's own
+>   ranking snapshot (`strategyEngine:getCoinProfitState`, day 2026-10-26, 40
+>   buckets, `stale: false`) — its only `avoid` member is INJ at −1.6R/21n,
+>   matching this table's −1.55R/21n, and its TAO / APT / HYPE / MUU ordering
+>   matches too. Two readers of the same ledger, agreeing.
+> - promotion bar: n/a — a universe prune, not a strategy variant. The honest
+>   bound (sd ≈ 1R → SE ≈ 0.13R at 56 closes) is stated above rather than sold
+>   as an edge.
+> - autopsy: nothing removed silently. The six are tabulated against both
+>   windows; the kept-but-weak coins (SOL, PENGU, ZEC, MUU, LIT, RENDER) are
+>   named as runners-up, and `SEP11_25_SNAPSHOT` plus the friction maps are
+>   explicitly declared untouched.
+> - shipped state: armed — `LAYER1_PAIRS` 40 → 34; deployed to the managed
+>   deployment (tacit-cow-15) 2026-10-26 23:47Z.
+> - checks: `tsc -b` clean · `vitest run` 1,385 passing (96 files) · the first
+>   post-deploy cron run (00:00Z) wrote a Layer-1 tick with **34 pairs** and none
+>   of the six (the 23:45Z tick, written before the deploy, still carried all
+>   40, so this is the scheduler picking up the new list, not a coincidence) ·
+>   the paper entry tick at 00:03Z logged `34 scanned · 28 signal(s) · 0 entered
+>   · 28 blocked` — the same all-blocked tape as before the cut, i.e. the
+>   down-block still owns the book and no gate moved with the universe.
+> - residual-work check (2026-10-27 01:13Z, asked: does any job still idle on
+>   the six?). NO. The only scheduled work left was 2 `downBlockShadow` rows
+>   recorded BEFORE the cut (APT, TAO): the 01:11Z resolver settled both
+>   (`time` marks, −0.48R / −0.19R) and **0 unsettled rows on the six remain**.
+>   Also verified empty/inert: both books have no open position and no pending
+>   intent on them; the live analytics backfill queue is 0 rows (all 82 closed
+>   live rows already carry mfeR/volRatioAtEntry/fundingCostUsd); no new
+>   `strategySignals` row for any of the six after the 23:48Z pre-deploy tick
+>   (they read the 40-pair 23:45Z snapshot — that is the expected last print).
+>   Every per-pair job derives its list at runtime (LAYER1_PAIRS for Layer 1 /
+>   the advisors / the retired short book; the newest `layer1Ticks` doc for the
+>   paper and live entry scans), and the exit/r-lock/reconcile jobs are driven
+>   by rows, not a coin list. Left in place as INERT history — not deleted:
+>   `cooldowns` keys, `paperAccount.pairs` (a creation-time snapshot nothing
+>   reads), the h4/nvct/d1 shadow-cache rows (frozen at the cut, pruned by
+>   retention) and `shortEntryState` rows of the retired short book.
+
+---
+
 ## 2026-10-21 — TEN PUMP/VIRTUAL-TWINS ADDED (30 → 40 pairs)
 
 **Request.** "Add 10 new coins that have the same chart movement characteristics

@@ -6,7 +6,7 @@
  * WHY `"use node"` (2026-10-16): MEXC's WAF returns 403 HTML to every
  * default Convex runtime fetch (contract.mexc.com/api/v1/contract/ticker
  * included), while the Node runtime gets clean JSON from the same
- * deployment. See shortTakerVolume.ts for the full rationale. Default-runtime
+ * deployment. Default-runtime
  * actions (e.g. strategyEngine.resolveLayer2Exits) cannot fetch MEXC
  * directly, so they call this action to obtain last prices.
  *

@@ -15,10 +15,11 @@
  * liveAccount.lastScanResult.
  */
 import { v } from "convex/values";
-import { internalAction, internalMutation, mutation, query } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 const action = internalAction;
 import type { MutationCtx } from "./_generated/server";
 import { api as convexApi, internal } from "./_generated/api";
+import { requireOperator } from "./users";
 
 // Preserve the module's existing `api.liveEngine.*` call syntax while routing
 // the backfill worker's ledger writes through internal functions.
@@ -140,8 +141,10 @@ async function readLiveDefaults(ctx: MutationCtx) {
  * existing rows keep their values and nothing reads them.
  */
 async function requireLiveOwner(ctx: MutationCtx) {
-  const identity = await ctx.auth.getUserIdentity();
-  if (!identity) throw new Error("Authentication required");
+  // OPERATOR GATE (2026-10-30): identity alone is not authorization. See
+  // users.requireOperator — a guest session is signed in but is not an
+  // operator, and this check is what stops one arming a real-money book.
+  const identity = await requireOperator(ctx);
   const account = await ctx.db
     .query("liveAccount")
     .withIndex("by_name", (q) => q.eq("name", "live"))
@@ -168,25 +171,38 @@ export const assertLiveOwner = mutation({
   },
 });
 
+async function ensureLiveAccountRow(ctx: MutationCtx) {
+  const existing = await ctx.db
+    .query("liveAccount")
+    .withIndex("by_name", (q) => q.eq("name", "live"))
+    .first();
+  if (existing) return existing;
+  const seed = await readLiveDefaults(ctx);
+  const id = await ctx.db.insert("liveAccount", {
+    name: "live",
+    enabled: false,
+    leverage: seed.leverage,
+    riskPct: seed.riskPct,
+    maxOpenPositions: seed.maxOpenPositions,
+  });
+  const doc = await ctx.db.get(id);
+  return doc;
+}
+
 export const ensureLiveAccount = mutation({
   args: {},
   handler: async (ctx) => {
-    const existing = await ctx.db
-      .query("liveAccount")
-      .withIndex("by_name", (q) => q.eq("name", "live"))
-      .first();
-    if (existing) return existing;
-    const seed = await readLiveDefaults(ctx);
-    const id = await ctx.db.insert("liveAccount", {
-      name: "live",
-      enabled: false,
-      leverage: seed.leverage,
-      riskPct: seed.riskPct,
-      maxOpenPositions: seed.maxOpenPositions,
-    });
-    const doc = await ctx.db.get(id);
-    return doc;
+    // Operator gate (2026-10-30): which risk / slot defaults a freshly-armed
+    // book inherits is a decision, not a read.
+    await requireOperator(ctx);
+    return await ensureLiveAccountRow(ctx);
   },
+});
+
+/** Server-side twin: the live tick has no user session to authorize. */
+export const ensureLiveAccountInternal = internalMutation({
+  args: {},
+  handler: async (ctx) => await ensureLiveAccountRow(ctx),
 });
 
 export const getLiveAccount = query({
@@ -234,6 +250,82 @@ export const patchLiveTradePnl = internalMutation({
   },
 });
 
+/**
+ * MANUAL RE-ARM (2026-10-22): clear a loss-streak disarm.
+ *
+ * The breaker's default behaviour is a HARD disarm after N consecutive losses
+ * (liveBreakerMaxLossStreak, default 6) — entries stay vetoed until this runs.
+ * It is deliberately a separate, operator-driven action: no timer, no win and
+ * no calendar reset releases it.
+ *
+ * `triggeredAt = now` is what stops the very same streak re-tripping on the
+ * next tick: the losses that caused the disarm are now pre-trigger history, so
+ * the fresh-evidence rule only re-disarms on a loss that closes AFTER the
+ * re-arm. Exits / SL / TP are untouched by the breaker either way.
+ */
+export const rearmLiveBreaker = mutation({
+  args: {},
+  handler: async (ctx) => {
+    await requireLiveOwner(ctx);
+    const acc = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    if (!acc) return { ok: false, reason: "no-account" };
+    const now = Date.now();
+    await ctx.db.patch(acc._id, {
+      liveBreakerManualDisarmedAt: undefined,
+      liveBreakerPausedUntil: undefined,
+      liveBreakerTriggeredAt: now,
+      // Re-arming the breaker is the operator saying "count from here", so it
+      // also moves the streak reset line (2026-10-24). Without it the button
+      // stopped a re-trip but left the page reading 5/6 — see resetLiveLossStreak.
+      liveBreakerStreakResetAt: now,
+    });
+    return { ok: true, rearmedAt: now, streakResetAt: now };
+  },
+});
+
+/**
+ * RESET THE LOSS STREAK (2026-10-24).
+ *
+ * The streak is DERIVED from the closed ledger (computeLiveLossStreak), so
+ * there is no stored counter to zero: rearmLiveBreaker() only stamps
+ * triggeredAt, which stops a re-trip but leaves the count reading N/limit.
+ * This stamps the reset line the entry tick filters on
+ * (liveBreakerStreakResetAt) — every close that exited before it is excluded
+ * from the count, so the next tick reports 0/limit and the breaker needs a
+ * full fresh streak before it can fire again.
+ *
+ * History is NOT edited. The written-off closes keep their rows, their P&L and
+ * their place in every total; only this one counter stops seeing them, which is
+ * why the reset can be audited after the fact.
+ */
+export const resetLiveLossStreak = internalMutation({
+  // `at` makes the reset schedulable without becoming a recurring hazard: a
+  // cron-driven call more than 20 min from its intended instant is refused, so
+  // a registration that fires in a later year no-ops instead of silently
+  // wiping a live loss streak on a day nobody chose.
+  args: { at: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    if (args.at != null && Math.abs(Date.now() - args.at) > 20 * 60_000) {
+      return { ok: false, reason: "outside the ±20 min window" };
+    }
+    const acc = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    if (!acc) return { ok: false, reason: "no-account" };
+    const now = Date.now();
+    await ctx.db.patch(acc._id, { liveBreakerStreakResetAt: now });
+    return {
+      ok: true,
+      resetAt: now,
+      previousResetAt: acc.liveBreakerStreakResetAt ?? null,
+    };
+  },
+});
+
 /** Start / stop the live bot (the big button on the Live page). */
 export const setLiveEnabled = mutation({
   args: { enabled: v.boolean() },
@@ -249,6 +341,14 @@ export const setLiveEnabled = mutation({
       if (args.enabled) {
         patch.enabledSince = now;
         patch.firstEnabledAt = acc.firstEnabledAt ?? now;
+        // ARMING IS A RE-ARM (2026-10-22): the Start button is the operator
+        // putting the book back on, so it also clears a breaker disarm. The
+        // triggeredAt stamp marks the streak that tripped it as pre-trigger
+        // history — the same rule as rearmLiveBreaker — so a plain Start
+        // cannot immediately re-disarm on the old losses.
+        patch.liveBreakerManualDisarmedAt = undefined;
+        patch.liveBreakerPausedUntil = undefined;
+        patch.liveBreakerTriggeredAt = now;
       } else if (acc.enabled && acc.enabledSince) {
         patch.totalEnabledMs = (acc.totalEnabledMs ?? 0) + (now - acc.enabledSince);
         patch.enabledSince = undefined;
@@ -267,6 +367,53 @@ export const setLiveEnabled = mutation({
       firstEnabledAt: args.enabled ? now : undefined,
     });
     return { ok: true, enabled: args.enabled, id };
+  },
+});
+
+/**
+ * ONE-SHOT SCHEDULED ARM (2026-10-24).
+ *
+ * The operator cannot press Start on a weekday evening, so a cron owns the
+ * arming. This is deliberately NOT setLiveEnabled in disguise: it can only
+ * ever turn the book ON (never off), and it refuses to fire outside a ±20 min
+ * window around its scheduled instant. Cron expressions have no year field, so
+ * that window is the one-shot guarantee — the same registration firing in any
+ * later year is ~365 days off and no-ops instead of arming the live book on a
+ * day nobody chose.
+ *
+ * The arm itself is a RE-ARM, identical to the Start button: a breaker disarm
+ * is cleared and liveBreakerTriggeredAt is stamped, so the streak that would
+ * have disarmed the book becomes pre-trigger history.
+ */
+export const armLiveScheduled = internalMutation({
+  args: { at: v.number(), note: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const skew = now - args.at;
+    if (Math.abs(skew) > 20 * 60_000) {
+      return {
+        ok: false,
+        reason: `outside the ±20 min window (skew ${Math.round(skew / 60_000)} min)`,
+      };
+    }
+    const acc = await ctx.db
+      .query("liveAccount")
+      .withIndex("by_name", (q) => q.eq("name", "live"))
+      .first();
+    if (!acc) return { ok: false, reason: "no-account" };
+    if (acc.enabled) return { ok: false, reason: "already-enabled" };
+    await ctx.db.patch(acc._id, {
+      enabled: true,
+      enabledSince: now,
+      firstEnabledAt: acc.firstEnabledAt ?? now,
+      liveBreakerManualDisarmedAt: undefined,
+      liveBreakerPausedUntil: undefined,
+      liveBreakerTriggeredAt: now,
+      lastScanResult:
+        `SCHEDULED ARM — ${args.note ?? "scheduled"} · fired ${new Date(now).toISOString()} · ` +
+        `risk ${acc.riskPct}% · max ${acc.maxOpenPositions} open · last balance $${acc.balanceUsd ?? "unknown"}`,
+    });
+    return { ok: true, enabled: true, at: now };
   },
 });
 
@@ -412,6 +559,9 @@ export const setLiveMeta = internalMutation({
     // entry tick when the loss-streak breaker trips. Nulls clear a pause.
     liveBreakerPausedUntil: v.optional(v.union(v.null(), v.number())),
     liveBreakerTriggeredAt: v.optional(v.union(v.null(), v.number())),
+    // Manual disarm stamp (2026-10-22): written when the loss-streak breaker
+    // trips in manual mode. Null clears it — only rearmLiveBreaker does.
+    liveBreakerManualDisarmedAt: v.optional(v.union(v.null(), v.number())),
     lastSignalTimes: v.optional(v.record(v.string(), v.number())),
     pendingSignals: v.optional(
       v.record(
@@ -449,6 +599,7 @@ export const setLiveMeta = internalMutation({
     const NULLABLE_CLEAR = [
       "liveBreakerPausedUntil",
       "liveBreakerTriggeredAt",
+      "liveBreakerManualDisarmedAt",
       "lastRLockError",
     ] as const;
     for (const [k, val] of Object.entries(args)) {
@@ -522,6 +673,67 @@ export const getLiveClosedTrades = query({
   },
 });
 
+/**
+ * Newest CLOSES by EXIT time — the loss-streak breaker's input (2026-10-22).
+ *
+ * `getLiveClosedTrades` is ordered by ENTRY time because that is the ledger
+ * list's order. The breaker must count the closes that actually happened last:
+ * a position entered 20 entries ago but closed today falls outside an
+ * entry-ordered window, and that missing close can be the 6th loss — the
+ * disarm would arrive a loss late. This query reads the same rows the streak
+ * logic sorts by, and the `limit` (default 20) is well above the 6-loss
+ * trigger even with unreconciled rows counted as losses.
+ */
+export const getLiveRecentClosedByExit = internalQuery({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(60, Math.max(1, args.limit ?? 20));
+    return await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status_exitTime", (q) => q.eq("status", "closed"))
+      .order("desc")
+      .take(limit);
+  },
+});
+
+/**
+ * Durable breaker transition log (2026-10-23).
+ *
+ * The breaker's own state is three fields on the liveAccount doc, and its
+ * reason string is a single `lastScanResult` value replaced every tick — so a
+ * trip or a release used to leave no reviewable record after 15 minutes.
+ * These rows are the audit trail: one per transition, written by the entry
+ * tick, read by the panel/diagnostics. Never called on an ordinary tick.
+ */
+export const recordLiveBreakerEvent = internalMutation({
+  args: {
+    at: v.number(),
+    kind: v.string(), // "trip" | "release"
+    trigger: v.string(), // "loss-streak" | "next-session"
+    reason: v.string(),
+    lossStreak: v.number(),
+    session: v.optional(v.string()),
+    sessionStart: v.optional(v.number()),
+    sessionEnd: v.optional(v.number()),
+    closes: v.optional(v.number()),
+    netR: v.optional(v.number()),
+    minCloses: v.optional(v.number()),
+    disarmedForMs: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.insert("liveBreakerEvents", args);
+  },
+});
+
+/** Newest breaker transitions first — the audit trail for trips and releases. */
+export const getLiveBreakerEvents = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(100, Math.max(1, args.limit ?? 20));
+    return await ctx.db.query("liveBreakerEvents").withIndex("by_at").order("desc").take(limit);
+  },
+});
+
 /** Raw dump of the whole live ledger — used by mining exportTrades so the
  *  Claude backtest dump covers REAL trades alongside paper books. */
 export const getLiveTradesRaw = query({
@@ -572,6 +784,13 @@ export const purgeLiveLedger = internalMutation({
         lastSignalTimes: undefined,
         pendingSignals: undefined,
         entryErrors: undefined,
+        // The purged ledger is the EVIDENCE for the loss-streak breaker, so a
+        // manual disarm cannot survive it (2026-10-22): with zero remaining
+        // closes the "6 consecutive losses" verdict is no longer derivable, and
+        // leaving the stamp would block a clean book forever.
+        liveBreakerManualDisarmedAt: undefined,
+        liveBreakerPausedUntil: undefined,
+        liveBreakerTriggeredAt: undefined,
         lastScanResult: "Ledger purged — awaiting re-arm",
       });
     }
@@ -595,6 +814,19 @@ export const getLiveClosedStats = query({
     const doc = await ctx.db.query("liveStats").first();
     if (doc) {
       const { closedCount, wins, totalPnl, totalFeesUsd, realizedRSum } = doc;
+      let grossWin = doc.grossWinUsd;
+      let grossLoss = doc.grossLossUsd;
+      if (grossWin == null || grossLoss == null) {
+        // Display-only fallback for a doc written before the gross legs
+        // shipped: one bounded scan fills them until the next close rebuilds
+        // the doc (markLiveClosed calls recomputeLiveStats in that case).
+        const rows = await ctx.db
+          .query("liveTrades")
+          .withIndex("by_status_entryTime", (q) => q.eq("status", "closed"))
+          .take(500);
+        grossWin = rows.reduce((s, t) => s + Math.max(0, t.pnlUsd ?? 0), 0);
+        grossLoss = rows.reduce((s, t) => s + Math.max(0, -(t.pnlUsd ?? 0)), 0);
+      }
       return {
         closedCount,
         wins,
@@ -603,6 +835,8 @@ export const getLiveClosedStats = query({
         totalFees: totalFeesUsd,
         avgR: closedCount > 0 ? realizedRSum / closedCount : 0,
         winRate: closedCount > 0 ? (wins / closedCount) * 100 : 0,
+        grossWin,
+        grossLoss,
       };
     }
     const closed = await ctx.db
@@ -623,6 +857,8 @@ export const getLiveClosedStats = query({
       totalFees,
       avgR: closedCount > 0 ? rSum / closedCount : 0,
       winRate: closedCount > 0 ? (wins / closedCount) * 100 : 0,
+      grossWin: closed.reduce((s, t) => s + Math.max(0, t.pnlUsd ?? 0), 0),
+      grossLoss: closed.reduce((s, t) => s + Math.max(0, -(t.pnlUsd ?? 0)), 0),
     };
   },
 });
@@ -678,15 +914,12 @@ export const recordLiveEntry = internalMutation({
     bidAskImbalance: v.optional(v.number()),
     pairVsBtc1h: v.optional(v.number()),
     // ── Paper parity, entry side (2026-09-23) ──
-    // The score vector and churn gauges are in hand at entry, but the live
-    // book used to send them only to strategySignals, leaving the trade row
-    // unable to answer any question about what the decision looked like.
+    // The score vector is in hand at entry, but the live book used to send it
+    // only to strategySignals, leaving the trade row unable to answer any
+    // question about what the decision looked like.
     longScore: v.optional(v.number()),
     shortScore: v.optional(v.number()),
     dayOfWeek: v.optional(v.number()),
-    churnPctAtEntry: v.optional(v.number()),
-    churnRatioAtEntry: v.optional(v.number()),
-    churnTradedUsdAtEntry: v.optional(v.number()),
     // Factor-exposure cap (2026-09-23): estimated BTC beta at entry and the
     // book's signed net beta after admitting it.
     btcBetaAtEntry: v.optional(v.number()),
@@ -703,12 +936,6 @@ export const recordLiveEntry = internalMutation({
     // the d1-stoch candidate shipped; without this declaration the ENTIRE
     // recordLiveEntry call is rejected the moment a reading carries one.
     d1StochK: v.optional(v.number()),
-    ubiAtDecision: v.optional(v.number()),
-    // LSI at decision time (2026-09-24, shadow-only — src/lib/lockstep.ts):
-    // mean pairwise 15m-return correlation (4h window) — see paperTrades.
-    lockstepAtDecision: v.optional(v.number()),
-    lockstep3hAtDecision: v.optional(v.number()),
-    lockstep3hComputedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     let intent: any = args.intentId ? await ctx.db.get(args.intentId) : null;
@@ -794,9 +1021,6 @@ export const recordLiveEntry = internalMutation({
       longScore: args.longScore,
       shortScore: args.shortScore,
       dayOfWeek: args.dayOfWeek ?? new Date(args.entryTime).getUTCDay(),
-      churnPctAtEntry: args.churnPctAtEntry,
-      churnRatioAtEntry: args.churnRatioAtEntry,
-      churnTradedUsdAtEntry: args.churnTradedUsdAtEntry,
       btcBetaAtEntry: args.btcBetaAtEntry,
       netBtcBetaAtEntry: args.netBtcBetaAtEntry,
       shadowTags: args.shadowTags,
@@ -806,10 +1030,6 @@ export const recordLiveEntry = internalMutation({
       d1UpWickPct: args.d1UpWickPct,
       d1R5Pct: args.d1R5Pct,
       d1StochK: args.d1StochK,
-      ...(args.ubiAtDecision != null ? { ubiAtDecision: args.ubiAtDecision } : {}),
-      ...(args.lockstepAtDecision != null ? { lockstepAtDecision: args.lockstepAtDecision } : {}),
-      ...(args.lockstep3hAtDecision != null ? { lockstep3hAtDecision: args.lockstep3hAtDecision } : {}),
-      ...(args.lockstep3hComputedAt != null ? { lockstep3hComputedAt: args.lockstep3hComputedAt } : {}),
     });
 
     const acc = await ctx.db
@@ -1338,9 +1558,15 @@ async function recomputeLiveStats(ctx: MutationCtx) {
   let totalPnl = 0;
   let totalFeesUsd = 0;
   let realizedRSum = 0;
+  let grossWinUsd = 0;
+  let grossLossUsd = 0;
   for (const t of closed) {
     const pnl = t.pnlUsd ?? 0;
     if (pnl > 0) wins++;
+    // Profit factor's two legs. Split here (not from totalPnl) so the ratio
+    // survives any mix of wins and losses.
+    if (pnl > 0) grossWinUsd += pnl;
+    else if (pnl < 0) grossLossUsd -= pnl;
     totalPnl += pnl;
     totalFeesUsd += t.feesUsd ?? 0;
     realizedRSum += t.realizedR ?? 0;
@@ -1351,6 +1577,8 @@ async function recomputeLiveStats(ctx: MutationCtx) {
     totalPnl,
     totalFeesUsd,
     realizedRSum,
+    grossWinUsd,
+    grossLossUsd,
     updatedAt: Date.now(),
   };
   const stats = await ctx.db.query("liveStats").first();
@@ -1499,7 +1727,13 @@ export const markLiveClosed = internalMutation({
     const fees = args.feesUsd ?? 0;
     const r = args.realizedR ?? 0;
     const stats = await ctx.db.query("liveStats").first();
-    if (stats) {
+    if (stats && (stats.grossWinUsd == null || stats.grossLossUsd == null)) {
+      // Pre-2026-10-28 doc: the gross legs did not exist yet. Folding from 0
+      // would understate them for the whole book, so rebuild once instead —
+      // recompute reads the row patched above, so this close is included and
+      // every later close takes the O(1) path below.
+      await recomputeLiveStats(ctx);
+    } else if (stats) {
       // Normal path — O(1) fold: add this close to the running counters.
       await ctx.db.patch(stats._id, {
         closedCount: stats.closedCount + 1,
@@ -1507,6 +1741,8 @@ export const markLiveClosed = internalMutation({
         totalPnl: stats.totalPnl + pnl,
         totalFeesUsd: stats.totalFeesUsd + fees,
         realizedRSum: stats.realizedRSum + r,
+        grossWinUsd: (stats.grossWinUsd ?? 0) + (pnl > 0 ? pnl : 0),
+        grossLossUsd: (stats.grossLossUsd ?? 0) + (pnl < 0 ? -pnl : 0),
         updatedAt: Date.now(),
       });
     } else {
@@ -1524,7 +1760,7 @@ export const markLiveClosed = internalMutation({
  *
  * The live book has always recorded the ENTRY half of paper's context but
  * none of the close-side fields (excursion, capture, duration, vol delta,
- * cross-asset move, churn at exit). Everything this project has actually
+ * cross-asset move). Everything this project has actually
  * measured about exits — the give-back cohort (53.5% of losers were ≥ +0.5R in
  * profit before dying), MFE capture, time-to-peak — was therefore paper-only
  * and could never be confirmed on the independent real-money book.
@@ -1552,9 +1788,6 @@ export const patchLiveCloseAnalytics = internalMutation({
     fundingCostUsd: v.optional(v.number()),
     btcMoveDuringTrade: v.optional(v.number()),
     ethMoveDuringTrade: v.optional(v.number()),
-    churnPctAtExit: v.optional(v.number()),
-    churnRatioAtExit: v.optional(v.number()),
-    churnTradedUsdAtExit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const trade: any = await ctx.db.get(args.id);
@@ -1633,9 +1866,6 @@ export const repairLiveCloseAnalytics = internalMutation({
         volRatioAtEntry: undefined,
         btcMoveDuringTrade: undefined,
         ethMoveDuringTrade: undefined,
-        churnPctAtExit: undefined,
-        churnRatioAtExit: undefined,
-        churnTradedUsdAtExit: undefined,
         barsHeld: undefined,
         durationBucket: undefined,
         entrySlippageBps: undefined,
@@ -1784,8 +2014,8 @@ export const backfillLiveCloseAnalytics = action({
           continue;
         }
         // A row only missing volRatioAtEntry/fundingCostUsd needs k15 and
-        // nothing else — so the excursion profile and its cross-asset/churn
-        // I/O are skipped rather than paid for and discarded.
+        // nothing else — so the excursion profile and its cross-asset I/O is
+        // skipped rather than paid for and discarded.
         const needExcursion = t.mfeR == null;
         const held = k15.filter((k) => k.closeTime > t.entryTime && k.closeTime <= t.exitTime);
         // RULER: measure in the SAME R as realizedR. The live book stamps
@@ -1853,15 +2083,6 @@ export const backfillLiveCloseAnalytics = action({
           ? await relayKlines(ctx, "ETH", "1h", bars, t.exitTime).then(movePctOf).catch(() => undefined)
           : undefined;
 
-        // Churn at the CLOSE: the newest L1 tick at or before the exit — the
-        // same "read the newest snapshot when the position closes" rule the
-        // paper exit path uses, resolved by time so a late backfill still reads
-        // the right window instead of today's tape.
-        const churn: any = needExcursion
-          ? await ctx
-              .runQuery(api.marketData.getLayer1ChurnAt, { pair: t.coin, atMs: t.exitTime })
-              .catch(() => null)
-          : null;
         const volAtEntry = t.volPct ?? undefined;
 
         // NEVER overwrite a reading that exists. Two writers touch these rows
@@ -1890,9 +2111,6 @@ export const backfillLiveCloseAnalytics = action({
                     : undefined,
                 btcMoveDuringTrade,
                 ethMoveDuringTrade,
-                churnPctAtExit: churn?.churnPct,
-                churnRatioAtExit: churn?.churnRatio,
-                churnTradedUsdAtExit: churn?.churnTradedUsd,
               }
             : {}),
           ...(t.volRatioAtEntry == null && volRatioAtEntry != null ? { volRatioAtEntry } : {}),

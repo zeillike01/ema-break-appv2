@@ -5,7 +5,7 @@
  *
  * WHY `"use node"` (2026-10-16): MEXC's WAF returns 403 HTML to every
  * default Convex runtime fetch, while the Node runtime gets clean JSON from
- * the same deployment (see priceRelay.ts and shortTakerVolume.ts). The paper
+ * the same deployment (see priceRelay.ts). The paper
  * strategy, market-data and advisor ticks run on the default runtime, so they
  * route every MEXC read through the actions below. The live book already reads
  * MEXC from Node modules directly.
@@ -42,6 +42,50 @@ export const klines = internalAction({
   },
   handler: async (_ctx, args): Promise<Kline[]> => {
     return fetchKlines(args.coin, args.interval, args.bars, args.endMs);
+  },
+});
+
+/**
+ * BATCHED klines — many series in ONE action execution (2026-10-28).
+ *
+ * WHY. Every `klines` call above is its own action execution, and action
+ * compute is billed on each one's wall-clock: when a default-runtime caller
+ * fans out ~34 per-pair reads, it pays the caller's wait AND 34 separate
+ * callee durations (see marketDataNode.ts's header for the same arithmetic on
+ * Layer 1). This action takes the whole list and issues the same fetches from
+ * ONE execution, so the per-hop overhead is paid once.
+ *
+ * WHAT DOES NOT CHANGE. Same fetcher (`lib/mexc/mexcFetchers`), hence the same
+ * URLs, parsing and shared `mexcPacer`; `Promise.all` only replaces the parent's
+ * fan-out, and the pacer still caps the burst (4 in flight, 125 ms apart).
+ * Failures are per series: a failed read returns `null` at its index, exactly
+ * the shape a rejected per-pair call produced, so callers keep their existing
+ * fallback (a missing series is read again, not silently dropped).
+ *
+ * Chunking is the CALLER's job: a return value carrying a lot of bars should
+ * stay small, and a chunk that fails costs only that chunk's series.
+ */
+export const klinesBatch = internalAction({
+  args: {
+    requests: v.array(
+      v.object({
+        coin: v.string(),
+        interval: v.string(),
+        bars: v.number(),
+        endMs: v.optional(v.number()),
+      }),
+    ),
+  },
+  handler: async (_ctx, args): Promise<(Kline[] | null)[]> => {
+    return await Promise.all(
+      args.requests.map(async (r) => {
+        try {
+          return await fetchKlines(r.coin, r.interval, r.bars, r.endMs);
+        } catch {
+          return null;
+        }
+      }),
+    );
   },
 });
 

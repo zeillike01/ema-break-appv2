@@ -2,11 +2,11 @@ import { useState } from "react";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { PaperTradingPanel } from "@/components/PaperTradingPanel";
 import { DisplacementBoard } from "@/components/DisplacementBoard";
-import { ShortEntryPanel } from "@/components/ShortEntryPanel";
 import { StrategyConfigPanel } from "@/components/StrategyConfigPanel";
+import { DownBlockForwardCard } from "@/components/DownBlockForwardCard";
 import { InlineErrorBoundary } from "@/components/InlineErrorBoundary";
 import { cn } from "@/lib/utils";
-import { Brain, Target, TrendingDown } from "lucide-react";
+import { Brain, Target } from "lucide-react";
 
 /**
  * Dashboard — the paper workspace ("/dashboard", protected).
@@ -16,8 +16,6 @@ import { Brain, Target, TrendingDown } from "lucide-react";
  *     signal, tuned by the shared strategyConfig that the live broker also
  *     reads (right rail);
  *   - "displacement" — a structure diagnostic board, not an engine;
- *   - "short" — the short-only entry book (own $150 paper ledger, own engine
- *     state and crons; see components/ShortEntryPanel).
  *
  * All simulated orders on real MEXC futures prices — nothing touches real
  * funds. Layout: the selected book's surface on the left, the shared strategy
@@ -29,12 +27,6 @@ const BOOKS = [
     label: "Layer 2",
     hint: "EMA momentum + flow",
     icon: Brain,
-  },
-  {
-    key: "short",
-    label: "Short",
-    hint: "4H break + exhaustion",
-    icon: TrendingDown,
   },
   {
     key: "displacement",
@@ -67,7 +59,10 @@ export default function Dashboard() {
 
         {/* Book switcher — both books run side by side on the backend; this only
             picks which record is on screen. */}
-        <div className="mb-4 flex w-fit items-center gap-1.5 rounded-2xl border border-white/70 bg-white/40 p-1 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
+        {/* MOBILE (2026-10-28): three buttons carrying icon + label + hint ran
+            wider than a phone and pushed the page sideways. The hints hide below
+            `sm` and the strip scrolls instead of the page. */}
+        <div className="mb-4 flex max-w-full w-fit items-center gap-1.5 overflow-x-auto rounded-2xl border border-white/70 bg-white/40 p-1 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_6px_20px_-6px_rgba(15,23,42,0.06)] backdrop-blur-xl">
           {BOOKS.map(({ key, label, hint, icon: Icon }) => {
             const active = book === key;
             return (
@@ -75,7 +70,7 @@ export default function Dashboard() {
                 key={key}
                 onClick={() => setBook(key)}
                 className={cn(
-                  "flex items-center gap-2 rounded-xl px-4 py-2 text-left transition-all duration-200",
+                  "flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-left transition-all duration-200 sm:px-4",
                   active
                     ? "border border-white/80 bg-white/85 shadow-[inset_0_1px_1px_rgba(255,255,255,1),0_2px_8px_-2px_rgba(15,23,42,0.08)]"
                     : "border border-transparent hover:bg-white/30",
@@ -96,7 +91,7 @@ export default function Dashboard() {
                   >
                     {label}
                   </span>
-                  <span className="text-[10px] font-medium text-slate-400">
+                  <span className="hidden text-[10px] font-medium text-slate-400 sm:block">
                     {hint}
                   </span>
                 </span>
@@ -105,33 +100,39 @@ export default function Dashboard() {
           })}
         </div>
 
-        {book === "short" ? (
-          /* The short book owns its own frozen spec (src/lib/short-entry/):
-             none of the layer2 knobs in the right rail apply to it, so it gets
-             the full stage and a dedicated diagnostics surface. */
-          <InlineErrorBoundary label="Short book">
-            <ShortEntryPanel />
-          </InlineErrorBoundary>
-        ) : book === "displacement" ? (
+        {book === "displacement" ? (
           /* The diagnostics surface gets the full stage — the layer2 config
              rail would be noise on it, and it is not wired into an engine. */
           <InlineErrorBoundary label="Displacement board">
             <DisplacementBoard />
           </InlineErrorBoundary>
         ) : (
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-            {/* Trading surface for the selected book */}
-            <div className="min-w-0">
-              <InlineErrorBoundary label="Layer 2 book">
-                <PaperTradingPanel />
-              </InlineErrorBoundary>
+          <>
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+              {/* Trading surface for the selected book */}
+              <div className="min-w-0">
+                <InlineErrorBoundary label="Layer 2 book">
+                  <PaperTradingPanel />
+                </InlineErrorBoundary>
+              </div>
+
+              {/* Strategy console (right rail) — the shared layer2/live config */}
+              <aside className="min-w-0 xl:sticky xl:top-4 xl:self-start">
+                <StrategyConfigPanel />
+              </aside>
             </div>
 
-            {/* Strategy console (right rail) — the shared layer2/live config */}
-            <aside className="min-w-0 xl:sticky xl:top-4 xl:self-start">
-              <StrategyConfigPanel />
-            </aside>
-          </div>
+            {/* DOWN-BLOCK forward test — the record of what the BTC 4h veto
+                refused on THIS book's scan. It belongs on the paper workspace
+                (the rows are the paper scan's refusals), full width below the
+                grid so the six-column cohort table is not squeezed into the
+                trading column. Record only: no gate reads it. */}
+            <div className="mt-4">
+              <InlineErrorBoundary label="DOWN-BLOCK forward test">
+                <DownBlockForwardCard />
+              </InlineErrorBoundary>
+            </div>
+          </>
         )}
       </div>
     </main>

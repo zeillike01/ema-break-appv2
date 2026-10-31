@@ -62,6 +62,29 @@ describe("summarizeBook", () => {
     expect(s.shorts.pnl).toBe(1);
   });
 
+  it("reports each session's long/short split (non-LONG counts as short)", () => {
+    const s = summarizeBook([
+      trade({ session: "asia", type: "LONG", pnlUsd: 1 }),
+      trade({ session: "asia", type: "SHORT", pnlUsd: -2 }),
+      trade({ session: "asia", type: "SHORT", pnlUsd: 3 }),
+      trade({ session: "ny", type: "SHORT", pnlUsd: -1 }),
+    ])!;
+    const asia = s.perSession.find((x) => x.key === "asia")!;
+    expect(asia.trades).toBe(3);
+    expect(asia.longs).toBe(1);
+    expect(asia.shorts).toBe(2);
+    // Per-side PnL answers "was this side profitable here?" and reconciles
+    // with the row total (fees excluded, like every other PnL here).
+    expect(asia.longPnl).toBe(1);
+    expect(asia.shortPnl).toBe(1);
+    expect(asia.longPnl + asia.shortPnl).toBe(asia.pnl);
+    const ny = s.perSession.find((x) => x.key === "ny")!;
+    expect(ny.longs).toBe(0);
+    expect(ny.longPnl).toBe(0);
+    expect(ny.shorts).toBe(1);
+    expect(ny.shortPnl).toBe(-1);
+  });
+
   it("orders session × direction worst-first and exposes only red cells", () => {
     const rows = [
       trade({ session: "asia", type: "LONG", pnlUsd: 5 }),

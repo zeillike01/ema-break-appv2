@@ -17,7 +17,7 @@
  * WHAT IS ALLOWED AS A PREDICTOR. Decision-time fields only, guarded at import
  * by assertCausalFeatureList(). mfeR, maeR, mfeCaptureRatio, timeToMfe,
  * timeToMae, trailPeakR, barsHeld, durationBucket, exitPrice, exitTime, reason,
- * realizedR, pnlPercent, pnlUsd, volAtExit, volDelta, churn*AtExit,
+ * realizedR, pnlPercent, pnlUsd, volAtExit, volDelta,
  * btcMoveDuringTrade, ethMoveDuringTrade, entrySlippageBps, shadowR and the
  * trail* fields are post-hoc and are excluded. A filter that used mfeR would
  * be perfect and worthless.
@@ -48,12 +48,10 @@ const KEEP_FRAC = [0.5, 0.4, 0.3, 0.25, 0.2, 0.15];
 const CAUSAL: Record<string, string[]> = {
   volatility: ["atrPctAtEntry", "volPct"],
   micro: ["bidAskImbalance", "spreadPct", "oiAtEntry", "fundingRate"],
-  flow: ["churnPctAtEntry", "churnRatioAtEntry", "churnTradedUsdAtEntry"],
   btc: ["btcChange1h", "pairVsBtc1h"],
   levels: ["distToSwingSr"],
   scores: ["longScore", "shortScore"],
   htf: ["htfEma20_4h", "htfEma50_4h", "htfVol4h", "htfVol4hAvg"],
-  breadth: ["lockstepAtDecision", "lockstep3hAtDecision", "ubiAtDecision"],
   shadow4h: ["shadowH4RangePct", "shadowH4VolLog2", "shadowRsi7"],
 };
 const NUMERIC: string[] = Object.values(CAUSAL).flat();
@@ -195,7 +193,7 @@ function main(): void {
     book: { n: recs.length, days: Number(days.toFixed(1)), base },
     method: {
       causalOnly: FEATURES,
-      blocked: "mfeR, maeR, mfeCaptureRatio, timeToMfe, timeToMae, trailPeakR, barsHeld, durationBucket, exitPrice, exitTime, reason, realizedR, pnlPercent, pnlUsd, volAtExit, volDelta, churn*AtExit, btcMoveDuringTrade, ethMoveDuringTrade, entrySlippageBps, shadowR, trail* — all post-hoc, guarded at import by assertCausalFeatureList().",
+      blocked: "mfeR, maeR, mfeCaptureRatio, timeToMfe, timeToMae, trailPeakR, barsHeld, durationBucket, exitPrice, exitTime, reason, realizedR, pnlPercent, pnlUsd, volAtExit, volDelta, btcMoveDuringTrade, ethMoveDuringTrade, entrySlippageBps, shadowR, trail* — all post-hoc, guarded at import by assertCausalFeatureList().",
       screening: `Train half only, |Fisher z| > sqrt(2*ln k) = ${barZ.toFixed(2)} over k=${FEATURES.length}. Feature selection is a fitted step, so screening the whole book leaks the test half into the feature set.`,
       null: `Every arm is priced against ${NULL_ARMS} random subsets of the SAME size from the SAME book, because a filter that trades less flatters itself mechanically.`,
       bar: "An arm must clear its own null's p95 AND beat the whole-book R/t in BOTH chronological halves.",

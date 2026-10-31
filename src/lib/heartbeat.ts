@@ -178,44 +178,11 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
       "trailing rungs stop advancing — winners give it all back to the SL",
     failOpen: false,
   },
-  {
-    job: "short-taker-volume",
-    label: "Short book taker-volume accumulator",
-    book: "paper",
-    everyMin: 5,
-    staleAfterMin: 12,
-    // Not fail-open in the gating sense: a stalled poll never makes an entry
-    // gate PERMISSIVE. The effect is data quality — validatedSplit compares
-    // bucket totals to the bar's kline volume, so a stall makes those totals
-    // disagree and demotes each stale bar to the close-location fallback
-    // (quality medium/low) instead of trusting incomplete data.
-    consequence:
-      "net volume falls back to the close-location split (lower nv_quality)",
-    failOpen: false,
-  },
-  {
-    job: "short-entry-4h",
-    label: "Short book 4H structure",
-    book: "paper",
-    everyMin: 240,
-    staleAfterMin: 300,
-    // A stalled 4H pass does NOT make an entry gate permissive — it stops the
-    // book from arming anything new. Setups already armed keep working through
-    // the 15m pass, which is why this is not flagged as fail-open.
-    consequence: "no new CHOCH setups are armed; the short book stops entering",
-    failOpen: false,
-  },
-  {
-    job: "short-entry-15m",
-    label: "Short book 15m entries + exits",
-    book: "paper",
-    everyMin: 15,
-    staleAfterMin: 25,
-    // Both halves stop at once: no fills for working orders AND no bracket
-    // checks on open positions, so an open short can sit past its stop.
-    consequence: "short entries stop filling and open positions stop exiting",
-    failOpen: false,
-  },
+  // SHORT BOOK (retired 2026-10-22): the three jobs that used to live here
+  // (short-taker-volume, short-entry-4h, short-entry-15m) are deliberately
+  // absent WITH their cron registrations. A heartbeat entry without a schedule
+  // would report the retired book as permanently stale, which is a false
+  // alarm — the panel should show no short-book tile at all.
   {
     job: "session-breaker-refresh",
     label: "Session profitability snapshot (paper → live)",
@@ -245,9 +212,37 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     // unordered scan. No entry gate becomes more permissive.
     failOpen: false,
   },
+  // DOWN-BLOCK FORWARD TEST (2026-10-25). Neither job can change a trade — the
+  // record is read by one card and nothing else. They are registered anyway
+  // because their failure is the quiet kind: a dead capture leaves a card that
+  // says "no refusals recorded yet", and a dead resolver leaves "N open", and
+  // both read as a calm tape rather than as a broken job. For a forward test the
+  // silence IS the data loss, so it gets a clock.
+  {
+    job: "down-block-shadow-capture",
+    label: "DOWN-BLOCK refusal capture",
+    book: "paper",
+    everyMin: 20,
+    // 2.5 cadences: one missed fire is scheduler jitter, two is a stall.
+    staleAfterMin: 50,
+    consequence:
+      "the DOWN-BLOCK forward test stops collecting refusals — the record silently loses the days it exists for",
+    failOpen: false,
+  },
+  {
+    job: "down-block-shadow-resolve",
+    label: "DOWN-BLOCK forward settle",
+    book: "paper",
+    everyMin: 60,
+    staleAfterMin: 150,
+    consequence:
+      "refused setups never get an outcome — the record fills up with open rows and answers nothing",
+    failOpen: false,
+  },
 ];
 
 const BY_JOB = new Map(HEARTBEAT_JOBS.map((j) => [j.job, j]));
+
 
 export function heartbeatJob(job: string): HeartbeatJob | undefined {
   return BY_JOB.get(job);
@@ -277,6 +272,23 @@ export function heartbeatStatus(
   // Clock skew / a future stamp reads as fresh rather than alarming.
   if (age < 0) return "ok";
   return age > heartbeatStaleMs(job) ? "stale" : "ok";
+}
+
+/**
+ * "8.4s" · "1m 35s" — one decimal under a minute, whole seconds above it.
+ *
+ * This is a DURATION (how long a tick ran), not an age, so it is deliberately
+ * not formatHeartbeatAge: "1.4s" is information about cost, while "1s" would
+ * round the interesting part away. Missing/negative reads as a dash, never 0s.
+ */
+export function formatHeartbeatDuration(ms: number | undefined | null): string {
+  if (ms == null || !Number.isFinite(Number(ms)) || Number(ms) < 0) return "—";
+  const totalSecs = Number(ms) / 1000;
+  if (totalSecs < 60) return `${totalSecs.toFixed(1)}s`;
+  const secs = Math.round(totalSecs);
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  return rem === 0 ? `${mins}m` : `${mins}m ${String(rem).padStart(2, "0")}s`;
 }
 
 /** "45s" · "12m" · "3h 04m" · "2d 06h" — coarse on purpose (it's an age, not a clock). */

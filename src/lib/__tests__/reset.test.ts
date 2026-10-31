@@ -1,13 +1,47 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getLiveLedgerCounts, resetBookData } from "../../convex/reset";
+
+// resetBookData is operator-gated (2026-10-30). These tests invoke its handler
+// directly, so stub an allowlisted identity for the gate to admit.
+beforeEach(() => {
+  vi.stubEnv("OPERATOR_EMAILS", "operator@example.com");
+});
+
+// The reset handler now also passes the two-factor operator gate. These rows
+// make the allowlisted test identity already unlocked; the gate itself is
+// covered in operator-gate.test.ts.
+const operatorRows = {
+  operatorCredentials: [
+    {
+      _id: "cred1",
+      scope: "operator",
+      email: "operator@example.com",
+      salt: "salt",
+      hash: "hash",
+      rounds: 1,
+    },
+  ],
+  operatorSessions: [
+    {
+      _id: "sess1",
+      subject: "user|test",
+      email: "operator@example.com",
+      unlockedAt: Date.now(),
+      expiresAt: Date.now() + 60 * 60_000,
+      failedAttempts: 0,
+    },
+  ],
+};
 
 class MockQuery {
   private readonly table: string;
   private readonly queriedTables: string[];
+  private readonly rows: Record<string, any[]>;
 
-  constructor(table: string, queriedTables: string[]) {
+  constructor(table: string, queriedTables: string[], rows: Record<string, any[]> = {}) {
     this.table = table;
     this.queriedTables = queriedTables;
+    this.rows = rows;
   }
 
   withIndex(_name: string, _range?: unknown) {
@@ -16,17 +50,17 @@ class MockQuery {
 
   async collect() {
     this.queriedTables.push(this.table);
-    return [];
+    return this.rows[this.table] ?? [];
   }
 
   async take(_n: number) {
     this.queriedTables.push(this.table);
-    return [];
+    return this.rows[this.table] ?? [];
   }
 
   async first() {
     this.queriedTables.push(this.table);
-    return null;
+    return this.rows[this.table]?.[0] ?? null;
   }
 }
 
@@ -35,10 +69,13 @@ describe("resetBookData", () => {
     const queriedTables: string[] = [];
     const ctx = {
       db: {
-        query: (table: string) => new MockQuery(table, queriedTables),
+        query: (table: string) => new MockQuery(table, queriedTables, operatorRows),
         insert: async () => "archive-id",
         patch: async () => undefined,
         delete: async () => undefined,
+      },
+      auth: {
+        getUserIdentity: async () => ({ subject: "user|test", email: "operator@example.com" }),
       },
     } as unknown as any;
 
@@ -68,7 +105,7 @@ function makeLiveCtx(tables: Record<string, any[]>) {
   const db = {
     query(name: string) {
       queried.push(name);
-      const docs = tables[name] ?? [];
+      const docs = (name in operatorRows ? operatorRows[name as keyof typeof operatorRows] : tables[name]) ?? [];
       // The reset filters open rows through by_status_entryTime and the account
       // through by_name; honour that predicate so the guards are really tested.
       let matches: (d: any) => boolean = () => true;
@@ -110,7 +147,18 @@ function makeLiveCtx(tables: Record<string, any[]>) {
     },
   };
 
-  return { ctx: { db } as any, queried, inserted, deleted, patched };
+  return {
+    ctx: {
+      db,
+      auth: {
+        getUserIdentity: async () => ({ subject: "user|test", email: "operator@example.com" }),
+      },
+    } as any,
+    queried,
+    inserted,
+    deleted,
+    patched,
+  };
 }
 
 describe("resetBookData — live book (the Live page reset button)", () => {

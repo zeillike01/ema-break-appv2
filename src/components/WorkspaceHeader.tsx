@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { LogOut, Radio, TrendingUp } from "lucide-react";
 import { KeyExpiryBanner } from "@/components/KeyExpiryBanner";
+import { OperatorAccessCard } from "@/components/OperatorAccessCard";
 
 /** Shared header for the authenticated workspace pages (paper + live). */
 export function WorkspaceHeader({
@@ -113,6 +114,7 @@ export function WorkspaceHeader({
           </Button>
         </div>
       </header>
+      <OperatorAccessCard />
     </>
   );
 }
