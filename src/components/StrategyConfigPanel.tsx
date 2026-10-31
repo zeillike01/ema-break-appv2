@@ -61,6 +61,8 @@ type BreakerBucketLike = {
   wins: number;
   sumR: number;
   winRate: number | null;
+  insufficient?: boolean;
+  minTrades?: number;
   blocked: boolean;
 };
 
@@ -1994,7 +1996,7 @@ function SessionBreakerGrid({
         <span className="flex items-center gap-1.5">
           {buckets.length > 0 && (
             <span className="text-[10px] font-mono text-slate-400">
-              {closedCount}/{buckets.length} closed
+              {closedCount}/{buckets.length} refused
             </span>
           )}
           <span
@@ -2025,7 +2027,7 @@ function SessionBreakerGrid({
       <p className="mb-2 text-[11px] leading-relaxed text-slate-400">
         Paper R per session × side, last {lookbackDays}d.{" "}
         {armed
-          ? `A bucket with ≥${minTrades} closes at or below ${minProfitR > 0 ? "+" : ""}${minProfitR}R refuses LIVE entries; paper keeps trading it either way.`
+          ? `A bucket with fewer than ${minTrades} paper closes is unproven and refuses LIVE entries; a measured bucket at or below ${minProfitR > 0 ? "+" : ""}${minProfitR}R is also refused. Paper keeps trading either way.`
           : "The gate is off, so no bucket is refused — the numbers are shown for reference."}
       </p>
       <div className="grid grid-cols-[2.4rem_repeat(5,minmax(0,1fr))] gap-1">
@@ -2050,7 +2052,7 @@ function SessionBreakerGrid({
             </span>
             {SESSIONS.map((s) => {
               const b = byKey.get(`${s}|${side}`);
-              const thin = !!b && b.trades < minTrades;
+              const thin = !!b && (b.insufficient ?? b.trades < minTrades);
               const closed = !!armed && !!b?.blocked;
               return (
                 <div
@@ -2059,10 +2061,10 @@ function SessionBreakerGrid({
                     !b
                       ? `${s} ${side}: no paper closes in the window`
                       : closed
-                        ? `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — LIVE entries refused`
-                        : thin
-                          ? `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — under ${minTrades}, not enough evidence, allowed`
-                          : `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — open`
+                        ? thin
+                          ? `${s} ${side}: ${b.trades} paper closes < ${minTrades} — unproven, LIVE entries refused`
+                          : `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — LIVE entries refused`
+                        : `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — open`
                   }
                   className={cn(
                     "rounded-lg border px-0.5 py-1 text-center leading-tight",

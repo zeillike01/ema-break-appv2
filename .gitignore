@@ -13,3 +13,4 @@ data/memwatch.tsv
 data/lab/luxalgo/results-4y/*_equity.csv
 data/lab/luxalgo/results-4y/*_trades.csv
 .env.prod.local
+/freebuff-sites-build/

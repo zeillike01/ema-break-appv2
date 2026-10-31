@@ -31,6 +31,7 @@ import { CHOP_GATE_DEFAULTS, chopGateVerdict } from "../lib/chop-gate";
 import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
+import { SESSION_LABELS } from "../lib/trade-context";
 import { computeBreakerState } from "../lib/circuit-breaker";
 import {
   computeSessionBreaker,
@@ -429,6 +430,22 @@ const SESSION_WINDOW_MAX_PRUNE = 500;
 /** Two 12h fires plus slack — older than this and the snapshot is "missing". */
 const SESSION_BREAKER_MAX_AGE_MS = 26 * 60 * 60_000;
 
+/**
+ * A snapshot must cover the FULL session × side grid. Snapshots written before
+ * the 2026-10-31 unproven-session repair held only observed buckets, so they
+ * would silently bypass the gate if treated as fresh. An incomplete row is
+ * ignored and the buckets are recomputed from the ledger.
+ */
+function hasCompleteSessionBreakerGrid(row: any): boolean {
+  if (!row || !Array.isArray(row.buckets)) return false;
+  const keys = new Set(
+    row.buckets.map((b: any) => `${String(b?.session ?? "")}|${String(b?.side ?? "")}`),
+  );
+  return SESSION_LABELS.every(
+    (session) => keys.has(`${session}|LONG`) && keys.has(`${session}|SHORT`),
+  );
+}
+
 async function resolveSessionBreakerConfig(ctx: any): Promise<StrategyConfig> {
   const configRecord: any = await readConfigRow(ctx, CONFIG_BOOK_NAME("paper"));
   return resolvePaperConfig(configRecord);
@@ -674,6 +691,7 @@ export const readSessionBreakerBlocked = internalQuery({
       .first();
     const fresh =
       row &&
+      hasCompleteSessionBreakerGrid(row) &&
       args.now >= row.computedAt &&
       args.now - row.computedAt <= SESSION_BREAKER_MAX_AGE_MS;
     if (fresh) {
@@ -711,7 +729,12 @@ export const getSessionBreakerState = query({
       .withIndex("by_day")
       .order("desc")
       .first();
-    if (row && now >= row.computedAt && now - row.computedAt <= SESSION_BREAKER_MAX_AGE_MS) {
+    if (
+      row &&
+      hasCompleteSessionBreakerGrid(row) &&
+      now >= row.computedAt &&
+      now - row.computedAt <= SESSION_BREAKER_MAX_AGE_MS
+    ) {
       return { ...row, stale: false };
     }
     const cfg = await resolveSessionBreakerConfig(ctx);

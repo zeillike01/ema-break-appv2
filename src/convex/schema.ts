@@ -617,9 +617,10 @@ const schema = defineSchema(
     // refreshed by the `session-breaker-refresh` cron (00:20 + 12:20 UTC) and
     // read by the LIVE entry path (with an on-tick recompute fallback when the
     // newest row is missing/older than the cadence, so a deploy never has to
-    // wait for midnight). Buckets are the evidence; the gate only reads
-    // `blocked` (trades >= minTrades && sumR <= minProfitR). Paper entries do
-    // NOT read this table — paper is the sensor and stays open.
+    // wait for midnight). Buckets are the evidence; the gate reads `blocked`,
+    // which covers BOTH an unproven bucket (trades < minTrades) and a measured
+    // loss (sumR <= minProfitR). Paper entries do NOT read this table — paper
+    // is the sensor and stays open.
     // Pure math: src/lib/session-breaker.ts.
     sessionBreakerState: defineTable({
       day: v.string(), // YYYY-MM-DD (UTC)
@@ -636,6 +637,10 @@ const schema = defineSchema(
           wins: v.number(),
           sumR: v.number(),
           winRate: v.union(v.number(), v.null()),
+          // Optional because snapshots written before the 2026-10-31 repair
+          // carry neither field.
+          insufficient: v.optional(v.boolean()),
+          minTrades: v.optional(v.number()),
           blocked: v.boolean(),
         }),
       ),
@@ -727,10 +732,11 @@ const schema = defineSchema(
       liveBreakerMaxLossStreak: v.optional(v.number()),
       liveBreakerCooldownMin: v.optional(v.number()),
       // SESSION PROFITABILITY BREAKER (2026-10-20): PAPER measures, LIVE acts.
-      // The paper ledger is bucketed by (session, side); a bucket with at
-      // least sessionBreakerMinTrades closes is closed to LIVE entries while
-      // its realized R is <= sessionBreakerMinProfitR (0 = must be
-      // profitable). Paper is never blocked. Thresholds are read from the
+      // The paper ledger is bucketed by (session, side); a bucket with fewer
+      // than sessionBreakerMinTrades closes is UNPROVEN and refused for LIVE,
+      // and a measured bucket is refused while its realized R is <=
+      // sessionBreakerMinProfitR (0 = must be profitable). Paper is never
+      // blocked. Thresholds are read from the
       // paper row; `sessionBreakerEnabled` is read from the LIVE row to arm
       // the gate. Snapshot: `sessionBreakerState`; veto:
       // liveBrokerRuntime.processPairLive. `sessionBreakerSource` is stored for

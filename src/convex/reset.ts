@@ -365,3 +365,130 @@ export const resetBookData = mutation({
     return result;
   },
 });
+
+/**
+ * TARGETED PAPER PURGE — remove an exact, reviewed set of paper rows without
+ * wiping the rest of the book.
+ *
+ * WHY. A full `resetBookData` is the wrong tool for a bad batch: it archives
+ * the entire measured window and resets the balance, so the session breaker
+ * loses every legitimate close along with the contaminated ones. This mutation
+ * deletes only the ids supplied, keeps the rest of the ledger, and reverses
+ * the batch's accounting exactly:
+ *   · archive the rows first (same paperLedgerArchive contract as the reset);
+ *   · fold CLOSED rows out of bookStats and subtract their P&L from the
+ *     account balance (the balance was credited on each close);
+ *   · delete the affected rows;
+ *   · drop the derived daily snapshots so the next read recomputes the session
+ *     breaker and coin ranking from the cleaned ledger.
+ *
+ * Open rows carry no realized P&L, so they leave the balance untouched. The
+ * caller passes the ids explicitly; this is an admin repair, not a scanner.
+ */
+export const purgePaperTradesByIds = mutation({
+  args: {
+    ids: v.array(v.id("paperTrades")),
+    reason: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const rows: any[] = [];
+    for (const id of args.ids) {
+      const row = await ctx.db.get(id);
+      if (row) rows.push(row);
+    }
+    if (rows.length === 0) {
+      return {
+        deleted: 0,
+        closedDeleted: 0,
+        realizedPnlUsd: 0,
+        balanceAdjustmentUsd: 0,
+        sessionSnapshotsDeleted: 0,
+        coinSnapshotsDeleted: 0,
+      };
+    }
+
+    const book = rows[0].book ?? "layer2";
+    if (rows.some((row) => (row.book ?? "layer2") !== book)) {
+      throw new Error("purgePaperTradesByIds: all rows must belong to one book");
+    }
+
+    const closed = rows.filter((row) => row.status === "closed");
+    const realizedPnlUsd = closed.reduce(
+      (sum, row) => sum + (typeof row.pnlUsd === "number" ? row.pnlUsd : 0),
+      0,
+    );
+    const wins = closed.filter((row) => (row.pnlUsd ?? 0) > 0).length;
+    const totalFeesUsd = closed.reduce(
+      (sum, row) => sum + (typeof row.totalFeesUsd === "number" ? row.totalFeesUsd : 0),
+      0,
+    );
+
+    const stats: any = await ctx.db
+      .query("bookStats")
+      .withIndex("by_book", (q) => q.eq("book", book))
+      .first();
+    const batchId = `paper-purge-${Date.now().toString(36)}`;
+    const partCount = Math.max(1, Math.ceil(rows.length / ARCHIVE_PART));
+    for (let part = 0; part < partCount; part++) {
+      await ctx.db.insert("paperLedgerArchive", {
+        purgedAt: Date.now(),
+        batchId,
+        part,
+        partCount,
+        reason: args.reason,
+        book,
+        tradeCount: rows.length,
+        trades: rows.slice(part * ARCHIVE_PART, (part + 1) * ARCHIVE_PART),
+        stats: part === 0 ? stats : undefined,
+      });
+    }
+
+    // The rows are still in the ledger here, so patch the aggregate directly
+    // rather than triggering a rebuild that would count them again.
+    if (stats) {
+      await ctx.db.patch(stats._id, {
+        closedCount: Math.max(0, (stats.closedCount ?? 0) - closed.length),
+        wins: Math.max(0, (stats.wins ?? 0) - wins),
+        realizedPnl: (stats.realizedPnl ?? 0) - realizedPnlUsd,
+        totalFeesUsd: (stats.totalFeesUsd ?? 0) - totalFeesUsd,
+        updatedAt: Date.now(),
+      });
+    }
+
+    for (const row of rows) await ctx.db.delete(row._id);
+
+    const acc: any = await ctx.db
+      .query("paperAccount")
+      .withIndex("by_name", (q) => q.eq("name", book))
+      .first();
+    if (acc) {
+      await ctx.db.patch(acc._id, {
+        balance: (acc.balance ?? acc.startBalance ?? 0) - realizedPnlUsd,
+        lastScanResult: `Purged ${rows.length} reviewed paper trade(s)${args.reason ? ` — ${args.reason}` : ""}`,
+      });
+    }
+
+    // Derived snapshots are rebuilt from the cleaned ledger on the next read.
+    const day = new Date().toISOString().slice(0, 10);
+    const sessionSnapshots = await ctx.db
+      .query("sessionBreakerState")
+      .withIndex("by_day", (q) => q.eq("day", day))
+      .collect();
+    for (const snapshot of sessionSnapshots) await ctx.db.delete(snapshot._id);
+    const coinSnapshots = await ctx.db
+      .query("coinProfitState")
+      .withIndex("by_day", (q) => q.eq("day", day))
+      .collect();
+    for (const snapshot of coinSnapshots) await ctx.db.delete(snapshot._id);
+
+    return {
+      deleted: rows.length,
+      closedDeleted: closed.length,
+      realizedPnlUsd,
+      balanceAdjustmentUsd: -realizedPnlUsd,
+      sessionSnapshotsDeleted: sessionSnapshots.length,
+      coinSnapshotsDeleted: coinSnapshots.length,
+      batchId,
+    };
+  },
+});

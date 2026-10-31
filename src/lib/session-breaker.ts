@@ -16,10 +16,10 @@
  * to decide when the bucket is healthy again.
  *
  * THE RULE. Bucket the paper ledger by (session, side) over the lookback
- * window. A bucket with at least `minTrades` closes is BLOCKED for live entries
- * while its realized R is at or below `minProfitR` (default 0 = "must be
- * profitable"). A bucket with too few closes is "unknown" and allowed — the
- * gate must not act on a three-trade sample.
+ * window. A bucket with fewer than `minTrades` closes is UNPROVEN and refused
+ * for live entries — real money is not a licence to test a three-trade sample.
+ * A bucket with enough closes is refused while its realized R is at or below
+ * `minProfitR` (default 0 = "must be profitable").
  *
  * RE-ARMING. Re-evaluated on the refresh cadence (12h) from a book that is
  * still trading, so a bucket re-opens as soon as its paper record turns
@@ -32,7 +32,7 @@
  * `convex/liveBrokerRuntime.ts`.
  */
 
-import { sessionOf } from "./trade-context";
+import { SESSION_LABELS, sessionOf } from "./trade-context";
 
 export type SessionSide = "LONG" | "SHORT";
 
@@ -74,7 +74,15 @@ export interface SessionBreakerBucket {
   wins: number;
   sumR: number;
   winRate: number | null;
-  /** True when the bucket has enough evidence AND is not profitable enough. */
+  /**
+   * True when the bucket has fewer than `minTrades` closes. `blocked` is true
+   * as well (unproven ⇒ refused for live), but the reason is different — no
+   * amount of R makes a two-close bucket proven.
+   */
+  insufficient?: boolean;
+  /** The sample floor this bucket was judged against (diagnostics only). */
+  minTrades?: number;
+  /** True when LIVE must not enter this bucket: unproven OR not profitable. */
   blocked: boolean;
 }
 
@@ -314,16 +322,44 @@ export function computeSessionBreaker(
     byKey.set(key, next);
   }
 
+  // FULL GRID: every session label × both sides gets a bucket, even when the
+  // paper book has never closed one. A missing bucket used to mean "no rule
+  // applies" — i.e. live was free to trade the one cohort with no evidence at
+  // all. Zero closes is the least evidence there is, so it is seeded here as
+  // unproven and therefore refused.
+  for (const session of SESSION_LABELS) {
+    for (const side of ["LONG", "SHORT"] as const) {
+      const key = `${session}|${side}`;
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          session,
+          side,
+          trades: 0,
+          wins: 0,
+          sumR: 0,
+          winRate: null,
+          blocked: false,
+        });
+      }
+    }
+  }
+
   const buckets = [...byKey.values()]
     .map((b) => {
       const sumR = +b.sumR.toFixed(4);
+      // TWO ways to be refused:
+      //   · insufficient — fewer closes than the floor; the sample cannot
+      //     support a verdict either way, so live does not bet on it.
+      //   · unprofitable — enough closes and sumR <= minProfitR. `<=` on
+      //     purpose: a flat bucket (0R) has not proven profitable.
+      const insufficient = b.trades < c.sessionBreakerMinTrades;
       return {
         ...b,
         sumR,
         winRate: b.trades > 0 ? b.wins / b.trades : null,
-        // Evidence + profitability. `<=` on purpose: a flat bucket (0R) has
-        // not proven profitable, so it stays closed until it earns a positive R.
-        blocked: b.trades >= c.sessionBreakerMinTrades && sumR <= c.sessionBreakerMinProfitR,
+        insufficient,
+        minTrades: c.sessionBreakerMinTrades,
+        blocked: insufficient || sumR <= c.sessionBreakerMinProfitR,
       };
     })
     .sort((a, b) => a.session.localeCompare(b.session) || a.side.localeCompare(b.side));
@@ -343,8 +379,9 @@ export function computeSessionBreaker(
  * The bucket that forbids a LIVE entry on `session` + `side`, if any.
  *
  * Accepts either the full state or a precomputed blocked list so the entry
- * path can pass the per-tick snapshot straight through. Fails open on a
- * missing/empty snapshot or an unknown side.
+ * path can pass the per-tick snapshot straight through. Fails open only when
+ * the snapshot itself is missing/empty or the side is unknown — never for a
+ * present thin bucket.
  */
 export function sessionBreakerBlock(
   state: SessionBreakerState | null | undefined | { blocked: SessionBreakerBucket[] },
@@ -358,5 +395,9 @@ export function sessionBreakerBlock(
 
 /** Human-readable veto line, in the engine's canonical `blocked — …` shape. */
 export function sessionBreakerReason(bucket: SessionBreakerBucket): string {
+  if (bucket.insufficient) {
+    const floor = bucket.minTrades ?? SESSION_BREAKER_DEFAULTS.sessionBreakerMinTrades;
+    return `session has too little evidence: ${bucket.session} ${bucket.side} ${bucket.trades} paper close(s) < ${floor}`;
+  }
   return `session not profitable: ${bucket.session} ${bucket.side} ${bucket.sumR.toFixed(2)}R over ${bucket.trades} trades`;
 }
