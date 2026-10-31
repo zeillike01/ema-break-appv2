@@ -33,6 +33,7 @@ import type * as marketRelay from "../marketRelay.js";
 import type * as mexcForward from "../mexcForward.js";
 import type * as mining from "../mining.js";
 import type * as nvctShadowCache from "../nvctShadowCache.js";
+import type * as opsState from "../opsState.js";
 import type * as pairReview from "../pairReview.js";
 import type * as paperTrading from "../paperTrading.js";
 import type * as priceRelay from "../priceRelay.js";
@@ -77,6 +78,7 @@ declare const fullApi: ApiFromModules<{
   mexcForward: typeof mexcForward;
   mining: typeof mining;
   nvctShadowCache: typeof nvctShadowCache;
+  opsState: typeof opsState;
   pairReview: typeof pairReview;
   paperTrading: typeof paperTrading;
   priceRelay: typeof priceRelay;

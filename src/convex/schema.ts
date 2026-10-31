@@ -1486,6 +1486,21 @@ const schema = defineSchema(
       stats: v.optional(v.any()), // bookStats docs at reset time (part 0 only)
     }).index("by_purgedAt", ["purgedAt"]),
 
+    // ── OPS REMINDERS (2026-10-31) — operator-facing clocks that must not
+    // depend on anyone remembering them. EXACTLY ONE doc (name="main").
+    // Today that is the MEXC API key's expiry: unbound keys die 90 days after
+    // creation and can only be extended by hand in the MEXC UI, so the date is
+    // stored here and the workspace header counts it down on every page load.
+    // See convex/opsState.ts for the renewal rule and the daily cron stamp.
+    opsState: defineTable({
+      name: v.string(), // "main"
+      mexcKeyExpiresAt: v.optional(v.number()), // ms epoch, the date MEXC will kill the key
+      mexcKeyRenewedAt: v.optional(v.number()), // last time the clock was rolled (+90d)
+      keyAlertLevel: v.optional(v.string()), // derived: "ok" | "watch" | "critical" | "expired" | "unset"
+      lastKeyCheckAt: v.optional(v.number()), // daily cron stamp
+      updatedAt: v.optional(v.number()),
+    }).index("by_name", ["name"]),
+
     // ── ENGINE HEARTBEAT (2026-09-21) — dead-man's switch over the cron grid.
     // One row per registered cron, upserted at the TOP of each tick, so the
     // panel can tell "this job stopped firing" from "this job ran and had

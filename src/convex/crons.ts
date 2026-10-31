@@ -439,6 +439,20 @@ if (CRONS_ENABLED) {
     {},
   );
 
+  // ── MEXC API KEY EXPIRY (2026-10-31) ──
+  // Once a day at :50 UTC. The banner counts down from the stored date by
+  // itself; this tick exists so the derived alert level is stamped daily and
+  // the renewal window stays a stored fact even on days nobody opens the app.
+  // Zero I/O beyond one doc read/write — no MEXC call, and deliberately no
+  // dependency on the key it is watching (it must keep working after the key
+  // dies).
+  crons.cron(
+    "mexc-key-expiry-check",
+    "50 0 * * *",
+    internal.opsState.mexcKeyExpiryTick,
+    {},
+  );
+
   // ── DAILY DATA PRUNE ──
   // Convex has no TTL index, so history growth is bounded by an explicit
   // scheduled mutation: legacy layer1Ticks rows and other recurring tables
