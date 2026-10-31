@@ -105,6 +105,16 @@ export interface StrategyConfig {
   // bucket on the closed layer2 sample, kept book +8.1R vs −0.75R as-run).
   // Set both per-side periods to 75 for the analyzer's proposed config.
   htfTf?: "1h" | "4h";
+  // ── BTC 4h REGIME GATES (2026-10-31) ──
+  // Both entry engines read these keys, but they were missing from this
+  // interface AND from resolveConfig's literal. The engines therefore tested
+  // `cfg.btcRegimeDownBlock` on an object that never carried it: the layer-2
+  // DOWN-BLOCK was skipped on every tick since it shipped (2026-09-14 paper,
+  // 2026-09-24 live) while the panel honestly displayed the stored `true`.
+  // Only an explicit stored false disarms; a row that predates the field
+  // resolves to the shipped posture (armed) instead of bypassing the veto.
+  btcRegimeEnabled: boolean;
+  btcRegimeDownBlock: boolean;
   // ── 4H CHOPPINESS GATE (2026-09-22, both books, SHIPS OFF) ──
   // Blocks BOTH sides while the pair's own 4H Kaufman Efficiency Ratio
   // ER(period) — net move ÷ path length over the last `period` CLOSED 4h
@@ -511,6 +521,12 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   htfLongEma: 75,
   htfGateShort: true,
   htfGateLong: false,
+  // BTC 4h regime gates (2026-10-31): armed by default. The regime verdict has
+  // shipped ON since layer2-v3 and the DOWN-BLOCK has been stamped true on both
+  // layer-2 rows since layer2-v4, but THIS literal is the object the engines
+  // receive — omitting the fields silently disarmed the veto for seven weeks.
+  btcRegimeEnabled: true,
+  btcRegimeDownBlock: true,
   // 4H choppiness gate (2026-09-22): ships OFF — unproven until
   // run-4h-chop-gate-lab.ts clears its promotion bar. ER(10) on closed 4h
   // bars, floor 0.25 (the proposal's default; INJ's chop tape reads 0.14),
@@ -740,6 +756,14 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     chopGateFloor: c.chopGateFloor ?? DEFAULT_CONFIG.chopGateFloor,
     chopGateFloorLong: c.chopGateFloorLong ?? DEFAULT_CONFIG.chopGateFloorLong,
     chopGateFloorShort: c.chopGateFloorShort ?? DEFAULT_CONFIG.chopGateFloorShort,
+    // BTC 4h REGIME GATES (2026-10-31): MUST be mapped here. This literal is
+    // the object both entry engines test, and omitting these keys made the
+    // DOWN-BLOCK short-circuit on `undefined` forever — silently, while the
+    // stored row (and therefore the strategy panel) still said `true`. An
+    // explicit stored false disarms; undefined resolves to the shipped posture
+    // (armed), so a row predating the field cannot bypass the veto by omission.
+    btcRegimeEnabled: c.btcRegimeEnabled !== false,
+    btcRegimeDownBlock: c.btcRegimeDownBlock !== false,
     atrFloorPct: c.atrFloorPct ?? DEFAULT_CONFIG.atrFloorPct,
     // null is a MEANINGFUL value here ("inherit the shared floor"), so it must
     // survive resolution — `?? default` on a stored null would have flipped the
