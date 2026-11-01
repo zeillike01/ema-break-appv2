@@ -7,32 +7,6 @@ beforeEach(() => {
   vi.stubEnv("OPERATOR_EMAILS", "operator@example.com");
 });
 
-// The reset handler now also passes the two-factor operator gate. These rows
-// make the allowlisted test identity already unlocked; the gate itself is
-// covered in operator-gate.test.ts.
-const operatorRows = {
-  operatorCredentials: [
-    {
-      _id: "cred1",
-      scope: "operator",
-      email: "operator@example.com",
-      salt: "salt",
-      hash: "hash",
-      rounds: 1,
-    },
-  ],
-  operatorSessions: [
-    {
-      _id: "sess1",
-      subject: "user|test",
-      email: "operator@example.com",
-      unlockedAt: Date.now(),
-      expiresAt: Date.now() + 60 * 60_000,
-      failedAttempts: 0,
-    },
-  ],
-};
-
 class MockQuery {
   private readonly table: string;
   private readonly queriedTables: string[];
@@ -69,7 +43,7 @@ describe("resetBookData", () => {
     const queriedTables: string[] = [];
     const ctx = {
       db: {
-        query: (table: string) => new MockQuery(table, queriedTables, operatorRows),
+        query: (table: string) => new MockQuery(table, queriedTables),
         insert: async () => "archive-id",
         patch: async () => undefined,
         delete: async () => undefined,
@@ -105,7 +79,7 @@ function makeLiveCtx(tables: Record<string, any[]>) {
   const db = {
     query(name: string) {
       queried.push(name);
-      const docs = (name in operatorRows ? operatorRows[name as keyof typeof operatorRows] : tables[name]) ?? [];
+      const docs = tables[name] ?? [];
       // The reset filters open rows through by_status_entryTime and the account
       // through by_name; honour that predicate so the guards are really tested.
       let matches: (d: any) => boolean = () => true;

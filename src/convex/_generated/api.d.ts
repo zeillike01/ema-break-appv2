@@ -12,6 +12,7 @@ import type * as advisor from "../advisor.js";
 import type * as archive from "../archive.js";
 import type * as auth from "../auth.js";
 import type * as auth_emailOtp from "../auth/emailOtp.js";
+import type * as auth_operatorPassword from "../auth/operatorPassword.js";
 import type * as btcRegimeCache from "../btcRegimeCache.js";
 import type * as cleanup from "../cleanup.js";
 import type * as cronWrappers from "../cronWrappers.js";
@@ -55,6 +56,7 @@ declare const fullApi: ApiFromModules<{
   archive: typeof archive;
   auth: typeof auth;
   "auth/emailOtp": typeof auth_emailOtp;
+  "auth/operatorPassword": typeof auth_operatorPassword;
   btcRegimeCache: typeof btcRegimeCache;
   cleanup: typeof cleanup;
   cronWrappers: typeof cronWrappers;

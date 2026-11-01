@@ -5,22 +5,10 @@ import {
   requireOperatorEmail,
 } from "../../convex/users";
 
-type Rows = {
-  operatorCredentials?: unknown;
-  operatorSessions?: unknown;
-};
-
 /** Minimal stand-in for the parts of a Convex ctx the gate reads. */
-const ctxWith = (identity: unknown, rows: Rows = {}) =>
+const ctxWith = (identity: unknown) =>
   ({
     auth: { getUserIdentity: async () => identity },
-    db: {
-      query: (table: keyof Rows) => ({
-        withIndex: () => ({
-          first: async () => rows[table] ?? null,
-        }),
-      }),
-    },
   }) as never;
 
 afterEach(() => {
@@ -29,7 +17,10 @@ afterEach(() => {
 
 describe("operatorEmails", () => {
   it("splits, trims, lowercases and drops empties", () => {
-    expect(operatorEmails(" A@X.com , b@y.com,, ")).toEqual(["a@x.com", "b@y.com"]);
+    expect(operatorEmails(" A@X.com , b@y.com,, ")).toEqual([
+      "a@x.com",
+      "b@y.com",
+    ]);
   });
 
   it("is empty when the variable is unset or blank", () => {
@@ -38,7 +29,7 @@ describe("operatorEmails", () => {
   });
 });
 
-describe("requireOperatorEmail (first factor)", () => {
+describe("requireOperatorEmail", () => {
   it("refuses a signed-out caller", async () => {
     await expect(requireOperatorEmail(ctxWith(null))).rejects.toThrow(/Sign in/);
   });
@@ -76,47 +67,17 @@ describe("requireOperatorEmail (first factor)", () => {
   });
 });
 
-describe("requireOperator (email + password session)", () => {
-  const owner = { subject: "user|5", email: "owner@example.com" };
-  const credential = { salt: "salt", hash: "hash", rounds: 1 };
-
-  it("fails closed before any password has been set", async () => {
+describe("requireOperator", () => {
+  it("admits the password-authenticated allowlisted identity", async () => {
     vi.stubEnv("OPERATOR_EMAILS", "owner@example.com");
-    await expect(requireOperator(ctxWith(owner, { operatorCredentials: null }))).rejects.toThrow(
-      /Operator password is not set/,
+    const owner = { subject: "user|5", email: "owner@example.com" };
+    await expect(requireOperator(ctxWith(owner))).resolves.toEqual(owner);
+  });
+
+  it("keeps guest sessions read-only", async () => {
+    const guest = { subject: "user|anon-2", email: undefined };
+    await expect(requireOperator(ctxWith(guest))).rejects.toThrow(
+      /Guest sessions are read-only/,
     );
-  });
-
-  it("requires an unexpired password session", async () => {
-    vi.stubEnv("OPERATOR_EMAILS", "owner@example.com");
-    await expect(
-      requireOperator(ctxWith(owner, { operatorCredentials: credential, operatorSessions: null })),
-    ).rejects.toThrow(/Operator password required/);
-  });
-
-  it("admits an allowlisted email with a current session", async () => {
-    vi.stubEnv("OPERATOR_EMAILS", "owner@example.com");
-    const session = {
-      email: "owner@example.com",
-      expiresAt: Date.now() + 60_000,
-    };
-    await expect(
-      requireOperator(
-        ctxWith(owner, { operatorCredentials: credential, operatorSessions: session }),
-      ),
-    ).resolves.toEqual(owner);
-  });
-
-  it("rejects a session issued to a different email", async () => {
-    vi.stubEnv("OPERATOR_EMAILS", "owner@example.com, other@example.com");
-    const session = {
-      email: "other@example.com",
-      expiresAt: Date.now() + 60_000,
-    };
-    await expect(
-      requireOperator(
-        ctxWith(owner, { operatorCredentials: credential, operatorSessions: session }),
-      ),
-    ).rejects.toThrow(/Operator password required/);
   });
 });

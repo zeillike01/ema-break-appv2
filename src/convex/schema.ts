@@ -1479,32 +1479,6 @@ const schema = defineSchema(
       updatedAt: v.optional(v.number()),
     }).index("by_name", ["name"]),
 
-    // ── OPERATOR PASSWORD (2026-10-31) ───────────────────────────────────
-    // One credential row per deployment. Only a random salt and an iterated
-    // SHA-256 digest are stored; the password itself is never persisted,
-    // returned, or committed. `OPERATOR_EMAILS` remains the first factor.
-    operatorCredentials: defineTable({
-      scope: v.string(), // "operator"
-      email: v.string(), // the allowlisted email that last set it
-      salt: v.string(),
-      hash: v.string(),
-      rounds: v.number(),
-      updatedAt: v.number(),
-      updatedBy: v.string(), // auth subject, for the audit trail
-    }).index("by_scope", ["scope"]),
-
-    // 12-hour unlock sessions, keyed to the signed-in auth subject. A failed
-    // password increments `failedAttempts`; five misses lock the subject for
-    // 15 minutes. Sessions are deleted on sign-out, password change, or lock.
-    operatorSessions: defineTable({
-      subject: v.string(),
-      email: v.string(),
-      unlockedAt: v.number(),
-      expiresAt: v.number(),
-      failedAttempts: v.number(),
-      lockedUntil: v.optional(v.number()),
-    }).index("by_subject", ["subject"]),
-
     cronHeartbeats: defineTable({
       job: v.string(), // the crons.cron(...) job name
       lastRunAt: v.number(), // when that tick last STARTED, ms epoch
