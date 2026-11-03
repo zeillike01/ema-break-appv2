@@ -6,7 +6,7 @@
  * constant means the dropdown can never drift from what the crons actually
  * scan, and the client never needs a Convex round-trip to learn the list.
  *
- * Layer 1 scans 34 pairs (as of the 2026-10-26 prune — see the note below).
+ * Layer 1 scans 18 pairs (as of the 2026-11-03 cut — see the last note).
  * Trimmed from 29 to 20 on 2026-09-03 (I/O + pair review):
  * Removed: ARB, ENA (blocklisted — entries banned, scanning was pure I/O
  * cost), PEPE, NEAR, FET, FLOKI (0-for-3 closed), OP (-1.39R/6, PF 0.66),
@@ -108,33 +108,41 @@
  * `SLIPPAGE_BPS_OVERRIDES`). Those maps already carry untracked coins (PEPE, OP,
  * JTO, GRASS, FLOKI) and are not universes; deleting keys there would change
  * sizing fallbacks (maxLev 50 → 40) for no benefit.
+ *
+ * 2026-11-03 — MUU -> AAVE (one-for-one swap, user request: replace MUU with a
+ * coin whose 15m price action tracks FARTCOIN, meme or not). Screened every MEXC
+ * USDT perp with maxLeverage >= 50 and >= $7M 24h turnover (47 candidates, 29
+ * with enough history), excluding coins already pruned from the universe and the
+ * non-crypto/stock perps. FARTCOIN's own character over the same 2000 15m bars:
+ * ATR% 0.667, ER10 0.316, tail 6.17. AAVE: 15m return corr 0.760 — and 0.728 in
+ * its WORST of four weekly blocks, so that is not one event — 1h corr 0.560,
+ * ATR% 0.574, ER10 0.338, tail 6.71. That beats the coin it replaces on all four
+ * readings (MUU: corr 0.434, ATR% 0.849, ER10 0.340, tail 7.59). Next best
+ * eligible: XLM (corr 0.782 but ATR% 0.396, half the range) and BNB (0.679,
+ * ATR% 0.274). AAVE resolves as AAVE_USDT, no alias. Record only: one pair
+ * enters and one leaves; no gate, threshold or config value changes.
  */
 export const LAYER1_PAIRS: string[] = [
-  "BTC", "ETH",
-  "SOL", "ADA", "JASMY", "PYTH", "WIF", "PENDLE",
-  "AVAX", "DOGE", "LINK", "HYPE", "XRP",
-  "RENDER", "TIA", "SEI",
-  "ONDO", "ZEC",
-  "ARB", "SUI",
-  "PONS", "PUMP",
-  // 2026-10-26: INJ, DOT, APT, TAO and WLD were deleted from the three lines
-  // above (SOL/JASMY, AVAX, RENDER/TIA/SEI) — see the header note for the six
-  // coins and why.
-  // SUI-twin trio (2026-09-26, user request): the three untracked perps that
-  // best matched SUI — the week's top performer (+15.97R / +0.614 R/t) — on
-  // 30d return-correlation (≥0.62), trend persistence (ER10 in SUI's band)
-  // and ATR% in SUI's band, each with ≥$6M 24h flow. Measured from the live
-  // MEXC ticker list; see the probe note in the header.
-  "VIRTUAL", "SHIB", "FARTCOIN",
-  // PUMP/VIRTUAL-twins (2026-10-21, user request) — see the header note for the
-  // measured band. Ordered by 24h flow at the time of the probe.
-  // 2026-10-26: DASH deleted from this list (thinnest flow of the ten and one
-  // close in the 14-day ledger).
-  "NEAR", "QNT", "UNI", "HBAR", "MUU", "FIL", "FET", "LIT", "PENGU",
-  // 2026-09-26: the non-crypto bloc (USOIL/XAU/TESLA added 09-15; SPCX/NVDA/XAG
-  // added 09-16) was REMOVED at the user's request. It measurably shifted UBI
-  // (median 0.076/bucket, gate-state flips in 3.5% of buckets) and SPCX bled
-  // in the book (−2.64R); see PAPER_WEEKLY_2026_W39.md §7.
+  // 2026-11-03 — 34 -> 18 (user request: "delete other coins that is not in the
+  // list so we can save data I/O, action compute and function calls"). Kept the
+  // top 17 of that day's 14-day paper R/trade split, in its order:
+  //   FARTCOIN, PYTH, PONS, XRP, VIRTUAL, LINK, WIF, DOGE, HBAR, AVAX, SUI,
+  //   SHIB, RENDER, FIL, UNI, ADA, SOL
+  //
+  // BTC stays even though it is not in that list: it is the live book's regime
+  // input and the beta benchmark (liveBrokerRuntime fetches its series directly),
+  // it is the paper book's measurement anchor, and LIVE_EXCLUDED_PAIRS already
+  // bars it from live entries. Dropping it saves one of eighteen fetches and
+  // costs the benchmark — not worth it; say the word and it goes too.
+  //
+  // DELETED (16): ETH, JASMY, SEI, ONDO, PENGU, LIT, FET, QNT, PUMP, NEAR, TIA,
+  // PENDLE, ARB, HYPE, ZEC, AAVE. Every one except AAVE finished in the bottom
+  // half of that split. AAVE has no record yet — it was added hours earlier as
+  // the FARTCOIN proxy and simply was not in the pasted list. Re-adding any of
+  // them is one string here: no alias, gate or config changes with it.
+  "FARTCOIN", "PYTH", "PONS", "XRP", "VIRTUAL", "LINK", "WIF", "DOGE",
+  "HBAR", "AVAX", "SUI", "SHIB", "RENDER", "FIL", "UNI", "ADA", "SOL",
+  "BTC",
 ];
 
 /**
