@@ -1,0 +1,43 @@
+{
+  "generatedAt": "2026-11-03T13:46:16Z",
+  "deployment": "https://tacit-cow-15.convex.cloud",
+  "ledgers": {
+    "live": {
+      "rows": 141,
+      "closed": 141,
+      "window": {
+        "from": "2026-10-22T00:48:02Z",
+        "to": "2026-10-31T07:18:02Z"
+      }
+    },
+    "paper": {
+      "rows": 468,
+      "closed": 468,
+      "window": {
+        "from": "2026-10-13T09:33:05Z",
+        "to": "2026-10-31T12:45:00Z"
+      },
+      "books": {
+        "layer2": 466,
+        "short": 2
+      },
+      "mergedFrom": [
+        "paperTrading:getAllTradesRaw",
+        "tmp/dump/paperTrades.jsonl (2026-10-24 dump, 426 rows, deduped by _id)"
+      ],
+      "dedupedAdded": 191
+    },
+    "openLive": 0
+  },
+  "signals": {
+    "rows": 51244,
+    "since": "2026-10-20T13:46:16Z",
+    "capped": false
+  },
+  "klines": {
+    "files": 120,
+    "dir": "data/port/klines"
+  },
+  "note": "Public-query dump. No credentials and no account document. Restore the kline cache with `cp -r data/port/klines/. data/klines/`.",
+  "downBlockRawRows": 941
+}
