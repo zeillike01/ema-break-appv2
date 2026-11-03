@@ -108,6 +108,19 @@
  * `SLIPPAGE_BPS_OVERRIDES`). Those maps already carry untracked coins (PEPE, OP,
  * JTO, GRASS, FLOKI) and are not universes; deleting keys there would change
  * sizing fallbacks (maxLev 50 → 40) for no benefit.
+ *
+ * 2026-11-03 — MUU -> AAVE (one-for-one swap, user request: replace MUU with a
+ * coin whose 15m price action tracks FARTCOIN, meme or not). Screened every MEXC
+ * USDT perp with maxLeverage >= 50 and >= $7M 24h turnover (47 candidates, 29
+ * with enough history), excluding coins already pruned from the universe and the
+ * non-crypto/stock perps. FARTCOIN's own character over the same 2000 15m bars:
+ * ATR% 0.667, ER10 0.316, tail 6.17. AAVE: 15m return corr 0.760 — and 0.728 in
+ * its WORST of four weekly blocks, so that is not one event — 1h corr 0.560,
+ * ATR% 0.574, ER10 0.338, tail 6.71. That beats the coin it replaces on all four
+ * readings (MUU: corr 0.434, ATR% 0.849, ER10 0.340, tail 7.59). Next best
+ * eligible: XLM (corr 0.782 but ATR% 0.396, half the range) and BNB (0.679,
+ * ATR% 0.274). AAVE resolves as AAVE_USDT, no alias. Record only: one pair
+ * enters and one leaves; no gate, threshold or config value changes.
  */
 export const LAYER1_PAIRS: string[] = [
   "BTC", "ETH",
@@ -130,7 +143,7 @@ export const LAYER1_PAIRS: string[] = [
   // measured band. Ordered by 24h flow at the time of the probe.
   // 2026-10-26: DASH deleted from this list (thinnest flow of the ten and one
   // close in the 14-day ledger).
-  "NEAR", "QNT", "UNI", "HBAR", "MUU", "FIL", "FET", "LIT", "PENGU",
+  "NEAR", "QNT", "UNI", "HBAR", "AAVE", "FIL", "FET", "LIT", "PENGU",
   // 2026-09-26: the non-crypto bloc (USOIL/XAU/TESLA added 09-15; SPCX/NVDA/XAG
   // added 09-16) was REMOVED at the user's request. It measurably shifted UBI
   // (median 0.076/bucket, gate-state flips in 3.5% of buckets) and SPCX bled
