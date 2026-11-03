@@ -121,6 +121,9 @@
  * eligible: XLM (corr 0.782 but ATR% 0.396, half the range) and BNB (0.679,
  * ATR% 0.274). AAVE resolves as AAVE_USDT, no alias. Record only: one pair
  * enters and one leaves; no gate, threshold or config value changes.
+ * (AAVE was itself removed later the same day in the 34 -> 18 cut — see the
+ * LAYER1_PAIRS note. The swap record stays because the measurement is why
+ * the coin was a candidate at all.)
  */
 export const LAYER1_PAIRS: string[] = [
   // 2026-11-03 — 34 -> 18 (user request: "delete other coins that is not in the
