@@ -247,6 +247,35 @@ export function depthBand(runBars: unknown): string | null {
   return null;
 }
 
+/**
+ * DEEP-RUN SLOPE REVERSAL WATCH (2026-11-05) — record-only.
+ *
+ * The 2026-10-29 broad reversal was captured as two adjacent 4h buckets at
+ * depth 28–29 whose slope delta was barely positive (+0.0097pp / +0.0071pp,
+ * inside the flat band). The block refused 58 LONGs and 42 SHORTs in those
+ * buckets; the LONG refusals won almost all of their brackets (+52.47R) while
+ * the SHORT refusals lost almost all of theirs (−34.38R), a net cost of
+ * +18.10R to the block. That is the event this label exists to surface.
+ *
+ * "Deep" is the card's 13+ depth band, NOT a new gate threshold. "Reversal" is
+ * the slope stopping its fall (flat) or turning up (rising); a still-falling
+ * slope is not a reversal. The label only buckets settled rows for the watch —
+ * no entry, size or gate reads it.
+ */
+export const DEEP_RUN_REVERSAL_MIN_BARS = 13;
+
+export function deepRunSlopeReversal(row: {
+  btcRegimeRunBars?: number | null;
+  btcSlopeDeltaPct?: number | null;
+}): boolean {
+  const depth = row.btcRegimeRunBars;
+  if (typeof depth !== "number" || !Number.isFinite(depth) || depth < DEEP_RUN_REVERSAL_MIN_BARS) {
+    return false;
+  }
+  const direction = slopeDirectionBand(row.btcSlopeDeltaPct);
+  return direction === "flat" || direction === "rising";
+}
+
 /** Inside this band the slope is treated as flat (±0.01pp per 4h bar). */
 export const SLOPE_FLAT_BAND_PCT = 0.01;
 

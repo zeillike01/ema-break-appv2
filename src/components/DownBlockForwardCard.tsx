@@ -68,6 +68,38 @@ export interface DownBlockCutRow {
   long: Cohort;
 }
 
+/** One 4h bucket in the deep-run slope-reversal watch. */
+export interface DownBlockReversalBucket {
+  bucketAt: number;
+  direction: "flat" | "rising";
+  n: number;
+  netR: number;
+  meanR: number | null;
+  winRate: number;
+  longN: number;
+  longNetR: number;
+  shortN: number;
+  shortNetR: number;
+  slopeDeltaPct: number | null;
+  runBarsMin: number | null;
+  runBarsMax: number | null;
+}
+
+/** The read-only deep-run reversal watch (server-side `getDownBlockReversals`). */
+export interface DownBlockReversalState {
+  window: number;
+  truncated: boolean;
+  firstAt: number | null;
+  lastAt: number | null;
+  all: Cohort;
+  flat: Cohort;
+  rising: Cohort;
+  long: Cohort;
+  short: Cohort;
+  bucketCount: number;
+  buckets: DownBlockReversalBucket[];
+}
+
 /** The settled record (server-side query `getDownBlockForward`). */
 export interface DownBlockForwardState {
   firstAt: number | null;
@@ -162,6 +194,9 @@ const VERDICT_COPY: Record<DownBlockForwardState["verdict"], { label: string; to
 const fmtR = (r: number | null | undefined) =>
   r == null || !Number.isFinite(r) ? "—" : `${r >= 0 ? "+" : "−"}${Math.abs(r).toFixed(2)}R`;
 
+const fmtPp = (n: number | null | undefined) =>
+  n == null || !Number.isFinite(n) ? "—" : `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(3)}pp`;
+
 const px = (n: number) => (n >= 1000 ? n.toFixed(0) : n >= 10 ? n.toFixed(2) : n >= 0.01 ? n.toFixed(4) : n.toPrecision(3));
 
 const RUN_TONE: Record<string, string> = {
@@ -255,10 +290,12 @@ export function DownBlockForwardCardView({
   state,
   tail,
   monitor,
+  reversal,
 }: {
   state: DownBlockForwardState | null | undefined;
   tail: DownBlockTailState | null | undefined;
   monitor?: DownBlockMonitorState | null;
+  reversal?: DownBlockReversalState | null;
 }) {
   if (!state) {
     return (
@@ -450,6 +487,8 @@ export function DownBlockForwardCardView({
             </>
           )}
 
+          {reversal && <ReversalWatch reversal={reversal} />}
+
           {recent.length > 0 && (
             <div className="mt-3 overflow-hidden rounded-2xl border border-white/60 bg-white/45 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-md">
               <div className="max-h-56 overflow-auto">
@@ -530,6 +569,129 @@ export function DownBlockForwardCardView({
   );
 }
 
+function ReversalWatch({ reversal }: { reversal: DownBlockReversalState }) {
+  if (!reversal.all.n) {
+    return (
+      <div className="mt-3 rounded-2xl border border-amber-300/60 bg-amber-50/40 p-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-md">
+        <p className="text-[9px] font-bold uppercase tracking-wider text-amber-700">Deep-run slope reversal watch</p>
+        <p className="mt-1 text-[10px] leading-relaxed text-amber-800">
+          No 13+ refusals with a flat or rising slope in the newest {reversal.window} settled rows. The 2026-10-29
+          reference event may sit outside that window; the watch is read-only and changes no gate.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-3 rounded-2xl border border-amber-300/60 bg-amber-50/40 p-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-md">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <p className="text-[9px] font-bold uppercase tracking-wider text-amber-700">Deep-run slope reversal watch</p>
+        <Chip tone="amber" className="font-mono text-[9px]" title={`${reversal.bucketCount} bucket(s) in the window`}>
+          {reversal.all.n} rows · {reversal.bucketCount}b
+        </Chip>
+      </div>
+      <p className="mt-1 text-[10px] leading-relaxed text-amber-800">
+        Refusals 13+ bars into a down run while the 4h slope stopped falling (flat) or turned up (rising). The two
+        shapes are split on purpose: combining them would hide the 10/29-type stall inside the much larger rising
+        cohort. Positive net = the refused setups won, so the block cost money. Read-only; no gate reads this.
+      </p>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label="Rows" value={String(reversal.all.n)} hint={`${reversal.bucketCount} buckets`} />
+        <Stat
+          label="Flat"
+          value={fmtR(reversal.flat.netR)}
+          hint={`${reversal.flat.n} rows · ${reversal.flat.buckets}b`}
+          tone={reversal.flat.netR > 0 ? "down" : reversal.flat.netR < 0 ? "up" : "neutral"}
+        />
+        <Stat
+          label="Rising"
+          value={fmtR(reversal.rising.netR)}
+          hint={`${reversal.rising.n} rows · ${reversal.rising.buckets}b`}
+          tone={reversal.rising.netR > 0 ? "down" : reversal.rising.netR < 0 ? "up" : "neutral"}
+        />
+        <Stat
+          label="Net"
+          value={fmtR(reversal.all.netR)}
+          hint="+R = block cost"
+          tone={reversal.all.netR > 0 ? "down" : reversal.all.netR < 0 ? "up" : "neutral"}
+        />
+      </div>
+      <div className="mt-2 overflow-x-auto rounded-xl border border-amber-200/70 bg-white/45">
+        <table className="w-full min-w-[560px] border-collapse text-[10px]">
+          <thead>
+            <tr className="bg-white/60 text-[8px] uppercase tracking-wider text-amber-700/70">
+              <th className="px-2 py-1 text-left font-bold">Bucket</th>
+              <th className="px-2 py-1 text-right font-bold">Depth</th>
+              <th className="px-2 py-1 text-right font-bold">n</th>
+              <th className="px-2 py-1 text-right font-bold">LONG</th>
+              <th className="px-2 py-1 text-right font-bold">SHORT</th>
+              <th className="px-2 py-1 text-right font-bold">Net</th>
+              <th className="px-2 py-1 text-right font-bold">WR</th>
+              <th className="px-2 py-1 text-right font-bold">Slope</th>
+            </tr>
+          </thead>
+          <tbody>
+            {reversal.buckets.map((b, i) => {
+              const latest = i === reversal.buckets.length - 1;
+              return (
+                <tr key={b.bucketAt} className={cn("border-b border-white/50 last:border-b-0", latest && "bg-amber-100/40")}>
+                  <td className="px-2 py-1 font-mono tabular-nums text-amber-900">
+                    {pht(b.bucketAt)}
+                    {latest && <span className="ml-1 text-[8px] font-bold uppercase text-amber-600">latest</span>}
+                  </td>
+                  <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-600">
+                    {b.runBarsMin == null
+                      ? "—"
+                      : b.runBarsMin === b.runBarsMax
+                        ? String(b.runBarsMin)
+                        : `${b.runBarsMin}–${b.runBarsMax}`}
+                  </td>
+                  <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-600">{b.n}</td>
+                  <td
+                    className={cn(
+                      "px-2 py-1 text-right font-mono tabular-nums",
+                      b.longNetR > 0 ? "text-rose-700" : b.longNetR < 0 ? "text-emerald-700" : "text-slate-400",
+                    )}
+                  >
+                    {fmtR(b.longNetR)}
+                  </td>
+                  <td
+                    className={cn(
+                      "px-2 py-1 text-right font-mono tabular-nums",
+                      b.shortNetR > 0 ? "text-rose-700" : b.shortNetR < 0 ? "text-emerald-700" : "text-slate-400",
+                    )}
+                  >
+                    {fmtR(b.shortNetR)}
+                  </td>
+                  <td
+                    className={cn(
+                      "px-2 py-1 text-right font-mono font-semibold tabular-nums",
+                      b.netR > 0 ? "text-rose-700" : b.netR < 0 ? "text-emerald-700" : "text-slate-500",
+                    )}
+                  >
+                    {fmtR(b.netR)}
+                  </td>
+                  <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-600">{b.winRate.toFixed(0)}%</td>
+                  <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-600">
+                    <span className="mr-1 text-[8px] font-bold uppercase text-amber-600">{b.direction}</span>
+                    {fmtPp(b.slopeDeltaPct)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-1.5 text-[10px] leading-relaxed text-amber-800/80">
+        <b>2026-10-29 reference:</b> two adjacent 16:00–20:00 PH buckets at depth 28–29, 100 rows — LONG
+        +52.47R, SHORT −34.38R, net +18.10R. That was one broad reversal, not an independent edge. Adjacent 4h
+        buckets are separate rows here; a single event can span two.
+        {reversal.truncated ? ` Only the newest ${reversal.window} settled rows are scanned.` : ""}
+      </p>
+    </div>
+  );
+}
+
 function CutRows({ rows }: { rows: DownBlockCutRow[] }) {
   return (
     <>
@@ -598,5 +760,9 @@ export function DownBlockForwardCard() {
   const state = useQuery(api.downBlockShadow.getDownBlockForward, {}) as DownBlockForwardState | null | undefined;
   const tail = useQuery(api.downBlockShadow.getDownBlockTail, {}) as DownBlockTailState | null | undefined;
   const monitor = useQuery(api.downBlockShadow.getDownBlockMonitor, {}) as DownBlockMonitorState | null | undefined;
-  return <DownBlockForwardCardView state={state} tail={tail} monitor={monitor} />;
+  const reversal = useQuery(api.downBlockShadow.getDownBlockReversals, {}) as
+    | DownBlockReversalState
+    | null
+    | undefined;
+  return <DownBlockForwardCardView state={state} tail={tail} monitor={monitor} reversal={reversal} />;
 }

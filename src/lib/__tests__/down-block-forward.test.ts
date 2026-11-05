@@ -14,6 +14,8 @@ import {
   shortFlowConfirmed,
   shortFlowSilent,
   summarizeCohort,
+  DEEP_RUN_REVERSAL_MIN_BARS,
+  deepRunSlopeReversal,
   depthBand,
   monitorState,
   regimeFlipAt,
@@ -339,6 +341,36 @@ describe("slopeDirectionBand — which way the EMA75 slope is moving", () => {
     expect(slopeDirectionBand(undefined)).toBeNull();
     expect(slopeDirectionBand(null)).toBeNull();
     expect(slopeDirectionBand(Number.NaN)).toBeNull();
+  });
+});
+
+/**
+ * DEEP-RUN REVERSAL WATCH (2026-11-05). The 2026-10-29 reference was two
+ * adjacent 13+/flat buckets; this label only frames that event for the card.
+ */
+describe("deepRunSlopeReversal — 13+ bars with slope flat or rising", () => {
+  test("flags the 2026-10-29 shape at the depth boundary", () => {
+    expect(
+      deepRunSlopeReversal({
+        btcRegimeRunBars: DEEP_RUN_REVERSAL_MIN_BARS,
+        btcSlopeDeltaPct: 0.0097,
+      }),
+    ).toBe(true);
+    expect(deepRunSlopeReversal({ btcRegimeRunBars: 29, btcSlopeDeltaPct: 0.0071 })).toBe(true);
+    expect(deepRunSlopeReversal({ btcRegimeRunBars: 29, btcSlopeDeltaPct: 0.02 })).toBe(true);
+  });
+
+  test("a still-falling slope is not a reversal", () => {
+    expect(deepRunSlopeReversal({ btcRegimeRunBars: 29, btcSlopeDeltaPct: -0.0101 })).toBe(false);
+    expect(deepRunSlopeReversal({ btcRegimeRunBars: 29, btcSlopeDeltaPct: -0.5 })).toBe(false);
+  });
+
+  test("shallow runs and missing readings never enter the watch", () => {
+    expect(deepRunSlopeReversal({ btcRegimeRunBars: 12, btcSlopeDeltaPct: 0 })).toBe(false);
+    expect(deepRunSlopeReversal({ btcRegimeRunBars: 13, btcSlopeDeltaPct: null })).toBe(false);
+    expect(deepRunSlopeReversal({ btcRegimeRunBars: 13, btcSlopeDeltaPct: Number.NaN })).toBe(false);
+    expect(deepRunSlopeReversal({ btcRegimeRunBars: Number.POSITIVE_INFINITY, btcSlopeDeltaPct: 0 })).toBe(false);
+    expect(deepRunSlopeReversal({ btcSlopeDeltaPct: 0 })).toBe(false);
   });
 });
 

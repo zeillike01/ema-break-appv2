@@ -88,7 +88,9 @@ import {
   FORWARD_TICK_MS,
   FORWARD_WINDOW_BARS,
   DEPTH_BANDS,
+  deepRunSlopeReversal,
   depthBand,
+  forwardBucket,
   forwardKey,
   forwardVerdict,
   monitorState,
@@ -151,6 +153,16 @@ const CAPTURE_KEY_ROWS = 400;
  * card discloses saturation via `truncated`.
  */
 const SETTLED_LIMIT = 1200;
+/**
+ * Reversal watch window. Deliberately wider than the card's cut window: the
+ * 2026-10-29 reference sits outside the newest 1,200 settled rows. 3,000 keeps
+ * roughly the current ten days in view; `truncated` discloses when the record
+ * has outgrown it. This read is separate from the aggregate query so opening
+ * the watch cannot slow the pre-registered forward test.
+ */
+const REVERSAL_LIMIT = 3000;
+/** Recent reversal buckets shown in the card; the query still counts them all. */
+const REVERSAL_RECENT_BUCKETS = 8;
 /** Open rows read for the "waiting" count; 3 buckets' worst case is 240. */
 const OPEN_LIMIT = 240;
 /** Recent decisions shown in the card's tail table. */
@@ -616,6 +628,84 @@ export const getDownBlockForward = query({
       slope,
       verdict: forwardVerdict(all),
       verdictConfirmed: forwardVerdict(confirmed),
+    };
+  },
+});
+
+/**
+ * DEEP-RUN SLOPE REVERSAL WATCH (2026-11-05) — read-only.
+ *
+ * The 2026-10-29 reference event is the reason this exists: two adjacent 4h
+ * buckets, 28–29 bars into the down run, where the slope stopped falling. The
+ * block's LONG refusals won +52.47R and its SHORT refusals lost −34.38R, a net
+ * +18.10R cost to the block. One broad reversal, not an edge.
+ *
+ * This query groups settled rows that pass deepRunSlopeReversal by 4h bucket so
+ * the card can show whether a similar cluster is recurring. Flat (the 10/29
+ * shape) and rising (a turn) are returned separately: combining them would hide
+ * the rare stall inside the much larger rising cohort. It is deliberately
+ * separate from getDownBlockForward: the reference event is outside that
+ * query's 1,200-row window, and a watch must not enlarge the pre-registered
+ * test's read set. Nothing here feeds a gate, a size or an entry.
+ */
+export const getDownBlockReversals = query({
+  args: {},
+  handler: async (ctx) => {
+    const rows = await ctx.db
+      .query("downBlockShadow")
+      .withIndex("by_status_resolveAt", (q) => q.eq("status", "settled"))
+      .order("desc")
+      .take(REVERSAL_LIMIT);
+
+    const scored = rows.filter((r) => typeof r.r === "number" && deepRunSlopeReversal(r));
+    const flat = scored.filter((r) => slopeDirectionBand(r.btcSlopeDeltaPct) === "flat");
+    const rising = scored.filter((r) => slopeDirectionBand(r.btcSlopeDeltaPct) === "rising");
+    const byBucket = new Map<number, Doc<"downBlockShadow">[]>();
+    for (const r of scored) {
+      const bucket = forwardBucket(r.signalBarClose);
+      byBucket.set(bucket, [...(byBucket.get(bucket) ?? []), r]);
+    }
+
+    const buckets = [...byBucket.entries()]
+      .map(([bucketAt, bucketRows]) => {
+        const rs = bucketRows.map((r) => r.r as number);
+        const longs = bucketRows.filter((r) => r.side === "LONG");
+        const shorts = bucketRows.filter((r) => r.side === "SHORT");
+        const runs = bucketRows
+          .map((r) => r.btcRegimeRunBars)
+          .filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+        const latest = bucketRows[0]!;
+        const direction = slopeDirectionBand(latest.btcSlopeDeltaPct);
+        return {
+          bucketAt,
+          direction: direction === "rising" ? "rising" : "flat",
+          n: bucketRows.length,
+          netR: rs.reduce((a, b) => a + b, 0),
+          meanR: rs.reduce((a, b) => a + b, 0) / rs.length,
+          winRate: (100 * rs.filter((r) => r > 0).length) / rs.length,
+          longN: longs.length,
+          longNetR: longs.reduce((a, r) => a + (r.r as number), 0),
+          shortN: shorts.length,
+          shortNetR: shorts.reduce((a, r) => a + (r.r as number), 0),
+          slopeDeltaPct: typeof latest.btcSlopeDeltaPct === "number" ? latest.btcSlopeDeltaPct : null,
+          runBarsMin: runs.length ? Math.min(...runs) : null,
+          runBarsMax: runs.length ? Math.max(...runs) : null,
+        };
+      })
+      .sort((a, b) => a.bucketAt - b.bucketAt);
+
+    return {
+      window: REVERSAL_LIMIT,
+      truncated: rows.length >= REVERSAL_LIMIT,
+      firstAt: rows.length ? rows[rows.length - 1]!.decisionAt : null,
+      lastAt: rows.length ? rows[0]!.decisionAt : null,
+      all: summarizeCohort(scored as any),
+      flat: summarizeCohort(flat as any),
+      rising: summarizeCohort(rising as any),
+      long: summarizeCohort(scored.filter((r) => r.side === "LONG") as any),
+      short: summarizeCohort(scored.filter((r) => r.side === "SHORT") as any),
+      bucketCount: buckets.length,
+      buckets: buckets.slice(-REVERSAL_RECENT_BUCKETS),
     };
   },
 });
