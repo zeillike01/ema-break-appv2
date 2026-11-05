@@ -1,3 +1,4 @@
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { operatorEmails } from "../lib/operator-policy";
@@ -10,14 +11,37 @@ export const currentUser = query({
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
+    const email = await resolveIdentityEmail(ctx, identity);
+    const allowed = operatorEmails();
     return {
       subject: identity.subject,
       name: identity.name ?? null,
-      email: identity.email ?? null,
+      email: email || null,
       image: identity.pictureUrl ?? null,
+      isOperator: email.length > 0 && allowed.includes(email),
     };
   },
 });
+
+/**
+ * The email Convex Auth stores on the users row is authoritative. Password
+ * sessions do not necessarily carry an `email` claim on their JWT, so reading
+ * only `identity.email` marks a valid operator session as a guest. Prefer the
+ * token claim when present, then fall back to the user record keyed by the
+ * signed subject.
+ */
+async function resolveIdentityEmail(
+  ctx: MutationCtx | QueryCtx,
+  identity: { email?: string | null },
+): Promise<string> {
+  const tokenEmail = (identity.email ?? "").trim().toLowerCase();
+  if (tokenEmail) return tokenEmail;
+
+  const userId = await getAuthUserId(ctx);
+  if (!userId) return "";
+  const user = await ctx.db.get(userId);
+  return (user?.email ?? "").trim().toLowerCase();
+}
 
 /**
  * OPERATOR WRITE GATE (2026-11-01).
@@ -42,7 +66,7 @@ export const currentUser = query({
 export async function requireOperatorEmail(ctx: MutationCtx | QueryCtx) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Sign in before changing trading settings");
-  const email = (identity.email ?? "").trim().toLowerCase();
+  const email = await resolveIdentityEmail(ctx, identity);
   if (!email) {
     throw new Error(
       "Guest sessions are read-only — sign in with your operator email to change trading settings",

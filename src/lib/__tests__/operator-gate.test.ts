@@ -6,9 +6,10 @@ import {
 } from "../../convex/users";
 
 /** Minimal stand-in for the parts of a Convex ctx the gate reads. */
-const ctxWith = (identity: unknown) =>
+const ctxWith = (identity: unknown, dbUser: unknown = null) =>
   ({
     auth: { getUserIdentity: async () => identity },
+    db: { get: async () => dbUser },
   }) as never;
 
 afterEach(() => {
@@ -64,6 +65,16 @@ describe("requireOperatorEmail", () => {
       subject: "user|4",
       email: "owner@example.com",
     });
+  });
+
+  it("resolves the email from the user record when the session JWT has none", async () => {
+    vi.stubEnv("OPERATOR_EMAILS", "owner@example.com");
+    const passwordSession = { subject: "user|6", email: undefined };
+    await expect(
+      requireOperatorEmail(
+        ctxWith(passwordSession, { email: "owner@example.com" }),
+      ),
+    ).resolves.toEqual({ subject: "user|6", email: "owner@example.com" });
   });
 });
 

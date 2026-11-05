@@ -15,6 +15,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
+import { useAuth } from "@/hooks/use-auth";
 import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { GlassCard, GlassPanel } from "@/components/GlassPanel";
@@ -35,6 +36,7 @@ import {
   ChevronDown,
   ExternalLink,
   Loader2,
+  LogIn,
   Play,
   Power,
   RefreshCw,
@@ -114,6 +116,13 @@ export default function Live() {
   const probe = useAction(api.liveBroker.probeLiveConnection as any);
   const closeManual = useAction(api.cronWrappers.manualCloseLiveTradeSafe as any);
   const defaults = defaultsQuery ?? null;
+  const { user, signOut } = useAuth();
+  const isGuest = !!user && !user.isOperator;
+  const switchToOperator = async () => {
+    await signOut();
+    // Full reload: the Auth page must initialize without the old guest token.
+    window.location.replace("/auth?returnTo=/live");
+  };
 
   const [probing, setProbing] = useState(false);
   const [arming, setArming] = useState(false);
@@ -180,6 +189,10 @@ export default function Live() {
 
   const handleStart = async () => {
     setConfirmStart(false);
+    if (isGuest) {
+      await switchToOperator();
+      return;
+    }
     setArming(true);
     try {
       const res: any = await probe({});
@@ -326,6 +339,31 @@ export default function Live() {
           subtitle="Real USDT futures orders · same Layer 2 bot as paper · runs in parallel"
         />
 
+        {isGuest && (
+          <GlassPanel className="mb-4 border border-amber-300/50 bg-amber-50/70 p-3.5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
+                <div>
+                  <p className="text-xs font-bold text-amber-900">Read-only guest session</p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-amber-800">
+                    Arming the live book, changing risk, and stopping it require your operator email and password.
+                  </p>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8.5 shrink-0 rounded-xl border border-amber-300/60 bg-amber-50/80 px-3 text-xs font-semibold text-amber-800 hover:bg-amber-100/80"
+                onClick={() => void switchToOperator()}
+              >
+                <LogIn className="mr-1.5 size-3.5" />
+                Sign in as operator
+              </Button>
+            </div>
+          </GlassPanel>
+        )}
+
         {/* ── Overall performance — deliberately OUTSIDE the "Advanced data"
              toggle so it is visible the moment /live opens. Fed by the one
              aggregate stats doc the header already reads, so it stays cheap. ── */}
@@ -375,12 +413,24 @@ export default function Live() {
               {!enabled ? (
                 <Button
                   size="sm"
-                  onClick={() => setConfirmStart(true)}
+                  onClick={() => {
+                    if (isGuest) {
+                      void switchToOperator();
+                      return;
+                    }
+                    setConfirmStart(true);
+                  }}
                   disabled={arming}
                   className="h-8.5 rounded-xl border border-rose-400/40 bg-gradient-to-r from-rose-500 to-orange-500 px-4 text-xs font-bold text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_6px_20px_-4px_rgba(244,63,94,0.35)] hover:from-rose-600 hover:to-orange-600 transition-all"
                 >
-                  {arming ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Play className="mr-1.5 size-3.5" />}
-                  Start live bot
+                  {arming ? (
+                    <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                  ) : isGuest ? (
+                    <LogIn className="mr-1.5 size-3.5" />
+                  ) : (
+                    <Play className="mr-1.5 size-3.5" />
+                  )}
+                  {isGuest ? "Sign in to arm" : "Start live bot"}
                 </Button>
               ) : (
                 <Button

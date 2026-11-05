@@ -32,22 +32,29 @@ function resolveRedirectAfterAuth(
 }
 
 function Auth({ redirectAfterAuth }: AuthProps = {}) {
-  const { isLoading: authLoading, isAuthenticated, signIn } = useAuth();
+  const { isLoading: authLoading, isAuthenticated, user, signIn, signOut } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirect = resolveRedirectAfterAuth(
     searchParams.get("returnTo"),
     redirectAfterAuth,
   );
+  // A guest session is authenticated, but it cannot arm or configure the live
+  // book. Keep the form reachable so the guest can replace it with the operator
+  // password instead of being bounced straight back to the app.
+  const isGuest = isAuthenticated && !!user && !user.isOperator;
   const [mode, setMode] = useState<AuthMode>("signIn");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!authLoading && isAuthenticated) {
-      navigate(redirect);
+    if (!authLoading && isAuthenticated && !isGuest) {
+      // Force a clean client after auth changes. A client-side navigation can
+      // leave the Convex client on the pre-sign-in guest connection even
+      // though the server has already created the operator session.
+      window.location.replace(redirect);
     }
-  }, [authLoading, isAuthenticated, navigate, redirect]);
+  }, [authLoading, isAuthenticated, isGuest, redirect]);
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -73,12 +80,17 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
     }
 
     try {
+      // Replace the read-only guest session rather than leaving its tokens in
+      // place; the operator session is the one every write gate accepts.
+      if (isGuest) await signOut();
       await signIn("operator-password", {
         email,
         password,
         flow: mode,
       });
-      navigate(redirect);
+      // Same reason as the effect above: reload with the new session token
+      // instead of carrying the guest connection into the Live page.
+      window.location.replace(redirect);
     } catch (signInError) {
       console.error("Operator password auth error:", signInError);
       const message =
@@ -135,9 +147,11 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
                 {isSignUp ? "Create operator password" : "Operator sign in"}
               </CardTitle>
               <CardDescription>
-                {isSignUp
-                  ? "First-time setup. Use the allowlisted operator email."
-                  : "Enter your allowlisted email and password."}
+                {isGuest
+                  ? "Guest session active — sign in below to switch to the operator account."
+                  : isSignUp
+                    ? "First-time setup. Use the allowlisted operator email."
+                    : "Enter your allowlisted email and password."}
               </CardDescription>
             </CardHeader>
 
@@ -230,7 +244,7 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
               </CardContent>
             </form>
 
-            <CardContent className="pt-0">
+            <CardContent className={isGuest ? "hidden" : "pt-0"}>
               <div className="relative mb-4">
                 <div className="absolute inset-0 flex items-center">
                   <span className="w-full border-t" />
