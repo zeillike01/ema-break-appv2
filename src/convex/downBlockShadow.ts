@@ -298,6 +298,14 @@ export const captureDownBlockSignals = internalMutation({
         btcRegimeRunBars: typeof cache?.runBars === "number" ? cache.runBars : undefined,
         btcSlopeDeltaPct:
           typeof cache?.slopeDeltaPct === "number" ? cache.slopeDeltaPct : undefined,
+        // 4H PARTICIPATION (2026-11-06, record-only): snapshot the same closed
+        // bar the regime verdict used. These fields never feed a gate.
+        btcQuoteVolume:
+          typeof cache?.quoteVolume === "number" ? cache.quoteVolume : undefined,
+        btcVolumeRatio20:
+          typeof cache?.volumeRatio20 === "number" ? cache.volumeRatio20 : undefined,
+        btcCloseLocation:
+          typeof cache?.closeLocation === "number" ? cache.closeLocation : undefined,
         // Anti-chase readings, copied from the decision row so the split is
         // fixed at capture time and cannot drift with later price.
         emaSpreadPct:
@@ -755,6 +763,10 @@ export const getDownBlockMonitor = query({
       runs: (cache?.recentRuns ?? []).slice(-10),
       slopePct: typeof cache?.slopePct === "number" ? cache.slopePct : null,
       runBars: typeof cache?.runBars === "number" ? cache.runBars : null,
+      // Record-only 4h participation from the same cached closed bar.
+      quoteVolume: typeof cache?.quoteVolume === "number" ? cache.quoteVolume : null,
+      volumeRatio20: typeof cache?.volumeRatio20 === "number" ? cache.volumeRatio20 : null,
+      closeLocation: typeof cache?.closeLocation === "number" ? cache.closeLocation : null,
       /** When the CURRENT label began — null unless genuinely paused. */
       since:
         state === "draining" || state === "parked"

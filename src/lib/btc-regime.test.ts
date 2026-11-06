@@ -3,6 +3,7 @@ import type { Kline } from "./types";
 import {
   BTC_REGIME_MIN_BARS,
   BTC_REGIME_TF_MS,
+  btcBarParticipation,
   btcDownBlockSkipsScan,
   btcRegimeBlocks,
   btcRegimeCacheValid,
@@ -140,6 +141,59 @@ describe("btcRegimeFromKlines", () => {
     const r = btcRegimeFromKlines(kl);
     expect(r).toBeDefined();
     expect(r!.regime).toBe("up");
+  });
+});
+
+/**
+ * Record-only participation readings. These must never change the verdict;
+ * they are computed from the same newest closed bar for later fine-tuning.
+ */
+describe("btcBarParticipation (record-only 4h volume/location)", () => {
+  const participationBar = (i: number, patch: Partial<Kline> = {}): Kline => ({
+    ...bar(100),
+    openTime: i * BTC_REGIME_TF_MS,
+    high: 101,
+    low: 99,
+    quoteVolume: 100,
+    ...patch,
+  });
+
+  it("uses quote volume against the prior-20 median and locates the close", () => {
+    const kl = Array.from({ length: 20 }, (_, i) => participationBar(i));
+    kl.push(participationBar(20, { close: 105, high: 110, low: 90, quoteVolume: 200 }));
+    expect(btcBarParticipation(kl, 20)).toEqual({
+      quoteVolume: 200,
+      volumeRatio20: 2,
+      closeLocation: 0.75,
+    });
+  });
+
+  it("returns a null ratio until the full prior-20 window exists", () => {
+    const kl = Array.from({ length: 19 }, (_, i) => participationBar(i));
+    kl.push(participationBar(19, { quoteVolume: 200 }));
+    expect(btcBarParticipation(kl, 19).volumeRatio20).toBeNull();
+  });
+
+  it("returns a null close location for a zero-range bar", () => {
+    const kl = Array.from({ length: 20 }, (_, i) => participationBar(i));
+    kl.push(participationBar(20, { close: 100, high: 100, low: 100 }));
+    expect(btcBarParticipation(kl, 20).closeLocation).toBeNull();
+  });
+
+  it("falls back to base volume × close when quote volume is absent", () => {
+    const kl = Array.from({ length: 20 }, (_, i) => participationBar(i));
+    kl.push(participationBar(20, { quoteVolume: undefined, volume: 10, close: 100 }));
+    expect(btcBarParticipation(kl, 20)).toMatchObject({
+      quoteVolume: 1000,
+      volumeRatio20: 10,
+    });
+  });
+
+  it("attaches the readings to the regime context", () => {
+    const ctx = btcRegimeContext(series(240, () => 100))!;
+    expect(ctx.quoteVolume).toBe(1);
+    expect(ctx.volumeRatio20).toBe(1);
+    expect(ctx.closeLocation).toBeNull(); // zero-range synthetic bar
   });
 });
 

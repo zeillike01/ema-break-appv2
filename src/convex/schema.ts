@@ -434,6 +434,13 @@ const schema = defineSchema(
       // refused cohort far more than the slope's level in the 10-28 replay.
       runBars: v.optional(v.number()), // consecutive closed 4h bars in this label
       slopeDeltaPct: v.optional(v.number()), // slope[t] − slope[t−1], percentage points
+      // 4H PARTICIPATION (2026-11-06, record-only): newest CLOSED bar's USD
+      // volume, its ratio to the prior-20 median, and where the bar closed in
+      // its range (0 = low, 1 = high). Stored alongside the verdict so every
+      // capture row carries the same 4h snapshot. No gate reads these fields.
+      quoteVolume: v.optional(v.number()),
+      volumeRatio20: v.optional(v.number()),
+      closeLocation: v.optional(v.number()),
       // REGIME RUN LOG (2026-10-28, record-only): the last few 4h labels as runs,
       // so the down-block card can show park/resume as a sequence instead of one
       // current state. Bounded (≤ 8 runs) and rewritten only when the verdict is
@@ -1223,6 +1230,11 @@ const schema = defineSchema(
       // this date; the card's cut table starts where they begin.
       btcRegimeRunBars: v.optional(v.number()), // bars into the down run (1 = flip bar)
       btcSlopeDeltaPct: v.optional(v.number()), // slope change vs the prior bar
+      // 4H PARTICIPATION (2026-11-06, record-only): snapshot copied from the
+      // regime cache at capture. Absent on rows captured before this date.
+      btcQuoteVolume: v.optional(v.number()), // USD volume of newest closed 4h bar
+      btcVolumeRatio20: v.optional(v.number()), // quote volume / prior-20 median
+      btcCloseLocation: v.optional(v.number()), // 0 = bar low, 1 = bar high
       // ANTI-CHASE SPLIT (2026-10-26, record-only): the two readings that
       // separated winning from losing refused SHORTs in the 10-25 block.
       // Absent on rows captured before this date, which is why the split's

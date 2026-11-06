@@ -60,6 +60,10 @@ export const getBtcRegime = query({
       // Record-only fine-tune axes (2026-10-28); absent on pre-existing docs.
       runBars: doc.runBars,
       slopeDeltaPct: doc.slopeDeltaPct,
+      // Record-only 4h participation (2026-11-06); absent on older docs.
+      quoteVolume: doc.quoteVolume ?? null,
+      volumeRatio20: doc.volumeRatio20 ?? null,
+      closeLocation: doc.closeLocation ?? null,
       // Run log for the card's strip; [] on docs written before 2026-10-28.
       recentRuns: doc.recentRuns ?? [],
     };
@@ -75,6 +79,9 @@ export const putBtcRegime = mutation({
     regime: v.string(),
     runBars: v.optional(v.number()),
     slopeDeltaPct: v.optional(v.number()),
+    quoteVolume: v.optional(v.number()),
+    volumeRatio20: v.optional(v.number()),
+    closeLocation: v.optional(v.number()),
     // Omitted by callers that did not compute a log — an absent value must
     // leave the stored runs untouched rather than blank the strip.
     recentRuns: v.optional(
@@ -114,6 +121,9 @@ export async function getBtcRegimeCached(ctx: any): Promise<BtcRegimeContext | u
       regime: cached.regime as BtcRegime["regime"],
       runBars: typeof cached.runBars === "number" ? cached.runBars : null,
       slopeDeltaPct: typeof cached.slopeDeltaPct === "number" ? cached.slopeDeltaPct : null,
+      quoteVolume: typeof cached.quoteVolume === "number" ? cached.quoteVolume : null,
+      volumeRatio20: typeof cached.volumeRatio20 === "number" ? cached.volumeRatio20 : null,
+      closeLocation: typeof cached.closeLocation === "number" ? cached.closeLocation : null,
     };
   }
 
@@ -145,6 +155,9 @@ export async function getBtcRegimeCached(ctx: any): Promise<BtcRegimeContext | u
         regime: regime.regime,
         ...(regime.runBars != null ? { runBars: regime.runBars } : {}),
         ...(regime.slopeDeltaPct != null ? { slopeDeltaPct: regime.slopeDeltaPct } : {}),
+        ...(regime.quoteVolume != null ? { quoteVolume: regime.quoteVolume } : {}),
+        ...(regime.volumeRatio20 != null ? { volumeRatio20: regime.volumeRatio20 } : {}),
+        ...(regime.closeLocation != null ? { closeLocation: regime.closeLocation } : {}),
         ...(runs.length ? { recentRuns: runs } : {}),
       })
       .catch(() => {});
@@ -178,6 +191,9 @@ export const backfillBtcRegimeRuns = action({
       regime: regime.regime,
       ...(regime.runBars != null ? { runBars: regime.runBars } : {}),
       ...(regime.slopeDeltaPct != null ? { slopeDeltaPct: regime.slopeDeltaPct } : {}),
+      ...(regime.quoteVolume != null ? { quoteVolume: regime.quoteVolume } : {}),
+      ...(regime.volumeRatio20 != null ? { volumeRatio20: regime.volumeRatio20 } : {}),
+      ...(regime.closeLocation != null ? { closeLocation: regime.closeLocation } : {}),
       recentRuns: runs,
     });
     return { runs: runs.length, label: regime.regime, barOpenTime };

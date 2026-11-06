@@ -145,6 +145,12 @@ export interface DownBlockMonitorState {
   regimeFresh: boolean;
   slopePct: number | null;
   runBars: number | null;
+  /** Record-only newest closed 4h bar: USD quote volume. */
+  quoteVolume?: number | null;
+  /** Record-only: current volume / median of the prior 20 closed 4h bars. */
+  volumeRatio20?: number | null;
+  /** Record-only: 0 = closed at the bar low, 1 = closed at the high. */
+  closeLocation?: number | null;
   since: number | null;
   open: number;
   openAtLeast: boolean;
@@ -196,6 +202,11 @@ const fmtR = (r: number | null | undefined) =>
 
 const fmtPp = (n: number | null | undefined) =>
   n == null || !Number.isFinite(n) ? "—" : `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(3)}pp`;
+
+const compactUsd = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 2,
+});
 
 const px = (n: number) => (n >= 1000 ? n.toFixed(0) : n >= 10 ? n.toFixed(2) : n >= 0.01 ? n.toFixed(4) : n.toPrecision(3));
 
@@ -405,6 +416,25 @@ export function DownBlockForwardCardView({
               </div>
             </div>
           )}
+          {monitor &&
+            (monitor.quoteVolume != null ||
+              monitor.volumeRatio20 != null ||
+              monitor.closeLocation != null) && (
+              <p
+                className="mb-3 rounded-2xl border border-white/60 bg-white/45 px-2.5 py-2 font-mono text-[10px] leading-relaxed text-slate-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-md"
+                title="Newest closed BTC 4h bar. Record-only; no gate reads these readings."
+              >
+                <span className="font-sans text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                  BTC 4h close
+                </span>{" "}
+                quote vol {monitor.quoteVolume == null ? "—" : `$${compactUsd.format(monitor.quoteVolume)}`}
+                {monitor.volumeRatio20 == null ? "" : ` · ${monitor.volumeRatio20.toFixed(2)}× prior-20 median`}
+                {monitor.closeLocation == null
+                  ? ""
+                  : ` · close at ${Math.round(monitor.closeLocation * 100)}% of range`}
+                <span className="text-slate-400"> · record-only</span>
+              </p>
+            )}
           <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Stat label="Settled" value={String(state.all.n)} hint={`${state.all.buckets} buckets · ${open} waiting`} />
             <Stat

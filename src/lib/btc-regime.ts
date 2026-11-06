@@ -98,6 +98,75 @@ export function btcRegimeFromKlines(kl: Kline[]): BtcRegime | undefined {
 export interface BtcRegimeContext extends BtcRegime {
   runBars: number | null;
   slopeDeltaPct: number | null;
+  /** Record-only participation readings from the newest closed 4h bar. */
+  quoteVolume: number | null;
+  volumeRatio20: number | null;
+  closeLocation: number | null;
+}
+
+/** The prior bars used as the volume baseline. Excludes the current bar. */
+const VOLUME_RATIO_LOOKBACK = 20;
+
+/** Quote volume in USD, falling back to base volume × close when absent. */
+function barQuoteVolume(k: Kline): number | null {
+  const quote = Number(k.quoteVolume);
+  if (Number.isFinite(quote) && quote > 0) return quote;
+  const implied = Number(k.volume) * Number(k.close);
+  return Number.isFinite(implied) && implied > 0 ? implied : null;
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[mid]!
+    : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/**
+ * RECORD-ONLY 4h participation (2026-11-06).
+ *
+ * `quoteVolume` is the newest closed bar's USD volume. `volumeRatio20` compares
+ * it with the MEDIAN of the prior 20 closed 4h bars (current bar excluded), so
+ * the reading is not distorted by BTC's long-term volume trend. `closeLocation`
+ * is 0 at the bar's low and 1 at its high; it gives the volume a direction
+ * (a high-volume close near the low is supply, not demand).
+ *
+ * None of these fields is read by `btcRegimeFromKlines`, the regime classifiers
+ * or the down-block gate. They exist only for the record/fine-tune path.
+ */
+export interface BtcRegimeParticipation {
+  quoteVolume: number | null;
+  volumeRatio20: number | null;
+  closeLocation: number | null;
+}
+
+export function btcBarParticipation(kl: Kline[], i: number): BtcRegimeParticipation {
+  const current = kl[i];
+  if (!current) {
+    return { quoteVolume: null, volumeRatio20: null, closeLocation: null };
+  }
+
+  const quoteVolume = barQuoteVolume(current);
+  const prior: number[] = [];
+  for (let j = i - VOLUME_RATIO_LOOKBACK; j < i; j++) {
+    if (j < 0) continue;
+    const v = barQuoteVolume(kl[j]!);
+    if (v != null) prior.push(v);
+  }
+  // A partial baseline would make the ratio incomparable with later rows.
+  const baseline = prior.length === VOLUME_RATIO_LOOKBACK ? median(prior) : null;
+  const volumeRatio20 =
+    quoteVolume != null && baseline != null && baseline > 0 ? quoteVolume / baseline : null;
+
+  const range = Number(current.high) - Number(current.low);
+  const rawLocation = range > 0 ? (Number(current.close) - Number(current.low)) / range : null;
+  const closeLocation =
+    rawLocation == null || !Number.isFinite(rawLocation)
+      ? null
+      : Math.min(1, Math.max(0, rawLocation));
+
+  return { quoteVolume, volumeRatio20, closeLocation };
 }
 
 export function btcRegimeContext(kl: Kline[]): BtcRegimeContext | undefined {
@@ -136,6 +205,7 @@ export function btcRegimeContext(kl: Kline[]): BtcRegimeContext | undefined {
     regime,
     runBars,
     slopeDeltaPct: Number.isFinite(prev) ? slopePct - prev : null,
+    ...btcBarParticipation(kl, i),
   };
 }
 
