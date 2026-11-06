@@ -467,9 +467,9 @@ export function DownBlockForwardCardView({
                     <tr className="bg-white/60 text-[9px] uppercase tracking-wider text-slate-400">
                       <th className="px-2 py-1.5 text-left font-bold">Fine-tune cut</th>
                       <th className="px-2 py-1.5 text-right font-bold">SHORT n</th>
-                      <th className="px-2 py-1.5 text-right font-bold">SHORT R</th>
+                      <th className="px-2 py-1.5 text-right font-bold">SHORT mean R</th>
                       <th className="px-2 py-1.5 text-right font-bold">LONG n</th>
-                      <th className="px-2 py-1.5 text-right font-bold">LONG R</th>
+                      <th className="px-2 py-1.5 text-right font-bold">LONG mean R</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -682,6 +682,11 @@ function ReversalWatch({ reversal }: { reversal: DownBlockReversalState }) {
           </tbody>
         </table>
       </div>
+      <p className="mt-1 text-[9px] leading-relaxed text-amber-700/70">
+        {reversal.buckets.length < reversal.bucketCount
+          ? `Showing the latest ${reversal.buckets.length} of ${reversal.bucketCount} buckets. The summary above covers all ${reversal.bucketCount}.`
+          : `Showing all ${reversal.bucketCount} buckets.`}
+      </p>
       <p className="mt-1.5 text-[10px] leading-relaxed text-amber-800/80">
         <b>2026-10-29 reference:</b> two adjacent 16:00–20:00 PH buckets at depth 28–29, 100 rows — LONG
         +52.47R, SHORT −34.38R, net +18.10R. That was one broad reversal, not an independent edge. Adjacent 4h
