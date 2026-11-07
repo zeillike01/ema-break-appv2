@@ -93,6 +93,7 @@ import {
   forwardBucket,
   forwardKey,
   forwardVerdict,
+  type ForwardRowLike,
   monitorState,
   regimeFlipAt,
   slopeDirectionBand,
@@ -231,22 +232,41 @@ export const captureDownBlockSignals = internalMutation({
     // Filter BEFORE the dedupe read: no refusal in this tick (the common case,
     // since a refusal needs a scored near-miss candidate) means the record is not
     // touched at all. This is the second half of the audit saving.
-    const candidates: Array<{ key: string; row: Doc<"strategySignals">; barClose: number }> = [];
+    const candidates: Array<{
+      key: string;
+      row: Doc<"strategySignals">;
+      barClose: number;
+      gate: "refused" | "passed";
+    }> = [];
     let notDownBlock = 0;
     let unreadable = 0;
     for (const r of rows) {
       if (r.side !== "LONG" && r.side !== "SHORT") continue;
-      if (!DOWN_BLOCK_RE.test(String(r.veto ?? ""))) {
+      const vetoed = DOWN_BLOCK_RE.test(String(r.veto ?? ""));
+      // RECORD-ONLY MARKER (2026-11-07): with the gate switched off nothing is
+      // vetoed, so the engine stamps `downBlockShadow` on every decision the
+      // block WOULD have refused. Without this the fine-tuning record went
+      // blind for the whole length of a disabled experiment.
+      const marked = r.downBlockShadow === true;
+      if (!vetoed && !marked) {
         notDownBlock++;
         continue;
       }
-      if (r.entered) continue; // the gate refused it; an entry row is a bug, never a setup
+      // With the gate ON an entered row is a bug, never a setup. With the gate
+      // OFF an entry is the normal outcome — it is the trade the block would
+      // have cost, and precisely the row the fine-tune split needs.
+      if (r.entered && !marked) continue;
       const barClose = resolveSignalBar(r.signalBarClose, r.timestamp);
       if (barClose == null) {
         unreadable++; // no bar identity → a row that could never be priced
         continue;
       }
-      candidates.push({ key: forwardKey(r.pair, r.side, barClose), row: r, barClose });
+      candidates.push({
+        key: forwardKey(r.pair, r.side, barClose),
+        row: r,
+        barClose,
+        gate: vetoed ? "refused" : "passed",
+      });
     }
 
     if (!candidates.length) {
@@ -330,6 +350,7 @@ export const captureDownBlockSignals = internalMutation({
             ? r.shadowH4RangePct
             : undefined,
         veto: String(r.veto ?? ""),
+        gate: c.gate,
         attempts: 0,
       });
       keys.add(c.key); // a duplicate inside this batch must not insert twice
@@ -606,6 +627,13 @@ export const getDownBlockForward = query({
     // shortAntiChaseCohort's note. Rows captured before the split existed carry
     // neither reading and land in neither cohort, so these start later than
     // `shorts`; the card states that with their smaller bucket counts.
+    // WHICH SIDE OF THE SWITCH (2026-11-07, record-only). `refused` is the
+    // pre-registered cohort the verdict reads; `passed` is what the block cost
+    // while it was switched off. Comparing the two is the whole point of a
+    // disabled experiment, and the pre-registered `all`/verdict still read only
+    // what the gate did.
+    const gateRefused = summarizeCohort(settled.filter((r) => r.gate !== "passed") as unknown as ForwardRowLike[]);
+    const gatePassed = summarizeCohort(settled.filter((r) => r.gate === "passed") as unknown as ForwardRowLike[]);
     const antiChaseClean = summarizeCohort(
       settled.filter((r) => shortAntiChaseCohort(r) === "clean"),
     );
@@ -641,6 +669,8 @@ export const getDownBlockForward = query({
       silent,
       antiChaseClean,
       antiChaseExtended,
+      gateRefused,
+      gatePassed,
       depth,
       slope,
       verdict: forwardVerdict(all),

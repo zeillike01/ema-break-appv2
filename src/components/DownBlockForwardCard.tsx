@@ -123,6 +123,10 @@ export interface DownBlockForwardState {
   antiChaseClean: Cohort;
   /** SHORT refusals chasing: already extended, or the 4h bar already wide. */
   antiChaseExtended: Cohort;
+  /** Gate ON: the block vetoed these — the pre-registered cohort. */
+  gateRefused?: Cohort;
+  /** Gate OFF: the block WOULD have refused these; they passed and were priced. */
+  gatePassed?: Cohort;
   verdict: "helping" | "costing" | "flat" | "insufficient";
   verdictConfirmed: "helping" | "costing" | "flat" | "insufficient";
   /** Depth into the down run at each refusal (starts 2026-10-28). */
@@ -312,7 +316,7 @@ function MonitorChips({
         <Chip
           tone="amber"
           className="font-mono text-[10px]"
-          title="The DOWN-BLOCK is switched off in the shared config — nothing is refused, so no new refusal row is captured"
+          title="The DOWN-BLOCK is switched off in the shared config — nothing is vetoed, but the engine still marks every decision it would have refused, so the record keeps collecting"
         >
           gate off
         </Chip>
@@ -469,9 +473,11 @@ export function DownBlockForwardCardView({
       )}
       {gate && !gate.on && (
         <p className="mb-3 rounded-2xl border border-amber-300/50 bg-amber-50/60 px-2.5 py-2 text-[10px] leading-relaxed text-amber-800">
-          <b>Down-block switched off — experimental run.</b> No candidate is refused at this gate, so this card cannot
-          gain refusal rows until it is turned back on. Rows already captured keep settling; the settled record and the
-          verdicts above still stand. Both books read this one switch.
+          <b>Down-block switched off — experimental run.</b> Nothing is refused at this gate, but the engine now MARKS
+          every decision the block would have refused, so the record keeps collecting: those rows land in{" "}
+          <span className="font-mono">Gate OFF · passed</span> and price the trades the block would have cost. Rows already
+          captured keep settling, and the verdict above still reads only what the gate itself refused. Both books read
+          this one switch.
         </p>
       )}
       {rows === 0 ? (
@@ -619,6 +625,12 @@ export function DownBlockForwardCardView({
                 <CohortRow label="SHORT · no flow" c={state.silent} />
                 <CohortRow label="SHORT · not extended" c={state.antiChaseClean} />
                 <CohortRow label="SHORT · extended/flushed" c={state.antiChaseExtended} />
+                {((state.gateRefused?.n ?? 0) + (state.gatePassed?.n ?? 0) > 0) && (
+                  <>
+                    <CohortRow label="Gate ON · refused" c={state.gateRefused ?? state.all} />
+                    <CohortRow label="Gate OFF · passed" c={state.gatePassed ?? state.all} />
+                  </>
+                )}
               </tbody>
             </table>
           </div>

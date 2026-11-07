@@ -1216,6 +1216,12 @@ const schema = defineSchema(
       // Daily StochRSI %K (2026-10-02): see the logRejections note — its
       // absence in the write surfaces killed the decision record for 3 days.
       d1StochK: v.optional(v.number()),
+      // DOWN-BLOCK SHADOW MARKER (2026-11-07, record-only): set on every
+      // decision the BTC 4h DOWN-BLOCK WOULD have refused, whether the gate is
+      // switched on or off. Written by the paper engine and read only by the
+      // downBlockShadow capture, so an experiment with the gate disabled still
+      // collects the cohort. No gate, entry, size or exit reads it.
+      downBlockShadow: v.optional(v.boolean()),
     }).index("by_timestamp", ["timestamp"]),
 
     // ── DOWN-BLOCK FORWARD TEST (2026-10-25) ──
@@ -1265,6 +1271,11 @@ const schema = defineSchema(
       emaSpreadPct: v.optional(v.number()), // (emaFast − emaSlow) / emaSlow × 100
       h4RangePct: v.optional(v.number()), // last closed 4h bar's range, % of price
       veto: v.string(), // the engine's own sentence
+      // WHICH SIDE OF THE SWITCH (2026-11-07, record-only): "refused" = the gate
+      // was on and vetoed this setup; "passed" = the gate was off, the setup was
+      // marked record-only and went on to enter or die at a later gate. Absent on
+      // rows captured before this date. READ-ONLY LABEL for the fine-tune split.
+      gate: v.optional(v.string()),
       entryPx: v.optional(v.number()), // signal-bar close, filled at settle
       result: v.optional(v.string()), // "stop" | "target" | "time" | "unresolved"
       r: v.optional(v.number()), // signed risk units at the 1.5% stop
