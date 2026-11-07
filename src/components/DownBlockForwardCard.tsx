@@ -17,8 +17,16 @@
  * the per-bucket (cluster) mean next to the row-weighted one.
  *
  * Record only: nothing here feeds a gate, a size or an entry.
+ *
+ * THE ONE CONTROL ON THIS CARD (2026-11-07) is the gate's own on/off switch, not
+ * a part of the record: it writes the shared `btcRegimeDownBlock` config value
+ * (one value, both books — the live view overlays the paper row's gates), so an
+ * operator can run the block disabled for a measured stretch without touching
+ * `strategyEngine:updateConfig` from a terminal. Two clicks, because a single
+ * stray tap on a veto that guards a live book is not a recoverable accident.
  */
-import { useQuery } from "convex/react";
+import { useState } from "react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { GlassCard } from "@/components/GlassPanel";
 import { Chip, pht } from "@/components/ui-kit";
@@ -259,8 +267,29 @@ function CohortRow({ label, c, strong }: { label: string; c: Cohort; strong?: bo
 }
 
 /**
+ * The gate switch, plus the confirmation step — owned by the connected wrapper
+ * so the pure view stays props-only (the render script mounts it without a
+ * Convex client, and a missing `gate` simply renders no control).
+ */
+export interface DownBlockGateControl {
+  /** The shared `btcRegimeDownBlock` value the engines read. */
+  on: boolean;
+  saving: boolean;
+  error: string | null;
+  armed: boolean;
+  onArm: () => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+/**
  * The status chips, mounted twice: once in the header (sm and up) and once
  * under it on a phone. One component so the two can never drift apart.
+ *
+ * With the gate switched off the monitor chip is REPLACED, not supplemented:
+ * `collecting` claims refusals are being recorded, and while nothing is vetoed
+ * no refusal row can exist. The record's own state is not hidden — settled/open
+ * and the verdict still render.
  */
 function MonitorChips({
   monitor,
@@ -268,24 +297,36 @@ function MonitorChips({
   open,
   openAtLeast,
   verdict,
+  gateOn,
 }: {
   monitor?: DownBlockMonitorState | null;
   settled: number;
   open: number;
   openAtLeast: boolean;
   verdict: { label: string; tone: string; title: string };
+  gateOn?: boolean;
 }) {
   return (
     <>
-      {monitor && (
+      {gateOn === false ? (
         <Chip
-          tone={MONITOR_COPY[monitor.state].tone}
+          tone="amber"
           className="font-mono text-[10px]"
-          title={MONITOR_COPY[monitor.state].title}
+          title="The DOWN-BLOCK is switched off in the shared config — nothing is refused, so no new refusal row is captured"
         >
-          {MONITOR_COPY[monitor.state].label}
-          {monitor.state === "draining" ? ` ${monitor.open}` : ""}
+          gate off
         </Chip>
+      ) : (
+        monitor && (
+          <Chip
+            tone={MONITOR_COPY[monitor.state].tone}
+            className="font-mono text-[10px]"
+            title={MONITOR_COPY[monitor.state].title}
+          >
+            {MONITOR_COPY[monitor.state].label}
+            {monitor.state === "draining" ? ` ${monitor.open}` : ""}
+          </Chip>
+        )
       )}
       <Chip tone="neutral" className="font-mono text-[10px]">
         {settled} settled
@@ -309,11 +350,14 @@ export function DownBlockForwardCardView({
   tail,
   monitor,
   reversal,
+  gate,
 }: {
   state: DownBlockForwardState | null | undefined;
   tail: DownBlockTailState | null | undefined;
   monitor?: DownBlockMonitorState | null;
   reversal?: DownBlockReversalState | null;
+  /** Absent on the props-only render path → no control rendered. */
+  gate?: DownBlockGateControl | null;
 }) {
   if (!state) {
     return (
@@ -351,6 +395,7 @@ export function DownBlockForwardCardView({
             open={open}
             openAtLeast={tail?.openAtLeast === true}
             verdict={v}
+            gateOn={gate?.on}
           />
         </span>
       }
@@ -365,8 +410,70 @@ export function DownBlockForwardCardView({
           open={open}
           openAtLeast={tail?.openAtLeast === true}
           verdict={v}
+          gateOn={gate?.on}
         />
       </div>
+      {gate && (
+        <div className="mb-3 rounded-2xl border border-white/60 bg-white/45 px-2.5 py-2 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-md">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+              Down-block gate
+            </span>
+            <span
+              className={cn(
+                "font-mono text-[10px] font-semibold",
+                gate.on ? "text-emerald-700" : "text-amber-700",
+              )}
+            >
+              {gate.on ? "ON — refuses both sides in a down regime" : "OFF — nothing is refused"}
+            </span>
+            {gate.armed ? (
+              <span className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={gate.saving}
+                  onClick={gate.onConfirm}
+                  className="rounded-full border border-rose-300/70 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                >
+                  {gate.saving ? "saving…" : `Confirm ${gate.on ? "OFF" : "ON"}`}
+                </button>
+                <button
+                  type="button"
+                  disabled={gate.saving}
+                  onClick={gate.onCancel}
+                  className="rounded-full border border-slate-300/70 bg-white/60 px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-white disabled:opacity-50"
+                >
+                  cancel
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={gate.onArm}
+                className="rounded-full border border-slate-300/70 bg-white/60 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-white"
+              >
+                Turn {gate.on ? "OFF" : "ON"}
+              </button>
+            )}
+            {gate.error && <span className="text-[10px] font-semibold text-rose-700">{gate.error}</span>}
+          </div>
+          {gate.armed && (
+            <p className="mt-1 text-[10px] leading-relaxed text-rose-700">
+              {gate.on
+                ? "Both books would admit entries while BTC is in a down regime — the paper record stops gaining refusals too."
+                : "Both books would go back to refusing both sides while BTC is in a down regime."}{" "}
+              This is the shared gate config: it changes live as well as paper.
+            </p>
+          )}
+        </div>
+      )}
+      {gate && !gate.on && (
+        <p className="mb-3 rounded-2xl border border-amber-300/50 bg-amber-50/60 px-2.5 py-2 text-[10px] leading-relaxed text-amber-800">
+          <b>Down-block switched off — experimental run.</b> No candidate is refused at this gate, so this card cannot
+          gain refusal rows until it is turned back on. Rows already captured keep settling; the settled record and the
+          verdicts above still stand. Both books read this one switch.
+        </p>
+      )}
       {rows === 0 ? (
         <p className="text-[11px] leading-relaxed text-slate-400">
           No refusals recorded yet. The capture job runs at :05/:20/:35/:50 and stores the first print per coin, side
@@ -827,5 +934,52 @@ export function DownBlockForwardCard() {
     | DownBlockReversalState
     | null
     | undefined;
-  return <DownBlockForwardCardView state={state} tail={tail} monitor={monitor} reversal={reversal} />;
+  // The gate's own switch. `getConfig` with no book is the paper row, and the
+  // engines resolve gates from that row (the live view overlays it), so ONE
+  // value governs both books — writing it to the paper row is the whole edit.
+  const cfg = useQuery(api.strategyEngine.getConfig, {}) as { btcRegimeDownBlock?: boolean } | null | undefined;
+  const updateConfig = useMutation(api.strategyEngine.updateConfig);
+  const [armed, setArmed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Absent config (still loading, or no row at all) reads as ON: that is the
+  // shipped default, and the button must never claim the gate is off because a
+  // query had not landed yet.
+  const gateOn = cfg?.btcRegimeDownBlock !== false;
+
+  const confirm = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await updateConfig({ book: "paper", btcRegimeDownBlock: !gateOn });
+      setArmed(false);
+    } catch (e) {
+      // Never flip the display on failure: `gateOn` is read from the config
+      // query, so the label can only change when the write actually landed.
+      setError(`save failed: ${e instanceof Error ? e.message : "try again"}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <DownBlockForwardCardView
+      state={state}
+      tail={tail}
+      monitor={monitor}
+      reversal={reversal}
+      gate={{
+        on: gateOn,
+        saving,
+        error,
+        armed,
+        onArm: () => {
+          setError(null);
+          setArmed(true);
+        },
+        onCancel: () => setArmed(false),
+        onConfirm: confirm,
+      }}
+    />
+  );
 }
