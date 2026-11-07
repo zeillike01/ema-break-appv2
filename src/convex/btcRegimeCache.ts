@@ -57,6 +57,11 @@ export const getBtcRegime = query({
       ema: doc.ema,
       slopePct: doc.slopePct,
       regime: doc.regime,
+      // Record-only fast EMA readings (2026-11-06); absent on older docs.
+      fastEma: doc.fastEma ?? null,
+      fastEmaSlopePct: doc.fastEmaSlopePct ?? null,
+      fastSlowSpreadPct: doc.fastSlowSpreadPct ?? null,
+      priceVsFastPct: doc.priceVsFastPct ?? null,
       // Record-only fine-tune axes (2026-10-28); absent on pre-existing docs.
       runBars: doc.runBars,
       slopeDeltaPct: doc.slopeDeltaPct,
@@ -77,6 +82,11 @@ export const putBtcRegime = mutation({
     ema: v.number(),
     slopePct: v.number(),
     regime: v.string(),
+    // Record-only fast EMA readings (2026-11-06). Omitted by old callers.
+    fastEma: v.optional(v.number()),
+    fastEmaSlopePct: v.optional(v.number()),
+    fastSlowSpreadPct: v.optional(v.number()),
+    priceVsFastPct: v.optional(v.number()),
     runBars: v.optional(v.number()),
     slopeDeltaPct: v.optional(v.number()),
     quoteVolume: v.optional(v.number()),
@@ -114,7 +124,16 @@ export async function getBtcRegimeCached(ctx: any): Promise<BtcRegimeContext | u
   const cached: any = await ctx
     .runQuery(api.btcRegimeCache.getBtcRegime, {})
     .catch(() => null);
-  if (cached && btcRegimeCacheValid(cached.barOpenTime, now, BTC_REGIME_TF_MS)) {
+  if (
+    cached &&
+    btcRegimeCacheValid(cached.barOpenTime, now, BTC_REGIME_TF_MS) &&
+    // A pre-2026-11-06 doc has no fast readings. Treat it as a miss so the
+    // refetch populates them; never return a half-typed context.
+    typeof cached.fastEma === "number" &&
+    typeof cached.fastEmaSlopePct === "number" &&
+    typeof cached.fastSlowSpreadPct === "number" &&
+    typeof cached.priceVsFastPct === "number"
+  ) {
     return {
       ema: cached.ema,
       slopePct: cached.slopePct,
@@ -124,6 +143,10 @@ export async function getBtcRegimeCached(ctx: any): Promise<BtcRegimeContext | u
       quoteVolume: typeof cached.quoteVolume === "number" ? cached.quoteVolume : null,
       volumeRatio20: typeof cached.volumeRatio20 === "number" ? cached.volumeRatio20 : null,
       closeLocation: typeof cached.closeLocation === "number" ? cached.closeLocation : null,
+      fastEma: cached.fastEma,
+      fastEmaSlopePct: cached.fastEmaSlopePct,
+      fastSlowSpreadPct: cached.fastSlowSpreadPct,
+      priceVsFastPct: cached.priceVsFastPct,
     };
   }
 
@@ -153,6 +176,10 @@ export async function getBtcRegimeCached(ctx: any): Promise<BtcRegimeContext | u
         ema: regime.ema,
         slopePct: regime.slopePct,
         regime: regime.regime,
+        fastEma: regime.fastEma,
+        fastEmaSlopePct: regime.fastEmaSlopePct,
+        fastSlowSpreadPct: regime.fastSlowSpreadPct,
+        priceVsFastPct: regime.priceVsFastPct,
         ...(regime.runBars != null ? { runBars: regime.runBars } : {}),
         ...(regime.slopeDeltaPct != null ? { slopeDeltaPct: regime.slopeDeltaPct } : {}),
         ...(regime.quoteVolume != null ? { quoteVolume: regime.quoteVolume } : {}),
@@ -189,6 +216,10 @@ export const backfillBtcRegimeRuns = action({
       ema: regime.ema,
       slopePct: regime.slopePct,
       regime: regime.regime,
+      fastEma: regime.fastEma,
+      fastEmaSlopePct: regime.fastEmaSlopePct,
+      fastSlowSpreadPct: regime.fastSlowSpreadPct,
+      priceVsFastPct: regime.priceVsFastPct,
       ...(regime.runBars != null ? { runBars: regime.runBars } : {}),
       ...(regime.slopeDeltaPct != null ? { slopeDeltaPct: regime.slopeDeltaPct } : {}),
       ...(regime.quoteVolume != null ? { quoteVolume: regime.quoteVolume } : {}),

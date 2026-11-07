@@ -41,6 +41,17 @@ export const BTC_REGIME_EMA = 75;
 export const BTC_REGIME_LOOKBACK = 18;
 export const BTC_REGIME_TH_PCT = 0.5;
 
+/**
+ * RECORD-ONLY fast 4h EMA (2026-11-06).
+ *
+ * The 2026-11-06 bucket study swept 5–70 and found the price-vs-fast-EMA gap
+ * separated profitable 4h buckets on BOTH sides across the EMA7–EMA10
+ * plateau; EMA8 is the peak/representative period. The fast EMA's own slope
+ * and the fast/slow cross did NOT separate the buckets, so only the gap is
+ * used as an explanatory reading. No gate, entry or size reads this period.
+ */
+export const BTC_REGIME_FAST_EMA = 8;
+
 /** Minimum bars for a valid classification: EMA seed + lookback + the
  * trailing forming slot the series must carry (read at length−2). */
 export const BTC_REGIME_MIN_BARS = BTC_REGIME_EMA + BTC_REGIME_LOOKBACK + 2;
@@ -102,6 +113,40 @@ export interface BtcRegimeContext extends BtcRegime {
   quoteVolume: number | null;
   volumeRatio20: number | null;
   closeLocation: number | null;
+  /** Record-only fast EMA (8) and same-bar derived readings. */
+  fastEma: number;
+  /** EMA8 slope over the same 18-bar lookback as the EMA75 slope. */
+  fastEmaSlopePct: number;
+  /** (EMA8 − EMA75) / EMA75 × 100; positive = fast above slow. */
+  fastSlowSpreadPct: number;
+  /** (closed-bar close − EMA8) / EMA8 × 100. */
+  priceVsFastPct: number;
+}
+
+/** The record-only fast-EMA fields as they are stamped on decision rows. */
+export interface BtcFastEmaRecord {
+  btcFastEma: number;
+  btcFastEmaSlopePct: number;
+  btcFastSlowSpreadPct: number;
+  btcPriceVsFastPct: number;
+}
+
+/**
+ * Project the fast-EMA readings into the DB field names. Record-only: callers
+ * may spread this onto a signal row, but no gate, entry, sizing or exit path
+ * reads the result. An absent verdict yields an empty object, so replay and
+ * legacy rows remain valid.
+ */
+export function btcFastEmaRecord(
+  regime?: BtcRegimeContext | null,
+): Partial<BtcFastEmaRecord> {
+  if (!regime) return {};
+  return {
+    btcFastEma: regime.fastEma,
+    btcFastEmaSlopePct: regime.fastEmaSlopePct,
+    btcFastSlowSpreadPct: regime.fastSlowSpreadPct,
+    btcPriceVsFastPct: regime.priceVsFastPct,
+  };
 }
 
 /** The prior bars used as the volume baseline. Excludes the current bar. */
@@ -173,6 +218,7 @@ export function btcRegimeContext(kl: Kline[]): BtcRegimeContext | undefined {
   if (!kl || kl.length < BTC_REGIME_MIN_BARS) return undefined;
   const closes = kl.map((k) => k.close);
   const e = emaSeeded(closes, BTC_REGIME_EMA);
+  const fast = emaSeeded(closes, BTC_REGIME_FAST_EMA);
 
   const slopeAt = (i: number): number => {
     if (i - BTC_REGIME_LOOKBACK < 0) return NaN;
@@ -199,13 +245,21 @@ export function btcRegimeContext(kl: Kline[]): BtcRegimeContext | undefined {
   }
 
   const prev = slopeAt(i - 1);
+  const fastNow = fast[i]!;
+  const fastBefore = fast[i - BTC_REGIME_LOOKBACK]!;
+  if (!Number.isFinite(fastNow) || !Number.isFinite(fastBefore) || fastBefore <= 0) return undefined;
+  const slowNow = e[i]!;
   return {
-    ema: e[i]!,
+    ema: slowNow,
     slopePct,
     regime,
     runBars,
     slopeDeltaPct: Number.isFinite(prev) ? slopePct - prev : null,
     ...btcBarParticipation(kl, i),
+    fastEma: fastNow,
+    fastEmaSlopePct: (100 * (fastNow - fastBefore)) / fastBefore,
+    fastSlowSpreadPct: (100 * (fastNow - slowNow)) / slowNow,
+    priceVsFastPct: (100 * (kl[i]!.close - fastNow)) / fastNow,
   };
 }
 

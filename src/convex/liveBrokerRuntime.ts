@@ -47,9 +47,10 @@ import { computeAtrPct } from "../lib/mexc/indicators";
 import { newestClosedBarOpen } from "./htfCache";
 import {
   btcDownBlockSkipsScan,
+  btcFastEmaRecord,
   btcRegimeBlocks,
   btcRegimeDownBlocks,
-  type BtcRegime,
+  type BtcRegimeContext,
 } from "../lib/btc-regime";
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
 import { clampRiskPct } from "../lib/costs";
@@ -1559,6 +1560,11 @@ async function logPlumbingSkip(
     atrPct: number;
     timestamp: number;
     veto: string;
+    // RECORD-ONLY fast EMA context from the tick's cached 4h verdict.
+    btcFastEma?: number;
+    btcFastEmaSlopePct?: number;
+    btcFastSlowSpreadPct?: number;
+    btcPriceVsFastPct?: number;
   },
 ): Promise<void> {
   await ctx.runMutation(api.strategyEngine.logSignal, { ...input, entered: false }).catch(() => {});
@@ -1583,7 +1589,7 @@ async function processPairLive(
   },
   advisorMap: Record<string, any> | null,
   advisor1hMap?: Record<string, any> | null,
-  btcRegime?: BtcRegime,
+  btcRegime?: BtcRegimeContext,
   btcCloses?: readonly { openTime: number; close: number }[],
   /**
    * PAPER-fed session profitability snapshot (2026-10-20), shared by every
@@ -1647,7 +1653,7 @@ async function processPairLive(
     );
     if (coinBlockEarly) {
       const veto = `coin priority: ${coinPriorityReason(coinBlockEarly)}`;
-      await logPlumbingSkip(ctx, { pair, side: "SKIP", entryPrice: 0, longScore: 0, shortScore: 0, reasons: [], blockers: [], emaFast: 0, emaSlow: 0, imbalance: 0, flowBias: 0, fundingRate: 0, spreadPct: 0, atrPct: 0, timestamp: now, veto }).catch(() => {});
+      await logPlumbingSkip(ctx, { ...btcFastEmaRecord(btcRegime), pair, side: "SKIP", entryPrice: 0, longScore: 0, shortScore: 0, reasons: [], blockers: [], emaFast: 0, emaSlow: 0, imbalance: 0, flowBias: 0, fundingRate: 0, spreadPct: 0, atrPct: 0, timestamp: now, veto }).catch(() => {});
       return { pair, result: `${pair}: blocked — ${coinPriorityReason(coinBlockEarly)}`, entered: false };
     }
 
@@ -1740,7 +1746,7 @@ async function processPairLive(
     }
     const allowedSessions = signal.side === "LONG" ? cfg.longSessions : cfg.shortSessions;
     if (allowedSessions.length > 0 && !allowedSessions.includes(entrySession)) {
-      await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: "plumbing: session blocked (live)" });
+      await logPlumbingSkip(ctx, { ...btcFastEmaRecord(btcRegime), pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: "plumbing: session blocked (live)" });
       return { pair, result: `${pair}: ${entrySession} session blocked`, entered: false };
     }
 
@@ -1754,7 +1760,7 @@ async function processPairLive(
     // missing/disabled (sessionBreaker = null) — never on a present bucket.
     const sessionBlock = sessionBreakerBlock(sessionBreaker as any, entrySession, signal.side);
     if (sessionBlock) {
-      await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `session breaker: ${sessionBlock.session} ${sessionBlock.side} ${sessionBlock.sumR.toFixed(2)}R over ${sessionBlock.trades} trades` });
+      await logPlumbingSkip(ctx, { ...btcFastEmaRecord(btcRegime), pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `session breaker: ${sessionBlock.session} ${sessionBlock.side} ${sessionBlock.sumR.toFixed(2)}R over ${sessionBlock.trades} trades` });
       return { pair, result: `${pair}: ${signal.side} blocked — ${sessionBreakerReason(sessionBlock)}`, entered: false };
     }
 
@@ -1838,7 +1844,7 @@ async function processPairLive(
       // Sizing refusals (e.g. dust-size account) are the recorded trace of
       // the residual class the missed-gates lab could not attribute — the
       // evaluated entryPrice is kept so the refusal is priceable.
-      await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `plumbing: sizing refused (${size.reason.slice(0, 120)})` });
+      await logPlumbingSkip(ctx, { ...btcFastEmaRecord(btcRegime), pair, side: signal.side, entryPrice, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `plumbing: sizing refused (${size.reason.slice(0, 120)})` });
       return {
         pair,
         result: `${pair}: skip — ${size.reason} (balance ${fmtUsd(balanceUsd)}, risk ${account.riskPct}%)`,
@@ -1857,7 +1863,7 @@ async function processPairLive(
         cfg,
         now,
       );
-      await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `plumbing: position cap (${cap.used}/${cap.max}, anchored)` });
+      await logPlumbingSkip(ctx, { ...btcFastEmaRecord(btcRegime), pair, side: signal.side, entryPrice, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `plumbing: position cap (${cap.used}/${cap.max}, anchored)` });
       return {
         pair,
         result: `${pair}: skip — position cap reached (${cap.used}/${cap.max}) · pending ${signal.side} anchored @ ${entryPrice}`,
@@ -1865,7 +1871,7 @@ async function processPairLive(
       };
     }
     if (cap.used >= cap.max) {
-      await logPlumbingSkip(ctx, { pair, side: signal.side, entryPrice, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `plumbing: position cap (${cap.used}/${cap.max})` });
+      await logPlumbingSkip(ctx, { ...btcFastEmaRecord(btcRegime), pair, side: signal.side, entryPrice, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `plumbing: position cap (${cap.used}/${cap.max})` });
       return {
         pair,
         result: `${pair}: skip — position cap reached (${cap.used}/${cap.max}) · chase guard off`,
@@ -1875,8 +1881,8 @@ async function processPairLive(
     const netBeta = cap.netBeta ?? 0;
     const betaCap = cap.betaCap ?? 0;
     let entryBeta: number | undefined;
-    if(betaCap>0){entryBeta=estimateBtcBeta(klines,btcCloses??[]);const nextBeta=netBeta+signedBeta(signal.side,entryBeta);if(betaCapBlocks({net:netBeta,side:signal.side,beta:entryBeta,cap:betaCap})){const next=nextBeta;await logPlumbingSkip(ctx,{pair,side:signal.side,entryPrice,longScore:signal.longScore,shortScore:signal.shortScore,reasons:signal.reasons??[],blockers:signal.blockers??[],emaFast:signal.emaFast,emaSlow:signal.emaSlow,imbalance:metrics.imbalance,flowBias:metrics.flowBias,fundingRate:metrics.fundingRate,spreadPct:metrics.spreadPct,atrPct:metrics.atrPct,timestamp:now,veto:`plumbing: beta cap ${netBeta.toFixed(2)}→${next.toFixed(2)} > ${betaCap}`});return{pair,result:`${pair}: ${signal.side} skipped — beta cap ${netBeta.toFixed(2)}→${next.toFixed(2)} > ${betaCap}`,entered:false};}}
-    if(cfg.chaseGuardEnabled){const anchor=pendingSignals.get(pair),guard=evaluateChaseGuard(anchor,signal.side,entryPrice,now,cfg);if(!guard.allow){if(guard.reason==="stale")pendingSignals.delete(pair);const why=guard.reason==="stale"?`first ${signal.side} signal stale`:`price ${guard.driftPct?.toFixed(2)}% away (max ${cfg.maxSignalDriftPct}%)`;await logPlumbingSkip(ctx,{pair,side:signal.side,entryPrice,longScore:signal.longScore,shortScore:signal.shortScore,reasons:signal.reasons??[],blockers:signal.blockers??[],emaFast:signal.emaFast,emaSlow:signal.emaSlow,imbalance:metrics.imbalance,flowBias:metrics.flowBias,fundingRate:metrics.fundingRate,spreadPct:metrics.spreadPct,atrPct:metrics.atrPct,timestamp:now,veto:`plumbing: chase guard (${why.slice(0,120)})`});return{pair,result:`${pair}: ${signal.side} skipped — chase guard: ${why}`,entered:false};}}
+    if(betaCap>0){entryBeta=estimateBtcBeta(klines,btcCloses??[]);const nextBeta=netBeta+signedBeta(signal.side,entryBeta);if(betaCapBlocks({net:netBeta,side:signal.side,beta:entryBeta,cap:betaCap})){const next=nextBeta;await logPlumbingSkip(ctx,{ ...btcFastEmaRecord(btcRegime),pair,side:signal.side,entryPrice,longScore:signal.longScore,shortScore:signal.shortScore,reasons:signal.reasons??[],blockers:signal.blockers??[],emaFast:signal.emaFast,emaSlow:signal.emaSlow,imbalance:metrics.imbalance,flowBias:metrics.flowBias,fundingRate:metrics.fundingRate,spreadPct:metrics.spreadPct,atrPct:metrics.atrPct,timestamp:now,veto:`plumbing: beta cap ${netBeta.toFixed(2)}→${next.toFixed(2)} > ${betaCap}`});return{pair,result:`${pair}: ${signal.side} skipped — beta cap ${netBeta.toFixed(2)}→${next.toFixed(2)} > ${betaCap}`,entered:false};}}
+    if(cfg.chaseGuardEnabled){const anchor=pendingSignals.get(pair),guard=evaluateChaseGuard(anchor,signal.side,entryPrice,now,cfg);if(!guard.allow){if(guard.reason==="stale")pendingSignals.delete(pair);const why=guard.reason==="stale"?`first ${signal.side} signal stale`:`price ${guard.driftPct?.toFixed(2)}% away (max ${cfg.maxSignalDriftPct}%)`;await logPlumbingSkip(ctx,{ ...btcFastEmaRecord(btcRegime),pair,side:signal.side,entryPrice,longScore:signal.longScore,shortScore:signal.shortScore,reasons:signal.reasons??[],blockers:signal.blockers??[],emaFast:signal.emaFast,emaSlow:signal.emaSlow,imbalance:metrics.imbalance,flowBias:metrics.flowBias,fundingRate:metrics.fundingRate,spreadPct:metrics.spreadPct,atrPct:metrics.atrPct,timestamp:now,veto:`plumbing: chase guard (${why.slice(0,120)})`});return{pair,result:`${pair}: ${signal.side} skipped — chase guard: ${why}`,entered:false};}}
     const intentLockOn = rLockEnabled({ startR: cfg.trailLockStartR });
     const intentLockMaxR = cfg.trailLockMaxR > 0 ? cfg.trailLockMaxR : 8;
     cap.used++;
@@ -2141,6 +2147,7 @@ async function processPairLive(
         entered: true,
         timestamp: now,
         ...shadowFields,
+        ...btcFastEmaRecord(btcRegime),
       }).catch(() => {});
     } catch { /* signal log is best-effort */ }
 
@@ -2564,7 +2571,7 @@ export const liveEntryTick = action({
       // BTC regime verdict (layer2-v3): BTC's 4h series fetched ONCE per
       // tick, shared by every pair — zero extra per-entry MEXC calls.
       // Fail-open: undefined verdict leaves the gate inactive.
-      let btcRegime: BtcRegime | undefined;
+      let btcRegime: BtcRegimeContext | undefined;
       if ((cfg as any).btcRegimeEnabled !== false) {
         // Bar-guarded cache (2026-09-16, cron I/O opt): shared with the
         // paper/proxy engines — same verdict, one fetch per 4h bar.

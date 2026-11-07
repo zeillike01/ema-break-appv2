@@ -32,7 +32,12 @@ import { timedTick } from "./tickTiming";
 import { computeAtrPct } from "../lib/mexc/indicators";
 import { newestClosedBarOpen } from "./htfCache";
 import { CHOP_GATE_DEFAULTS, chopGateVerdict } from "../lib/chop-gate";
-import { btcRegimeBlocks, btcRegimeDownBlocks, type BtcRegime } from "../lib/btc-regime";
+import {
+  btcFastEmaRecord,
+  btcRegimeBlocks,
+  btcRegimeDownBlocks,
+  type BtcRegimeContext,
+} from "../lib/btc-regime";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
 import { SESSION_LABELS } from "../lib/trade-context";
@@ -1509,6 +1514,11 @@ export const logVeto = mutation({
   args: {
     vetoes: v.array(v.object({ pair: v.string(), side: v.string(), reason: v.string() })),
     timestamp: v.number(),
+    // RECORD-ONLY fast EMA context, shared by every veto in this batch.
+    btcFastEma: v.optional(v.number()),
+    btcFastEmaSlopePct: v.optional(v.number()),
+    btcFastSlowSpreadPct: v.optional(v.number()),
+    btcPriceVsFastPct: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     if (args.vetoes.length === 0) return;
@@ -1530,6 +1540,10 @@ export const logVeto = mutation({
       fundingRate: 0,
       spreadPct: 0,
       atrPct: 0,
+      btcFastEma: args.btcFastEma,
+      btcFastEmaSlopePct: args.btcFastEmaSlopePct,
+      btcFastSlowSpreadPct: args.btcFastSlowSpreadPct,
+      btcPriceVsFastPct: args.btcPriceVsFastPct,
       entered: false,
       timestamp: args.timestamp,
     });
@@ -1595,6 +1609,11 @@ export const logRejections = mutation({
       }),
     ),
     timestamp: v.number(),
+    // RECORD-ONLY fast EMA context, shared by every rejection in this batch.
+    btcFastEma: v.optional(v.number()),
+    btcFastEmaSlopePct: v.optional(v.number()),
+    btcFastSlowSpreadPct: v.optional(v.number()),
+    btcPriceVsFastPct: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     if (args.rows.length === 0) return;
@@ -1602,6 +1621,10 @@ export const logRejections = mutation({
       // entryPrice 0 mirrors the veto journal: a rejection has no fill.
       await ctx.db.insert("strategySignals", {
         ...row,
+        btcFastEma: args.btcFastEma,
+        btcFastEmaSlopePct: args.btcFastEmaSlopePct,
+        btcFastSlowSpreadPct: args.btcFastSlowSpreadPct,
+        btcPriceVsFastPct: args.btcPriceVsFastPct,
         entryPrice: 0,
         entered: false,
         timestamp: args.timestamp,
@@ -1846,7 +1869,7 @@ async function processPair(
   openCoinSet: Set<string>,
   ctx: any,
   advisor1h?: Record<string, any> | null, // 1H advisor verdicts (2026-09-12, optional layer)
-  btcRegime?: BtcRegime, // BTC 4h regime verdict (layer2-v3, computed once per tick; undefined = fail-open)
+  btcRegime?: BtcRegimeContext, // BTC 4h regime verdict (layer2-v3, computed once per tick; undefined = fail-open)
   /**
    * Shared per-tick factor-exposure state (2026-09-23). `undefined` =
    * disabled: no beta is measured and the gate is a no-op. `net` is
@@ -2673,6 +2696,7 @@ async function processPair(
       entered: inserted,
       timestamp: now,
       ...shadowFields,
+      ...btcFastEmaRecord(btcRegime),
       shadowTags: entryShadowTags,
     });
 
@@ -3032,7 +3056,7 @@ export const strategyTickRun = internalAction({
     // ALL THREE books instead of one per book per tick, and zero extra
     // per-entry MEXC calls. Fail-open: undefined verdict leaves the gate
     // inactive (see convex/btcRegimeCache.ts).
-    let btcRegime: BtcRegime | undefined;
+    let btcRegime: BtcRegimeContext | undefined;
     if ((cfg as any).btcRegimeEnabled !== false) {
       // Bar-guarded cache (2026-09-16, cron I/O opt): the verdict is a pure
       // function of the newest CLOSED 4h bar and is SHARED with the proxy and
@@ -3100,7 +3124,11 @@ export const strategyTickRun = internalAction({
     // note below — the same silence hid a 3-day outage of this discipline).
     if (vetoes.length > 0) {
       await ctx
-        .runMutation(api.strategyEngine.logVeto, { vetoes, timestamp: now })
+        .runMutation(api.strategyEngine.logVeto, {
+          vetoes,
+          timestamp: now,
+          ...btcFastEmaRecord(btcRegime),
+        })
         .catch(async (e: unknown) => {
           await ctx
             .runMutation(api.strategyEngine.logEntryError, {
@@ -3122,7 +3150,11 @@ export const strategyTickRun = internalAction({
     // vanished without a trace from 2026-09-29 02:03 until this fix.
     if (rejections.length > 0) {
       const outcome = await bisectBatchWrite(rejections, (batch) =>
-        ctx.runMutation(api.strategyEngine.logRejections, { rows: batch, timestamp: now }),
+        ctx.runMutation(api.strategyEngine.logRejections, {
+          rows: batch,
+          timestamp: now,
+          ...btcFastEmaRecord(btcRegime),
+        }),
       );
       if (outcome.dropped.length > 0) {
         const first = outcome.dropped[0]!;
@@ -3234,6 +3266,11 @@ export const logSignal = mutation({
     atrPct: v.number(),
     entered: v.boolean(),
     timestamp: v.number(),
+    // RECORD-ONLY fast EMA context from the same cached 4h verdict.
+    btcFastEma: v.optional(v.number()),
+    btcFastEmaSlopePct: v.optional(v.number()),
+    btcFastSlowSpreadPct: v.optional(v.number()),
+    btcPriceVsFastPct: v.optional(v.number()),
     // Plumbing-skip label (2026-10-02, flaw 4c): post-signal skips that never
     // reach an entry (session / cap / sizing) are logged with the full vector
     // plus this veto, so gate-pricing labs can finally see them. Optional so

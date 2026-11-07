@@ -1,10 +1,10 @@
-# Deploys the Convex backend to the live "tacit-cow-15" deployment on every
+# Deploys the Convex backend to the live "hidden-spaniel-159" deployment on every
 # push to main. Freebuff hosting only builds the frontend; this workflow is
 # what pushes functions/schema to the Convex deployment the app talks to.
 #
 # One-time setup:
 #   1. Open the Convex dashboard for the project containing the deployment
-#      behind https://tacit-cow-15.convex.cloud
+#      behind https://hidden-spaniel-159.ap-southeast-2.convex.cloud
 #   2. Open THAT deployment's page -> Settings -> Deploy keys ->
 #      Generate a deploy key
 #   3. Grant it (at least) the "deployment:deploy" permission
@@ -13,7 +13,7 @@
 #
 # Until the secret exists, this workflow fails fast with a message saying so.
 # It also fails fast if the secret's key targets some other deployment than
-# tacit-cow-15, so a wrong key can't look like a successful deploy.
+# hidden-spaniel-159, so a wrong key can't look like a successful deploy.
 # Use "Run workflow" (workflow_dispatch) to deploy on demand, e.g. right
 # after adding the secret instead of waiting for the next push.
 
@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Push functions to tacit-cow-15
+    name: Push functions to hidden-spaniel-159
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -54,17 +54,17 @@ jobs:
       - name: Validate CONVEX_DEPLOY_KEY secret
         run: |
           if [ -z "$CONVEX_DEPLOY_KEY" ]; then
-            echo "::error title=Missing CONVEX_DEPLOY_KEY secret::Create a deploy key for the 'tacit-cow-15' Convex deployment and add it as a repository secret named CONVEX_DEPLOY_KEY (Settings -> Secrets and variables -> Actions)."
+            echo "::error title=Missing CONVEX_DEPLOY_KEY secret::Create a deploy key for the 'hidden-spaniel-159' Convex deployment and add it as a repository secret named CONVEX_DEPLOY_KEY (Settings -> Secrets and variables -> Actions)."
             exit 1
           fi
-          target="${CONVEX_DEPLOY_KEY%%|*}"   # e.g. "dev:tacit-cow-15"
-          target="${target##*:}"              # e.g. "tacit-cow-15"
+          target="${CONVEX_DEPLOY_KEY%%|*}"   # e.g. "dev:hidden-spaniel-159"
+          target="${target##*:}"              # e.g. "hidden-spaniel-159"
           target="$(printf '%s' "$target" | tr -d '[:space:]')"
-          if [ "$target" != "tacit-cow-15" ]; then
-            echo "::error title=Deploy key targets the wrong deployment::The CONVEX_DEPLOY_KEY secret targets '$target', but this workflow must push to 'tacit-cow-15'. Generate the key on that deployment's page (Settings -> Deploy keys) with the deployment:deploy permission."
+          if [ "$target" != "hidden-spaniel-159" ]; then
+            echo "::error title=Deploy key targets the wrong deployment::The CONVEX_DEPLOY_KEY secret targets '$target', but this workflow must push to 'hidden-spaniel-159'. Generate the key on that deployment's page (Settings -> Deploy keys) with the deployment:deploy permission."
             exit 1
           fi
-          echo "CONVEX_DEPLOY_KEY targets tacit-cow-15."
+          echo "CONVEX_DEPLOY_KEY targets hidden-spaniel-159."
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
 
@@ -78,8 +78,8 @@ jobs:
 
       - name: Show live deployment version
         run: |
-          echo "https://tacit-cow-15.convex.cloud/version ->"
-          curl -fsS https://tacit-cow-15.convex.cloud/version || echo "(version endpoint unreachable)"
+          echo "https://hidden-spaniel-159.ap-southeast-2.convex.cloud/version ->"
+          curl -fsS https://hidden-spaniel-159.ap-southeast-2.convex.cloud/version || echo "(version endpoint unreachable)"
 
       # The version endpoint cannot tell you whether YOUR functions are live, and
       # the two steps above can both succeed while the deployment is unchanged
@@ -93,7 +93,7 @@ jobs:
       - name: Assert the deploy actually took effect
         run: |
           set -u
-          url="https://tacit-cow-15.convex.cloud/api/query"
+          url="https://hidden-spaniel-159.ap-southeast-2.convex.cloud/api/query"
           # Only PUBLIC functions are callable here. `internalQuery` /
           # `internalMutation` are deliberately not exposed on the HTTP API.
           for fn in executionRecord:recentExecRecords; do
@@ -119,4 +119,4 @@ jobs:
             esac
             echo "$fn -> registered"
           done
-          echo "Verified: the execution-record function is live on tacit-cow-15."
+          echo "Verified: the execution-record function is live on hidden-spaniel-159."

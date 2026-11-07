@@ -429,6 +429,14 @@ const schema = defineSchema(
       ema: v.number(), // BTC 4h EMA75 at that bar
       slopePct: v.number(), // EMA75 slope over 18 bars (%)
       regime: v.string(), // "up" | "down" | "chop"
+      // FAST EMA (2026-11-06, record-only): the 4h EMA8 snapshot and its
+      // same-bar readings. The bucket study found the price-vs-EMA8 gap
+      // separated profitable buckets on both sides; the fast slope did not.
+      // No gate, entry or size reads these fields.
+      fastEma: v.optional(v.number()),
+      fastEmaSlopePct: v.optional(v.number()),
+      fastSlowSpreadPct: v.optional(v.number()),
+      priceVsFastPct: v.optional(v.number()),
       // FINE-TUNE AXES (2026-10-28, record-only): computed once per closed 4h bar
       // here, then copied onto every downBlockShadow row. Depth separated the
       // refused cohort far more than the slope's level in the 10-28 replay.
@@ -1186,6 +1194,14 @@ const schema = defineSchema(
       // why 5+ entry filters have been judged on reconstructed proxies.
       signalBarClose: v.optional(v.number()), // closeTime of the signal 15m bar
       veto: v.optional(v.string()), // the gate that fired, in its own words
+      // ── FAST EMA (2026-11-06, record-only) ─────────────────────────────
+      // Snapshot of the prior completed 4h BTC bar, stamped on every signal
+      // row (entry, rejection and veto). EMA8 is explanatory only: no gate,
+      // entry, size, exit or monitor reads these fields.
+      btcFastEma: v.optional(v.number()),
+      btcFastEmaSlopePct: v.optional(v.number()),
+      btcFastSlowSpreadPct: v.optional(v.number()),
+      btcPriceVsFastPct: v.optional(v.number()),
       // ── H4 SHADOW TAGS (2026-09-23, record-only forward test) ──
       // Written on entry AND rejection rows so the tags price against the
       // full decision surface (the trades we took AND the ones the gates
@@ -1235,6 +1251,13 @@ const schema = defineSchema(
       btcQuoteVolume: v.optional(v.number()), // USD volume of newest closed 4h bar
       btcVolumeRatio20: v.optional(v.number()), // quote volume / prior-20 median
       btcCloseLocation: v.optional(v.number()), // 0 = bar low, 1 = bar high
+      // FAST EMA (2026-11-06, record-only): copied from the same cached 4h
+      // verdict as the regime fields above. EMA8 and the price-vs-fast gap are
+      // explanatory labels; no gate, entry or size reads them.
+      btcFastEma: v.optional(v.number()),
+      btcFastEmaSlopePct: v.optional(v.number()),
+      btcFastSlowSpreadPct: v.optional(v.number()),
+      btcPriceVsFastPct: v.optional(v.number()),
       // ANTI-CHASE SPLIT (2026-10-26, record-only): the two readings that
       // separated winning from losing refused SHORTs in the 10-25 block.
       // Absent on rows captured before this date, which is why the split's

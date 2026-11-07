@@ -306,6 +306,15 @@ export const captureDownBlockSignals = internalMutation({
           typeof cache?.volumeRatio20 === "number" ? cache.volumeRatio20 : undefined,
         btcCloseLocation:
           typeof cache?.closeLocation === "number" ? cache.closeLocation : undefined,
+        // FAST EMA (2026-11-06, record-only): the same cached 4h snapshot. No
+        // gate, entry or size reads these.
+        btcFastEma: typeof cache?.fastEma === "number" ? cache.fastEma : undefined,
+        btcFastEmaSlopePct:
+          typeof cache?.fastEmaSlopePct === "number" ? cache.fastEmaSlopePct : undefined,
+        btcFastSlowSpreadPct:
+          typeof cache?.fastSlowSpreadPct === "number" ? cache.fastSlowSpreadPct : undefined,
+        btcPriceVsFastPct:
+          typeof cache?.priceVsFastPct === "number" ? cache.priceVsFastPct : undefined,
         // Anti-chase readings, copied from the decision row so the split is
         // fixed at capture time and cannot drift with later price.
         emaSpreadPct:
@@ -763,6 +772,15 @@ export const getDownBlockMonitor = query({
       runs: (cache?.recentRuns ?? []).slice(-10),
       slopePct: typeof cache?.slopePct === "number" ? cache.slopePct : null,
       runBars: typeof cache?.runBars === "number" ? cache.runBars : null,
+      // Record-only fast EMA from the same cached closed bar.
+      ema: typeof cache?.ema === "number" ? cache.ema : null,
+      fastEma: typeof cache?.fastEma === "number" ? cache.fastEma : null,
+      fastEmaSlopePct:
+        typeof cache?.fastEmaSlopePct === "number" ? cache.fastEmaSlopePct : null,
+      fastSlowSpreadPct:
+        typeof cache?.fastSlowSpreadPct === "number" ? cache.fastSlowSpreadPct : null,
+      priceVsFastPct:
+        typeof cache?.priceVsFastPct === "number" ? cache.priceVsFastPct : null,
       // Record-only 4h participation from the same cached closed bar.
       quoteVolume: typeof cache?.quoteVolume === "number" ? cache.quoteVolume : null,
       volumeRatio20: typeof cache?.volumeRatio20 === "number" ? cache.volumeRatio20 : null,

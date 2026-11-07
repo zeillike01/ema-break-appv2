@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Kline } from "./types";
 import {
+  BTC_REGIME_FAST_EMA,
   BTC_REGIME_MIN_BARS,
   BTC_REGIME_TF_MS,
   btcBarParticipation,
@@ -194,6 +195,35 @@ describe("btcBarParticipation (record-only 4h volume/location)", () => {
     expect(ctx.quoteVolume).toBe(1);
     expect(ctx.volumeRatio20).toBe(1);
     expect(ctx.closeLocation).toBeNull(); // zero-range synthetic bar
+  });
+});
+
+/**
+ * The fast EMA is an explanatory record field, not a gate. These pin it to
+ * the same newest closed bar and the same seeded constructor as EMA75.
+ */
+describe("btcRegimeContext fast EMA (record-only)", () => {
+  it("uses the newest closed bar for EMA8, slope, spread and price gap", () => {
+    const kl = series(240, (i) => 100 * Math.pow(1.001, i));
+    const ctx = btcRegimeContext(kl)!;
+    const closes = kl.map((k) => k.close);
+    const fast = emaSeeded(closes, BTC_REGIME_FAST_EMA);
+    const i = kl.length - 2;
+    expect(ctx.fastEma).toBeCloseTo(fast[i]!, 12);
+    expect(ctx.fastEmaSlopePct).toBeCloseTo(
+      (100 * (fast[i]! - fast[i - 18]!)) / fast[i - 18]!,
+      12,
+    );
+    expect(ctx.fastSlowSpreadPct).toBeCloseTo((100 * (fast[i]! - ctx.ema)) / ctx.ema, 12);
+    expect(ctx.priceVsFastPct).toBeCloseTo((100 * (kl[i]!.close - fast[i]!)) / fast[i]!, 12);
+  });
+
+  it("is flat when the series is flat — no fake fast/slow cross", () => {
+    const ctx = btcRegimeContext(series(240, () => 100))!;
+    expect(ctx.fastEma).toBeCloseTo(100, 12);
+    expect(ctx.fastEmaSlopePct).toBeCloseTo(0, 12);
+    expect(ctx.fastSlowSpreadPct).toBeCloseTo(0, 12);
+    expect(ctx.priceVsFastPct).toBeCloseTo(0, 12);
   });
 });
 

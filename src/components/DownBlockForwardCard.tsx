@@ -145,6 +145,13 @@ export interface DownBlockMonitorState {
   regimeFresh: boolean;
   slopePct: number | null;
   runBars: number | null;
+  /** EMA75 at the newest closed 4h bar. */
+  ema?: number | null;
+  /** Record-only EMA8 at the same bar. */
+  fastEma?: number | null;
+  fastEmaSlopePct?: number | null;
+  fastSlowSpreadPct?: number | null;
+  priceVsFastPct?: number | null;
   /** Record-only newest closed 4h bar: USD quote volume. */
   quoteVolume?: number | null;
   /** Record-only: current volume / median of the prior 20 closed 4h bars. */
@@ -432,6 +439,27 @@ export function DownBlockForwardCardView({
                 {monitor.closeLocation == null
                   ? ""
                   : ` · close at ${Math.round(monitor.closeLocation * 100)}% of range`}
+                <span className="text-slate-400"> · record-only</span>
+              </p>
+            )}
+          {monitor &&
+            (monitor.fastEma != null ||
+              monitor.fastEmaSlopePct != null ||
+              monitor.fastSlowSpreadPct != null ||
+              monitor.priceVsFastPct != null) && (
+              <p
+                className="mb-3 rounded-2xl border border-white/60 bg-white/45 px-2.5 py-2 font-mono text-[10px] leading-relaxed text-slate-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-md"
+                title="Newest closed BTC 4h bar. EMA8 and the price-vs-fast gap are record-only; no gate reads them."
+              >
+                <span className="font-sans text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                  BTC 4h EMAs
+                </span>{" "}
+                EMA8 {monitor.fastEma == null ? "—" : `$${px(monitor.fastEma)}`}
+                {monitor.fastEmaSlopePct == null ? "" : ` · fast slope ${monitor.fastEmaSlopePct.toFixed(2)}%`}
+                {monitor.priceVsFastPct == null ? "" : ` · price vs fast ${monitor.priceVsFastPct.toFixed(2)}%`}
+                {monitor.fastSlowSpreadPct == null ? "" : ` · fast−slow ${fmtPp(monitor.fastSlowSpreadPct)}`}
+                {monitor.ema == null ? "" : ` · EMA75 $${px(monitor.ema)}`}
+                {monitor.slopePct == null ? "" : ` · slope75 ${monitor.slopePct.toFixed(2)}%`}
                 <span className="text-slate-400"> · record-only</span>
               </p>
             )}
