@@ -18,6 +18,7 @@ import type * as cleanup from "../cleanup.js";
 import type * as cronWrappers from "../cronWrappers.js";
 import type * as crons from "../crons.js";
 import type * as d1ShadowCache from "../d1ShadowCache.js";
+import type * as deployProbe from "../deployProbe.js";
 import type * as displacementScan from "../displacementScan.js";
 import type * as downBlockShadow from "../downBlockShadow.js";
 import type * as executionRecord from "../executionRecord.js";
@@ -62,6 +63,7 @@ declare const fullApi: ApiFromModules<{
   cronWrappers: typeof cronWrappers;
   crons: typeof crons;
   d1ShadowCache: typeof d1ShadowCache;
+  deployProbe: typeof deployProbe;
   displacementScan: typeof displacementScan;
   downBlockShadow: typeof downBlockShadow;
   executionRecord: typeof executionRecord;

@@ -76,16 +76,48 @@ jobs:
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
 
-      - name: Show live deployment version
+      # The deployment's /version endpoint is NOT evidence, and this step used to
+      # print it as if it were: it is cached and still reported the PREVIOUS
+      # version immediately after a successful push (measured 2026-11-07), so a
+      # stuck deployment and a healthy one looked identical.
+      #
+      # This compares a fingerprint of the code constants compiled into the
+      # deployed bundle (deployProbe:getDeployFingerprint) with the same
+      # fingerprint computed from the commit that was just pushed. A stale
+      # deployment, a silently skipped push, or a push that landed somewhere else
+      # all fail here; only the commit that is actually live can match.
+      - name: Verify the deployed code matches this commit
         run: |
-          echo "https://hidden-spaniel-159.ap-southeast-2.convex.cloud/version ->"
-          curl -fsS https://hidden-spaniel-159.ap-southeast-2.convex.cloud/version || echo "(version endpoint unreachable)"
+          set -euo pipefail
+          expected=$(bun -e 'import { deployFingerprint } from "./src/lib/deploy-fingerprint"; console.log(deployFingerprint())')
+          echo "this commit (expected): $expected"
+          url="https://hidden-spaniel-159.ap-southeast-2.convex.cloud/api/query"
+          body=""
+          for attempt in 1 2 3; do
+            # A transient TLS reset must not read as "not deployed".
+            body=$(curl -fsS --max-time 30 -X POST "$url" \
+              -H 'Content-Type: application/json' \
+              -d '{"path":"deployProbe:getDeployFingerprint","args":{},"format":"json"}' 2>/dev/null || true)
+            [ -n "$body" ] && break
+            echo "no response probing deployProbe (attempt $attempt) — retrying"
+            sleep 5
+          done
+          if [ -z "$body" ]; then
+            echo "::error title=Deploy verification failed::no response from deployProbe after 3 attempts"
+            exit 1
+          fi
+          read -r actual pairs <<< "$(printf '%s' "$body" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);if(j.status!=="success"){console.error(s.slice(0,400));process.exit(1)}const v=j.value||{};process.stdout.write(`${v.fingerprint||""} ${v.pairs==null?"?":v.pairs}`)})')"
+          echo "deployed (actual):     $actual  ($pairs tracked pairs)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error title=Deploy did not take effect::the deployment reports fingerprint '$actual' ($pairs pairs) but this commit computes '$expected'. The push did not land on hidden-spaniel-159, or it was skipped."
+            exit 1
+          fi
+          echo "Verified: hidden-spaniel-159 is running this commit's code (fingerprint $expected, $pairs tracked pairs)."
 
-      # The version endpoint cannot tell you whether YOUR functions are live, and
-      # the two steps above can both succeed while the deployment is unchanged
-      # (wrong key target, a stuck concurrency group, an out-of-date run). This
-      # probes a function that only exists in the instrumentation layer, so a
-      # green run can never again coexist with an undeployed backend.
+      # The fingerprint step above proves THIS COMMIT is live. This second probe
+      # keeps the older guarantee that the instrumentation layer is registered at
+      # all (it only ever existed in that layer), so a stripped or partially
+      # failed push cannot pass as healthy either.
       #
       # The probe expects a Convex error response — an unauthenticated call to
       # auth-protected query returns "Authentication required", which is proof
