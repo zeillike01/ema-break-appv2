@@ -225,8 +225,16 @@ async function readConfigRow(ctx: any, name: string) {
  * row held, which silently re-armed every switch it names. The cost was real:
  * the DOWN-BLOCK came back ON at 06:33Z with the operator's 06:19 flip five
  * minutes behind it, so a deliberate "gate off, record what it would have
- * refused" experiment never started — the migration is a boot-time pass, so it
- * runs again on every cold start, not once per era.
+ * refused" experiment never started. WHY IT FIRED IS STILL UNKNOWN: this pass
+ * runs on every strategy tick and every live tick, over BOTH rows, and it skips
+ * only while a row's variant equals the constant — but nothing else in the
+ * codebase writes `layer2Variant` (updateConfig patches just the keys it is
+ * handed, plus the mirror), so something left a row behind the constant and the
+ * audit could not identify it. The config-history write advertised at the end of
+ * updateConfig is a comment with no write behind it, so the provenance needed to
+ * answer this is not recorded. FILL-ONLY below protects the operator's value
+ * whatever the trigger; a reset that recreates a row would still revert
+ * everything this stamp does not name.
  *
  * A config row carries no per-key provenance, so an unconditional patch cannot
  * tell "this panel value predates the era" from "the operator chose this". The
