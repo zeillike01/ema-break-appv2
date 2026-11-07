@@ -618,11 +618,19 @@ export const getDownBlockForward = query({
     const settled = settledRows.filter((r) => typeof r.r === "number");
     const unresolved = settledRows.filter((r) => r.result === "unresolved").length;
 
-    const all = summarizeCohort(settled as any);
-    const shorts = summarizeCohort(settled.filter((r) => r.side === "SHORT") as any);
-    const longs = summarizeCohort(settled.filter((r) => r.side === "LONG") as any);
-    const confirmed = summarizeCohort(settled.filter(shortFlowConfirmed) as any);
-    const silent = summarizeCohort(settled.filter(shortFlowSilent) as any);
+    // PRE-REGISTERED BASIS (2026-11-07, corrected). `refused` is every row the
+    // GATE turned away: the cohort every number below has always described, and
+    // the only one the verdict may read. A row captured while the gate was
+    // switched off (`gate === "passed"`) is evidence about what the block COST,
+    // not a refusal it made — letting it into `all` would silently redefine the
+    // pre-registered test mid-run, which is the one thing a forward record must
+    // never do. `gatePassed` below carries that cohort as its own row.
+    const refused = settled.filter((r) => r.gate !== "passed");
+    const all = summarizeCohort(refused as any);
+    const shorts = summarizeCohort(refused.filter((r) => r.side === "SHORT") as any);
+    const longs = summarizeCohort(refused.filter((r) => r.side === "LONG") as any);
+    const confirmed = summarizeCohort(refused.filter(shortFlowConfirmed) as any);
+    const silent = summarizeCohort(refused.filter(shortFlowSilent) as any);
     // ANTI-CHASE SPLIT (2026-10-26): the aggregate hides the losers — see
     // shortAntiChaseCohort's note. Rows captured before the split existed carry
     // neither reading and land in neither cohort, so these start later than
@@ -632,13 +640,13 @@ export const getDownBlockForward = query({
     // while it was switched off. Comparing the two is the whole point of a
     // disabled experiment, and the pre-registered `all`/verdict still read only
     // what the gate did.
-    const gateRefused = summarizeCohort(settled.filter((r) => r.gate !== "passed") as unknown as ForwardRowLike[]);
+    const gateRefused = summarizeCohort(refused as unknown as ForwardRowLike[]);
     const gatePassed = summarizeCohort(settled.filter((r) => r.gate === "passed") as unknown as ForwardRowLike[]);
     const antiChaseClean = summarizeCohort(
-      settled.filter((r) => shortAntiChaseCohort(r) === "clean"),
+      refused.filter((r) => shortAntiChaseCohort(r) === "clean"),
     );
     const antiChaseExtended = summarizeCohort(
-      settled.filter((r) => shortAntiChaseCohort(r) === "extended"),
+      refused.filter((r) => shortAntiChaseCohort(r) === "extended"),
     );
 
     // FINE-TUNE CUTS (2026-10-28). Both splits are SIDE-AWARE and returned as
@@ -647,8 +655,8 @@ export const getDownBlockForward = query({
     // reading, so these totals start later than `all` — the card says so.
     const byCut = (match: (r: (typeof settled)[number]) => boolean, band: string) => ({
       band,
-      short: summarizeCohort(settled.filter((r) => r.side === "SHORT" && match(r)) as any),
-      long: summarizeCohort(settled.filter((r) => r.side === "LONG" && match(r)) as any),
+      short: summarizeCohort(refused.filter((r) => r.side === "SHORT" && match(r)) as any),
+      long: summarizeCohort(refused.filter((r) => r.side === "LONG" && match(r)) as any),
     });
     const depth = DEPTH_BANDS.map((b) =>
       byCut((r) => depthBand(r.btcRegimeRunBars) === b.label, `run ${b.label}`),
