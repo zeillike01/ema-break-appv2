@@ -759,9 +759,10 @@ const schema = defineSchema(
       advisorStochRsiDSmooth: v.optional(v.number()),
       advisorStochRsiUseD: v.optional(v.boolean()),
       // LAYER2 books (2026-09-13, layer2-v2-4h-ema75): which HTF-gate era the
-      // paper/live rows were stamped for. The one-time migration in
-      // strategyTick writes htfShortEma/htfLongEma = 75, htfTf = "4h", and
-      // re-arms both gate switches when the variant differs.
+      // paper/live rows were stamped for. When the variant differs the stamp in
+      // strategyTick FILLS htfShortEma/htfLongEma = 75, htfTf = "4h" and the
+      // gate switches, but only on keys the row does not have: a stored value
+      // (an operator's flip, above all btcRegimeDownBlock) is kept as-is.
       layer2Variant: v.optional(v.string()),
       // BTC regime side gate: block LONG while
       // BTC's 4h EMA75 slope is chop, SHORT while it is up (±0.5% over 18

@@ -220,10 +220,36 @@ async function readConfigRow(ctx: any, name: string) {
 /**
  * One-time HTF-gate era stamp for BOTH layer2 rows (paper "ema-momentum" +
  * "live"), idempotent — no-ops once layer2Variant matches LAYER2_VARIANT.
- * Writes the measured gate (4h EMA75, run-layer2-4h-ema-sweep.ts) explicitly
- * over the stored panel values and re-arms both per-side switches. Bump
- * LAYER2_VARIANT to re-stamp after a future era change.
+ *
+ * FILL-ONLY (2026-11-07). This used to PATCH the measured era over whatever the
+ * row held, which silently re-armed every switch it names. The cost was real:
+ * the DOWN-BLOCK came back ON at 06:33Z with the operator's 06:19 flip five
+ * minutes behind it, so a deliberate "gate off, record what it would have
+ * refused" experiment never started — the migration is a boot-time pass, so it
+ * runs again on every cold start, not once per era.
+ *
+ * A config row carries no per-key provenance, so an unconditional patch cannot
+ * tell "this panel value predates the era" from "the operator chose this". The
+ * stamp therefore writes only the keys the row does NOT have: an unset gate
+ * still receives the measured era value, and an explicit setting — on, off, or
+ * any threshold — always survives a deploy. The variant is still stamped, so
+ * the pass cannot re-run forever.
+ *
+ * A future era change that must OVERRIDE an operator's explicit value is an
+ * operator decision, not a migration side effect: make it in the console (the
+ * stale-gate card already reports a row that drifted from the era). Bumping
+ * LAYER2_VARIANT still fills gaps; it no longer overwrites choices.
  */
+const LAYER2_ERA_STAMP = {
+  htfShortEma: 75,
+  htfLongEma: 75,
+  htfTf: "4h",
+  htfGateShort: true,
+  htfGateLong: true,
+  btcRegimeEnabled: true,
+  btcRegimeDownBlock: true,
+} as const;
+
 export const ensureLayer2GateMigration = mutation({
   args: {},
   handler: async (ctx): Promise<string[]> => {
@@ -231,19 +257,32 @@ export const ensureLayer2GateMigration = mutation({
     for (const name of ["ema-momentum", "live"] as const) {
       const row = await readConfigRow(ctx, name);
       if (!row || (row as any).layer2Variant === LAYER2_VARIANT) continue;
-      await ctx.db.patch(row._id, {
-        htfShortEma: 75,
-        htfLongEma: 75,
-        htfTf: "4h",
-        htfGateShort: true,
-        htfGateLong: true,
-        btcRegimeEnabled: true,
-        btcRegimeDownBlock: true,
-        layer2Variant: LAYER2_VARIANT,
-        updatedAt: Date.now(),
-        updatedBy: "layer2-v4-downblock-migration",
-      } as any);
-      notes.push(`config[${name}]: HTF gate 4h EMA75 kept · BTC-regime side gate ON · DOWN-BLOCK ON · long-slope min ON (paper exp) [${LAYER2_VARIANT}]`);
+      const patch: Record<string, any> = { layer2Variant: LAYER2_VARIANT };
+      const filled: string[] = [];
+      const kept: string[] = [];
+      for (const [key, value] of Object.entries(LAYER2_ERA_STAMP)) {
+        const stored = (row as any)[key];
+        if (stored === undefined || stored === null) {
+          patch[key] = value;
+          filled.push(`${key}=${String(value)}`);
+        } else if (stored !== value) {
+          // Operator's own setting (or a newer era already in force here).
+          // Left exactly as found — see FILL-ONLY above.
+          kept.push(`${key}=${String(stored)}`);
+        }
+      }
+      // Nothing to fill: write ONLY the variant, so the operator's updatedAt /
+      // updatedBy survive and the card keeps crediting them, not the migration.
+      if (filled.length > 0) {
+        patch.updatedAt = Date.now();
+        patch.updatedBy = "layer2-v4-downblock-migration";
+      }
+      await ctx.db.patch(row._id, patch as any);
+      notes.push(
+        `config[${name}]: era [${LAYER2_VARIANT}] stamped · filled ${
+          filled.length ? filled.join(" · ") : "no gaps"
+        }${kept.length ? ` · kept ${kept.join(" · ")}` : ""}`,
+      );
     }
     return notes;
   },
@@ -2826,10 +2865,11 @@ export const strategyTickRun = internalAction({
     // per variant bump). The user request wired the 4H timeframe on 09-13;
     // the era sweep then fixed the PERIOD at 75. The paper row's explicit
     // 15/30 and the live row's explicit 25/25 would otherwise win the
-    // default-merge forever, so the stamp writes 75/75 explicitly — and
-    // re-arms the gate switches (paper's had drifted OFF pre-request).
+    // default-merge forever, so the stamp fills 75/75 where the row carries no
+    // value. FILL-ONLY since 2026-11-07: a switch the operator flipped — the
+    // DOWN-BLOCK, in practice — is never overwritten by this pass.
     // Mutations can't run inside an action, so the stamp lives in its own
-    // idempotent mutation below and is invoked here + by liveTick.
+    // idempotent mutation above and is invoked here + by liveTick.
     for (const note of await ctx.runMutation(api.strategyEngine.ensureLayer2GateMigration, {})) {
       results.push(note);
     }
