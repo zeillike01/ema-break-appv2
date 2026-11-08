@@ -26,14 +26,88 @@ jobs:
     name: Typecheck + tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Keep this in step with deploy-convex.yml so PRs restore the cache that
+      # main-branch deploys seed.
+      BUN_VERSION: "1.4.4"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+      # Not used by the gates themselves, but the npm fallback below needs npm.
+      - name: Set up Node
+        uses: actions/setup-node@v4
         with:
-          bun-version: latest
+          node-version: 22
+
+      # Same reasoning as deploy-convex.yml: this used to be oven-sh/setup-bun
+      # with `bun-version: latest`, which downloads from the Bun release CDN on
+      # every run and retries only twice — on 2026-11-08 that path answered 504
+      # often enough to kill runs before any check executed. Pin the version,
+      # cache the binary so a hit never touches the network, retry the download,
+      # and fall back to the npm registry copy so two CDNs must fail first.
+      - name: Restore Bun from cache
+        id: bun-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/bin
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Set up Bun
+        if: steps.bun-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=x64 ;;
+            aarch64|arm64) arch=aarch64 ;;
+            *) echo "::error title=Unsupported runner architecture::Bun has no build for $(uname -m)"; exit 1 ;;
+          esac
+          target="bun-$(uname -s | tr '[:upper:]' '[:lower:]')-${arch}"
+
+          bin=""
+          url="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${target}.zip"
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 \
+                 --connect-timeout 20 --max-time 300 \
+                 -o "$RUNNER_TEMP/bun.zip" "$url"; then
+              unzip -o -q "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP/bun"
+              bin=$(find "$RUNNER_TEMP/bun" -maxdepth 2 -type f -name bun -print -quit)
+              if [ -n "$bin" ]; then
+                break
+              fi
+              echo "$url unpacked without a bun binary"
+            fi
+            echo "bun download failed (attempt $attempt) — retrying"
+            sleep 10
+          done
+
+          # Same binary, different CDN: npm publishes the per-platform builds as
+          # @oven/bun-<os>-<arch>, with the executable at package/bin/bun.
+          if [ -z "$bin" ]; then
+            echo "release CDN still failing; falling back to the npm registry copy of bun ${BUN_VERSION}"
+            npm pack "@oven/${target}@${BUN_VERSION}" --pack-destination "$RUNNER_TEMP" >/dev/null 2>&1 || true
+            tgz=$(find "$RUNNER_TEMP" -maxdepth 1 -name '*.tgz' -print -quit)
+            if [ -n "$tgz" ]; then
+              mkdir -p "$RUNNER_TEMP/npm-bun"
+              tar -xzf "$tgz" -C "$RUNNER_TEMP/npm-bun"
+              bin=$(find "$RUNNER_TEMP/npm-bun" -maxdepth 3 -type f -name bun -print -quit)
+            fi
+          fi
+
+          if [ -z "$bin" ]; then
+            echo "::error title=Bun download failed::neither the Bun release CDN nor the npm registry served bun ${BUN_VERSION} for ${target} — these checks did not run."
+            exit 1
+          fi
+
+          mkdir -p "$HOME/.bun/bin"
+          install -m 0755 "$bin" "$HOME/.bun/bin/bun"
+
+      # Runs on both paths: the step above only populates the cache miss, and
+      # GITHUB_PATH edits apply to later steps, so verify the binary here.
+      - name: Add Bun to PATH
+        run: |
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          "$HOME/.bun/bin/bun" --version
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
