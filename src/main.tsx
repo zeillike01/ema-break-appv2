@@ -82,13 +82,13 @@ class RootErrorBoundary extends React.Component<
 }
 
 // The Convex backend runs on the project's managed deployment
-// (hidden-spaniel-159). The browser client must talk to this deployment and
+// (basic-peccary-600). The browser client must talk to this deployment and
 // must stay in sync with the CLI/project target. Pinned deliberately —
 // VITE_CONVEX_URL is NOT consulted because it can silently point at a stale
 // deployment. If the managed deployment changes, update this constant together
 // with the CLI/project config.
 const convex = new ConvexReactClient(
-  "https://hidden-spaniel-159.ap-southeast-2.convex.cloud",
+  "https://basic-peccary-600.ap-southeast-2.convex.cloud",
 );
 
 

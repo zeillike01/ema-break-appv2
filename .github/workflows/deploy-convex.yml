@@ -1,10 +1,10 @@
-# Deploys the Convex backend to the live "hidden-spaniel-159" deployment on every
+# Deploys the Convex backend to the live "basic-peccary-600" deployment on every
 # push to main. Freebuff hosting only builds the frontend; this workflow is
 # what pushes functions/schema to the Convex deployment the app talks to.
 #
 # One-time setup:
 #   1. Open the Convex dashboard for the project containing the deployment
-#      behind https://hidden-spaniel-159.ap-southeast-2.convex.cloud
+#      behind https://basic-peccary-600.ap-southeast-2.convex.cloud
 #   2. Open THAT deployment's page -> Settings -> Deploy keys ->
 #      Generate a deploy key
 #   3. Grant it (at least) the "deployment:deploy" permission
@@ -13,7 +13,7 @@
 #
 # Until the secret exists, this workflow fails fast with a message saying so.
 # It also fails fast if the secret's key targets some other deployment than
-# hidden-spaniel-159, so a wrong key can't look like a successful deploy.
+# basic-peccary-600, so a wrong key can't look like a successful deploy.
 # Use "Run workflow" (workflow_dispatch) to deploy on demand, e.g. right
 # after adding the secret instead of waiting for the next push.
 
@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Push functions to hidden-spaniel-159
+    name: Push functions to basic-peccary-600
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -54,17 +54,17 @@ jobs:
       - name: Validate CONVEX_DEPLOY_KEY secret
         run: |
           if [ -z "$CONVEX_DEPLOY_KEY" ]; then
-            echo "::error title=Missing CONVEX_DEPLOY_KEY secret::Create a deploy key for the 'hidden-spaniel-159' Convex deployment and add it as a repository secret named CONVEX_DEPLOY_KEY (Settings -> Secrets and variables -> Actions)."
+            echo "::error title=Missing CONVEX_DEPLOY_KEY secret::Create a deploy key for the 'basic-peccary-600' Convex deployment and add it as a repository secret named CONVEX_DEPLOY_KEY (Settings -> Secrets and variables -> Actions)."
             exit 1
           fi
-          target="${CONVEX_DEPLOY_KEY%%|*}"   # e.g. "dev:hidden-spaniel-159"
-          target="${target##*:}"              # e.g. "hidden-spaniel-159"
+          target="${CONVEX_DEPLOY_KEY%%|*}"   # e.g. "dev:basic-peccary-600"
+          target="${target##*:}"              # e.g. "basic-peccary-600"
           target="$(printf '%s' "$target" | tr -d '[:space:]')"
-          if [ "$target" != "hidden-spaniel-159" ]; then
-            echo "::error title=Deploy key targets the wrong deployment::The CONVEX_DEPLOY_KEY secret targets '$target', but this workflow must push to 'hidden-spaniel-159'. Generate the key on that deployment's page (Settings -> Deploy keys) with the deployment:deploy permission."
+          if [ "$target" != "basic-peccary-600" ]; then
+            echo "::error title=Deploy key targets the wrong deployment::The CONVEX_DEPLOY_KEY secret targets '$target', but this workflow must push to 'basic-peccary-600'. Generate the key on that deployment's page (Settings -> Deploy keys) with the deployment:deploy permission."
             exit 1
           fi
-          echo "CONVEX_DEPLOY_KEY targets hidden-spaniel-159."
+          echo "CONVEX_DEPLOY_KEY targets basic-peccary-600."
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
 
@@ -91,7 +91,7 @@ jobs:
           set -euo pipefail
           expected=$(bun -e 'import { deployFingerprint } from "./src/lib/deploy-fingerprint"; console.log(deployFingerprint())')
           echo "this commit (expected): $expected"
-          url="https://hidden-spaniel-159.ap-southeast-2.convex.cloud/api/query"
+          url="https://basic-peccary-600.ap-southeast-2.convex.cloud/api/query"
           body=""
           for attempt in 1 2 3; do
             # A transient TLS reset must not read as "not deployed".
@@ -109,10 +109,10 @@ jobs:
           read -r actual pairs <<< "$(printf '%s' "$body" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);if(j.status!=="success"){console.error(s.slice(0,400));process.exit(1)}const v=j.value||{};process.stdout.write(`${v.fingerprint||""} ${v.pairs==null?"?":v.pairs}`)})')"
           echo "deployed (actual):     $actual  ($pairs tracked pairs)"
           if [ "$actual" != "$expected" ]; then
-            echo "::error title=Deploy did not take effect::the deployment reports fingerprint '$actual' ($pairs pairs) but this commit computes '$expected'. The push did not land on hidden-spaniel-159, or it was skipped."
+            echo "::error title=Deploy did not take effect::the deployment reports fingerprint '$actual' ($pairs pairs) but this commit computes '$expected'. The push did not land on basic-peccary-600, or it was skipped."
             exit 1
           fi
-          echo "Verified: hidden-spaniel-159 is running this commit's code (fingerprint $expected, $pairs tracked pairs)."
+          echo "Verified: basic-peccary-600 is running this commit's code (fingerprint $expected, $pairs tracked pairs)."
 
       # The fingerprint step above proves THIS COMMIT is live. This second probe
       # keeps the older guarantee that the instrumentation layer is registered at
@@ -125,7 +125,7 @@ jobs:
       - name: Assert the deploy actually took effect
         run: |
           set -u
-          url="https://hidden-spaniel-159.ap-southeast-2.convex.cloud/api/query"
+          url="https://basic-peccary-600.ap-southeast-2.convex.cloud/api/query"
           # Only PUBLIC functions are callable here. `internalQuery` /
           # `internalMutation` are deliberately not exposed on the HTTP API.
           for fn in executionRecord:recentExecRecords; do
@@ -151,4 +151,4 @@ jobs:
             esac
             echo "$fn -> registered"
           done
-          echo "Verified: the execution-record function is live on hidden-spaniel-159."
+          echo "Verified: the execution-record function is live on basic-peccary-600."

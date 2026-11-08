@@ -172,8 +172,12 @@
  * — the note at that registration says "it is on", which stopped being true.
  *
  * ── CRON GATE ──
- * Paper + live engines run on the single managed deployment (tacit-cow-15),
- * which has CRONS_ENABLED=1. The gate registers crons ONLY where
+ * Paper + live engines run on exactly ONE deployment, and this gate is what
+ * enforces it. Since the 2026-11-08 migration that is basic-peccary-600
+ * (CRONS_ENABLED=1); the previous deployment (hidden-spaniel-159) was left with
+ * CRONS_ENABLED=0 so its crons stay unregistered. The flag is read at module
+ * load, so changing it only takes effect on the next deploy — setting the env
+ * var alone rewrites nothing. The gate registers crons ONLY where
  * CRONS_ENABLED == "1", so a stale deployment that happens to receive a push
  * can't run its own engine in parallel.
  */
