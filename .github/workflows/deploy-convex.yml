@@ -37,6 +37,9 @@ jobs:
     name: Push functions to basic-peccary-600
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Bump this line only; the cache key and download URL both follow it.
+      BUN_VERSION: "1.4.4"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -46,10 +49,79 @@ jobs:
         with:
           node-version: 22
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+      # Bun used to come from oven-sh/setup-bun with `bun-version: latest`: every
+      # run downloaded from the Bun release CDN and retried only twice. On
+      # 2026-11-08 that path answered 504 on four of six attempts and killed those
+      # runs before any deploy step started, so a red deploy sometimes meant
+      # "GitHub's CDN hiccuped", not "this commit broke".
+      #
+      # So: pin the version and cache the unpacked binary, and a cache hit never
+      # touches the network. On a miss the release zip is fetched with curl's
+      # retries plus an outer loop, and if that CDN is still unhappy the same
+      # binary comes from the npm registry instead. Two different hosts, so one
+      # CDN's outage cannot block a deploy.
+      - name: Restore Bun from cache
+        id: bun-cache
+        uses: actions/cache@v4
         with:
-          bun-version: latest
+          path: ~/.bun/bin
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Set up Bun
+        if: steps.bun-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=x64 ;;
+            aarch64|arm64) arch=aarch64 ;;
+            *) echo "::error title=Unsupported runner architecture::Bun has no build for $(uname -m)"; exit 1 ;;
+          esac
+          target="bun-$(uname -s | tr '[:upper:]' '[:lower:]')-${arch}"
+
+          bin=""
+          url="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${target}.zip"
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 \
+                 --connect-timeout 20 --max-time 300 \
+                 -o "$RUNNER_TEMP/bun.zip" "$url"; then
+              unzip -o -q "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP/bun"
+              bin=$(find "$RUNNER_TEMP/bun" -maxdepth 2 -type f -name bun -print -quit)
+              if [ -n "$bin" ]; then
+                break
+              fi
+              echo "$url unpacked without a bun binary"
+            fi
+            echo "bun download failed (attempt $attempt) — retrying"
+            sleep 10
+          done
+
+          # Same binary, different CDN: npm publishes the per-platform builds as
+          # @oven/bun-<os>-<arch>, with the executable at package/bin/bun.
+          if [ -z "$bin" ]; then
+            echo "release CDN still failing; falling back to the npm registry copy of bun ${BUN_VERSION}"
+            npm pack "@oven/${target}@${BUN_VERSION}" --pack-destination "$RUNNER_TEMP" >/dev/null 2>&1 || true
+            tgz=$(find "$RUNNER_TEMP" -maxdepth 1 -name '*.tgz' -print -quit)
+            if [ -n "$tgz" ]; then
+              mkdir -p "$RUNNER_TEMP/npm-bun"
+              tar -xzf "$tgz" -C "$RUNNER_TEMP/npm-bun"
+              bin=$(find "$RUNNER_TEMP/npm-bun" -maxdepth 3 -type f -name bun -print -quit)
+            fi
+          fi
+
+          if [ -z "$bin" ]; then
+            echo "::error title=Bun download failed::neither the Bun release CDN nor the npm registry served bun ${BUN_VERSION} for ${target} — this commit was not tested."
+            exit 1
+          fi
+
+          mkdir -p "$HOME/.bun/bin"
+          install -m 0755 "$bin" "$HOME/.bun/bin/bun"
+
+      # Runs on both paths: the step above only populates the cache miss, and
+      # GITHUB_PATH edits apply to later steps, so verify the binary here.
+      - name: Add Bun to PATH
+        run: |
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          "$HOME/.bun/bin/bun" --version
 
       - name: Validate CONVEX_DEPLOY_KEY secret
         run: |
