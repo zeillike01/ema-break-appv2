@@ -14,7 +14,7 @@
  * WHAT IT REPORTS, in the order the decision actually goes:
  *   1. STATE   — armed or not, balance, open positions, sizing, breaker.
  *   2. REGIME  — BTC's 4h position vs its EMA 75, and which SIDE that permits.
- *                With btcRegimeDownBlock on, one side is closed for the whole
+ *                With btcRegimeDownBlock on, both sides are closed for the whole
  *                universe; that is a gate, not an opinion.
  *   3. TAPE    — how extended the universe is above its own 4h EMA 75. The 4H
  *                filter stops SELECTING when everything has run: it is
@@ -118,10 +118,20 @@ console.log("\n── 2 · REGIME (which side is even permitted) ──");
 console.log(
   `  BTC 4h regime         ${regime.regime} (slope ${f1(regime.slopePct ?? 0)}%) · price ${btcPx} vs 4h EMA75 ${regime.ema?.toFixed(0)} = ${btcDist >= 0 ? "+" : ""}${f1(btcDist)}%`,
 );
-const longsOnly = regime.regime === "up" && liveCfg.btcRegimeDownBlock !== false;
-console.log(
-  `  side gate             ${longsOnly ? "LONG ONLY — every SHORT is blocked by btcRegimeDownBlock" : regime.regime === "down" ? "SHORT ONLY — every LONG is blocked" : "both sides permitted"}`,
-);
+const downBlockOn = liveCfg.btcRegimeDownBlock === true;
+const downBlocked = regime.regime === "down" && downBlockOn;
+const longsOnly = regime.regime === "up";
+const shortsOnly = regime.regime === "chop";
+const sideGate = downBlocked
+  ? "BOTH SIDES blocked — btcRegimeDownBlock"
+  : regime.regime === "down"
+    ? "both sides permitted — down-block OFF (opt-in)"
+    : longsOnly
+      ? "LONG ONLY — every SHORT is blocked by the BTC regime gate"
+      : shortsOnly
+        ? "SHORT ONLY — every LONG is blocked by the BTC regime gate"
+        : "both sides permitted — no side gate";
+console.log(`  side gate             ${sideGate}`);
 console.log(`  advisor               vetoes ${advisor.vetoLong}/32 longs · ${advisor.vetoShort}/32 shorts · snapshot ${fmtAge(advisor.timestamp)}`);
 console.log(`  config sides          allowLong=${liveCfg.allowLong} allowShort=${liveCfg.allowShort}`);
 
@@ -181,11 +191,17 @@ console.log(
 );
 
 // ── READ ─────────────────────────────────────────────────────────────────────
-const enterable = longsOnly ? eligibleLong : [...eligibleLong, ...eligibleShort];
+const enterable = downBlocked
+  ? []
+  : longsOnly
+    ? eligibleLong
+    : shortsOnly
+      ? eligibleShort
+      : [...eligibleLong, ...eligibleShort];
 console.log("\n" + "─".repeat(78));
 console.log(
   `READ: ${enterable.length} of ${tradable.length} tradable pairs clear BOTH gates ` +
-    `(${longsOnly ? "long side only" : "both sides"})${enterable.length ? ` — ${enterable.join(", ")}` : ""}`,
+    `(${downBlocked ? "down-block ON — no side" : longsOnly ? "long side only" : shortsOnly ? "short side only" : "both sides"})${enterable.length ? ` — ${enterable.join(", ")}` : ""}`,
 );
 if (enterable.length === 0) {
   console.log("      Nothing is enterable right now: a quiet book here is the gates working, not a fault.");

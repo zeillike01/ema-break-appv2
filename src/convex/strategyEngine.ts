@@ -255,7 +255,9 @@ const LAYER2_ERA_STAMP = {
   htfGateShort: true,
   htfGateLong: true,
   btcRegimeEnabled: true,
-  btcRegimeDownBlock: true,
+  // DOWN-BLOCK deliberately absent (2026-11-10): it is an operator-only
+  // experiment switch. An absent/reset row must resolve OFF, and no era stamp
+  // may arm it; only the confirmed switch on its card writes true.
 } as const;
 
 export const ensureLayer2GateMigration = mutation({
@@ -1372,6 +1374,8 @@ export const updateConfig = mutation({
     btcRegimeEnabled: v.optional(v.boolean()),
     // DOWN-BLOCK (2026-09-14, layer2-v4): additionally block BOTH sides in
     // regime "down" (layer2-only — the proxy's best cohort lives in down).
+    // OPT-IN (2026-11-10): unset resolves OFF; only the confirmed card switch
+    // writes true.
     btcRegimeDownBlock: v.optional(v.boolean()),
     // LONG-SLOPE MIN (2026-09-16, PAPER-ONLY quality experiment): LONG also
     // requires BTC's 4h EMA75 slope ≥ this % (0/undefined = off, fail-open).

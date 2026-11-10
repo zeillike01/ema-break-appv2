@@ -954,10 +954,10 @@ export function DownBlockForwardCard() {
   const [armed, setArmed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Absent config (still loading, or no row at all) reads as ON: that is the
-  // shipped default, and the button must never claim the gate is off because a
-  // query had not landed yet.
-  const gateOn = cfg?.btcRegimeDownBlock !== false;
+  // Absent config reads as OFF: the gate is opt-in, so a loading query (or a
+  // row that lost the field) must never claim the block is armed. Only an
+  // explicit stored true — written by the confirmed switch below — shows ON.
+  const gateOn = cfg?.btcRegimeDownBlock === true;
 
   const confirm = async () => {
     setSaving(true);

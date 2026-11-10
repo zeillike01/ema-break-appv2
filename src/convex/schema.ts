@@ -770,6 +770,8 @@ const schema = defineSchema(
       btcRegimeEnabled: v.optional(v.boolean()),
       // DOWN-BLOCK (2026-09-14, layer2-v4, layer2 rows only): also block
       // BOTH sides while regime is "down" (grind-fix lab cohort −137.2R).
+      // OPT-IN (2026-11-10): only an explicit stored true arms it; unset
+      // resolves OFF. The card's confirmed switch is the only UI writer.
       btcRegimeDownBlock: v.optional(v.boolean()),
       // 4H CHOPPINESS GATE (2026-09-22, layer2 paper + live rows, SHIPS OFF):
       // block BOTH sides while the pair's own 4H Kaufman Efficiency Ratio

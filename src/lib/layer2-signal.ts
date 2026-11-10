@@ -117,6 +117,9 @@ export interface StrategyConfig {
   // explicit allowlist, so the stored row was silently discarded and the
   // down-block never fired on either book even though the
   // "layer2-v4-downblock" migration had stamped `btcRegimeDownBlock: true`.
+  // 2026-11-10: the down-block is OPT-IN. Only an explicit stored true arms
+  // it; an unset, reset or newly created row resolves OFF. The confirmed
+  // switch on its card is the only UI writer — no migration/default re-arms it.
   btcRegimeEnabled: boolean;
   btcRegimeDownBlock: boolean;
   btcRegimeLongSlopeMin: number;
@@ -648,14 +651,17 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   noEmaTerm: false,
   stVeto: "off",
   shortTrendGate: true,
-  // BTC regime gate (2026-10-31): armed by default. The regime verdict has
-  // shipped ON since layer2-v3 and the DOWN-BLOCK has been stamped true on both
-  // layer-2 rows since layer2-v4, but THIS literal is the object the engines
-  // receive — omitting the fields silently disarmed the veto for seven weeks.
-  // Only an explicit stored false disarms; a row that predates the field
-  // resolves to the shipped posture (armed) instead of bypassing the veto.
+  // BTC regime side gate (2026-10-31): armed by default. The regime verdict
+  // has shipped ON since layer2-v3, and omitting the field from this literal
+  // silently disarmed it for seven weeks. Only an explicit stored false
+  // disarms; a row that predates the field gets the shipped posture (armed).
   btcRegimeEnabled: true,
-  btcRegimeDownBlock: true,
+  // DOWN-BLOCK is OPT-IN (2026-11-10). It was stamped ON since layer2-v4, and
+  // that fail-safe default (plus the era stamp's fill) re-armed it whenever a
+  // row lost the field — including during the operator's gate-off experiment.
+  // A fresh/reset/unset row must resolve OFF; only an explicit stored true,
+  // written by the confirmed switch on its card, arms it.
+  btcRegimeDownBlock: false,
   btcRegimeLongSlopeMin: 0,
   shortTakeProfitPct: null, // null = shorts use takeProfitPct (2R); live set to 2.25 (1.5R) 2026-09-09
   // R-lock trailing exit (2026-09-20): start 1.5R, 0.25R ratchet, 8R full
@@ -737,11 +743,13 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     // unrecognised resolves to the measured default like everywhere else.
     htfTf: c.htfTf === "1h" ? "1h" : "4h",
     // BTC regime knobs: the allowlist must carry all three, or the engines
-    // silently lose the DOWN-BLOCK and the long-slope floor. An explicit
-    // stored false disarms; undefined resolves to the shipped posture (armed),
-    // so a row predating the field cannot bypass the veto by omission.
+    // silently lose the DOWN-BLOCK and the long-slope floor. The side gate is
+    // fail-safe ON (an explicit stored false disarms), but the DOWN-BLOCK is
+    // opt-in: ONLY an explicit stored true arms it. Undefined — a fresh row, a
+    // reset, or a row that predates the field — must resolve OFF; otherwise a
+    // config reset silently re-arms the experiment.
     btcRegimeEnabled: c.btcRegimeEnabled !== false,
-    btcRegimeDownBlock: c.btcRegimeDownBlock !== false,
+    btcRegimeDownBlock: c.btcRegimeDownBlock === true,
     btcRegimeLongSlopeMin:
       c.btcRegimeLongSlopeMin ?? DEFAULT_CONFIG.btcRegimeLongSlopeMin,
     chopGateEnabled: c.chopGateEnabled ?? DEFAULT_CONFIG.chopGateEnabled,

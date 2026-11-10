@@ -11,6 +11,9 @@ import { DEFAULT_CONFIG, resolveConfig, resolvePaperConfig } from "../layer2-sig
  * These tests fail if either flag is dropped from the resolver again, which is
  * the only thing that kept the veto invisible: a short-circuited `&&` emits no
  * rejection, no error and no log row.
+ *
+ * The side gate stays fail-safe ON; the DOWN-BLOCK is operator opt-in, so an
+ * unset row must resolve OFF (2026-11-10).
  */
 describe("BTC regime gates survive config resolution", () => {
   it("carries the stored down-block and regime switches", () => {
@@ -31,10 +34,10 @@ describe("BTC regime gates survive config resolution", () => {
     expect(cfg.btcRegimeDownBlock).toBe(false);
   });
 
-  it("arms the down-block for rows that predate the field", () => {
+  it("leaves the down-block OFF for a row that predates or unset the field", () => {
     const cfg = resolveConfig({});
     expect(cfg.btcRegimeEnabled).toBe(true);
-    expect(cfg.btcRegimeDownBlock).toBe(true);
+    expect(cfg.btcRegimeDownBlock).toBe(false);
   });
 
   it("resolvePaperConfig (paper book) carries the same flags", () => {

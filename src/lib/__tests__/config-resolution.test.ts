@@ -22,10 +22,10 @@ describe("resolveConfig — BTC regime knobs", () => {
     expect(resolveConfig({ btcRegimeEnabled: false }).btcRegimeEnabled).toBe(false);
   });
 
-  it("defaults: side gate on, down-block on, long-slope floor off", () => {
+  it("defaults: side gate on, down-block OFF (opt-in), long-slope floor off", () => {
     const cfg = resolveConfig(null);
     expect(cfg.btcRegimeEnabled).toBe(true);
-    expect(cfg.btcRegimeDownBlock).toBe(true);
+    expect(cfg.btcRegimeDownBlock).toBe(false);
     expect(cfg.btcRegimeLongSlopeMin).toBe(0);
   });
 
