@@ -202,14 +202,13 @@ export interface StrategyConfig {
   rsiPullbackLongMax: number;
   rsiPullbackShortMin: number;
   rsiPullbackShortMax: number;
-  // CIRCUIT BREAKER (2026-09-08, paper only): pause new entries while the
-  // book's recent results degrade — rolling WR over the last 20 closes below
-  // breakerMinWr, or realized loss today exceeding breakerMaxDailyLossPct of
-  // the balance. Pure logic lives in src/lib/circuit-breaker.ts and is
-  // enforced only in strategyEngine.strategyTick; live ignores these fields.
+  // LEGACY PAPER-BREAKER FIELDS (removed 2026-11-11): the paper book is a
+  // data-collection book and never pauses entries. These fields remain in the
+  // resolved shape so old rows/labs can still be read, but no engine tick
+  // reads them and there is no UI switch for them. Do not re-wire.
   breakerEnabled: boolean;
-  breakerMinWr: number;           // 0-1, default 0.30
-  breakerMaxDailyLossPct: number; // 0-1, default 0.05
+  breakerMinWr: number;
+  breakerMaxDailyLossPct: number;
   // LIVE CIRCUIT BREAKER (2026-09-10, manual re-arm 2026-10-22): N
   // consecutive losses DISARM live entries until an operator re-arms
   // (liveBreakerManualReArm, default true). The legacy timed cooldown
@@ -561,10 +560,9 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   rsiPullbackLongMax: 75,
   rsiPullbackShortMin: 30,
   rsiPullbackShortMax: 60,
-  // Circuit breaker defaults (paper-only enforcement): WR20 floor 30% (the
-  // breakeven WR for the ~1R loss / ~2R win profile) and a 5%-of-balance
-  // daily-loss cap. Both were breached hard during the Sep 7-8 chop.
-  breakerEnabled: true,
+  // LEGACY paper-breaker defaults (removed 2026-11-11). Kept only so old
+  // config rows resolve deterministically; the paper tick never reads them.
+  breakerEnabled: false,
   breakerMinWr: 0.3,
   breakerMaxDailyLossPct: 0.05,
   // Live breaker defaults (2026-10-22 user spec): 6 consecutive losses →
@@ -782,6 +780,7 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     rsiPullbackLongMax: c.rsiPullbackLongMax ?? DEFAULT_CONFIG.rsiPullbackLongMax,
     rsiPullbackShortMin: c.rsiPullbackShortMin ?? DEFAULT_CONFIG.rsiPullbackShortMin,
     rsiPullbackShortMax: c.rsiPullbackShortMax ?? DEFAULT_CONFIG.rsiPullbackShortMax,
+    // Legacy no-op fields: retained for old rows/labs; no engine reads them.
     breakerEnabled: c.breakerEnabled ?? DEFAULT_CONFIG.breakerEnabled,
     breakerMinWr: c.breakerMinWr ?? DEFAULT_CONFIG.breakerMinWr,
     breakerMaxDailyLossPct: c.breakerMaxDailyLossPct ?? DEFAULT_CONFIG.breakerMaxDailyLossPct,

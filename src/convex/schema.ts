@@ -615,9 +615,9 @@ const schema = defineSchema(
       fundingWeight: v.number(), // max funding rate score (default 2)
       fundingMode: v.optional(v.string()), // "bonus" (live default), "strict", or "off" (paper, 2026-09-08)
       fundingBonusThreshold: v.optional(v.number()), // meaningful rate threshold, decimal
-      // Circuit breaker (paper only, 2026-09-08): pause entries on low
-      // rolling WR (breakerMinWr over last 20 closes) or heavy daily loss
-      // (breakerMaxDailyLossPct of balance). Defaults merged in resolveConfig.
+      // LEGACY paper-breaker fields (removed 2026-11-11): the paper book is a
+      // data-collection book and never pauses entries. Retained for old rows;
+      // no tick reads them. The LIVE breaker uses liveBreaker* below.
       breakerEnabled: v.optional(v.boolean()),
       breakerMinWr: v.optional(v.number()),
       breakerMaxDailyLossPct: v.optional(v.number()),

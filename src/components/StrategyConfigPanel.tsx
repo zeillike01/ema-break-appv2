@@ -85,7 +85,7 @@ interface FieldDef {
   min?: number;
   max?: number;
   step?: number;
-  group: "EMA" | "Scoring" | "Risk" | "Filters" | "Breaker" | "Advisor";
+  group: "EMA" | "Scoring" | "Risk" | "Filters" | "Priority" | "Advisor";
   suffix?: string;
   // Optional numeric override: blank input is allowed and saves as null
   // (backend falls back to the shared value). Only for fields the engine
@@ -98,7 +98,7 @@ const GROUPS: Record<FieldDef["group"], { icon: typeof Gauge; blurb: string }> =
   Scoring: { icon: SlidersHorizontal, blurb: "Min score + conviction gap, and order-flow weights" },
   Risk: { icon: ShieldAlert, blurb: "SL / TP distance, the R-lock trailing exit, and the fee model" },
   Filters: { icon: Filter, blurb: "Liquidity & volatility gates that block entries" },
-  Breaker: { icon: CircuitBoard, blurb: "Pause entries while recent results degrade (paper only)" },
+  Priority: { icon: CircuitBoard, blurb: "Coin priority ranking for the LIVE scan" },
   Advisor: { icon: Radar, blurb: "4H divergence & volume-exhaustion veto layer" },
 };
 
@@ -181,14 +181,11 @@ const FIELDS: FieldDef[] = [
   // EMA-stretch veto (2026-09-09, both books): 0 = off. Blocks a side when
   // price is more than this % from the fast EMA on the closed signal candle.
   { key: "maxEmaStretchPct", label: "Max EMA stretch (0 = off)", type: "number", min: 0, max: 5, step: 0.1, group: "Filters", suffix: "%" },
-  // Circuit breaker (2026-09-08, paper only): WR20 floor is 0.30 = 30%.
-  { key: "breakerMinWr", label: "Min win rate (20 closes)", type: "number", min: 0, max: 0.6, step: 0.01, group: "Breaker" },
-  { key: "breakerMaxDailyLossPct", label: "Max daily loss (of balance)", type: "number", min: 0, max: 0.2, step: 0.01, group: "Breaker" },
   // COIN PRIORITY (2026-10-21): the 14-day per-coin record that orders the LIVE
   // scan (profitable coins first). These are the two knobs the ranking reads;
   // the daily refresh and the 14-day retention follow the lookback.
-  { key: "coinPriorityLookbackDays", label: "Coin rank · lookback (days)", type: "number", min: 1, max: 90, step: 1, group: "Breaker", suffix: "d" },
-  { key: "coinPriorityMinTrades", label: "Coin rank · min closes", type: "number", min: 1, max: 100, step: 1, group: "Breaker" },
+  { key: "coinPriorityLookbackDays", label: "Coin rank · lookback (days)", type: "number", min: 1, max: 90, step: 1, group: "Priority", suffix: "d" },
+  { key: "coinPriorityMinTrades", label: "Coin rank · min closes", type: "number", min: 1, max: 100, step: 1, group: "Priority" },
   // HTF advisor (2026-09-08): confluence threshold + divergence/exhaustion
   // tuning. Shared threshold is the fallback; per-side overrides win when
   // set (SHORT=1 = any flagged short loses — replay-validated 0% WR).
@@ -394,9 +391,6 @@ export function StrategyConfigPanel() {
   const [shortTrendGate, setShortTrendGate] = useState(true);
   const [trendSaving, setTrendSaving] = useState(false);
   const [trendFlash, setTrendFlash] = useState<string | null>(null);
-  // Circuit breaker (paper only, 2026-09-08): toggle + live trip state.
-  const [breakerEnabled, setBreakerEnabled] = useState(true);
-  const breakerState = useQuery(api.strategyEngine.getBreakerState);
   // LIVE circuit breaker (2026-09-10): loss-streak cooldown state comes from
   // the liveAccount doc the useQuery below already subscribes to.
   const [liveBreakerEnabled, setLiveBreakerEnabled] = useState(true);
@@ -509,7 +503,6 @@ export function StrategyConfigPanel() {
     setH4PullbackDeadBlock((config as any).h4PullbackDeadBlock !== false);
     setLongTrendGate((config as any).longTrendGate !== false);
     setShortTrendGate((config as any).shortTrendGate !== false);
-    setBreakerEnabled((config as any).breakerEnabled !== false);
     setLiveBreakerEnabled((config as any).liveBreakerEnabled !== false);
     setChaseGuardEnabled((config as any).chaseGuardEnabled === true);
     setChopGateEnabled((config as any).chopGateEnabled === true);
@@ -592,21 +585,6 @@ export function StrategyConfigPanel() {
       // revert optimistic state on failure and make the failure visible
       if (side === "LONG") setAllowLong(!next);
       else setAllowShort(!next);
-      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
-    } finally {
-      setSessionSaving(false);
-    }
-  };
-
-  const toggleBreaker = async () => {
-    const next = !breakerEnabled;
-    setBreakerEnabled(next);
-    setSessionSaving(true);
-    try {
-      await updateConfig({ book, breakerEnabled: next } as any);
-      setSessionFlash(`circuit breaker ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
-    } catch (e: any) {
-      setBreakerEnabled(!next);
       setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setSessionSaving(false);
@@ -1018,7 +996,6 @@ export function StrategyConfigPanel() {
       setShortFlowGate(result.config.shortFlowGate !== false);
       setLongTrendGate(result.config.longTrendGate !== false);
       setShortTrendGate(result.config.shortTrendGate !== false);
-      setBreakerEnabled(result.config.breakerEnabled !== false);
       setLiveBreakerEnabled(result.config.liveBreakerEnabled !== false);
       setChaseGuardEnabled(result.config.chaseGuardEnabled === true);
       setChopGateEnabled(result.config.chopGateEnabled === true);
@@ -1766,7 +1743,8 @@ export function StrategyConfigPanel() {
           const Icon = meta.icon;
           // Paper has funding OFF (parked 2026-09-08) — the bonus-mode
           // weight/threshold knobs are dead on that book, so hide them there.
-          // The circuit breaker is paper-only, so its knobs never show on Live.
+          // Coin priority is measured from the paper row; keep its knobs on
+          // the paper tab and hide them on Live.
           // riskPct is also paper-only here: the LIVE engine sizes from the
           // liveAccount doc's riskPct (edited on the Live page), so a
           // strategyConfig value for the live book would be a dead knob.
@@ -1774,7 +1752,7 @@ export function StrategyConfigPanel() {
             (f) =>
               f.group === group &&
               !(book === "paper" && (f.key === "fundingWeight" || f.key === "fundingBonusThreshold")) &&
-              !(book === "live" && group === "Breaker") &&
+              !(book === "live" && group === "Priority") &&
               !(book === "live" && f.key === "riskPct"),
           );
           return (
@@ -1855,45 +1833,6 @@ export function StrategyConfigPanel() {
             )}
           </div>
         </section>
-
-        {/* ── Circuit breaker (paper only, 2026-09-08) ── */}
-        {book === "paper" && (
-          <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Circuit breaker</h4>
-                <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                  Pauses new entries while the book degrades: rolling win rate over the last 20 closes below the
-                  floor, or realized loss today beyond the daily cap. Re-arms automatically as closes enter the
-                  window / at UTC midnight.
-                </p>
-                {breakerState?.paused ? (
-                  <p className="mt-1 text-[11px] font-semibold text-rose-600">
-                    Tripped — {breakerState.reasons.join(" · ")}
-                  </p>
-                ) : breakerState ? (
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    Armed — WR20 {breakerState.wr20 === null ? "n/a" : `${Math.round(breakerState.wr20 * 100)}%`},
-                    today {breakerState.dailyPnl >= 0 ? "+" : ""}
-                    {breakerState.dailyPnl.toFixed(2)} (cap -${breakerState.maxDailyLossUsd.toFixed(2)})
-                  </p>
-                ) : null}
-              </div>
-              <button
-                type="button"
-                onClick={toggleBreaker}
-                className={cn(
-                  "shrink-0 rounded-xl border px-3 py-2 text-[10px] font-bold transition-all",
-                  breakerEnabled
-                    ? "border-emerald-300/50 bg-emerald-500/10 text-emerald-700"
-                    : "border-slate-300/50 bg-slate-500/10 text-slate-600",
-                )}
-              >
-                {breakerEnabled ? "On" : "Off"}
-              </button>
-            </div>
-          </section>
-        )}
 
         {/* ── LIVE loss-streak circuit breaker (2026-09-10) ── */}
         {book === "live" && (

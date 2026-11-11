@@ -41,7 +41,6 @@ import {
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
 import { SESSION_LABELS } from "../lib/trade-context";
-import { computeBreakerState } from "../lib/circuit-breaker";
 import {
   computeSessionBreaker,
   emptySessionWindowCarry,
@@ -141,9 +140,10 @@ const NO_SIGNAL_RE =
 const PARALLEL_BATCH_SIZE = 6; // max concurrent MEXC fetch pairs
 const EMA_KLINE_BARS = 400; // 400 × 15m = ~4.2 days of data for EMA warming
 const EMA_MIN_BARS = 60; // need at least 60 candles for EMA 30 to stabilize
-// Circuit breaker (paper only, 2026-09-08): rolling WR window over the most
-// recent N closed layer2 trades (matches the rollingWr20 tag logged at entry).
-const BREAKER_WINDOW = 20;
+// Rolling entry-tag window (record-only): the last N closed layer2 trades.
+// PAPER BREAKER REMOVED (2026-11-11): this no longer gates anything; it only
+// feeds the rollingWr20 / consecutiveStreak tags stamped on entries.
+const ROLLING_WINDOW = 20;
 // HTF advisor freshness gate (2026-09-08): the advisor cron runs 1 min after
 // each 4H close (6 runs/day). A doc older than ~5h means the cron missed or
 // the deployment is stalled — the gate FAILS OPEN (no vetoes) rather than
@@ -432,31 +432,21 @@ export const getConfig = query({
   },
 });
 
-/** Circuit breaker state for the paper book (what the next tick would do). */
+/**
+ * LEGACY COMPATIBILITY READOUT (2026-11-11): the paper breaker was removed.
+ * The paper book never pauses entries, so this always reports `paused: false`.
+ * Kept so older dashboards/scripts do not break; it is not a gate and does not
+ * read strategyConfig.
+ */
 export const getBreakerState = query({
   args: {},
-  handler: async (ctx) => {
-    const cfg = resolvePaperConfig(
-      (await readConfigRow(ctx, CONFIG_BOOK_NAME("paper"))) as any,
-    );
-    const account = await ctx.db
-      .query("paperAccount")
-      .withIndex("by_name", (q: any) => q.eq("name", "layer2"))
-      .first();
-    const recentClosed = await ctx.db
-      .query("paperTrades")
-      .withIndex("by_book_status_entryTime", (q: any) =>
-        q.eq("book", "layer2").eq("status", "closed"),
-      )
-      .order("desc")
-      .take(BREAKER_WINDOW);
-    return computeBreakerState({
-      recentClosed,
-      balance: (account as any)?.balance ?? 150,
-      now: Date.now(),
-      cfg,
-    });
-  },
+  handler: async () => ({
+    paused: false,
+    reasons: ["Paper breaker removed — entries are never paused"],
+    wr20: null,
+    dailyPnl: 0,
+    maxDailyLossUsd: 0,
+  }),
 });
 
 // ── SESSION PROFITABILITY BREAKER SEAM (2026-10-20) ─────────────────────────
@@ -1212,7 +1202,8 @@ export const updateConfig = mutation({
     stVeto: v.optional(v.union(v.literal("off"), v.literal("shadow"), v.literal("on"))),
     // EMA cross-term kill switch (lab-only 2026-10-11, default false).
     noEmaTerm: v.optional(v.boolean()),
-    // Circuit breaker (paper only, 2026-09-08)
+    // LEGACY paper-breaker fields (removed 2026-11-11): retained so old rows
+    // and clients still validate, but the paper tick never reads them.
     breakerEnabled: v.optional(v.boolean()),
     breakerMinWr: v.optional(v.number()),
     breakerMaxDailyLossPct: v.optional(v.number()),
@@ -1843,16 +1834,15 @@ const MAX_REJECTION_ROWS_PER_TICK = 60;
  * BOOK CONTEXT AT ENTRY (2026-10-06, record-only).
  *
  * The two entry-time tags the journals have never been able to read:
- *   - `rollingWr20`: win rate over the last BREAKER_WINDOW closed layer2
- *     trades. Taken straight from the BREAKER (already computed this tick), so
- *     the tag and the rule can never disagree about the same window; scaled to
+ *   - `rollingWr20`: win rate over the last ROLLING_WINDOW closed layer2
+ *     trades. Computed from the same recentClosed read as the streak, scaled to
  *     a PERCENTAGE (0-100) to match analytics.toFeatures' `?? 50` default.
  *   - `consecutiveStreak`: signed run of the most recent closes, +N wins /
  *     -N losses, 0 while flat. Truncated at the window, so a run longer than
- *     BREAKER_WINDOW reports ±BREAKER_WINDOW.
+ *     ROLLING_WINDOW reports ±ROLLING_WINDOW.
  *
- * Both come from data strategyTick already loaded (recentClosed + the breaker
- * state), so this adds no read, no network call and no gate. They exist so
+ * Both come from data strategyTick already loaded (recentClosed), so this adds
+ * no read, no network call and no gate. They exist so
  * "was this entry taken into a losing streak?" is answerable from the trade
  * row instead of reconstructed after the fact from exit times — which is
  * exactly what the stack/stop-out journal had to do.
@@ -1872,6 +1862,15 @@ function consecutiveStreakOf(recentClosed: any[], windowSize: number): number {
     else break;
   }
   return streak;
+}
+
+function rollingWrOf(recentClosed: any[], windowSize: number): number | null {
+  const window = recentClosed
+    .filter((t) => t.exitTime !== undefined)
+    .sort((a, b) => (b.exitTime ?? 0) - (a.exitTime ?? 0))
+    .slice(0, windowSize);
+  if (window.length === 0) return null;
+  return window.filter((t) => (t.pnlUsd ?? 0) > 0).length / window.length;
 }
 
 /**
@@ -2901,51 +2900,16 @@ export const strategyTickRun = internalAction({
     const account: any = await ctx.runMutation(api.paperTrading.ensureLayer2Account, {});
     const balance = account?.balance ?? 150; // fallback to $150 if no account exists
 
-    // CIRCUIT BREAKER (paper only, 2026-09-08): recomputed every tick from the
-    // last BREAKER_WINDOW closes + today's realized P&L. While tripped, skip
-    // the whole scan so the book stops bleeding ~1R stops into a degraded
-    // regime (Sep 7-8: -$142.87 in 63 closes, WR 27%). Checked BEFORE the
-    // run-guard lease so a paused tick never holds it. Re-arms automatically:
-    // WR20 recovers as new closes enter the window; daily loss resets at UTC
-    // midnight.
-    const nowMs = Date.now();
     const recentClosed: any[] = await ctx.runQuery(api.paperTrading.getLayer2RecentClosed, {
-      n: BREAKER_WINDOW,
+      n: ROLLING_WINDOW,
     });
-    // Daily-loss window = EVERY close since the start of the UTC day, not the
-    // last 20 (audit fix 2026-09-11: a >20-close day could never trip the cap).
-    let dailyClosed: any[] = [];
-    if (cfg.breakerEnabled) {
-      const dayStart = new Date(nowMs);
-      dayStart.setUTCHours(0, 0, 0, 0);
-      dailyClosed = await ctx.runQuery(api.paperTrading.getLayer2ClosedSince, {
-        since: dayStart.getTime(),
-      });
-    }
-    const breaker = computeBreakerState({ recentClosed, dailyClosed, balance, now: nowMs, cfg });
-    // ENTRY TAGS (2026-10-06, record-only): the rolling win rate comes from the
-    // breaker state computed one line above (same window, same "win" rule), and
-    // the streak from the same recentClosed read. No extra I/O, nothing gates.
+    // ENTRY TAGS (2026-10-06, record-only): rolling WR and streak from the same
+    // recentClosed read. These are tags only — the paper book has no breaker.
+    const rollingWr20 = rollingWrOf(recentClosed, ROLLING_WINDOW);
     const bookContext = {
-      rollingWr20: breaker.wr20 != null ? +(breaker.wr20 * 100).toFixed(1) : undefined,
-      consecutiveStreak: consecutiveStreakOf(recentClosed, BREAKER_WINDOW),
+      rollingWr20: rollingWr20 != null ? +(rollingWr20 * 100).toFixed(1) : undefined,
+      consecutiveStreak: consecutiveStreakOf(recentClosed, ROLLING_WINDOW),
     };
-    if (breaker.paused) {
-      const note = `CIRCUIT BREAKER — entries paused: ${breaker.reasons.join(" | ")}`;
-
-      // SYSTEM EVENT (Stage 4, record-only, fail-open): a trip is a fact about
-      // the system, not about a trade, and it only lands if the write succeeds.
-
-      await recordStatus({ scanned: 0, signals: 0, entries: 0, blocked: 0, note });
-      return {
-        status: "circuit-breaker",
-        scanned: 0,
-        signals: 0,
-        entries: 0,
-        results: [note],
-      };
-    }
-
     // Run-guard lease (2026-09): strategyTick (15-min cron) and the panel's
     // manual "Run Layer 2" can overlap when a tick runs past the next cron
     // fire. Two overlapping ticks both pass processPair's checks and race
