@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { GlassCard } from "@/components/GlassPanel";
 import { cn } from "@/lib/utils";
+import { SESSION_BUCKETS } from "@/lib/trade-context";
 import { Chip, pht } from "@/components/ui-kit";
 import { gateReachabilityWarnings, resolveConfig, rLockConfigError } from "@/lib/layer2-signal";
 import {
@@ -77,6 +78,16 @@ type BreakerStateLike = {
 };
 
 const fmtBucketR = (r: number) => `${r >= 0 ? "+" : "−"}${Math.abs(r).toFixed(2)}R`;
+
+const SESSION_GROUPS = SESSION_BUCKETS.reduce<Array<{ label: string; span: number }>>(
+  (groups, bucket) => {
+    const last = groups[groups.length - 1];
+    if (last?.label === bucket.group) last.span += 1;
+    else groups.push({ label: bucket.group, span: 1 });
+    return groups;
+  },
+  [],
+);
 
 interface FieldDef {
   key: string;
@@ -460,8 +471,6 @@ export function StrategyConfigPanel() {
   // entry tick will actually do — a disarm CAN end without a click.
   const liveBreakerRearmOnSession =
     (liveConfig as any)?.liveBreakerRearmOnSession !== false;
-  const bucketFor = (session: string, side: "LONG" | "SHORT") =>
-    sessionBreaker?.buckets?.find((b) => b.session === session && b.side === side);
   const [pendingConfirm, setPendingConfirm] = useState<{
     description: string;
     resolve: (ok: boolean) => void;
@@ -1936,16 +1945,12 @@ export function StrategyConfigPanel() {
               allowed={longSessions}
               onToggle={toggleSession}
               busy={sessionSaving}
-              bucketFor={bucketFor}
-              gateArmed={gateArmed}
             />
             <SessionRow
               side="SHORT"
               allowed={shortSessions}
               onToggle={toggleSession}
               busy={sessionSaving}
-              bucketFor={bucketFor}
-              gateArmed={gateArmed}
             />
           </div>
           <SessionBreakerGrid state={sessionBreaker} armed={gateArmed} />
@@ -2209,19 +2214,28 @@ function SessionBreakerGrid({
         </span>
       </div>
       <p className="mb-2 text-[11px] leading-relaxed text-slate-400">
-        Paper R per session × side, last {lookbackDays}d.{" "}
+        Paper R per half-session × side, last {lookbackDays}d. Times are UTC. Long sessions show their first and second clock halves; late is unsplit.{" "}
         {armed
           ? `A bucket at or below ${minProfitR > 0 ? "+" : ""}${minProfitR}R refuses LIVE entries, and so does one under the ${minTrades}-close floor — live does not trade unproven sessions. Paper keeps trading both either way.`
           : "The gate is off, so no bucket is refused — the numbers are shown for reference."}
       </p>
-      <div className="grid grid-cols-[2.4rem_repeat(5,minmax(0,1fr))] gap-1">
+      <div className="grid grid-cols-[2.4rem_repeat(9,minmax(0,1fr))] gap-1">
         <span />
-        {SESSIONS.map((s) => (
+        {SESSION_GROUPS.map((group) => (
           <span
-            key={s}
-            className="truncate text-center text-[9px] font-bold uppercase tracking-wide text-slate-400"
+            key={group.label}
+            style={{ gridColumn: `span ${group.span}` }}
+            className="border-l border-white/60 text-center text-[8px] font-bold uppercase tracking-wide text-slate-500"
           >
-            {SESSION_LABEL[s] ?? s}
+            {group.label}
+          </span>
+        ))}
+        <span />
+        {SESSION_BUCKETS.map((b) => (
+          <span key={b.key} title={b.title} className="min-w-0 text-center">
+            <span className="block truncate font-mono text-[7px] font-medium tracking-tight text-slate-400/80">
+              {b.hours}
+            </span>
           </span>
         ))}
         {(["LONG", "SHORT"] as const).map((side) => (
@@ -2234,26 +2248,30 @@ function SessionBreakerGrid({
             >
               {side}
             </span>
-            {SESSIONS.map((s) => {
+            {SESSION_BUCKETS.map((bucket, bucketIndex) => {
+              const s = bucket.key;
               const b = byKey.get(`${s}|${side}`);
               const thin = !!b && (b.insufficient ?? b.trades < minTrades);
               const closed = !!armed && !!b?.blocked;
+              const groupStart =
+                bucketIndex === 0 || SESSION_BUCKETS[bucketIndex - 1].group !== bucket.group;
               return (
                 <div
                   key={s}
                   title={
                     !b
-                      ? `${s} ${side}: no paper closes in the window — unproven, LIVE entries refused`
+                      ? `${bucket.title} ${side}: no paper closes in the window — unproven, LIVE entries refused`
                       : closed && thin
-                        ? `${s} ${side}: ${b.trades} paper close(s) < ${b.minTrades ?? minTrades} — too little evidence, LIVE entries refused`
+                        ? `${bucket.title} ${side}: ${b.trades} paper close(s) < ${b.minTrades ?? minTrades} — too little evidence, LIVE entries refused`
                         : closed
-                          ? `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — LIVE entries refused`
+                          ? `${bucket.title} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — LIVE entries refused`
                           : thin
-                            ? `${s} ${side}: ${b.trades} paper close(s) — under the sample floor, allowed only because the gate is off`
-                            : `${s} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — open`
+                            ? `${bucket.title} ${side}: ${b.trades} paper close(s) — under the sample floor, allowed only because the gate is off`
+                            : `${bucket.title} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — open`
                   }
                   className={cn(
                     "rounded-lg border px-0.5 py-1 text-center leading-tight",
+                    groupStart && "border-l-2 border-l-slate-300/70",
                     !b
                       ? "border-white/50 bg-white/25"
                       : closed
@@ -2302,15 +2320,11 @@ function SessionRow({
   allowed,
   onToggle,
   busy,
-  bucketFor,
-  gateArmed,
 }: {
   side: "LONG" | "SHORT";
   allowed: string[];
   onToggle: (side: "LONG" | "SHORT", s: string) => void;
   busy: boolean;
-  bucketFor?: (session: string, side: "LONG" | "SHORT") => BreakerBucketLike | undefined;
-  gateArmed?: boolean;
 }) {
   const on = side === "LONG";
   return (
@@ -2318,24 +2332,13 @@ function SessionRow({
       <span className={cn("w-13 text-[11px] font-extrabold tracking-wide", on ? "text-emerald-600" : "text-rose-600")}>{side}</span>
       {SESSIONS.map((s) => {
         const active = allowed.includes(s);
-        // A chip can read "allowed" while the profitability gate still refuses
-        // the bucket — ring it so the two halves of this card agree.
-        const bucket = bucketFor?.(s, side);
-        const gateClosed = !!gateArmed && !!bucket?.blocked;
         return (
           <button
             key={s}
             type="button"
             disabled={busy}
             onClick={() => onToggle(side, s)}
-            title={
-              (active ? `${side} allowed in ${s} — click to block` : `${side} blocked in ${s} — click to allow`) +
-              (gateClosed
-                ? bucket!.insufficient || bucket!.trades < (bucket!.minTrades ?? 10)
-                  ? ` · profit gate closed (only ${bucket!.trades} paper close(s) — unproven)`
-                  : ` · profit gate closed (${fmtBucketR(bucket!.sumR)} over ${bucket!.trades} closes)`
-                : "")
-            }
+            title={active ? `${side} allowed in ${s} — click to block` : `${side} blocked in ${s} — click to allow`}
             className={cn(
               "rounded-xl border px-2.5 py-1 text-[10px] font-bold tracking-tight transition-all duration-200 backdrop-blur-md disabled:opacity-50",
               active
@@ -2343,11 +2346,9 @@ function SessionRow({
                   ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)]"
                   : "border-rose-500/40 bg-rose-500/15 text-rose-700 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)]"
                 : "border-white/60 bg-white/45 text-slate-500 hover:bg-white/70 hover:text-slate-800",
-              gateClosed && "ring-1 ring-rose-400/70",
             )}
           >
             {SESSION_LABEL[s] ?? s}
-            {gateClosed && <span aria-hidden className="ml-1 text-rose-600">·</span>}
           </button>
         );
       })}

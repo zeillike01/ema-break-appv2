@@ -43,7 +43,7 @@
  * `convex/liveBrokerRuntime.ts`.
  */
 
-import { SESSION_LABELS, sessionOf } from "./trade-context";
+import { SESSION_BUCKET_LABELS, sessionBucketOf } from "./trade-context";
 
 export type SessionSide = "LONG" | "SHORT";
 
@@ -267,19 +267,20 @@ function sideOf(t: SessionBreakerClosedLike): SessionSide | null {
 }
 
 /**
- * The session a close is bucketed under.
+ * The half-session bucket a close is measured under.
  *
- * The ENGINE tags the trade with the session of its SIGNAL bar
- * (`paperTrades.session`, written from `sessionOf(signalTime)`), and the live
- * entry gate evaluates the same label. Prefer the stored field so the breaker
- * and the entry path can never disagree; fall back to the formula for legacy
- * rows that predate the field.
+ * Trade records still carry the coarse session of their SIGNAL bar
+ * (`paperTrades.session`, written from `sessionOf(signalTime)`), because the
+ * allowlists and trade labels stay coarse. The breaker splits that session at
+ * its midpoint, so the signal time is the authoritative input: it is the same
+ * moment the live entry path buckets. A stored fine-grained label is honoured
+ * for forward-compatible rows; legacy rows fall back to signal/exit time.
  */
 function sessionOfClose(t: SessionBreakerClosedLike): string {
   const stored = typeof t.session === "string" ? t.session.trim() : "";
-  if (stored) return stored;
+  if ((SESSION_BUCKET_LABELS as readonly string[]).includes(stored)) return stored;
   const anchor = finiteNumber(t.signalTime) ?? finiteNumber(t.exitTime);
-  return anchor == null ? "unknown" : sessionOf(anchor);
+  return anchor == null ? "unknown" : sessionBucketOf(anchor);
 }
 
 /** Clamp a config value into the range the math is defined on. */
@@ -333,13 +334,14 @@ export function computeSessionBreaker(
     byKey.set(key, next);
   }
 
-  // FULL GRID (2026-10-22): every session label × both sides gets a bucket,
-  // even when the paper book has never closed one. A missing bucket used to
-  // mean "no rule applies" — i.e. live was free to trade the one cohort with
-  // no evidence at all. Zero closes is the least evidence there is, so it is
-  // seeded here as unproven; the grid is what makes that impossible to skip.
-  // Labels outside SESSION_LABELS (legacy/unknown rows) keep their buckets.
-  for (const session of SESSION_LABELS) {
+  // FULL GRID (2026-10-22): every half-session label × both sides gets a
+  // bucket, even when the paper book has never closed one. A missing bucket
+  // used to mean "no rule applies" — i.e. live was free to trade the one
+  // cohort with no evidence at all. Zero closes is the least evidence there
+  // is, so it is seeded here as unproven; the grid is what makes that
+  // impossible to skip. Labels outside SESSION_BUCKET_LABELS (legacy/unknown
+  // rows) keep their buckets.
+  for (const session of SESSION_BUCKET_LABELS) {
     for (const side of ["LONG", "SHORT"] as const) {
       const key = `${session}|${side}`;
       if (!byKey.has(key)) {
@@ -459,13 +461,14 @@ function sessionSideBlockedBy(
   session: string,
   side: SessionSide,
   breaker: { blocked: SessionBreakerBucket[] } | null | undefined,
+  breakerSession: string,
 ): string | null {
   if (side === "LONG" ? !cfg.allowLong : !cfg.allowShort) return `${side.toLowerCase()} disabled`;
   const allow = side === "LONG" ? cfg.longSessions : cfg.shortSessions;
   if (allow.length > 0 && !allow.includes(session)) {
     return `${session} not in the ${side.toLowerCase()} allowlist`;
   }
-  const bucket = sessionBreakerBlock(breaker, session, side);
+  const bucket = sessionBreakerBlock(breaker, breakerSession, side);
   return bucket ? sessionBreakerReason(bucket) : null;
 }
 
@@ -475,17 +478,20 @@ function sessionSideBlockedBy(
  * worst case of a stale/odd config is a tick that runs as it does today.
  *
  * Every input it reads is also read per candidate by the entry path itself
- * (`allowLong`/`allowShort`, the session allowlists, `sessionBreakerBlock` on
- * `entrySession`) — so a `skip` verdict means every candidate in that session
- * would have been refused. Nothing here predicts a score, a price or a gate.
+ * (`allowLong`/`allowShort`, the coarse session allowlists, and
+ * `sessionBreakerBlock` on the finer `breakerSession`) — so a `skip` verdict
+ * means every candidate in that session would have been refused. Nothing here
+ * predicts a score, a price or a gate.
  */
 export function sessionScanVerdict(
   cfg: SessionScanConfig,
   session: string,
   breaker: { blocked: SessionBreakerBucket[] } | null | undefined,
+  /** The gate bucket; defaults to `session` for callers using the same key. */
+  breakerSession: string = session,
 ): SessionScanVerdict {
-  const longBlockedBy = sessionSideBlockedBy(cfg, session, "LONG", breaker);
-  const shortBlockedBy = sessionSideBlockedBy(cfg, session, "SHORT", breaker);
+  const longBlockedBy = sessionSideBlockedBy(cfg, session, "LONG", breaker, breakerSession);
+  const shortBlockedBy = sessionSideBlockedBy(cfg, session, "SHORT", breaker, breakerSession);
   const skip = longBlockedBy != null && shortBlockedBy != null;
   return {
     skip,

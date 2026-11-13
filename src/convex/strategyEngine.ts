@@ -40,7 +40,7 @@ import {
 } from "../lib/btc-regime";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
-import { SESSION_LABELS } from "../lib/trade-context";
+import { SESSION_BUCKET_LABELS } from "../lib/trade-context";
 import {
   computeSessionBreaker,
   emptySessionWindowCarry,
@@ -488,7 +488,7 @@ function hasCompleteSessionBreakerGrid(row: any): boolean {
   const keys = new Set(
     row.buckets.map((b: any) => `${String(b?.session ?? "")}|${String(b?.side ?? "")}`),
   );
-  return SESSION_LABELS.every(
+  return SESSION_BUCKET_LABELS.every(
     (session) => keys.has(`${session}|LONG`) && keys.has(`${session}|SHORT`),
   );
 }

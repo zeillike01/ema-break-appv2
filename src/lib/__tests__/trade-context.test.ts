@@ -5,6 +5,7 @@ import {
   compactContextPatch,
   regimeFrom4hBars,
   sessionOf,
+  sessionBucketOf,
 } from "../trade-context";
 
 const UTC = (h: number, m = 0) => Date.UTC(2026, 0, 15, h, m);
@@ -21,6 +22,35 @@ describe("sessionOf — UTC-hour buckets (engine parity)", () => {
     expect(sessionOf(UTC(21, 59))).toBe("ny");
     expect(sessionOf(UTC(22))).toBe("late");
     expect(sessionOf(UTC(23, 59))).toBe("late");
+  });
+});
+
+describe("sessionBucketOf — long-session halves at the clock midpoint", () => {
+  it("splits Asia at 03:30 and keeps the 15m boundaries exact", () => {
+    expect(sessionBucketOf(UTC(0))).toBe("asia-early");
+    expect(sessionBucketOf(UTC(3, 29))).toBe("asia-early");
+    expect(sessionBucketOf(UTC(3, 30))).toBe("asia-late");
+    expect(sessionBucketOf(UTC(6, 59))).toBe("asia-late");
+  });
+
+  it("splits London, LDN–NY and NY at their midpoints", () => {
+    expect(sessionBucketOf(UTC(7))).toBe("london-early");
+    expect(sessionBucketOf(UTC(9, 59))).toBe("london-early");
+    expect(sessionBucketOf(UTC(10))).toBe("london-late");
+    expect(sessionBucketOf(UTC(12, 59))).toBe("london-late");
+    expect(sessionBucketOf(UTC(13))).toBe("ldn-ny-early");
+    expect(sessionBucketOf(UTC(14, 59))).toBe("ldn-ny-early");
+    expect(sessionBucketOf(UTC(15))).toBe("ldn-ny-late");
+    expect(sessionBucketOf(UTC(16, 59))).toBe("ldn-ny-late");
+    expect(sessionBucketOf(UTC(17))).toBe("ny-early");
+    expect(sessionBucketOf(UTC(19, 29))).toBe("ny-early");
+    expect(sessionBucketOf(UTC(19, 30))).toBe("ny-late");
+    expect(sessionBucketOf(UTC(21, 59))).toBe("ny-late");
+  });
+
+  it("leaves late unsplit", () => {
+    expect(sessionBucketOf(UTC(22))).toBe("late");
+    expect(sessionBucketOf(UTC(23, 59))).toBe("late");
   });
 });
 

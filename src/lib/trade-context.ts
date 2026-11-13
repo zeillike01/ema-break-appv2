@@ -46,6 +46,26 @@ export type Candle = {
  */
 export const SESSION_LABELS = ["asia", "london", "ldn-ny", "ny", "late"] as const;
 
+/**
+ * The session breaker's finer buckets: every long session is split at its
+ * clock midpoint, while `late` (two hours) stays whole. The allowlists and
+ * trade records keep the coarse SESSION_LABELS above; only the profitability
+ * gate and its card use these keys.
+ */
+export const SESSION_BUCKETS = [
+  { key: "asia-early", group: "Asia", label: "Asia 1", hours: "00:00–03:29", title: "Asia first half · 00:00–03:29 UTC" },
+  { key: "asia-late", group: "Asia", label: "Asia 2", hours: "03:30–06:59", title: "Asia second half · 03:30–06:59 UTC" },
+  { key: "london-early", group: "London", label: "Lon 1", hours: "07:00–09:59", title: "London first half · 07:00–09:59 UTC" },
+  { key: "london-late", group: "London", label: "Lon 2", hours: "10:00–12:59", title: "London second half · 10:00–12:59 UTC" },
+  { key: "ldn-ny-early", group: "L–NY", label: "L–NY 1", hours: "13:00–14:59", title: "London–New York first half · 13:00–14:59 UTC" },
+  { key: "ldn-ny-late", group: "L–NY", label: "L–NY 2", hours: "15:00–16:59", title: "London–New York second half · 15:00–16:59 UTC" },
+  { key: "ny-early", group: "NY", label: "NY 1", hours: "17:00–19:29", title: "New York first half · 17:00–19:29 UTC" },
+  { key: "ny-late", group: "NY", label: "NY 2", hours: "19:30–21:59", title: "New York second half · 19:30–21:59 UTC" },
+  { key: "late", group: "Late", label: "Late", hours: "22:00–23:59", title: "Late · 22:00–23:59 UTC (unsplit)" },
+] as const;
+
+export const SESSION_BUCKET_LABELS = SESSION_BUCKETS.map((b) => b.key);
+
 /** Trading session from UTC hour (PHT = UTC+8). Same buckets as the engines. */
 export function sessionOf(ms: number): string {
   const h = new Date(ms).getUTCHours();
@@ -53,6 +73,25 @@ export function sessionOf(ms: number): string {
   if (h < 13) return "london";
   if (h < 17) return "ldn-ny";
   if (h < 22) return "ny";
+  return "late";
+}
+
+/**
+ * The half-session bucket containing `ms`, in UTC. Long sessions split at
+ * their midpoint (03:30, 10:00, 15:00, 19:30); `late` is unchanged.
+ * The 15m signal grid means every boundary lands exactly on a bar open.
+ */
+export function sessionBucketOf(ms: number): string {
+  const d = new Date(ms);
+  const m = d.getUTCHours() * 60 + d.getUTCMinutes();
+  if (m < 210) return "asia-early";
+  if (m < 420) return "asia-late";
+  if (m < 600) return "london-early";
+  if (m < 780) return "london-late";
+  if (m < 900) return "ldn-ny-early";
+  if (m < 1020) return "ldn-ny-late";
+  if (m < 1170) return "ny-early";
+  if (m < 1320) return "ny-late";
   return "late";
 }
 

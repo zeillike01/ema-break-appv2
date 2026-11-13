@@ -84,6 +84,7 @@ import { computeOrderSize, expectedExitPrice, estimateExit, expectedMarketExitPr
 import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
 import { computeLiveBreakerState, shouldRearmOnSession, withRearmNote } from "../lib/live-breaker";
 import { toMexcSymbol, fromMexcSymbol, isLiveTradable } from "../lib/tracked-pairs";
+import { sessionBucketOf } from "../lib/trade-context";
 const MEXC_HOST = "https://contract.mexc.com";
 const COOLDOWN_MS = 60 * 60_000; // 1h cooldown between entries per pair (same as paper)
 const STALE_METRICS_MAX_AGE_MS = 8 * 60_000; // same freshness gate as strategyEngine
@@ -1724,6 +1725,7 @@ async function processPairLive(
       return { pair, result: `${pair}: skip (no closed bar)`, entered: false };
     }
     const entrySession = sessionOf(signalBarTime);
+    const entrySessionBucket = sessionBucketOf(signalBarTime);
     const signal = computeLayer2Signal(closes, metrics.imbalance, metrics.flowBias, resolveFundingRate(metrics.fundingRate, metrics.fundingValid), metrics.atrPct, computeAtrPct(klines, 14), metrics.candleRangePct, metrics.spreadPct, metrics.vol24h, cfg, { high: klines.map((k: any) => k.high), low: klines.map((k: any) => k.low) });
     if (!signal.side) {
 
@@ -1785,11 +1787,12 @@ async function processPairLive(
     // A (session, side) bucket whose paper record is not profitable refuses
     // live entries — and so does an UNPROVEN one (fewer than minTrades paper
     // closes, 2026-10-22): a thin sample is not a licence to spend live money,
-    // and the veto line distinguishes the two cases. Gated on the SAME
-    // `entrySession` the live trade would be tagged with, and checked before
-    // the per-pair MEXC reads below. Fails OPEN only when the snapshot is
-    // missing/disabled (sessionBreaker = null) — never on a present bucket.
-    const sessionBlock = sessionBreakerBlock(sessionBreaker as any, entrySession, signal.side);
+    // and the veto line distinguishes the two cases. Gated on the half-session
+    // bucket containing the signal bar (the trade record keeps the coarse
+    // session), and checked before the per-pair MEXC reads below. Fails OPEN
+    // only when the snapshot is missing/disabled (sessionBreaker = null) —
+    // never on a present bucket.
+    const sessionBlock = sessionBreakerBlock(sessionBreaker as any, entrySessionBucket, signal.side);
     if (sessionBlock) {
       await logPlumbingSkip(ctx, { ...btcFastEmaRecord(btcRegime), pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: `session breaker: ${sessionBlock.session} ${sessionBlock.side} ${sessionBlock.sumR.toFixed(2)}R over ${sessionBlock.trades} trades` });
       return { pair, result: `${pair}: ${signal.side} blocked — ${sessionBreakerReason(sessionBlock)}`, entered: false };
@@ -2564,11 +2567,14 @@ export const liveEntryTick = action({
       };
       const newestBar = newestClosedBarOpen(15 * 60_000, now);
       const scanSession = sessionOf(newestBar);
-      const sessionPrison = sessionScanVerdict(scanCfg, scanSession, sessionBreaker as any);
+      const scanBucket = sessionBucketOf(newestBar);
+      const sessionPrison = sessionScanVerdict(scanCfg, scanSession, sessionBreaker as any, scanBucket);
+      const priorBar = newestBar - 15 * 60_000;
       const priorPrison = sessionScanVerdict(
         scanCfg,
-        sessionOf(newestBar - 15 * 60_000),
+        sessionOf(priorBar),
         sessionBreaker as any,
+        sessionBucketOf(priorBar),
       );
       if (sessionPrison.skip && priorPrison.skip) {
         const note = scanNote(`SESSION BLOCKED — no entry scan: ${sessionPrison.reason}`);
