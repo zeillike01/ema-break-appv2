@@ -38,9 +38,14 @@
  * exercised yet, and no MEXC sandbox/live account is involved.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createHmac } from "node:crypto";
 import { getFunctionName } from "convex/server";
 import { toMexcSymbol } from "../tracked-pairs";
-import { ensureLiveBracket, reconcilePendingLiveEntries } from "../../convex/liveBrokerRuntime";
+import {
+  ensureLiveBracket,
+  fetchLiveConnectionSnapshot,
+  reconcilePendingLiveEntries,
+} from "../../convex/liveBrokerRuntime";
 
 // ── Faked MEXC contract_v1 ──────────────────────────────────────────────────
 
@@ -819,5 +824,57 @@ describe("live entry → bracket against a mock MEXC", () => {
         side: 4, // close long, no externalOid
       }),
     ).rejects.toThrow(/unfenced live close/i);
+  });
+
+  it("trims trailing whitespace from stored credentials before signing", async () => {
+    process.env.MEXC_API_KEY = "test-key\n";
+    process.env.MEXC_API_SECRET = "test-secret\r\n";
+
+    await fetchLiveConnectionSnapshot();
+
+    const call = mexc.calls.find((c) => c.path === "/api/v1/private/account/assets");
+    expect(call).toBeTruthy();
+    expect(call!.headers.ApiKey).toBe("test-key");
+    const expected = createHmac("sha256", "test-secret")
+      .update("test-key" + call!.headers["Request-Time"])
+      .digest("hex");
+    expect(call!.headers.Signature).toBe(expected);
+  });
+
+  it("retries a transient MEXC 602 once on the read-only connection snapshot", async () => {
+    mexc.fault("GET", "/api/v1/private/account/assets", {
+      success: false,
+      code: 602,
+      message: "Confirming signature failed",
+    });
+
+    const snapshot = await fetchLiveConnectionSnapshot();
+
+    expect(snapshot.assets.balanceUsd).toBe(1000);
+    expect(mexc.count("GET", "/account/assets")).toBe(2);
+    expect(mexc.count("GET", "/position/open_positions")).toBe(2);
+  });
+
+  it("does not retry a non-602 rejection on the connection snapshot", async () => {
+    mexc.fault("GET", "/api/v1/private/account/assets", {
+      success: false,
+      code: 600,
+      message: "Parameter error",
+    });
+
+    await expect(fetchLiveConnectionSnapshot()).rejects.toThrow(/Parameter error/);
+    expect(mexc.count("GET", "/account/assets")).toBe(1);
+  });
+
+  it("stops after one retry when the 602 persists", async () => {
+    mexc.fault(
+      "GET",
+      "/api/v1/private/account/assets",
+      { success: false, code: 602, message: "Confirming signature failed" },
+      { success: false, code: 602, message: "Confirming signature failed" },
+    );
+
+    await expect(fetchLiveConnectionSnapshot()).rejects.toThrow(/602/);
+    expect(mexc.count("GET", "/account/assets")).toBe(2);
   });
 });

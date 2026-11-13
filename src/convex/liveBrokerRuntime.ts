@@ -117,8 +117,11 @@ export const BRACKET_INTENT_STALE_MS = 15 * 60_000;
 export const PRIVATE_REQUEST_TIMEOUT_MS = 15_000;
 
 function creds(): { key: string; secret: string } | null {
-  const key = process.env.MEXC_API_KEY;
-  const secret = process.env.MEXC_API_SECRET;
+  // A dashboard paste can carry a trailing newline. MEXC HMACs the key and
+  // secret byte-for-byte, so whitespace makes every signed call fail 602.
+  // Neither value ever legitimately contains surrounding whitespace.
+  const key = process.env.MEXC_API_KEY?.trim();
+  const secret = process.env.MEXC_API_SECRET?.trim();
   return key && secret ? { key, secret } : null;
 }
 
@@ -1479,6 +1482,34 @@ function fmtUsd(n: number): string {
 }
 
 
+// MEXC's 602 is a signature rejection, but a correctly signed read can receive
+// one transiently (observed 2026-11-13: the first probe failed, the same call
+// passed moments later). Retry ONCE, only for this read-only snapshot. Signed
+// writes — entries, closes, bracket placement — must never retry here; their
+// idempotency is handled by the durable intent paths instead.
+const PROBE_602_RETRY_DELAY_MS = 250;
+
+function isTransientSignatureFailure(error: unknown): boolean {
+  return error instanceof MexcRequestError && Number(error.code) === 602;
+}
+
+export async function fetchLiveConnectionSnapshot(): Promise<{
+  assets: Awaited<ReturnType<typeof fetchAssets>>;
+  positions: Awaited<ReturnType<typeof fetchOpenPositions>>;
+}> {
+  const fetchOnce = async () => {
+    const [assets, positions] = await Promise.all([fetchAssets(), fetchOpenPositions()]);
+    return { assets, positions };
+  };
+  try {
+    return await fetchOnce();
+  } catch (error) {
+    if (!isTransientSignatureFailure(error)) throw error;
+    await sleep(PROBE_602_RETRY_DELAY_MS);
+    return await fetchOnce();
+  }
+}
+
 export const probeLiveConnection = internalAction({
   args: {},
   handler: async (ctx) => {
@@ -1496,7 +1527,7 @@ export const probeLiveConnection = internalAction({
           detail: "API keys missing — set MEXC_API_KEY and MEXC_API_SECRET, then Test connection again.",
         };
       }
-      const [assets, positions] = await Promise.all([fetchAssets(), fetchOpenPositions()]);
+      const { assets, positions } = await fetchLiveConnectionSnapshot();
         const openCount = new Set([...positions.keys()].map((k) => k.replace(/_\d+$/, ""))).size;
       const detail =
         `USDT balance ${fmtUsd(assets.balanceUsd)} · wallet ${fmtUsd(assets.walletBalanceUsd)} · ` +
