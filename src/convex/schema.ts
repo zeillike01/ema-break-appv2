@@ -438,7 +438,7 @@ const schema = defineSchema(
       fastSlowSpreadPct: v.optional(v.number()),
       priceVsFastPct: v.optional(v.number()),
       // FINE-TUNE AXES (2026-10-28, record-only): computed once per closed 4h bar
-      // here, then copied onto every downBlockShadow row. Depth separated the
+      // here to label the regime state. Depth separated the
       // refused cohort far more than the slope's level in the 10-28 replay.
       runBars: v.optional(v.number()), // consecutive closed 4h bars in this label
       slopeDeltaPct: v.optional(v.number()), // slope[t] − slope[t−1], percentage points
@@ -1219,80 +1219,8 @@ const schema = defineSchema(
       // Daily StochRSI %K (2026-10-02): see the logRejections note — its
       // absence in the write surfaces killed the decision record for 3 days.
       d1StochK: v.optional(v.number()),
-      // DOWN-BLOCK SHADOW MARKER (2026-11-07, record-only): set on every
-      // decision the BTC 4h DOWN-BLOCK WOULD have refused, whether the gate is
-      // switched on or off. Written by the paper engine and read only by the
-      // downBlockShadow capture, so an experiment with the gate disabled still
-      // collects the cohort. No gate, entry, size or exit reads it.
-      downBlockShadow: v.optional(v.boolean()),
     }).index("by_timestamp", ["timestamp"]),
 
-    // ── DOWN-BLOCK FORWARD TEST (2026-10-25) ──
-    // One row per (pair, side, 4h bucket) that the BTC 4h DOWN-BLOCK refused —
-    // the FIRST print in the bucket, which is the setup a trader could have
-    // taken. Written by a capture cron from the strategySignals log (that log
-    // stores entryPrice = 0 on rejection rows, so the price is recovered from
-    // the klines at settle time), then settled once by a resolver cron against
-    // the pre-registered bracket in lib/down-block-forward.ts (1.5% stop, 1R
-    // target, 16-bar window, first touch, stop wins ties). RECORD ONLY: no
-    // gate, threshold or entry reads this table.
-    downBlockShadow: defineTable({
-      key: v.string(), // `${pair}:${side}:${4hBucket}` — the dedupe key
-      pair: v.string(),
-      side: v.string(), // "LONG" | "SHORT"
-      signalBarClose: v.number(), // closeTime of the 15m signal bar
-      decisionAt: v.number(), // tick timestamp that printed the veto
-      resolveAt: v.number(), // signalBarClose + 4h — earliest settle attempt
-      status: v.string(), // "open" | "settled"
-      shortScore: v.number(),
-      longScore: v.number(),
-      flowBias: v.number(),
-      rsi7: v.optional(v.number()),
-      btcSlopePct: v.optional(v.number()), // the 4h EMA75 slope at decision
-      // FINE-TUNE AXES (2026-10-28, record-only). Copied from the regime cache at
-      // capture, so the cut is fixed when the refusal happens and cannot drift
-      // with a later re-read of the BTC series. Absent on rows captured before
-      // this date; the card's cut table starts where they begin.
-      btcRegimeRunBars: v.optional(v.number()), // bars into the down run (1 = flip bar)
-      btcSlopeDeltaPct: v.optional(v.number()), // slope change vs the prior bar
-      // 4H PARTICIPATION (2026-11-06, record-only): snapshot copied from the
-      // regime cache at capture. Absent on rows captured before this date.
-      btcQuoteVolume: v.optional(v.number()), // USD volume of newest closed 4h bar
-      btcVolumeRatio20: v.optional(v.number()), // quote volume / prior-20 median
-      btcCloseLocation: v.optional(v.number()), // 0 = bar low, 1 = bar high
-      // FAST EMA (2026-11-06, record-only): copied from the same cached 4h
-      // verdict as the regime fields above. EMA8 and the price-vs-fast gap are
-      // explanatory labels; no gate, entry or size reads them.
-      btcFastEma: v.optional(v.number()),
-      btcFastEmaSlopePct: v.optional(v.number()),
-      btcFastSlowSpreadPct: v.optional(v.number()),
-      btcPriceVsFastPct: v.optional(v.number()),
-      // ANTI-CHASE SPLIT (2026-10-26, record-only): the two readings that
-      // separated winning from losing refused SHORTs in the 10-25 block.
-      // Absent on rows captured before this date, which is why the split's
-      // cohorts start later than the record itself (see down-block-forward.ts).
-      emaSpreadPct: v.optional(v.number()), // (emaFast − emaSlow) / emaSlow × 100
-      h4RangePct: v.optional(v.number()), // last closed 4h bar's range, % of price
-      veto: v.string(), // the engine's own sentence
-      // WHICH SIDE OF THE SWITCH (2026-11-07, record-only): "refused" = the gate
-      // was on and vetoed this setup; "passed" = the gate was off, the setup was
-      // marked record-only and went on to enter or die at a later gate. Absent on
-      // rows captured before this date. READ-ONLY LABEL for the fine-tune split.
-      gate: v.optional(v.string()),
-      entryPx: v.optional(v.number()), // signal-bar close, filled at settle
-      result: v.optional(v.string()), // "stop" | "target" | "time" | "unresolved"
-      r: v.optional(v.number()), // signed risk units at the 1.5% stop
-      mfePct: v.optional(v.number()),
-      maePct: v.optional(v.number()),
-      markPct: v.optional(v.number()),
-      settlePx: v.optional(v.number()),
-      barsUsed: v.optional(v.number()),
-      settledAt: v.optional(v.number()),
-      attempts: v.number(), // settle attempts; 6 unreadable rows are closed as unresolved
-    })
-      .index("by_key", ["key"])
-      .index("by_decisionAt", ["decisionAt"])
-      .index("by_status_resolveAt", ["status", "resolveAt"]),
 
     // ── PROXY SIGNAL MONITOR (2026-09-14) ──
     // One row per (pair, side, 15m signal bar) the proxy scanner evaluated,

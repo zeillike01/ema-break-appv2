@@ -301,7 +301,7 @@ if (CRONS_ENABLED) {
   // ── DOWN-BLOCK FORWARD TEST — RETIRED 2026-11-14 ──
   // Capture and resolution are gone. The gate is off and no longer reads its
   // config value, so there is nothing to price forward. Historical rows in
-  // `downBlockShadow` are left untouched; nothing writes to that table now.
+  // The retired forward-test table and module were removed 2026-11-14.
 
   // ── HTF ADVISOR (2026-09-08) ──
   // 4H divergence / volume-exhaustion layer read by strategyTick. Bar-

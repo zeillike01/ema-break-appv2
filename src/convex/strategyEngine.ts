@@ -1642,9 +1642,6 @@ export const logRejections = mutation({
         // D1 shadow tags v3 (2026-09-26): daily wick % + 5d return at decision.
         d1UpWickPct: v.optional(v.number()),
         d1R5Pct: v.optional(v.number()),
-        // DOWN-BLOCK marker (2026-11-07): declared for the same reason as
-        // d1StochK below - an undeclared field rejects the whole rows array.
-        downBlockShadow: v.optional(v.boolean()),
         // Daily StochRSI %K (2026-09-28 candidate, recorded from 2026-10-02).
         // MUST be declared here: Convex rejects the ENTIRE rows array on one
         // undeclared field, and this call site swallowed that error — the
@@ -1802,8 +1799,6 @@ export interface RejectionRow {
   atrPct: number;
   signalBarClose: number;
   veto: string;
-  /** Record-only (2026-11-07): the DOWN-BLOCK would have refused this decision. */
-  downBlockShadow?: boolean;
   // H4 shadow tags (2026-09-23, record-only forward test — src/lib/h4-shadow.ts):
   // which candidate filters WOULD have fired on this candidate. Data, not rules.
   shadowTags?: string[];
@@ -3268,10 +3263,6 @@ export const logSignal = mutation({
     d1R5Pct: v.optional(v.number()),
     // Daily StochRSI %K (2026-10-02): same declaration fix as logRejections.
     d1StochK: v.optional(v.number()),
-    // DOWN-BLOCK marker (2026-11-07, record-only): entry rows during an
-    // experiment with the gate off must carry it too, or the forward record
-    // would only ever see the candidates some LATER gate refused.
-    downBlockShadow: v.optional(v.boolean()),
     pair: v.string(),
     side: v.string(),
     entryPrice: v.number(),
