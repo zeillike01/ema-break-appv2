@@ -73,6 +73,8 @@ export interface SessionBreakerClosedLike {
   type?: string | null;
   side?: string | null;
   exitTime?: number | null;
+  /** When the position was opened — the fallback anchor for legacy rows. */
+  entryTime?: number | null;
   signalTime?: number | null;
   /** Realized R — the unit the verdict is denominated in. */
   realizedR?: number | null;
@@ -274,12 +276,15 @@ function sideOf(t: SessionBreakerClosedLike): SessionSide | null {
  * allowlists and trade labels stay coarse. The breaker splits that session at
  * its midpoint, so the signal time is the authoritative input: it is the same
  * moment the live entry path buckets. A stored fine-grained label is honoured
- * for forward-compatible rows; legacy rows fall back to signal/exit time.
+ * for forward-compatible rows; legacy rows fall back to signal, ENTRY, then
+ * exit time — exit is last because a position can be held across a half
+ * boundary, and its close is not the moment the gate decision was made.
  */
 function sessionOfClose(t: SessionBreakerClosedLike): string {
   const stored = typeof t.session === "string" ? t.session.trim() : "";
   if ((SESSION_BUCKET_LABELS as readonly string[]).includes(stored)) return stored;
-  const anchor = finiteNumber(t.signalTime) ?? finiteNumber(t.exitTime);
+  const anchor =
+    finiteNumber(t.signalTime) ?? finiteNumber(t.entryTime) ?? finiteNumber(t.exitTime);
   return anchor == null ? "unknown" : sessionBucketOf(anchor);
 }
 

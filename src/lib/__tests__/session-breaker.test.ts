@@ -91,6 +91,21 @@ describe("computeSessionBreaker — bucketing", () => {
     expect(bucket(state, "asia-early", "SHORT")!.trades).toBe(0);
   });
 
+  it("prefers entryTime over exitTime when a legacy row has no signalTime", () => {
+    // Opened at 14:50Z and closed at 15:10Z — the position crosses the LDN–NY
+    // midpoint. Without a signalTime the ENTRY decides the half; bucketing on
+    // the exit would move the evidence into the next half.
+    const entryTime = Date.UTC(2026, 9, 20, 14, 50);
+    const exitTime = Date.UTC(2026, 9, 20, 15, 10);
+    const state = computeSessionBreaker(
+      [{ session: "ldn-ny", entryTime, exitTime, type: "SHORT", realizedR: -1 }],
+      cfg({ sessionBreakerMinTrades: 1 }),
+      NOW,
+    );
+    expect(bucket(state, "ldn-ny-early", "SHORT")!.trades).toBe(1);
+    expect(bucket(state, "ldn-ny-late", "SHORT")!.trades).toBe(0);
+  });
+
   it("falls back to the session of the signal bar when the stored label is missing", () => {
     // 2026-10-20T23:30Z ⇒ "late" (>= 22 UTC), signalTime drives the fallback.
     const signalTime = Date.UTC(2026, 9, 20, 23, 30);
