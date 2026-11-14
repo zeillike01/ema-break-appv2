@@ -79,15 +79,10 @@ type BreakerStateLike = {
 
 const fmtBucketR = (r: number) => `${r >= 0 ? "+" : "−"}${Math.abs(r).toFixed(2)}R`;
 
-const SESSION_GROUPS = SESSION_BUCKETS.reduce<Array<{ label: string; span: number }>>(
-  (groups, bucket) => {
-    const last = groups[groups.length - 1];
-    if (last?.label === bucket.group) last.span += 1;
-    else groups.push({ label: bucket.group, span: 1 });
-    return groups;
-  },
-  [],
-);
+const SESSION_GROUPS = SESSION_BUCKETS.reduce<string[]>((groups, bucket) => {
+  if (groups[groups.length - 1] !== bucket.group) groups.push(bucket.group);
+  return groups;
+}, []);
 
 interface FieldDef {
   key: string;
@@ -2219,89 +2214,76 @@ function SessionBreakerGrid({
           ? `A bucket at or below ${minProfitR > 0 ? "+" : ""}${minProfitR}R refuses LIVE entries, and so does one under the ${minTrades}-close floor — live does not trade unproven sessions. Paper keeps trading both either way.`
           : "The gate is off, so no bucket is refused — the numbers are shown for reference."}
       </p>
-      <div className="grid grid-cols-[2.4rem_repeat(9,minmax(0,1fr))] gap-1">
+      <div className="grid grid-cols-[minmax(0,1fr)_3.7rem_3.7rem] items-center gap-x-1 gap-y-0.5">
         <span />
+        <span className="text-center text-[8px] font-bold uppercase tracking-wide text-emerald-600">LONG</span>
+        <span className="text-center text-[8px] font-bold uppercase tracking-wide text-rose-600">SHORT</span>
         {SESSION_GROUPS.map((group) => (
-          <span
-            key={group.label}
-            style={{ gridColumn: `span ${group.span}` }}
-            className="border-l border-white/60 text-center text-[8px] font-bold uppercase tracking-wide text-slate-500"
-          >
-            {group.label}
-          </span>
-        ))}
-        <span />
-        {SESSION_BUCKETS.map((b) => (
-          <span key={b.key} title={b.title} className="min-w-0 text-center">
-            <span className="block truncate font-mono text-[7px] font-medium tracking-tight text-slate-400/80">
-              {b.hours}
-            </span>
-          </span>
-        ))}
-        {(["LONG", "SHORT"] as const).map((side) => (
-          <Fragment key={side}>
-            <span
-              className={cn(
-                "self-center text-[9px] font-extrabold tracking-wide",
-                side === "LONG" ? "text-emerald-600" : "text-rose-600",
-              )}
-            >
-              {side}
-            </span>
-            {SESSION_BUCKETS.map((bucket, bucketIndex) => {
-              const s = bucket.key;
-              const b = byKey.get(`${s}|${side}`);
-              const thin = !!b && (b.insufficient ?? b.trades < minTrades);
-              const closed = !!armed && !!b?.blocked;
-              const groupStart =
-                bucketIndex === 0 || SESSION_BUCKETS[bucketIndex - 1].group !== bucket.group;
-              return (
-                <div
-                  key={s}
-                  title={
-                    !b
-                      ? `${bucket.title} ${side}: no paper closes in the window — unproven, LIVE entries refused`
-                      : closed && thin
-                        ? `${bucket.title} ${side}: ${b.trades} paper close(s) < ${b.minTrades ?? minTrades} — too little evidence, LIVE entries refused`
-                        : closed
-                          ? `${bucket.title} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — LIVE entries refused`
-                          : thin
-                            ? `${bucket.title} ${side}: ${b.trades} paper close(s) — under the sample floor, allowed only because the gate is off`
-                            : `${bucket.title} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — open`
-                  }
-                  className={cn(
-                    "rounded-lg border px-0.5 py-1 text-center leading-tight",
-                    groupStart && "border-l-2 border-l-slate-300/70",
-                    !b
-                      ? "border-white/50 bg-white/25"
-                      : closed
-                        ? "border-rose-400/60 bg-rose-500/10"
-                        : thin
-                          ? "border-white/60 bg-white/35"
-                          : "border-emerald-400/50 bg-emerald-500/10",
-                    !armed && "opacity-55",
-                  )}
-                >
-                  <p
-                    className={cn(
-                      "text-[10px] font-extrabold tabular-nums",
-                      !b
-                        ? "text-slate-300"
-                        : closed
-                          ? "text-rose-700"
-                          : thin
-                            ? "text-slate-500"
-                            : "text-emerald-700",
-                    )}
-                  >
-                    {b ? fmtBucketR(b.sumR) : "—"}
-                  </p>
-                  <p className="text-[9px] font-medium text-slate-400">
-                    {b ? `${b.trades}n` : "no data"}
+          <Fragment key={group}>
+            <div className="col-span-3 mt-1.5 flex items-center gap-1.5">
+              <span className="text-[8px] font-bold uppercase tracking-wider text-slate-500">{group}</span>
+              <span className="h-px flex-1 bg-white/70" />
+            </div>
+            {SESSION_BUCKETS.filter((bucket) => bucket.group === group).map((bucket) => (
+              <Fragment key={bucket.key}>
+                <div className="min-w-0 pl-1">
+                  <p className="truncate text-[9px] font-semibold text-slate-600">{bucket.label}</p>
+                  <p className="truncate font-mono text-[7px] text-slate-400" title={bucket.title}>
+                    {bucket.hours}
                   </p>
                 </div>
-              );
-            })}
+                {(["LONG", "SHORT"] as const).map((side) => {
+                  const b = byKey.get(`${bucket.key}|${side}`);
+                  const thin = !!b && (b.insufficient ?? b.trades < minTrades);
+                  const closed = !!armed && !!b?.blocked;
+                  return (
+                    <div
+                      key={side}
+                      title={
+                        !b
+                          ? `${bucket.title} ${side}: no paper closes in the window — unproven, LIVE entries refused`
+                          : closed && thin
+                            ? `${bucket.title} ${side}: ${b.trades} paper close(s) < ${b.minTrades ?? minTrades} — too little evidence, LIVE entries refused`
+                            : closed
+                              ? `${bucket.title} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — LIVE entries refused`
+                              : thin
+                                ? `${bucket.title} ${side}: ${b.trades} paper close(s) — under the sample floor, allowed only because the gate is off`
+                                : `${bucket.title} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — open`
+                      }
+                      className={cn(
+                        "rounded-md border px-1 py-0.5 text-center leading-tight",
+                        !b
+                          ? "border-white/50 bg-white/25"
+                          : closed
+                            ? "border-rose-400/60 bg-rose-500/10"
+                            : thin
+                              ? "border-white/60 bg-white/35"
+                              : "border-emerald-400/50 bg-emerald-500/10",
+                        !armed && "opacity-55",
+                      )}
+                    >
+                      <p
+                        className={cn(
+                          "text-[10px] font-extrabold tabular-nums",
+                          !b
+                            ? "text-slate-300"
+                            : closed
+                              ? "text-rose-700"
+                              : thin
+                                ? "text-slate-500"
+                                : "text-emerald-700",
+                        )}
+                      >
+                        {b ? fmtBucketR(b.sumR) : "—"}
+                      </p>
+                      <p className="text-[8px] font-medium text-slate-400">
+                        {b ? `${b.trades}n` : "no data"}
+                      </p>
+                    </div>
+                  );
+                })}
+              </Fragment>
+            ))}
           </Fragment>
         ))}
       </div>
