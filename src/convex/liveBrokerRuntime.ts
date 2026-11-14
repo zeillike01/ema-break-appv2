@@ -2566,15 +2566,22 @@ export const liveEntryTick = action({
         shortSessions: cfg.shortSessions ?? [],
       };
       const newestBar = newestClosedBarOpen(15 * 60_000, now);
-      const scanSession = sessionOf(newestBar);
-      const scanBucket = sessionBucketOf(newestBar);
+      // BUCKET BY THE SIGNAL'S CLOSE TIME, not the bar's open: every entry is
+      // tagged and gated on `resolveSignalBarTime` (the closed bar's closeTime),
+      // so a scan bucketed on the open time is one bar behind — at a half-session
+      // boundary that can skip a tick whose real bucket is still open. `newestBar`
+      // is the newest CLOSED bar's open, so its close (and the signal time the
+      // entry path will use) is `newestBar + 15m`; the previous bar's signal time
+      // is `newestBar`.
+      const scanSignalTime = newestBar + 15 * 60_000;
+      const scanSession = sessionOf(scanSignalTime);
+      const scanBucket = sessionBucketOf(scanSignalTime);
       const sessionPrison = sessionScanVerdict(scanCfg, scanSession, sessionBreaker as any, scanBucket);
-      const priorBar = newestBar - 15 * 60_000;
       const priorPrison = sessionScanVerdict(
         scanCfg,
-        sessionOf(priorBar),
+        sessionOf(newestBar),
         sessionBreaker as any,
-        sessionBucketOf(priorBar),
+        sessionBucketOf(newestBar),
       );
       if (sessionPrison.skip && priorPrison.skip) {
         const note = scanNote(`SESSION BLOCKED — no entry scan: ${sessionPrison.reason}`);
