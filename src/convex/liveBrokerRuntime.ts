@@ -46,10 +46,8 @@ import { fetchKlines, fetchHtfTrend1hRaw, fetchHtfTrend4hRaw, htfVerdictOf, fetc
 import { computeAtrPct } from "../lib/mexc/indicators";
 import { newestClosedBarOpen } from "./htfCache";
 import {
-  btcDownBlockSkipsScan,
   btcFastEmaRecord,
   btcRegimeBlocks,
-  btcRegimeDownBlocks,
   type BtcRegimeContext,
 } from "../lib/btc-regime";
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
@@ -1809,9 +1807,7 @@ async function processPairLive(
     if (btcRegime && btcRegimeBlocks(btcRegime.regime, signal.side)) {
       return { pair, result: `${pair}: ${signal.side} blocked — BTC regime ${btcRegime.regime}`, entered: false };
     }
-    if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
-      return { pair, result: `${pair}: ${signal.side} blocked — BTC DOWN-BLOCK`, entered: false };
-    }
+    // DOWN-BLOCK — RETIRED 2026-11-14: no longer refuses entries in live.
 
     // LONG-SLOPE MINIMUM (2026-10-25, live copies paper). The paper engine has
     // enforced this since 09-16 while this path never read the knob — which made
@@ -2637,30 +2633,8 @@ export const liveEntryTick = action({
           .catch(() => {});
       }
 
-      // DOWN-BLOCK SCAN SKIP (2026-10-28). btcRegimeDownBlocks refuses BOTH
-      // sides for EVERY pair in a "down" regime, so with the block enabled this
-      // tick cannot enter anything: the scan below would fetch ~33 fifteen-minute
-      // series, run the whole gate chain on each, and refuse every one at the
-      // same gate. Stop here instead - before the balance read and any price
-      // fetch.
-      //
-      // NOTHING IS DELAYED: the verdict is the same bar-guarded cache the gate
-      // reads (a few lines above), so scanning resumes on the first tick after a
-      // new 4h bar prints a non-"down" slope - exactly when the gate itself
-      // would allow an entry again. Fail-open like the gate: no verdict => no
-      // skip. Durable-intent recovery already ran in the cron wrapper BEFORE
-      // this tick, so an unresolved order is still settled. No record is lost
-      // either: this path wrote none (the DOWN-BLOCK gate returns without
-      // logPlumbingSkip, and the forward record reads PAPER).
-      if (btcRegime && btcDownBlockSkipsScan(btcRegime, (cfg as any).btcRegimeDownBlock)) {
-        const note = scanNote(
-          `0 scanned · BTC DOWN-BLOCK active (regime down, slope ${btcRegime.slopePct.toFixed(2)}%) — both sides refused, scan skipped`,
-        );
-        await ctx
-          .runMutation(api.liveEngine.setLiveMeta, { lastScanAt: now, lastScanResult: note })
-          .catch(() => {});
-        return { status: "down-block", scanned: 0, entries: 0, results: [note] };
-      }
+      // DOWN-BLOCK SCAN SKIP — removed 2026-11-14 with the gate itself: the
+      // live scan no longer returns early on a down BTC regime.
 
       // Live equity from the exchange (never trusted from a stored doc).
       let balanceUsd = 0;

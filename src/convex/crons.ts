@@ -77,7 +77,7 @@
  * re-derive before re-tuning cadences.
  *
  * NO REGISTRATION BELOW NAMES A COIN. Every per-pair job (layer1-market-data,
- * layer2-strategy, live-entry, the advisors, the down-block capture) iterates
+ * layer2-strategy, live-entry, the advisors) iterates
  * `LAYER1_PAIRS` at runtime, so a pair is added or removed in exactly one
  * place and the crons follow with no edit here — including the per-coin list
  * the "Run now" buttons use. The 40-pair cost quotes below are therefore an
@@ -298,44 +298,10 @@ if (CRONS_ENABLED) {
     { cron: true },
   );
 
-  // ── DOWN-BLOCK FORWARD TEST (2026-10-25) ──
-  // RECORD ONLY. The BTC 4h DOWN-BLOCK refuses both sides in a down regime on
-  // a historical cohort; these two jobs price that decision FORWARD so the
-  // gate can be judged on setups it never saw.
-  //   · capture :05/:20/:35/:50 — two minutes behind the :03 entry cluster, so
-  //     the rows are already written. Zero MEXC calls. It reads ONE doc and
-  //     returns while the BTC regime is not down (measured 2026-10-25: that is
-  //     most of the day, and re-scanning the signal window on those ticks was
-  //     ~64k doc reads/day for a window that cannot hold a print). In a down
-  //     regime it does one bounded signal read plus one exact dedupe read, and
-  //     skips the dedupe read at all when the tick printed no refusal. The
-  //     FIRST print per (pair, side, 4h bucket) is the record; the 4h lookback
-  //     only matters on the flip into a down regime, and a capture outage
-  //     longer than that loses those prints — liveness is part of the record.
-  //   · resolve :11 hourly — resolution walks CLOSED bars, so the outcome is
-  //     identical at any cadence; due rows arrive in one burst per 4h bucket
-  //     (~30 pairs) with none between, so hourly costs ~30 fetches around each
-  //     boundary instead of parking a MEXC read on every entry tick.
-  //     :11 is chosen because :08 belongs to proxy-exit and :03/:18/:33/:48 to
-  //     the entry cluster: this job must never share a minute with a MEXC-heavy
-  //     tick it would then compete with for rate-limit headroom.
-  // Both jobs beat a heartbeat row (src/lib/heartbeat.ts) — capture through the
-  // thin cron wrapper, because a mutation cannot record one itself. A stalled
-  // capture and a quiet tape look identical on the card, so the dead-man's
-  // switch is the only thing that tells them apart.
-  // Nothing in the trading path reads the table (see convex/downBlockShadow.ts).
-  crons.cron(
-    "down-block-shadow-capture",
-    "5,20,35,50 * * * *",
-    internal.downBlockShadow.captureDownBlockCron,
-    {},
-  );
-  crons.cron(
-    "down-block-shadow-resolve",
-    "11 * * * *",
-    internal.downBlockShadow.resolveDownBlockShadow,
-    {},
-  );
+  // ── DOWN-BLOCK FORWARD TEST — RETIRED 2026-11-14 ──
+  // Capture and resolution are gone. The gate is off and no longer reads its
+  // config value, so there is nothing to price forward. Historical rows in
+  // `downBlockShadow` are left untouched; nothing writes to that table now.
 
   // ── HTF ADVISOR (2026-09-08) ──
   // 4H divergence / volume-exhaustion layer read by strategyTick. Bar-
@@ -396,8 +362,7 @@ if (CRONS_ENABLED) {
   // DOWN-BLOCK SKIP (2026-10-28): in a "down" regime with the block on, no side
   // of no pair can enter, so the tick returns before the exchange balance read
   // and before the per-pair scan (liveBrokerRuntime.liveEntryTick). PAPER keeps
-  // scanning on purpose — it is the sensor the block's forward record is cut
-  // from (downBlockShadow reads the paper rejections).
+  // scanning on purpose — it is the sensor every gate is validated against.
   crons.cron(
     "live-entry",
     "3,18,33,48 * * * *",

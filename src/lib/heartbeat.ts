@@ -212,33 +212,8 @@ export const HEARTBEAT_JOBS: HeartbeatJob[] = [
     // unordered scan. No entry gate becomes more permissive.
     failOpen: false,
   },
-  // DOWN-BLOCK FORWARD TEST (2026-10-25). Neither job can change a trade — the
-  // record is read by one card and nothing else. They are registered anyway
-  // because their failure is the quiet kind: a dead capture leaves a card that
-  // says "no refusals recorded yet", and a dead resolver leaves "N open", and
-  // both read as a calm tape rather than as a broken job. For a forward test the
-  // silence IS the data loss, so it gets a clock.
-  {
-    job: "down-block-shadow-capture",
-    label: "DOWN-BLOCK refusal capture",
-    book: "paper",
-    everyMin: 20,
-    // 2.5 cadences: one missed fire is scheduler jitter, two is a stall.
-    staleAfterMin: 50,
-    consequence:
-      "the DOWN-BLOCK forward test stops collecting refusals — the record silently loses the days it exists for",
-    failOpen: false,
-  },
-  {
-    job: "down-block-shadow-resolve",
-    label: "DOWN-BLOCK forward settle",
-    book: "paper",
-    everyMin: 60,
-    staleAfterMin: 150,
-    consequence:
-      "refused setups never get an outcome — the record fills up with open rows and answers nothing",
-    failOpen: false,
-  },
+  // DOWN-BLOCK capture/resolve heartbeat entries removed 2026-11-14 with the
+  // forward test itself; the jobs are no longer registered.
 ];
 
 const BY_JOB = new Map(HEARTBEAT_JOBS.map((j) => [j.job, j]));

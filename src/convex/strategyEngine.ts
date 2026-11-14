@@ -35,7 +35,6 @@ import { CHOP_GATE_DEFAULTS, chopGateVerdict } from "../lib/chop-gate";
 import {
   btcFastEmaRecord,
   btcRegimeBlocks,
-  btcRegimeDownBlocks,
   type BtcRegimeContext,
 } from "../lib/btc-regime";
 import { getBtcRegimeCached } from "./btcRegimeCache";
@@ -2150,15 +2149,6 @@ async function processPair(
     // up firing; the no-signal path sets its own reason below. Purely a write:
     // the collected rejection is used only by the legacy strategy-signal journal.
     const bestScore = Math.max(signal.longScore, signal.shortScore);
-    // RECORD-ONLY DOWN-BLOCK MARKER (2026-11-07). The forward record is cut from
-    // the cells the DOWN-BLOCK refused, and the veto string is what the capture
-    // job looks for - so with the gate switched OFF there was nothing to record
-    // and a fine-tuning run went blind. This marker is derived from the REGIME,
-    // never from the gate's switch, so every decision the block WOULD have
-    // refused is labelled either way. The gate itself is untouched: the veto
-    // below still reads `cfg.btcRegimeDownBlock`.
-    const downBlockMarker =
-      btcRegime && btcRegimeDownBlocks(btcRegime.regime) ? { downBlockShadow: true } : {};
     // A pair is worth recording when it produced a side, when a BLOCKER fired
     // (an explicit rejection — a shared penalty like wide spread or an ATR
     // spike suppresses both scores, so a score-band test alone would silently
@@ -2166,7 +2156,6 @@ async function processPair(
     // within NEAR_MISS_BAND of qualifying.
     if (signal.side != null || signal.blockers.length > 0 || bestScore >= cfg.minScore - NEAR_MISS_BAND) {
       sink.rejection = {
-        ...downBlockMarker,
         pair,
         side: signal.side ?? (signal.longScore >= signal.shortScore ? "LONG" : "SHORT"),
         longScore: signal.longScore,
@@ -2360,19 +2349,8 @@ async function processPair(
       };
     }
 
-    // DOWN-BLOCK (2026-09-14, layer2-v4): in regime "down", block BOTH
-    // sides. Grind-fix lab (run-layer2-grind-fix-lab.ts): the Jun–Jul grind
-    // bleed is LONG-in-up (−149.8R) + SHORT-in-down (−84.3R); vetoing all
-    // down-regime entries lifts the era +17.9 → +156.3R with the profitable
-    // windows intact. LAYER2-ONLY: the proxy's SHORT-in-down cohort is its
-    // best (+28.5R era), so the proxy engine never reads this knob. Fails
-    // open with the same undefined-verdict contract as above.
-    if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
-      return {
-        pair,
-        result: `${pair}: ${signal.side} blocked — BTC 4h regime DOWN-BLOCK (slope ${btcRegime.slopePct.toFixed(2)}%)`,
-      };
-    }
+    // DOWN-BLOCK — RETIRED 2026-11-14. It no longer refuses entries in either
+    // book; `btcRegimeBlocks` above still enforces the side-aware rule.
 
     // LONG-SLOPE MIN (2026-09-16 — quality lab, 11.8 months, parity exact):
     // residual poison = LONGs while BTC's 4h EMA75 slope is up but feeble
@@ -2761,7 +2739,6 @@ async function processPair(
       entered: inserted,
       timestamp: now,
       ...shadowFields,
-      ...downBlockMarker,
       ...btcFastEmaRecord(btcRegime),
       shadowTags: entryShadowTags,
     });
