@@ -621,16 +621,22 @@ export async function foldBookStatsBatch(
   direction: 1 | -1,
 ): Promise<void> {
   if (rows.length === 0) return;
-  const doc = await ctx.db
+  let doc = await ctx.db
     .query("bookStats")
     .withIndex("by_book", (q) => q.eq("book", book))
     .first();
   if (!doc) {
     // The doc is missing: rebuild it from the ledger. The rows being folded
-    // are still IN the ledger at this point, so the rebuild already counts
-    // them and the fold below removes them.
+    // are still IN the ledger at this point, so the rebuild counts them —
+    // keep going and fold them OUT below. Returning here (the old behaviour)
+    // let the prune delete rows the rebuilt counters still included, leaving
+    // lifetime totals permanently high by the pruned batch.
     await recomputeBookStats(ctx, book);
-    return;
+    doc = await ctx.db
+      .query("bookStats")
+      .withIndex("by_book", (q) => q.eq("book", book))
+      .first();
+    if (!doc) return;
   }
   let wins = 0;
   let realizedPnl = 0;
