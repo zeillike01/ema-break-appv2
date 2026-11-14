@@ -35,6 +35,7 @@ import { CHOP_GATE_DEFAULTS, chopGateVerdict } from "../lib/chop-gate";
 import {
   btcFastEmaRecord,
   btcRegimeBlocks,
+  btcRegimeDownBlocks,
   type BtcRegimeContext,
 } from "../lib/btc-regime";
 import { getBtcRegimeCached } from "./btcRegimeCache";
@@ -2349,8 +2350,16 @@ async function processPair(
       };
     }
 
-    // DOWN-BLOCK — RETIRED 2026-11-14. It no longer refuses entries in either
-    // book; `btcRegimeBlocks` above still enforces the side-aware rule.
+    // DOWN-BLOCK (2026-09-14, layer2-v4): in regime "down", block BOTH
+    // sides. LAYER2-ONLY: the proxy engine never reads this knob. Fails open
+    // with the same undefined-verdict contract as above. The forward-test
+    // record was retired 2026-11-14; the gate itself still runs.
+    if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
+      return {
+        pair,
+        result: `${pair}: ${signal.side} blocked — BTC 4h regime DOWN-BLOCK (slope ${btcRegime.slopePct.toFixed(2)}%)`,
+      };
+    }
 
     // LONG-SLOPE MIN (2026-09-16 — quality lab, 11.8 months, parity exact):
     // residual poison = LONGs while BTC's 4h EMA75 slope is up but feeble

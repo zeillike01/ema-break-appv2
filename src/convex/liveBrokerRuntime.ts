@@ -48,6 +48,8 @@ import { newestClosedBarOpen } from "./htfCache";
 import {
   btcFastEmaRecord,
   btcRegimeBlocks,
+  btcDownBlockSkipsScan,
+  btcRegimeDownBlocks,
   type BtcRegimeContext,
 } from "../lib/btc-regime";
 import { rLockEnabled, rLockStep, lockRFromPrice } from "../lib/r-lock";
@@ -1807,7 +1809,9 @@ async function processPairLive(
     if (btcRegime && btcRegimeBlocks(btcRegime.regime, signal.side)) {
       return { pair, result: `${pair}: ${signal.side} blocked — BTC regime ${btcRegime.regime}`, entered: false };
     }
-    // DOWN-BLOCK — RETIRED 2026-11-14: no longer refuses entries in live.
+    if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
+      return { pair, result: `${pair}: ${signal.side} blocked — BTC DOWN-BLOCK`, entered: false };
+    }
 
     // LONG-SLOPE MINIMUM (2026-10-25, live copies paper). The paper engine has
     // enforced this since 09-16 while this path never read the knob — which made
@@ -2633,8 +2637,18 @@ export const liveEntryTick = action({
           .catch(() => {});
       }
 
-      // DOWN-BLOCK SCAN SKIP — removed 2026-11-14 with the gate itself: the
-      // live scan no longer returns early on a down BTC regime.
+      // DOWN-BLOCK SCAN SKIP (2026-10-28). In a "down" regime with the block
+      // on, every pair is refused at the same gate, so stop before the balance
+      // read and the scan. Fail-open: no verdict => no skip.
+      if (btcRegime && btcDownBlockSkipsScan(btcRegime, (cfg as any).btcRegimeDownBlock)) {
+        const note = scanNote(
+          `0 scanned · BTC DOWN-BLOCK active (regime down, slope ${btcRegime.slopePct.toFixed(2)}%) — both sides refused, scan skipped`,
+        );
+        await ctx
+          .runMutation(api.liveEngine.setLiveMeta, { lastScanAt: now, lastScanResult: note })
+          .catch(() => {});
+        return { status: "down-block", scanned: 0, entries: 0, results: [note] };
+      }
 
       // Live equity from the exchange (never trusted from a stored doc).
       let balanceUsd = 0;
