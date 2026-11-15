@@ -573,10 +573,10 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   liveBreakerMaxLossStreak: 6,
   liveBreakerCooldownMin: 720,
   liveBreakerManualReArm: true,
-  // Release on next-session evidence (2026-10-23). The book is disarmed for
+  // Release at a later half-session open (2026-11-15). The book is disarmed for
   // the remainder of the session that tripped it; the first session after that
   // one has to CLOSE before it is judged, and a profitable close (net R > 0
-  // over >= sessionBreakerMinTrades paper closes) re-arms. A red session keeps
+  // over >= sessionBreakerMinTrades paper closes) re-arms. A red bucket keeps
   // the veto and the following session is judged instead — never a timer.
   liveBreakerRearmOnSession: true,
   // Session profitability defaults (2026-10-20): 14-day lookback, judge a

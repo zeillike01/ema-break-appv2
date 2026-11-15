@@ -256,7 +256,8 @@ export const patchLiveTradePnl = internalMutation({
  * The breaker's default behaviour is a HARD disarm after N consecutive losses
  * (liveBreakerMaxLossStreak, default 6) — entries stay vetoed until this runs.
  * It is deliberately a separate, operator-driven action: no timer, no win and
- * no calendar reset releases it.
+ * no calendar reset releases it. The only automatic release is the
+ * half-session-open rule in the entry tick.
  *
  * `triggeredAt = now` is what stops the very same streak re-tripping on the
  * next tick: the losses that caused the disarm are now pre-trigger history, so
@@ -349,6 +350,9 @@ export const setLiveEnabled = mutation({
         patch.liveBreakerManualDisarmedAt = undefined;
         patch.liveBreakerPausedUntil = undefined;
         patch.liveBreakerTriggeredAt = now;
+        // Arming is a re-arm, so the derived streak also counts from here —
+        // the page must read 0/limit once entries resume.
+        patch.liveBreakerStreakResetAt = now;
       } else if (acc.enabled && acc.enabledSince) {
         patch.totalEnabledMs = (acc.totalEnabledMs ?? 0) + (now - acc.enabledSince);
         patch.enabledSince = undefined;
@@ -409,6 +413,7 @@ export const armLiveScheduled = internalMutation({
       liveBreakerManualDisarmedAt: undefined,
       liveBreakerPausedUntil: undefined,
       liveBreakerTriggeredAt: now,
+      liveBreakerStreakResetAt: now,
       lastScanResult:
         `SCHEDULED ARM — ${args.note ?? "scheduled"} · fired ${new Date(now).toISOString()} · ` +
         `risk ${acc.riskPct}% · max ${acc.maxOpenPositions} open · last balance $${acc.balanceUsd ?? "unknown"}`,
@@ -562,6 +567,9 @@ export const setLiveMeta = internalMutation({
     // Manual disarm stamp (2026-10-22): written when the loss-streak breaker
     // trips in manual mode. Null clears it — only rearmLiveBreaker does.
     liveBreakerManualDisarmedAt: v.optional(v.union(v.null(), v.number())),
+    // Derived-streak floor (2026-11-15): stamped by manual re-arm and by a
+    // half-session-open release so the count restarts at 0 without editing rows.
+    liveBreakerStreakResetAt: v.optional(v.union(v.null(), v.number())),
     lastSignalTimes: v.optional(v.record(v.string(), v.number())),
     pendingSignals: v.optional(
       v.record(
@@ -709,7 +717,7 @@ export const recordLiveBreakerEvent = internalMutation({
   args: {
     at: v.number(),
     kind: v.string(), // "trip" | "release"
-    trigger: v.string(), // "loss-streak" | "next-session"
+    trigger: v.string(), // "loss-streak" | "session-open" (legacy: "next-session")
     reason: v.string(),
     lossStreak: v.number(),
     session: v.optional(v.string()),

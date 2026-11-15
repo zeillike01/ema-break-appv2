@@ -849,8 +849,9 @@ const schema = defineSchema(
       liveBreakerTriggeredAt: v.optional(v.number()),
       // MANUAL DISARM (2026-10-22): stamped when the breaker trips in its
       // default manual mode. While present, EVERY live entry is vetoed — no
-      // cooldown, no calendar reset. Only rearmLiveBreaker() clears it (and
-      // stamps liveBreakerTriggeredAt = now so the old streak cannot re-trip).
+      // cooldown, no calendar reset. Cleared by rearmLiveBreaker() or by a
+      // later half-session open with a profitable paper record; both stamp
+      // liveBreakerTriggeredAt = now so the old streak cannot re-trip.
       liveBreakerManualDisarmedAt: v.optional(v.number()),
       // STREAK RESET (2026-10-24): the loss streak is DERIVED from the ledger
       // (computeLiveLossStreak), never stored — so no counter can be zeroed.
@@ -1427,10 +1428,10 @@ const schema = defineSchema(
     liveBreakerEvents: defineTable({
       at: v.number(), // when the transition was written, ms epoch
       kind: v.string(), // "trip" | "release"
-      trigger: v.string(), // "loss-streak" | "next-session"
+      trigger: v.string(), // "loss-streak" | "session-open" (legacy rows: "next-session")
       reason: v.string(), // the exact line the operator sees in the scan summary
       lossStreak: v.number(), // consecutive losses at the moment of the event
-      // Session evidence — release rows only: which session was judged, what it
+      // Bucket evidence — release rows only: which half-session was judged, what it
       // closed at, and how long the book had been disarmed.
       session: v.optional(v.string()),
       sessionStart: v.optional(v.number()),

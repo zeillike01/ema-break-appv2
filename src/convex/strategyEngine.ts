@@ -52,9 +52,8 @@ import {
   type SessionBreakerState,
 } from "../lib/session-breaker";
 import {
-  measureCompletedSessionSince,
-  sessionWindowAt,
-  type LiveBreakerSessionEvidence,
+  measureBucketPaperRecord,
+  type LiveBreakerBucketEvidence,
 } from "../lib/live-breaker";
 import {
   computeCoinPriority,
@@ -767,29 +766,36 @@ export const readSessionBreakerBlocked = internalQuery({
 });
 
 /**
- * NEXT-SESSION EVIDENCE for the live breaker (2026-10-23).
+ * HALF-SESSION OPEN EVIDENCE for the live breaker (2026-11-15).
  *
- * The release rule reads the closed PAPER book — the sensor — from the start
- * of the first session after the trip, and answers "was the most recent fully
- * closed session profitable?" via measureCompletedSessionSince() (pure, tested
- * in src/lib/__tests__/live-breaker.test.ts). Live cannot be the source: a
- * disarmed book takes no entries, so its own P&L stops producing sessions.
+ * The release rule reads the closed PAPER book — the sensor — over the
+ * session-gate lookback and answers "was THIS bucket's own record profitable?"
+ * via measureBucketPaperRecord() (pure, tested in
+ * src/lib/__tests__/live-breaker.test.ts). Both sides are summed; adjacent
+ * halves are never merged. Live cannot be the source: a disarmed book takes no
+ * entries, so its own P&L stops producing records.
  *
- * Bounded by the exitTime index and capped: no single session holds anywhere
- * near 600 closes, so the newest rows always contain the session being judged.
+ * Bounded by the exitTime index. A failure here must leave the book disarmed:
+ * arming is the risky direction, so the caller treats a throw as no evidence.
  */
-export const readLiveBreakerSessionEvidence = internalQuery({
-  args: { tripAt: v.number(), now: v.number(), minCloses: v.number() },
-  handler: async (ctx, args): Promise<LiveBreakerSessionEvidence | null> => {
-    const tripWindow = sessionWindowAt(args.tripAt);
+export const readLiveBreakerBucketEvidence = internalQuery({
+  args: {
+    label: v.string(),
+    now: v.number(),
+    lookbackDays: v.number(),
+    minCloses: v.number(),
+  },
+  handler: async (ctx, args): Promise<LiveBreakerBucketEvidence> => {
+    const days = Math.min(Math.max(Math.round(args.lookbackDays) || 0, 1), 90);
+    const from = args.now - days * 86_400_000;
     const closes = await ctx.db
       .query("paperTrades")
       .withIndex("by_book_status_exitTime", (q: any) =>
-        q.eq("book", "layer2").eq("status", "closed").gte("exitTime", tripWindow.end),
+        q.eq("book", "layer2").eq("status", "closed").gte("exitTime", from),
       )
       .order("desc")
-      .take(600);
-    return measureCompletedSessionSince(args.tripAt, args.now, closes as any, args.minCloses);
+      .take(6000);
+    return measureBucketPaperRecord(args.label, closes as any, args.minCloses);
   },
 });
 

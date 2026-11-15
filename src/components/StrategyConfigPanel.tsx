@@ -1849,7 +1849,7 @@ export function StrategyConfigPanel() {
                   signal is vetoed.{" "}
                   {liveBreakerManualReArm
                     ? liveBreakerRearmOnSession
-                      ? "Two things release it: the Re-arm button, or the first session after the trip closing profitable on the PAPER book (the trip's own session is written off)."
+                      ? "Two things release it: the Re-arm button, or the next half-session opening profitable on the PAPER book (judged only in the first 60 minutes of a bucket that started after the trip; the trip's own bucket never releases it)."
                       : "Only the Re-arm button releases it — not a timer, not a win, not a new day."
                     : "It resumes when its cooldown ends, unless a fresh post-trigger loss re-trips it."}{" "}
                   Exits and SL/TP protection always stay active.
@@ -1862,7 +1862,7 @@ export function StrategyConfigPanel() {
                         DISARMED — {liveBreakerThreshold} consecutive losses (tripped{" "}
                         {new Date(disarmedAt).toLocaleString()}). No entries until you re-arm
                         {liveBreakerManualReArm && liveBreakerRearmOnSession
-                          ? ", or until a session after the trip closes profitable on paper"
+                          ? ", or until a later half-session opens profitable on paper"
                           : ""}
                         .
                       </p>

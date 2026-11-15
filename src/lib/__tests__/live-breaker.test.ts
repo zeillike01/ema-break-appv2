@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
-  computeLiveLossStreak,
+  BUCKET_OPEN_WINDOW_MS,
+  bucketWindowAt,
   computeLiveBreakerState,
-  measureCompletedSessionSince,
-  sessionWindowAt,
-  shouldRearmOnSession,
+  computeLiveLossStreak,
+  isBucketOpening,
+  measureBucketPaperRecord,
+  shouldRearmAtBucketOpen,
   withRearmNote,
   type LiveBreakerTrade,
 } from "../live-breaker";
+import { SESSION_BUCKET_LABELS } from "../trade-context";
 
 const H = 3_600_000;
 const NOW = 100 * H;
@@ -18,6 +21,7 @@ const manualCfg = {
   liveBreakerMaxLossStreak: 6,
   liveBreakerCooldownMin: 720,
   liveBreakerManualReArm: true,
+  liveBreakerRearmOnSession: true,
 };
 
 /** Legacy timed pause, still reachable via an explicit opt-out. */
@@ -53,6 +57,17 @@ describe("computeLiveLossStreak", () => {
   it("returns 0 for an empty book", () => {
     expect(computeLiveLossStreak([])).toBe(0);
   });
+
+  it("applies streakResetAt as a floor without editing history", () => {
+    const recent = [...losses(6, 1), trade(-1, 20)];
+    expect(computeLiveLossStreak(recent, NOW - 2 * H)).toBe(2); // 1h and 2h closes are at/after the floor
+    expect(computeLiveLossStreak(recent, NOW)).toBe(0);
+  });
+
+  it("orders by EXIT time, not the order rows arrive in", () => {
+    const recent = [trade(-1, 5), trade(2, 1), trade(-1, 2)];
+    expect(computeLiveLossStreak(recent)).toBe(0);
+  });
 });
 
 describe("computeLiveBreakerState — manual disarm (default)", () => {
@@ -64,7 +79,7 @@ describe("computeLiveBreakerState — manual disarm (default)", () => {
     expect(s.lossStreak).toBe(5);
   });
 
-  it("disarms on the 6th consecutive loss and persists the stamp", () => {
+  it("disarms on exactly the 6th consecutive loss and persists the stamp", () => {
     const s = computeLiveBreakerState(manualCfg, losses(6), {}, NOW);
     expect(s.paused).toBe(true);
     expect(s.shouldTrip).toBe(true);
@@ -83,20 +98,38 @@ describe("computeLiveBreakerState — manual disarm (default)", () => {
 
   it("stays disarmed even after a winning close", () => {
     const persisted = { disarmedAt: NOW - 20 * H, triggeredAt: NOW - 20 * H };
-    // One win after the trip resets the streak to 0, but the operator has not
-    // re-armed: the disarm is theirs to clear, not the book's.
+    // One win after the trip resets the streak to 0, but no re-arm has run:
+    // the disarm is the operator's to clear, not the book's.
     const recent = [trade(2, 1), ...losses(6, 2)];
     const s = computeLiveBreakerState(manualCfg, recent, persisted, NOW);
     expect(s.paused).toBe(true);
     expect(s.shouldTrip).toBe(false);
   });
 
-  it("a manual re-arm (cleared stamp, triggeredAt = re-arm time) lets the same streak trade again", () => {
-    // rearmLiveBreaker clears disarmedAt and stamps triggeredAt = NOW.
-    const s = computeLiveBreakerState(manualCfg, losses(6), { triggeredAt: NOW }, NOW);
+  it("a manual re-arm (cleared stamp, streakResetAt = re-arm time) resets the derived count", () => {
+    // rearmLiveBreaker clears disarmedAt and stamps triggeredAt AND
+    // streakResetAt = now. All six losses exited before that line.
+    const s = computeLiveBreakerState(
+      manualCfg,
+      losses(6),
+      { triggeredAt: NOW, streakResetAt: NOW },
+      NOW,
+    );
     expect(s.paused).toBe(false);
     expect(s.shouldTrip).toBe(false);
-    expect(s.reason).toContain("re-armed");
+    expect(s.lossStreak).toBe(0);
+  });
+
+  it("counts only post-re-arm losses, so a new streak must build from zero", () => {
+    const recent = [trade(-1, -1), ...losses(6, 1)]; // one close after NOW, six before
+    const s = computeLiveBreakerState(
+      manualCfg,
+      recent,
+      { triggeredAt: NOW, streakResetAt: NOW },
+      NOW + 2 * H,
+    );
+    expect(s.lossStreak).toBe(1);
+    expect(s.paused).toBe(false);
   });
 
   it("re-disarms on the first loss that closes after a re-arm", () => {
@@ -144,6 +177,13 @@ describe("computeLiveBreakerState — manual disarm (default)", () => {
     expect(s.paused).toBe(false);
     expect(s.shouldTrip).toBe(false);
     expect(s.disarmedAt).toBe(null);
+  });
+
+  it("is a no-op for an already-armed book", () => {
+    const s = computeLiveBreakerState(manualCfg, [], {}, NOW);
+    expect(s.paused).toBe(false);
+    expect(s.shouldTrip).toBe(false);
+    expect(s.lossStreak).toBe(0);
   });
 });
 
@@ -195,226 +235,217 @@ describe("computeLiveBreakerState — legacy cooldown (manualReArm: false)", () 
   });
 });
 
-// ── NEXT-SESSION RELEASE (2026-10-23) ───────────────────────────────────────
-// Sessions are the engine's UTC buckets: asia 00-07, london 07-13,
-// ldn-ny 13-17, ny 17-22, late 22-24.
+// ── HALF-SESSION OPEN RELEASE (2026-11-15) ──────────────────────────────────
+// Nine UTC half-session buckets, boundaries in minutes since midnight:
+// [0, 210, 420, 600, 780, 900, 1020, 1170, 1320].
 
 const DAY = Date.UTC(2026, 9, 23);
 const at = (h: number, m = 0) => DAY + h * H + m * 60_000;
-/** A closed PAPER close: only exitTime + realizedR matter to the verdict. */
+/** A closed PAPER close: bucket comes from signal/entry/exit time. */
 const close = (hour: number, minute: number, r: number) => ({
   exitTime: at(hour, minute),
   realizedR: r,
 });
+const thick = (hour: number, minute: number, r: number, n = 12) =>
+  Array.from({ length: n }, (_, i) => close(hour, Math.min(minute + i, 59), r));
 
-describe("sessionWindowAt — engine session buckets", () => {
-  it("maps each UTC hour to the label sessionOf() produces", () => {
-    expect(sessionWindowAt(at(0)).label).toBe("asia");
-    expect(sessionWindowAt(at(6, 59)).label).toBe("asia");
-    expect(sessionWindowAt(at(7)).label).toBe("london");
-    expect(sessionWindowAt(at(12, 59)).label).toBe("london");
-    expect(sessionWindowAt(at(13)).label).toBe("ldn-ny");
-    expect(sessionWindowAt(at(17)).label).toBe("ny");
-    expect(sessionWindowAt(at(22)).label).toBe("late");
+describe("bucketWindowAt — nine half-session buckets", () => {
+  it("uses the profit gate's labels character-for-character", () => {
+    const labels = Array.from({ length: 24 }, (_, h) => bucketWindowAt(at(h)).label);
+    expect(new Set(labels)).toEqual(new Set(SESSION_BUCKET_LABELS));
+    expect(labels.slice(0, 3)).toEqual(["asia-early", "asia-early", "asia-early"]);
   });
 
-  it("gives each window its true end (late closes at the next UTC midnight)", () => {
-    expect(sessionWindowAt(at(13)).start).toBe(at(13));
-    expect(sessionWindowAt(at(13)).end).toBe(at(17));
-    expect(sessionWindowAt(at(23)).end).toBe(DAY + 24 * H);
-  });
-});
-
-describe("measureCompletedSessionSince", () => {
-  const trip = at(9, 18); // london — the session the book was disarmed in
-
-  it("returns null while the first post-trip session is still running", () => {
-    // ldn-ny (13:00-17:00) has not closed yet at 16:00.
-    const ev = measureCompletedSessionSince(trip, at(16), [close(14, 0, 1.2)], 3);
-    expect(ev).toBe(null);
-  });
-
-  it("judges the most recent session that closed after the trip", () => {
-    // At 17:30 the only completed post-trip session is ldn-ny.
-    const ev = measureCompletedSessionSince(
-      trip,
-      at(17, 30),
-      [close(13, 30, 1.0), close(14, 30, -0.4), close(15, 30, 0.9)],
-      3,
-    );
-    expect(ev).toMatchObject({ label: "ldn-ny", start: at(13), end: at(17), closes: 3 });
-    expect(ev!.netR).toBeCloseTo(1.5, 6);
-    expect(ev!.profitable).toBe(true);
+  it("maps every boundary exactly (minute precision)", () => {
+    expect(bucketWindowAt(at(0)).label).toBe("asia-early");
+    expect(bucketWindowAt(at(3, 29)).label).toBe("asia-early");
+    expect(bucketWindowAt(at(3, 30)).label).toBe("asia-late");
+    expect(bucketWindowAt(at(6, 59)).label).toBe("asia-late");
+    expect(bucketWindowAt(at(7, 0)).label).toBe("london-early");
+    expect(bucketWindowAt(at(9, 59)).label).toBe("london-early");
+    expect(bucketWindowAt(at(10, 0)).label).toBe("london-late");
+    expect(bucketWindowAt(at(12, 59)).label).toBe("london-late");
+    expect(bucketWindowAt(at(13, 0)).label).toBe("ldn-ny-early");
+    expect(bucketWindowAt(at(14, 59)).label).toBe("ldn-ny-early");
+    expect(bucketWindowAt(at(15, 0)).label).toBe("ldn-ny-late");
+    expect(bucketWindowAt(at(16, 59)).label).toBe("ldn-ny-late");
+    expect(bucketWindowAt(at(17, 0)).label).toBe("ny-early");
+    expect(bucketWindowAt(at(19, 29)).label).toBe("ny-early");
+    expect(bucketWindowAt(at(19, 30)).label).toBe("ny-late");
+    expect(bucketWindowAt(at(21, 59)).label).toBe("ny-late");
+    expect(bucketWindowAt(at(22, 0)).label).toBe("late");
   });
 
-  it("writes off the trip's own session — its P&L is the evidence that failed", () => {
-    // A huge london profit must not release the book; only ldn-ny is judged.
-    const ev = measureCompletedSessionSince(
-      trip,
-      at(17, 30),
-      [close(9, 30, -1), close(11, 0, 5), close(14, 0, -2)],
-      1,
-    );
-    expect(ev!.label).toBe("ldn-ny");
-    expect(ev!.closes).toBe(1);
-    expect(ev!.netR).toBeCloseTo(-2, 6);
-    expect(ev!.profitable).toBe(false);
+  it("gives each window its true start/end and late ends at next midnight", () => {
+    expect(bucketWindowAt(at(3, 30))).toMatchObject({
+      label: "asia-late",
+      start: at(3, 30),
+      end: at(7),
+      startMin: 210,
+    });
+    expect(bucketWindowAt(at(19, 30))).toMatchObject({
+      label: "ny-late",
+      start: at(19, 30),
+      end: at(22),
+      startMin: 1170,
+    });
+    expect(bucketWindowAt(at(23)).end).toBe(DAY + 24 * H);
+    expect(bucketWindowAt(at(0)).start).toBe(DAY);
   });
 
-  it("ignores closes from the session that is still open", () => {
-    const ev = measureCompletedSessionSince(
-      trip,
-      at(18, 30), // ny (17:00-22:00) is open
-      [close(14, 0, 1.0), close(17, 30, -9)],
-      1,
-    );
-    expect(ev!.label).toBe("ldn-ny");
-    expect(ev!.closes).toBe(1);
-    expect(ev!.netR).toBeCloseTo(1.0, 6);
-  });
-
-  it("advances to the next session when the last one closed red", () => {
-    // 22:30 — ldn-ny and ny have both closed; ny is judged.
-    const ev = measureCompletedSessionSince(
-      trip,
-      at(22, 30),
-      [close(14, 0, -3), close(18, 0, 0.5), close(19, 0, 0.7)],
-      2,
-    );
-    expect(ev!.label).toBe("ny");
-    expect(ev!.netR).toBeCloseTo(1.2, 6);
-    expect(ev!.profitable).toBe(true);
-  });
-
-  it("falls back to the last session that closed a trade when the newest one is empty", () => {
-    // ny (17-22) closed nothing at all; ldn-ny's verdict still stands. A
-    // session with no exits is no measurement, not a loss.
-    const ev = measureCompletedSessionSince(trip, at(22, 30), [close(14, 0, 1.4), close(15, 0, 0.6)], 2);
-    expect(ev!.label).toBe("ldn-ny");
-    expect(ev!.closes).toBe(2);
-    expect(ev!.netR).toBeCloseTo(2.0, 6);
-    expect(ev!.profitable).toBe(true);
-  });
-
-  it("still refuses when the newest session DID close trades and lost", () => {
-    // ny has 2 closes and is red: no fallback to the green ldn-ny behind it.
-    const ev = measureCompletedSessionSince(
-      trip,
-      at(22, 30),
-      [close(14, 0, 5), close(18, 0, -1), close(19, 0, -1)],
-      2,
-    );
-    expect(ev!.label).toBe("ny");
-    expect(ev!.netR).toBeCloseTo(-2, 6);
-    expect(ev!.profitable).toBe(false);
-  });
-
-  it("never calls a thin session profitable, however green it is", () => {
-    const ev = measureCompletedSessionSince(trip, at(17, 30), [close(14, 0, 8)], 3);
-    expect(ev!.closes).toBe(1);
-    expect(ev!.netR).toBeCloseTo(8, 6);
-    expect(ev!.profitable).toBe(false); // unproven is not safe
-  });
-
-  it("judges the NEWEST session even when the trip is far older than the walk guard", () => {
-    // A book disarmed for 200 days used to stop walking at the 400-session
-    // safety cap (~80 days) and report that months-old session as the verdict.
-    // The walk now starts no earlier than 30 days back, so `now` is always
-    // reachable and the freshest completed session is the one judged.
-    const oldTrip = at(9, 18) - 200 * 24 * H;
-    const now = at(23, 59);
-    const closes = [
-      close(2, 0, 1.1), // asia, same day
-      close(14, 0, 0.7), // ldn-ny, same day
-    ];
-    const ev = measureCompletedSessionSince(oldTrip, now, closes, 1)!;
-    // 23:59 sits in `late` (22:00-24:00), which is still open; the newest
-    // CLOSED session is ny (17:00-22:00), with no closes → step back to the
-    // newest one that closed a trade: ldn-ny, TODAY.
-    expect(ev.label).toBe("ldn-ny");
-    expect(ev.end).toBe(at(17));
-    expect(now - ev.end).toBeLessThan(24 * H);
-    expect(ev.closes).toBe(1);
-  });
-
-  it("skips closes with no usable R", () => {
-    const ev = measureCompletedSessionSince(
-      trip,
-      at(17, 30),
-      [close(14, 0, 1.0), { exitTime: at(14, 30) }, { exitTime: at(15, 0), realizedR: NaN }],
-      1,
-    );
-    expect(ev!.closes).toBe(1);
-    expect(ev!.netR).toBeCloseTo(1.0, 6);
+  it("treats only the first 60 minutes as the opening", () => {
+    const win = bucketWindowAt(at(3, 30));
+    expect(isBucketOpening(win, at(3, 30))).toBe(true);
+    expect(isBucketOpening(win, at(4, 29))).toBe(true);
+    expect(isBucketOpening(win, at(4, 30))).toBe(false); // exactly 60 min
+    expect(isBucketOpening(win, at(6))).toBe(false); // mid-bucket
+    expect(isBucketOpening(win, at(3, 29))).toBe(false); // previous bucket
+    expect(BUCKET_OPEN_WINDOW_MS).toBe(H);
   });
 });
 
-describe("shouldRearmOnSession", () => {
-  const disarmed = { disarmedAt: NOW - 8 * H, triggeredAt: NOW - 8 * H };
-  const evidence = (netR: number, closes = 12) => ({
-    label: "ldn-ny",
-    start: NOW - 4 * H,
-    end: NOW,
-    closes,
-    netR,
-    minCloses: 10,
-    profitable: closes >= 10 && netR > 0,
+describe("measureBucketPaperRecord", () => {
+  it("sums BOTH sides of one bucket and calls it profitable when thick", () => {
+    const closes = Array.from({ length: 12 }, (_, i) => close(3, 30 + i, i % 2 ? 0.4 : 0.6));
+    const ev = measureBucketPaperRecord("asia-late", closes, 10);
+    expect(ev).toMatchObject({ label: "asia-late", closes: 12, minCloses: 10, profitable: true });
+    expect(ev.netR).toBeCloseTo(6, 6);
   });
 
-  it("releases a manual-mode disarm on a profitable session", () => {
-    const rel = shouldRearmOnSession(manualCfg, disarmed, evidence(4.2));
+  it("does not release a red bucket", () => {
+    const ev = measureBucketPaperRecord("asia-late", thick(3, 30, -0.5), 10);
+    expect(ev.netR).toBeLessThan(0);
+    expect(ev.profitable).toBe(false);
+  });
+
+  it("does not release a thin bucket, however green", () => {
+    const ev = measureBucketPaperRecord("asia-late", thick(3, 30, 2, 9), 10);
+    expect(ev.closes).toBe(9);
+    expect(ev.profitable).toBe(false);
+  });
+
+  it("treats a missing bucket as no evidence", () => {
+    const ev = measureBucketPaperRecord("asia-late", [], 10);
+    expect(ev).toMatchObject({ closes: 0, netR: 0, profitable: false });
+  });
+
+  it("keeps adjacent halves independent — a green half never rescues a red one", () => {
+    const closes = [...thick(0, 0, 1), ...thick(3, 30, -1)];
+    const early = measureBucketPaperRecord("asia-early", closes, 10);
+    const late = measureBucketPaperRecord("asia-late", closes, 10);
+    expect(early.profitable).toBe(true);
+    expect(late.profitable).toBe(false);
+    expect(late.netR).toBeCloseTo(-12, 6); // only its own closes
+  });
+
+  it("ignores closes with no usable R", () => {
+    const closes = [...thick(3, 30, 0.5, 10), { exitTime: at(4), realizedR: NaN }];
+    const ev = measureBucketPaperRecord("asia-late", closes, 10);
+    expect(ev.closes).toBe(10);
+  });
+});
+
+describe("shouldRearmAtBucketOpen", () => {
+  const disarmedAt = at(3, 0); // asia-early, before asia-late opens
+  const persisted = { disarmedAt, triggeredAt: disarmedAt };
+  const evidence = (netR: number, closes = 12) =>
+    measureBucketPaperRecord(
+      "asia-late",
+      Array.from({ length: closes }, () => close(3, 40, netR / closes)),
+      10,
+    );
+
+  it("releases at the next bucket's open when its record is profitable and thick", () => {
+    const win = bucketWindowAt(at(3, 40));
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, win, evidence(4.2), at(3, 40));
     expect(rel.shouldRearm).toBe(true);
-    expect(rel.reason).toContain("+4.20R");
+    expect(rel.reason).toBe(
+      "asia-late opened at +4.20R over 12 paper closes — re-armed at the open",
+    );
   });
 
-  it("keeps the veto when the session closed red, naming the session", () => {
-    const rel = shouldRearmOnSession(manualCfg, disarmed, evidence(-2.5));
+  it("keeps the veto when that bucket is red", () => {
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), evidence(-2.5), at(3, 40));
     expect(rel.shouldRearm).toBe(false);
-    expect(rel.reason).toContain("ldn-ny");
+    expect(rel.reason).toContain("asia-late");
     expect(rel.reason).toContain("not profitable");
   });
 
-  it("keeps the veto on a thin sample even when it is green", () => {
-    const rel = shouldRearmOnSession(manualCfg, disarmed, evidence(6, 3));
+  it("keeps the veto when that bucket is thin", () => {
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), evidence(6, 9), at(3, 40));
     expect(rel.shouldRearm).toBe(false);
     expect(rel.reason).toContain("unproven");
   });
 
-  it("waits while no session has closed since the trip", () => {
-    const rel = shouldRearmOnSession(manualCfg, disarmed, null);
+  it("keeps the veto when the evidence is missing", () => {
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), null, at(3, 40));
     expect(rel.shouldRearm).toBe(false);
-    expect(rel.reason).toContain("no session has closed");
+    expect(rel.reason).toContain("missing");
   });
 
-  it("stays a pure latch when the session release is switched off", () => {
-    const rel = shouldRearmOnSession(
-      { ...manualCfg, liveBreakerRearmOnSession: false },
-      disarmed,
+  it("never releases inside the bucket the disarm happened in", () => {
+    // Trip at 03:31, then the SAME asia-late bucket is still in its opening.
+    const trip = { disarmedAt: at(3, 31), triggeredAt: at(3, 31) };
+    const rel = shouldRearmAtBucketOpen(
+      manualCfg,
+      trip,
+      bucketWindowAt(at(3, 40)),
       evidence(9),
+      at(3, 40),
+    );
+    expect(rel.shouldRearm).toBe(false);
+    expect(rel.reason).toContain("trip bucket");
+  });
+
+  it("never releases after the 60-minute opening window", () => {
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(4, 30)), evidence(9), at(4, 30));
+    expect(rel.shouldRearm).toBe(false);
+    expect(rel.reason).toContain("not at its open");
+  });
+
+  it("does not merge adjacent halves — wrong-bucket evidence cannot release", () => {
+    const asiaEarly = measureBucketPaperRecord("asia-early", thick(0, 0, 1), 10);
+    const rel = shouldRearmAtBucketOpen(
+      manualCfg,
+      persisted,
+      bucketWindowAt(at(3, 40)),
+      asiaEarly,
+      at(3, 40),
+    );
+    expect(rel.shouldRearm).toBe(false);
+  });
+
+  it("never fires in cooldown mode, even with perfect evidence", () => {
+    const rel = shouldRearmAtBucketOpen(cooldownCfg, {}, bucketWindowAt(at(3, 40)), evidence(9), at(3, 40));
+    expect(rel.shouldRearm).toBe(false);
+    expect(rel.reason).toContain("cooldown");
+  });
+
+  it("is a pure latch when the bucket release is switched off", () => {
+    const rel = shouldRearmAtBucketOpen(
+      { ...manualCfg, liveBreakerRearmOnSession: false },
+      persisted,
+      bucketWindowAt(at(3, 40)),
+      evidence(9),
+      at(3, 40),
     );
     expect(rel.shouldRearm).toBe(false);
     expect(rel.reason).toContain("manual re-arm only");
   });
 
-  it("never fights the cooldown mode, which owns its own release", () => {
-    const rel = shouldRearmOnSession(cooldownCfg, {}, evidence(9));
-    expect(rel.shouldRearm).toBe(false);
-    expect(rel.reason).toContain("cooldown");
-  });
-
-  it("does nothing when the book is not disarmed", () => {
-    const rel = shouldRearmOnSession(manualCfg, {}, evidence(9));
-    expect(rel.shouldRearm).toBe(false);
-    expect(rel.reason).toBe("not disarmed");
-  });
-
-  it("does nothing when the breaker is disabled", () => {
-    const rel = shouldRearmOnSession(
-      { ...manualCfg, liveBreakerEnabled: false },
-      disarmed,
-      evidence(9),
-    );
-    expect(rel.shouldRearm).toBe(false);
+  it("does nothing when already armed or disabled", () => {
+    expect(
+      shouldRearmAtBucketOpen(manualCfg, {}, bucketWindowAt(at(3, 40)), evidence(9), at(3, 40)).reason,
+    ).toBe("not disarmed");
+    expect(
+      shouldRearmAtBucketOpen(
+        { ...manualCfg, liveBreakerEnabled: false },
+        persisted,
+        bucketWindowAt(at(3, 40)),
+        evidence(9),
+        at(3, 40),
+      ).shouldRearm,
+    ).toBe(false);
   });
 });
 
@@ -429,16 +460,16 @@ describe("withRearmNote", () => {
   });
 
   it("prefixes the release line so an auto re-arm is never silent", () => {
-    const note = "CIRCUIT BREAKER auto re-armed: late closed at +9.10R over 16 paper closes — re-armed";
+    const note =
+      "CIRCUIT BREAKER auto re-armed: asia-late opened at +10.30R over 38 paper closes — re-armed at the open";
     expect(withRearmNote("SESSION BLOCKED — no entry scan: x", note)).toBe(
       `${note} · SESSION BLOCKED — no entry scan: x`,
     );
-    // Every terminal branch shares this one shape: release first, status second.
     expect(withRearmNote("TICK FAILED — boom", note).startsWith(note)).toBe(true);
   });
 
   it("cannot be applied twice by accident: the prefix is the whole note", () => {
-    const note = "CIRCUIT BREAKER auto re-armed: ny closed at +2.40R over 12 paper closes — re-armed";
+    const note = "CIRCUIT BREAKER auto re-armed: ny-late opened at +2.40R over 12 paper closes — re-armed at the open";
     expect(withRearmNote(note, note)).toBe(`${note} · ${note}`);
   });
 });

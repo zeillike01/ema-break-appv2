@@ -82,7 +82,13 @@ import {
 } from "../lib/coin-priority";
 import { computeOrderSize, expectedExitPrice, estimateExit, expectedMarketExitPrice, recordLiveCloseWrite, maxSafeLeverage, dealSidesFor, matchLiveDealVolume, matchPositionEntry, nameExitFromFill, LIVE_TAKER_FEE } from "../lib/live-math";
 import { advisorShadowTags, advisorVetoForMode } from "../lib/htf-advisor";
-import { computeLiveBreakerState, shouldRearmOnSession, withRearmNote } from "../lib/live-breaker";
+import {
+  bucketWindowAt,
+  computeLiveBreakerState,
+  isBucketOpening,
+  shouldRearmAtBucketOpen,
+  withRearmNote,
+} from "../lib/live-breaker";
 import { toMexcSymbol, fromMexcSymbol, isLiveTradable } from "../lib/tracked-pairs";
 import { sessionBucketOf } from "../lib/trade-context";
 const MEXC_HOST = "https://contract.mexc.com";
@@ -2354,9 +2360,10 @@ export const liveEntryTick = action({
 
       // LIVE CIRCUIT BREAKER (2026-09-10, manual re-arm 2026-10-22): N
       // consecutive losses (default 6) DISARM live entries — every entry
-      // signal is vetoed. Released by the operator (rearmLiveBreaker) or by
-      // NEXT-SESSION evidence (2026-10-23, see shouldRearmOnSession); the
-      // legacy cooldown only applies when the manual switch is off. Checked
+      // signal is vetoed. Released by the operator (rearmLiveBreaker) or at a
+      // later HALF-SESSION OPEN with a profitable paper record (2026-11-15,
+      // see shouldRearmAtBucketOpen); the legacy cooldown only applies when
+      // the manual switch is off. Checked
       // BEFORE the metrics fetch so a paused bot skips the
       // whole scan (kline fetches included). Exit protection is unaffected —
       // liveExitTick is a separate cron and always runs. A new trip persists
@@ -2371,23 +2378,16 @@ export const liveEntryTick = action({
           api.liveEngine.getLiveRecentClosedByExit,
           { limit: 20 },
         );
-        // STREAK RESET (2026-10-24): the streak is derived from the ledger, so
-        // the operator's reset line is applied here — every close that exited
-        // before it is written off and the count restarts at 0 on what exits
-        // after. The rows stay in the ledger and in every P&L total; only this
-        // breaker stops counting them.
-        const streakFloor = account.liveBreakerStreakResetAt ?? 0;
-        const streakClosed =
-          streakFloor > 0
-            ? recentClosed.filter((t: any) => (t.exitTime ?? 0) > streakFloor)
-            : recentClosed;
+        // The streak is DERIVED; liveBreakerStreakResetAt is the floor applied
+        // inside the pure state machine. No closed row is ever edited.
         const breaker = computeLiveBreakerState(
           cfg,
-          streakClosed,
+          recentClosed,
           {
             pausedUntil: account.liveBreakerPausedUntil,
             triggeredAt: account.liveBreakerTriggeredAt,
             disarmedAt: account.liveBreakerManualDisarmedAt,
+            streakResetAt: account.liveBreakerStreakResetAt,
           },
           now,
         );
@@ -2398,10 +2398,10 @@ export const liveEntryTick = action({
               liveBreakerTriggeredAt: breaker.triggeredAt,
               liveBreakerManualDisarmedAt: breaker.disarmedAt,
             }).catch(() => {});
-            // DURABLE TRANSITION (2026-10-23): the state above is overwritten
-            // in place and lastScanResult is replaced next tick, so without
-            // this row the trip that froze the book leaves no reviewable trace.
-            // Logging never blocks the freeze: the veto is already persisted.
+            // DURABLE TRANSITION: the state above is overwritten in place and
+            // lastScanResult is replaced next tick, so without this row the
+            // trip that froze the book leaves no reviewable trace. Logging
+            // never blocks the freeze: the veto is already persisted.
             await ctx
               .runMutation(internal.liveEngine.recordLiveBreakerEvent, {
                 at: now,
@@ -2413,51 +2413,68 @@ export const liveEntryTick = action({
               .catch(() => {});
           }
 
-          // NEXT-SESSION RELEASE (2026-10-23): a manual-mode disarm is released
-          // once a session AFTER the trip has CLOSED profitable on the paper
-          // ledger. The evidence is the sensor's, never live's — a disarmed
-          // book takes no entries, so its own P&L stops producing sessions and
-          // a live-fed release would never fire. A failed read leaves the veto
-          // in place: arming is the risky move, so it fails closed.
-          // Kept so a RELEASE row can record WHICH session justified it: the
-          // verdict is the whole point of the audit row, and re-deriving it
-          // later would mean re-reading a ledger that has since moved on.
+          // HALF-SESSION OPEN RELEASE (2026-11-15): a manual-mode disarm is
+          // released only during the first 60 minutes of a bucket that STARTED
+          // AFTER the trip, on THAT bucket's own paper record. The trip bucket
+          // can never release itself, adjacent halves never merge, and a
+          // missing/red/thin record leaves the book disarmed. Cooldown mode and
+          // the manual-only flag skip this entirely.
+          const bucket = bucketWindowAt(now);
+          const bucketEligible =
+            breaker.disarmedAt != null &&
+            isBucketOpening(bucket, now) &&
+            bucket.start > breaker.disarmedAt &&
+            cfg.liveBreakerManualReArm !== false &&
+            cfg.liveBreakerRearmOnSession !== false;
           let releaseEvidence: any = null;
           const release = breaker.shouldTrip
             ? { shouldRearm: false, reason: "trip registered this tick" }
-            : await ctx
-                .runQuery(internal.strategyEngine.readLiveBreakerSessionEvidence, {
-                  tripAt: breaker.triggeredAt ?? breaker.disarmedAt ?? now,
-                  now,
-                  minCloses: cfg.sessionBreakerMinTrades,
-                })
-                .then((evidence) => {
-                  releaseEvidence = evidence;
-                  return shouldRearmOnSession(
-                    cfg,
-                    { disarmedAt: breaker.disarmedAt, triggeredAt: breaker.triggeredAt },
-                    evidence,
-                  );
-                })
-                .catch(() => ({
+            : bucketEligible
+              ? await ctx
+                  .runQuery(internal.strategyEngine.readLiveBreakerBucketEvidence, {
+                    label: bucket.label,
+                    now,
+                    lookbackDays: cfg.sessionBreakerLookbackDays,
+                    minCloses: cfg.sessionBreakerMinTrades,
+                  })
+                  .then((evidence) => {
+                    releaseEvidence = {
+                      ...evidence,
+                      start: bucket.start,
+                      end: bucket.end,
+                    };
+                    return shouldRearmAtBucketOpen(
+                      cfg,
+                      { disarmedAt: breaker.disarmedAt, triggeredAt: breaker.triggeredAt },
+                      bucket,
+                      evidence,
+                      now,
+                    );
+                  })
+                  .catch(() => ({
+                    shouldRearm: false,
+                    reason: `${bucket.label} paper evidence read failed — still disarmed`,
+                  }))
+              : {
                   shouldRearm: false,
-                  reason: "session evidence read failed — still disarmed",
-                }));
+                  reason: `${bucket.label} not at a releasable open — still disarmed`,
+                };
 
           if (release.shouldRearm) {
-            // The same clear rearmLiveBreaker() makes: triggeredAt = now marks
-            // the streak that tripped it as pre-trigger history, so the losses
-            // from before the disarm cannot re-trip the very next tick.
+            // The same reset rearmLiveBreaker() makes: triggeredAt = now marks
+            // the streak that tripped it as pre-trigger history, and
+            // streakResetAt = now makes the derived count read 0/limit again.
             await ctx.runMutation(api.liveEngine.setLiveMeta, {
               liveBreakerManualDisarmedAt: null,
               liveBreakerPausedUntil: null,
               liveBreakerTriggeredAt: now,
+              liveBreakerStreakResetAt: now,
             }).catch(() => {});
             await ctx
               .runMutation(internal.liveEngine.recordLiveBreakerEvent, {
                 at: now,
                 kind: "release",
-                trigger: "next-session",
+                trigger: "session-open",
                 reason: release.reason,
                 lossStreak: breaker.lossStreak,
                 // The evidence that justified arming a live-money book.
