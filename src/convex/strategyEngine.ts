@@ -313,9 +313,14 @@ export const ensureLayer2GateMigration = mutation({
 //   · session breaker — paper measures it, live enforces it. The arm switch and
 //     the thresholds are legitimately per-book.
 //   · coin priority — same split: paper-measured ranking, live ordering/veto.
-// Everything else (EMA, scoring, risk, filters, advisor, direction switches,
-// session allowlists, blocklist) is shared.
+//   · LONG / SHORT direction switches (2026-11-15) — the operator may want
+//     live shorts off while paper keeps collecting short evidence. Mirroring
+//     these was a leak: disabling SHORT on Live also stopped the sensor.
+// Everything else (EMA, scoring, risk, filters, advisor, session allowlists,
+// blocklist) is shared.
 const PER_BOOK_CONFIG_KEYS = [
+  "allowLong",
+  "allowShort",
   "sessionBreakerEnabled",
   "sessionBreakerLookbackDays",
   "sessionBreakerMinTrades",
@@ -331,7 +336,7 @@ const PER_BOOK_CONFIG_KEYS = [
 ] as const;
 const PER_BOOK_KEY_SET = new Set<string>(PER_BOOK_CONFIG_KEYS);
 
-/** The per-book half of a config row (session breaker + coin priority). */
+/** The per-book half of a config row (direction switches, breaker, priority). */
 function perBookConfigValues(row: any): Record<string, any> {
   const out: Record<string, any> = {};
   for (const key of PER_BOOK_CONFIG_KEYS) {

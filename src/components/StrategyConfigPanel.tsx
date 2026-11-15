@@ -1199,8 +1199,8 @@ export function StrategyConfigPanel() {
           </div>
           <p className={cn("mt-2 text-[11px] leading-relaxed", book === "live" ? "text-slate-500" : "text-amber-700")}>
             {book === "live"
-              ? "Gates are shared — a threshold saved here applies to BOTH books, so paper keeps validating exactly what live trades. Only the session breaker and coin priority are per book."
-              : "Paper is the data-gathering book: it trades every coin in every session, whatever the allowlists say, and measures the session breaker + coin ranking that live enforces. Gate thresholds are shared with live."}
+              ? "Gates are shared — a threshold saved here applies to BOTH books, so paper keeps validating exactly what live trades. The LONG/SHORT switches, session breaker and coin priority are per book."
+              : "Paper is the data-gathering book: it trades every coin in every session, whatever the allowlists say, and measures the session breaker + coin ranking that live enforces. Its LONG/SHORT switches are independent of live. Gate thresholds are shared with live."}
           </p>
         </div>
         {/* Engine readout */}
