@@ -518,30 +518,50 @@ async function readSessionBreakerState(
   return computeSessionBreaker(closes as any, cfg, now);
 }
 
+/** Write (or refresh) the day's snapshot. Idempotent, shared by cron + button. */
+async function writeSessionBreakerSnapshot(ctx: any) {
+  const now = Date.now();
+  const cfg = await resolveSessionBreakerConfig(ctx);
+  const state = await readSessionBreakerState(ctx, cfg, now);
+  const day = sessionBreakerDayKey(now);
+  const payload = {
+    day,
+    computedAt: now,
+    lookbackDays: state.lookbackDays,
+    minTrades: state.minTrades,
+    minProfitR: state.minProfitR,
+    source: SESSION_BREAKER_SOURCE,
+    buckets: state.buckets,
+  };
+  const existing = await ctx.db
+    .query("sessionBreakerState")
+    .withIndex("by_day", (q: any) => q.eq("day", day))
+    .first();
+  if (existing) await ctx.db.patch(existing._id, payload);
+  else await ctx.db.insert("sessionBreakerState", payload);
+  return { day, buckets: state.buckets.length, blocked: state.blocked.length };
+}
+
 /** Write (or refresh) the day's snapshot. Idempotent. */
 export const recomputeSessionBreaker = internalMutation({
   args: {},
+  handler: async (ctx) => await writeSessionBreakerSnapshot(ctx),
+});
+
+/**
+ * MANUAL SNAPSHOT REFRESH (2026-11-15) — the Profit gate card's Refresh button.
+ *
+ * Recomputes the SAME bucket snapshot the 00:20/12:20 cron writes, so an
+ * operator can see the current paper record without waiting for the next
+ * scheduled refresh. It does NOT prune: retention changes only on the cron, so
+ * a manual click can never delete ledger history. The card is reactive, so the
+ * new snapshot (and its computedAt) appears as soon as this commits.
+ */
+export const refreshSessionBreaker = mutation({
+  args: {},
   handler: async (ctx) => {
-    const now = Date.now();
-    const cfg = await resolveSessionBreakerConfig(ctx);
-    const state = await readSessionBreakerState(ctx, cfg, now);
-    const day = sessionBreakerDayKey(now);
-    const payload = {
-      day,
-      computedAt: now,
-      lookbackDays: state.lookbackDays,
-      minTrades: state.minTrades,
-      minProfitR: state.minProfitR,
-      source: SESSION_BREAKER_SOURCE,
-      buckets: state.buckets,
-    };
-    const existing = await ctx.db
-      .query("sessionBreakerState")
-      .withIndex("by_day", (q) => q.eq("day", day))
-      .first();
-    if (existing) await ctx.db.patch(existing._id, payload);
-    else await ctx.db.insert("sessionBreakerState", payload);
-    return { day, buckets: state.buckets.length, blocked: state.blocked.length };
+    await requireOperator(ctx);
+    return await writeSessionBreakerSnapshot(ctx);
   },
 });
 

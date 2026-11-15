@@ -29,6 +29,7 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
+  RefreshCw,
   Gauge,
   SlidersHorizontal,
   ShieldAlert,
@@ -359,6 +360,9 @@ export function StrategyConfigPanel() {
   const updateConfig = useMutation(api.strategyEngine.updateConfig);
   // Manual breaker re-arm (2026-10-22) — the ONLY way out of a disarmed book.
   const rearmLiveBreaker = useMutation(api.liveEngine.rearmLiveBreaker as any);
+  // On-demand Profit gate snapshot refresh (2026-11-15): recomputes the same
+  // bucket snapshot the twice-daily cron writes; it never prunes the ledger.
+  const refreshSessionBreaker = useMutation(api.strategyEngine.refreshSessionBreaker as any);
   const resetConfig = useMutation(api.strategyEngine.resetConfig);
 
   const [local, setLocal] = useState<Record<string, number | string>>({});
@@ -442,6 +446,7 @@ export function StrategyConfigPanel() {
   const [longSessions, setLongSessions] = useState<string[]>([]);
   const [shortSessions, setShortSessions] = useState<string[]>([]);
   const [sessionSaving, setSessionSaving] = useState(false);
+  const [sessionRefreshing, setSessionRefreshing] = useState(false);
   const [sessionFlash, setSessionFlash] = useState<string | null>(null);
   // Session profitability breaker (paper-measured, live-enforced). The state
   // query is public and read-only; the arm switch is on the LIVE row, so it is
@@ -607,6 +612,19 @@ export function StrategyConfigPanel() {
       setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setSessionSaving(false);
+    }
+  };
+
+  const handleRefreshSessionBreaker = async () => {
+    if (sessionRefreshing) return;
+    setSessionRefreshing(true);
+    try {
+      await refreshSessionBreaker({} as any);
+      setSessionFlash(`profit gate refreshed · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setSessionFlash(`refresh failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setSessionRefreshing(false);
     }
   };
 
@@ -1257,7 +1275,7 @@ export function StrategyConfigPanel() {
             {sessionSaving ? (
               <span className="text-[10px] text-slate-400">saving…</span>
             ) : sessionFlash ? (
-              <span className={cn("text-[10px] font-medium", sessionFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
+              <span className={cn("text-[10px] font-medium", sessionFlash.includes("failed") ? "text-rose-600" : "text-emerald-600")}>
                 {sessionFlash}
               </span>
             ) : null}
@@ -1926,7 +1944,7 @@ export function StrategyConfigPanel() {
             {sessionSaving ? (
               <span className="text-[10px] text-slate-400">saving…</span>
             ) : sessionFlash ? (
-              <span className={cn("text-[10px] font-medium", sessionFlash.startsWith("save failed") ? "text-rose-600" : "text-emerald-600")}>
+              <span className={cn("text-[10px] font-medium", sessionFlash.includes("failed") ? "text-rose-600" : "text-emerald-600")}>
               {sessionFlash}
             </span>
             ) : null}
@@ -1948,7 +1966,12 @@ export function StrategyConfigPanel() {
               busy={sessionSaving}
             />
           </div>
-          <SessionBreakerGrid state={sessionBreaker} armed={gateArmed} />
+          <SessionBreakerGrid
+            state={sessionBreaker}
+            armed={gateArmed}
+            onRefresh={handleRefreshSessionBreaker}
+            refreshing={sessionRefreshing}
+          />
         </section>
 
         {/* ── Save / reset ── */}
@@ -2159,9 +2182,13 @@ function SideSwitch({
 function SessionBreakerGrid({
   state,
   armed,
+  onRefresh,
+  refreshing,
 }: {
   state: BreakerStateLike | undefined;
   armed: boolean;
+  onRefresh: () => void | Promise<void>;
+  refreshing: boolean;
 }) {
   const buckets = state?.buckets ?? [];
   const minTrades = state?.minTrades ?? 10;
@@ -2207,6 +2234,23 @@ function SessionBreakerGrid({
             {!state ? "…" : !armed ? "off" : state.stale ? "recomputed" : "live"}
           </span>
         </span>
+      </div>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[10px] text-slate-400">
+          {state?.computedAt
+            ? `Last run ${new Date(state.computedAt).toLocaleString()}`
+            : "No snapshot yet — first run computes it"}
+        </span>
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={refreshing}
+          title="Recompute the half-session snapshot now (does not prune the ledger)"
+          className="inline-flex items-center gap-1 rounded-lg border border-white/70 bg-white/45 px-2 py-1 text-[9px] font-bold text-slate-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] backdrop-blur-xl transition-all hover:bg-white/75 disabled:opacity-50"
+        >
+          {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+          Refresh
+        </button>
       </div>
       <p className="mb-2 text-[11px] leading-relaxed text-slate-400">
         Paper R per half-session × side, last {lookbackDays}d. Times are UTC. Long sessions show their first and second clock halves; late is unsplit.{" "}
