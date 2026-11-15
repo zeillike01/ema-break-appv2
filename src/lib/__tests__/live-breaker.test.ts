@@ -305,14 +305,29 @@ describe("bucketWindowAt — nine half-session buckets", () => {
 });
 
 describe("measureBucketPaperRecord", () => {
-  it("sums BOTH sides of one bucket and calls it profitable when thick", () => {
+  it("sums BOTH sides of one bucket and calls it profitable when thick and >= +5R", () => {
     const closes = Array.from({ length: 12 }, (_, i) => close(3, 30 + i, i % 2 ? 0.4 : 0.6));
     const ev = measureBucketPaperRecord("asia-late", closes, 10);
-    expect(ev).toMatchObject({ label: "asia-late", closes: 12, minCloses: 10, profitable: true });
+    expect(ev).toMatchObject({ label: "asia-late", closes: 12, minCloses: 10, minNetR: 5, profitable: true });
     expect(ev.netR).toBeCloseTo(6, 6);
   });
 
-  it("does not release a red bucket", () => {
+  it("requires +5R net, not merely a green bucket", () => {
+    // The real asia-late reading that prompted the rule: 37 closes, +3.67R.
+    const closes = Array.from({ length: 37 }, (_, i) => close(3, 30, i === 0 ? 3.67 : 0));
+    const ev = measureBucketPaperRecord("asia-late", closes, 10);
+    expect(ev).toMatchObject({ closes: 37, minCloses: 10, minNetR: 5, profitable: false });
+    expect(ev.netR).toBeCloseTo(3.67, 6);
+  });
+
+  it("accepts exactly +5R as the minimum", () => {
+    const closes = Array.from({ length: 10 }, () => close(3, 40, 0.5));
+    const ev = measureBucketPaperRecord("asia-late", closes, 10);
+    expect(ev.netR).toBeCloseTo(5, 6);
+    expect(ev.profitable).toBe(true);
+  });
+
+  it("does not release a bucket below +5R", () => {
     const ev = measureBucketPaperRecord("asia-late", thick(3, 30, -0.5), 10);
     expect(ev.netR).toBeLessThan(0);
     expect(ev.profitable).toBe(false);
@@ -357,18 +372,24 @@ describe("shouldRearmAtBucketOpen", () => {
 
   it("releases at the next bucket's open when its record is profitable and thick", () => {
     const win = bucketWindowAt(at(3, 40));
-    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, win, evidence(4.2), at(3, 40));
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, win, evidence(5.2), at(3, 40));
     expect(rel.shouldRearm).toBe(true);
     expect(rel.reason).toBe(
-      "asia-late opened at +4.20R over 12 paper closes — re-armed at the open",
+      "asia-late opened at +5.20R over 12 paper closes — re-armed at the open",
     );
+  });
+
+  it("keeps the veto when that bucket is below +5R", () => {
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), evidence(3.67), at(3, 40));
+    expect(rel.shouldRearm).toBe(false);
+    expect(rel.reason).toContain("asia-late");
+    expect(rel.reason).toContain("below +5.00R minimum");
   });
 
   it("keeps the veto when that bucket is red", () => {
     const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), evidence(-2.5), at(3, 40));
     expect(rel.shouldRearm).toBe(false);
-    expect(rel.reason).toContain("asia-late");
-    expect(rel.reason).toContain("not profitable");
+    expect(rel.reason).toContain("below +5.00R minimum");
   });
 
   it("keeps the veto when that bucket is thin", () => {

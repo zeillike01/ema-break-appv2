@@ -13,10 +13,13 @@
  *         default ON). Only the opening 60 minutes of a bucket that STARTED
  *         AFTER the disarm is judged, and the evidence is that ONE bucket's
  *         own paper record over the session-gate lookback (default 14 days),
- *         both sides summed. The bucket the trip happened in can never
- *         release the book. Adjacent halves are never merged: a red half
- *         must not be rescued by a green neighbour. A red or thin bucket
- *         leaves the book disarmed and the NEXT bucket's open is judged.
+ *         both sides summed. It must close at least `sessionBreakerMinTrades`
+ *         (10) trades AND at least +5R net (2026-11-15) — merely green is not
+ *         enough to re-arm a live-money book. The bucket the trip happened in
+ *         can never release the book. Adjacent halves are never merged: a red
+ *         half must not be rescued by a green neighbour. A red, thin or
+ *         under-5R bucket leaves the book disarmed and the NEXT bucket's open
+ *         is judged.
  *   The evidence is read from the PAPER ledger, not the live one: a disarmed
  *   book takes no entries, so it produces no records to judge — gating on
  *   live P&L deadlocks the moment the positions opened before the trip close.
@@ -254,6 +257,13 @@ export const SESSION_BUCKET_START_MIN = [0, 210, 420, 600, 780, 900, 1020, 1170,
 /** How long after a bucket start the release may be judged. */
 export const BUCKET_OPEN_WINDOW_MS = 60 * MINUTE_MS;
 
+/**
+ * Minimum net R a bucket must show over the lookback before it may release a
+ * live-money book. Positive is not enough: +3.67R over 37 closes is a green
+ * sample, not a repaired edge. 10 closes + 5R is the release minimum.
+ */
+export const BUCKET_RELEASE_MIN_NET_R = 5;
+
 export interface SessionBucketWindow {
   label: string;
   start: number;
@@ -304,6 +314,8 @@ export interface LiveBreakerBucketEvidence {
   closes: number;
   netR: number;
   minCloses: number;
+  /** Net-R floor the bucket had to clear — +5R as of 2026-11-15. */
+  minNetR: number;
   profitable: boolean;
 }
 
@@ -328,8 +340,10 @@ export function measureBucketPaperRecord(
   label: string,
   closes: readonly LiveBreakerBucketClose[],
   minCloses: number,
+  minNetR: number = BUCKET_RELEASE_MIN_NET_R,
 ): LiveBreakerBucketEvidence {
   const floor = Math.max(1, Math.round(minCloses) || 1);
+  const netFloor = Number.isFinite(minNetR) ? minNetR : BUCKET_RELEASE_MIN_NET_R;
   let n = 0;
   let netR = 0;
   for (const t of closes) {
@@ -344,10 +358,11 @@ export function measureBucketPaperRecord(
     closes: n,
     netR,
     minCloses: floor,
-    // Strictly profitable, and only on a sample that can carry a verdict: a
-    // thin bucket is UNPROVEN, and an unproven bucket is not a safe bucket for
-    // the book that pays for its mistakes.
-    profitable: n >= floor && netR > 0,
+    minNetR: netFloor,
+    // Two independent minimums: a sample that can carry a verdict (thin is
+    // UNPROVEN) and enough net R to show a real edge (+3.67R is not). Both
+    // must hold before the book that pays for its mistakes is re-armed.
+    profitable: n >= floor && netR >= netFloor,
   };
 }
 
@@ -392,10 +407,13 @@ export function shouldRearmAtBucketOpen(
       reason: `${window.label} opened with ${evidence.closes} paper close(s) (<${evidence.minCloses}) — unproven, still disarmed`,
     };
   }
-  if (!evidence.profitable) {
+  const minNetR = Number.isFinite(evidence.minNetR)
+    ? evidence.minNetR
+    : BUCKET_RELEASE_MIN_NET_R;
+  if (!evidence.profitable || evidence.netR < minNetR) {
     return {
       shouldRearm: false,
-      reason: `${window.label} opened at ${evidence.netR.toFixed(2)}R over ${evidence.closes} paper closes — not profitable, next bucket judged`,
+      reason: `${window.label} opened at ${evidence.netR.toFixed(2)}R over ${evidence.closes} paper closes — below +${minNetR.toFixed(2)}R minimum, next bucket judged`,
     };
   }
   return {

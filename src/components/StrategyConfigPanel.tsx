@@ -1849,7 +1849,7 @@ export function StrategyConfigPanel() {
                   signal is vetoed.{" "}
                   {liveBreakerManualReArm
                     ? liveBreakerRearmOnSession
-                      ? "Two things release it: the Re-arm button, or the next half-session opening profitable on the PAPER book (judged only in the first 60 minutes of a bucket that started after the trip; the trip's own bucket never releases it)."
+                      ? "Two things release it: the Re-arm button, or the next half-session opening with at least 10 paper closes and +5R net on the PAPER book (judged only in the first 60 minutes of a bucket that started after the trip; the trip's own bucket never releases it)."
                       : "Only the Re-arm button releases it — not a timer, not a win, not a new day."
                     : "It resumes when its cooldown ends, unless a fresh post-trigger loss re-trips it."}{" "}
                   Exits and SL/TP protection always stay active.
