@@ -327,6 +327,13 @@ describe("measureBucketPaperRecord", () => {
     expect(ev.profitable).toBe(true);
   });
 
+  it("rejects 4.99R", () => {
+    const closes = Array.from({ length: 10 }, () => close(3, 40, 0.499));
+    const ev = measureBucketPaperRecord("asia-late", closes, 10);
+    expect(ev.netR).toBeLessThan(5);
+    expect(ev.profitable).toBe(false);
+  });
+
   it("does not release a bucket below +5R", () => {
     const ev = measureBucketPaperRecord("asia-late", thick(3, 30, -0.5), 10);
     expect(ev.netR).toBeLessThan(0);
@@ -402,6 +409,28 @@ describe("shouldRearmAtBucketOpen", () => {
     const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), null, at(3, 40));
     expect(rel.shouldRearm).toBe(false);
     expect(rel.reason).toContain("missing");
+  });
+
+  it("accepts exactly +5R at the release decision", () => {
+    const closes = Array.from({ length: 12 }, () => close(3, 40, 5 / 12));
+    const ev = measureBucketPaperRecord("asia-late", closes, 10);
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), ev, at(3, 40));
+    expect(ev.netR).toBeCloseTo(5, 6);
+    expect(rel.shouldRearm).toBe(true);
+  });
+
+  it("cannot bypass the floor with stale evidence that lacks minNetR", () => {
+    const stale = {
+      label: "asia-late",
+      closes: 12,
+      netR: 4,
+      minCloses: 10,
+      profitable: true,
+      // minNetR absent, as an object built before the +5R rule would be
+    } as any;
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), stale, at(3, 40));
+    expect(rel.shouldRearm).toBe(false);
+    expect(rel.reason).toContain("below +5.00R minimum");
   });
 
   it("never releases inside the bucket the disarm happened in", () => {
