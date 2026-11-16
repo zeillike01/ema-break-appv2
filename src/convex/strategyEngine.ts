@@ -576,12 +576,12 @@ export const refreshSessionBreaker = mutation({
  * retention window.
  *
  * WHY. The gate answers one question: "is this (session, side) profitable over
- * the last 14 days". That evidence window is only meaningful if the DATA behind
- * it exists, so the ledger is never pruned below it. Retention is deliberately
- * longer — `sessionWindowRetentionDays` (default 20 days, editable on the
- * Profit gate card) — so recent review history survives past the evidence
- * window; the gate still filters to its own 14 days on read. The P&L that leaves the retained ledger is CARRIED, not lost, and
- * the table cannot grow without bound.
+ * the last `sessionBreakerLookbackDays`" (default 20). That evidence window is
+ * only meaningful if the DATA behind it exists, so the ledger is never pruned
+ * below it. `sessionWindowRetentionDays` (default 20, editable on the Profit
+ * gate card) sets the retention floor; the gate still filters to its own
+ * lookback on read. The P&L that leaves the retained ledger is CARRIED, not
+ * lost, and the table cannot grow without bound.
  *
  * WHAT IT TOUCHES.
  *   · paperTrades rows of the MEASURED book (layer2) whose close is older
@@ -795,7 +795,7 @@ export const readSessionBreakerBlocked = internalQuery({
 });
 
 /**
- * HALF-SESSION OPEN EVIDENCE for the live breaker (2026-11-15).
+ * SESSION-BUCKET OPEN EVIDENCE for the live breaker (2026-11-15).
  *
  * The release rule reads the closed PAPER book — the sensor — over the
  * session-gate lookback and answers "was THIS bucket's own record profitable?"

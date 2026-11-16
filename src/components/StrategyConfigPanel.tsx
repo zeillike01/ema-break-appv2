@@ -190,7 +190,8 @@ const FIELDS: FieldDef[] = [
   { key: "maxEmaStretchPct", label: "Max EMA stretch (0 = off)", type: "number", min: 0, max: 5, step: 0.1, group: "Filters", suffix: "%" },
   // COIN PRIORITY (2026-10-21): the 14-day per-coin record that orders the LIVE
   // scan (profitable coins first). These are the two knobs the ranking reads;
-  // the daily refresh and the 14-day retention follow the lookback.
+  // the daily refresh keeps its own history, while paper-ledger retention is
+  // configured separately on the Profit gate card.
   { key: "coinPriorityLookbackDays", label: "Coin rank · lookback (days)", type: "number", min: 1, max: 90, step: 1, group: "Priority", suffix: "d" },
   { key: "coinPriorityMinTrades", label: "Coin rank · min closes", type: "number", min: 1, max: 100, step: 1, group: "Priority" },
   // HTF advisor (2026-09-08): confluence threshold + divergence/exhaustion
@@ -676,7 +677,7 @@ export function StrategyConfigPanel() {
   /**
    * Ledger retention is a shared config field, but it never changes an entry
    * decision: it only moves the next prune cutoff. No live-entry confirmation,
-   * and no snapshot refresh — the bucket maths and its 14-day window are
+   * and no snapshot refresh — the bucket maths and its 20-day window are
    * unchanged. measuredWindowDays() still refuses to prune below the gate.
    */
   const saveRetentionDays = async (next: number): Promise<boolean> => {

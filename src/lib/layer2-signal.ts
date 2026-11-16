@@ -578,27 +578,26 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   liveBreakerMaxLossStreak: 6,
   liveBreakerCooldownMin: 720,
   liveBreakerManualReArm: true,
-  // Release at a later half-session open (2026-11-15). Only the first 60
+  // Release at a later session-bucket open (2026-11-15). Only the first 60
   // minutes of a bucket that STARTED AFTER the trip are judged, on that one
   // bucket's paper record over sessionBreakerLookbackDays. It must have at
   // least sessionBreakerMinTrades closes AND at least +5R net; a red, thin or
   // under-5R bucket keeps the veto and the next bucket's open is judged —
   // never a timer, never the trip bucket.
   liveBreakerRearmOnSession: true,
-  // Session profitability defaults (2026-11-16): 14-day lookback, judge a
+  // Session profitability defaults (2026-11-16): 20-day lookback, judge a
   // bucket after 10 closes, and require at least +5R net on that bucket for
   // live entries. Shipped ON; every threshold is exposed so the panel can
   // loosen it without a deploy.
   sessionBreakerEnabled: true,
-  sessionBreakerLookbackDays: 14,
+  sessionBreakerLookbackDays: 20,
   sessionBreakerMinTrades: 10,
   sessionBreakerMinProfitR: 5,
-  // Keep a longer review window than the 14-day gate: closed paper trades are
-  // pruned after 20 days unless the operator changes it on the Profit gate card.
+  // Match the gate window: closed paper trades are pruned after 20 days unless
+  // the operator changes it on the Profit gate card.
   sessionWindowRetentionDays: 20,
-  // Coin priority defaults (2026-10-21): same 14-day window and 10-close
-  // evidence floor as the session breaker, so the two rankings cannot
-  // disagree about what counts as a record. Shipped ON — ordering only.
+  // Coin priority defaults (2026-10-21): its own 14-day window and the same
+  // 10-close evidence floor as the session breaker. Shipped ON — ordering only.
   coinPriorityEnabled: true,
   coinPriorityLookbackDays: 14,
   coinPriorityMinTrades: 10,

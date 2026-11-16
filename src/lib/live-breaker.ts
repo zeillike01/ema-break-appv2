@@ -9,15 +9,15 @@
  *   it, both of which clear the stamp, set triggeredAt = now and move
  *   streakResetAt = now:
  *     (a) the operator clicking Re-arm, and
- *     (b) HALF-SESSION OPEN evidence (2026-11-15, `liveBreakerRearmOnSession`,
+ *     (b) SESSION-BUCKET OPEN evidence (2026-11-15, `liveBreakerRearmOnSession`,
  *         default ON). Only the opening 60 minutes of a bucket that STARTED
  *         AFTER the disarm is judged, and the evidence is that ONE bucket's
- *         own paper record over the session-gate lookback (default 14 days),
+ *         own paper record over the session-gate lookback (default 20 days),
  *         both sides summed. It must close at least `sessionBreakerMinTrades`
  *         (10) trades AND at least +5R net (2026-11-15) — merely green is not
  *         enough to re-arm a live-money book. The bucket the trip happened in
  *         can never release the book. Adjacent buckets are never merged: a red
- *         half must not be rescued by a green neighbour. A red, thin or
+ *         bucket must not be rescued by a green neighbour. A red, thin or
  *         under-5R bucket leaves the book disarmed and the NEXT bucket's open
  *         is judged.
  *   The evidence is read from the PAPER ledger, not the live one: a disarmed
@@ -231,9 +231,9 @@ export function computeLiveBreakerState(
   };
 }
 
-// ── HALF-SESSION OPEN RELEASE (2026-11-15) ──────────────────────────────────
+// ── SESSION-BUCKET OPEN RELEASE (2026-11-15) ────────────────────────────────
 //
-// The release unit is a HALF-SESSION BUCKET, not a whole session. The trip
+// The release unit is a SESSION BUCKET, not a whole session. The trip
 // blocks the live book mid-bucket; judging that bucket is judging the evidence
 // that just failed. So the rule looks at the NEXT bucket's OPENING: the first
 // 60 minutes after its start, once that start is after the disarm. Evidence is
