@@ -47,14 +47,17 @@ export type Candle = {
 export const SESSION_LABELS = ["asia", "london", "ldn-ny", "ny", "late"] as const;
 
 /**
- * The session breaker's finer buckets: every long session is split at its
- * clock midpoint, while `late` (two hours) stays whole. The allowlists and
- * trade records keep the coarse SESSION_LABELS above; only the profitability
- * gate and its card use these keys.
+ * The session breaker's finer buckets: Asia is split into thirds (the 7-hour
+ * session does not divide into whole hours, so the boundaries are 02:15 and
+ * 04:30 to stay on the 15m grid and as even as possible); the other long
+ * sessions are split at their clock midpoint, while `late` (two hours) stays
+ * whole. The allowlists and trade records keep the coarse SESSION_LABELS
+ * above; only the profitability gate and its card use these keys.
  */
 export const SESSION_BUCKETS = [
-  { key: "asia-early", group: "Asia", label: "Asia 1", hours: "00:00–03:29", title: "Asia first half · 00:00–03:29 UTC" },
-  { key: "asia-late", group: "Asia", label: "Asia 2", hours: "03:30–06:59", title: "Asia second half · 03:30–06:59 UTC" },
+  { key: "asia-early", group: "Asia", label: "Asia 1", hours: "00:00–02:14", title: "Asia first third · 00:00–02:14 UTC" },
+  { key: "asia-mid", group: "Asia", label: "Asia 2", hours: "02:15–04:29", title: "Asia second third · 02:15–04:29 UTC" },
+  { key: "asia-late", group: "Asia", label: "Asia 3", hours: "04:30–06:59", title: "Asia final third · 04:30–06:59 UTC" },
   { key: "london-early", group: "London", label: "Lon 1", hours: "07:00–09:59", title: "London first half · 07:00–09:59 UTC" },
   { key: "london-late", group: "London", label: "Lon 2", hours: "10:00–12:59", title: "London second half · 10:00–12:59 UTC" },
   { key: "ldn-ny-early", group: "L–NY", label: "L–NY 1", hours: "13:00–14:59", title: "London–New York first half · 13:00–14:59 UTC" },
@@ -84,7 +87,8 @@ export function sessionOf(ms: number): string {
 export function sessionBucketOf(ms: number): string {
   const d = new Date(ms);
   const m = d.getUTCHours() * 60 + d.getUTCMinutes();
-  if (m < 210) return "asia-early";
+  if (m < 135) return "asia-early";
+  if (m < 270) return "asia-mid";
   if (m < 420) return "asia-late";
   if (m < 600) return "london-early";
   if (m < 780) return "london-late";

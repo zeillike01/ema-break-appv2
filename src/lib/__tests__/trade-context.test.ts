@@ -26,10 +26,12 @@ describe("sessionOf — UTC-hour buckets (engine parity)", () => {
 });
 
 describe("sessionBucketOf — long-session halves at the clock midpoint", () => {
-  it("splits Asia at 03:30 and keeps the 15m boundaries exact", () => {
+  it("splits Asia into thirds at 02:15 and 04:30 on the 15m grid", () => {
     expect(sessionBucketOf(UTC(0))).toBe("asia-early");
-    expect(sessionBucketOf(UTC(3, 29))).toBe("asia-early");
-    expect(sessionBucketOf(UTC(3, 30))).toBe("asia-late");
+    expect(sessionBucketOf(UTC(2, 14))).toBe("asia-early");
+    expect(sessionBucketOf(UTC(2, 15))).toBe("asia-mid");
+    expect(sessionBucketOf(UTC(4, 29))).toBe("asia-mid");
+    expect(sessionBucketOf(UTC(4, 30))).toBe("asia-late");
     expect(sessionBucketOf(UTC(6, 59))).toBe("asia-late");
   });
 

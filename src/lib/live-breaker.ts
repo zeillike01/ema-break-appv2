@@ -16,7 +16,7 @@
  *         both sides summed. It must close at least `sessionBreakerMinTrades`
  *         (10) trades AND at least +5R net (2026-11-15) — merely green is not
  *         enough to re-arm a live-money book. The bucket the trip happened in
- *         can never release the book. Adjacent halves are never merged: a red
+ *         can never release the book. Adjacent buckets are never merged: a red
  *         half must not be rescued by a green neighbour. A red, thin or
  *         under-5R bucket leaves the book disarmed and the NEXT bucket's open
  *         is judged.
@@ -55,7 +55,7 @@ export interface LiveBreakerConfig {
   /** true (default) = a trip disarms until a manual re-arm; false = timed cooldown. */
   liveBreakerManualReArm?: boolean;
   /**
-   * true (default) = a manual-mode disarm also releases at a half-session
+   * true (default) = a manual-mode disarm also releases at a session bucket
    * open whose own paper record is profitable (see the header). false
    * restores the pure latch: only the operator re-arms it.
    */
@@ -208,7 +208,7 @@ export function computeLiveBreakerState(
   // 4) New trip → the caller must persist the returned state.
   if (manual) {
     // HARD DISARM: no expiry. Released by the operator's Re-arm, or at a
-    // half-session open whose own paper record is profitable.
+    // session-bucket open whose own paper record is profitable.
     return {
       lossStreak: streak,
       paused: true,
@@ -216,7 +216,7 @@ export function computeLiveBreakerState(
       pausedUntil: null,
       triggeredAt: now,
       disarmedAt: now,
-      reason: `${streak} consecutive losses — live book DISARMED; re-arm manual or at a half-session open`,
+      reason: `${streak} consecutive losses — live book DISARMED; re-arm manual or at a session-bucket open`,
     };
   }
   const pausedUntil = now + cfg.liveBreakerCooldownMin * MINUTE_MS;
@@ -238,13 +238,13 @@ export function computeLiveBreakerState(
 // that just failed. So the rule looks at the NEXT bucket's OPENING: the first
 // 60 minutes after its start, once that start is after the disarm. Evidence is
 // that one bucket's own paper record over the session-gate lookback, both
-// sides summed. Adjacent halves are independent: a green asia-early cannot
+// sides summed. Adjacent buckets are independent: a green asia-early cannot
 // rescue a red asia-late, and the trip bucket can never release itself.
 //
-// Boundaries are MINUTES since UTC midnight so 03:30 and 19:30 exist — hours
-// would round them to 03:00 / 19:00. Labels are the profit gate's keys
-// verbatim (trade-context.SESSION_BUCKET_LABELS); a mismatch would silently
-// miss the evidence and fail closed.
+// Boundaries are MINUTES since UTC midnight so 02:15, 04:30 and 19:30 exist —
+// hours would round them. Labels are the profit gate's keys verbatim
+// (trade-context.SESSION_BUCKET_LABELS); a mismatch would silently miss the
+// evidence and fail closed.
 //
 // Paper is the sensor. The disarmed book takes no entries, so its own P&L stops
 // producing records the moment the pre-trip positions close out: a live-fed
@@ -252,7 +252,7 @@ export function computeLiveBreakerState(
 // closes are the shadow record of what live would have been doing.
 
 /** Bucket starts in minutes since UTC midnight — the profit gate's boundaries. */
-export const SESSION_BUCKET_START_MIN = [0, 210, 420, 600, 780, 900, 1020, 1170, 1320] as const;
+export const SESSION_BUCKET_START_MIN = [0, 135, 270, 420, 600, 780, 900, 1020, 1170, 1320] as const;
 
 /** How long after a bucket start the release may be judged. */
 export const BUCKET_OPEN_WINDOW_MS = 60 * MINUTE_MS;
@@ -272,7 +272,7 @@ export interface SessionBucketWindow {
   startMin: number;
 }
 
-/** The half-session bucket containing `ms` (UTC, exclusive end). */
+/** The session bucket containing `ms` (UTC, exclusive end). */
 export function bucketWindowAt(ms: number): SessionBucketWindow {
   const d = new Date(ms);
   const dayStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
@@ -367,7 +367,7 @@ export function measureBucketPaperRecord(
 }
 
 /**
- * Does a half-session OPEN release a manual-mode disarm?
+ * Does a session-bucket OPEN release a manual-mode disarm?
  *
  * Never in cooldown mode (the timer owns that release), never when the flag is
  * off, never mid-bucket, and never in a bucket that started at/before the

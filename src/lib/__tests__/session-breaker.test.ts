@@ -87,13 +87,13 @@ describe("computeSessionBreaker — bucketing", () => {
   it("splits a legacy coarse stored session by its signal time", () => {
     // Older paper rows carry only `session: "asia"`; the breaker must still
     // place them in the correct half rather than leaving a coarse bucket.
-    const signalTime = Date.UTC(2026, 9, 20, 4, 0); // 04:00Z ⇒ asia-late
+    const signalTime = Date.UTC(2026, 9, 20, 4, 0); // 04:00Z ⇒ asia-mid
     const state = computeSessionBreaker(
       [{ session: "asia", signalTime, exitTime: NOW, type: "SHORT", realizedR: -1 }],
       cfg({ sessionBreakerMinTrades: 1 }),
       NOW,
     );
-    expect(bucket(state, "asia-late", "SHORT")!.trades).toBe(1);
+    expect(bucket(state, "asia-mid", "SHORT")!.trades).toBe(1);
     expect(bucket(state, "asia-early", "SHORT")!.trades).toBe(0);
   });
 
@@ -122,7 +122,7 @@ describe("computeSessionBreaker — bucketing", () => {
     );
     // The fallback labels the observed bucket; the grid adds the rest.
     expect(bucket(state, "late", "SHORT")!.trades).toBe(1);
-    expect(state.buckets).toHaveLength(18);
+    expect(state.buckets).toHaveLength(20);
   });
 });
 
@@ -179,13 +179,15 @@ describe("computeSessionBreaker — profitability verdict", () => {
 
   it("emits the full session × side grid so a never-measured cohort cannot be traded", () => {
     const state = computeSessionBreaker([], cfg(), NOW);
-    expect(state.buckets).toHaveLength(18);
-    expect(state.blocked).toHaveLength(18);
+    expect(state.buckets).toHaveLength(20);
+    expect(state.blocked).toHaveLength(20);
     expect(state.buckets.map((b) => b.session)).toEqual([
       "asia-early",
       "asia-early",
       "asia-late",
       "asia-late",
+      "asia-mid",
+      "asia-mid",
       "late",
       "late",
       "ldn-ny-early",
@@ -221,7 +223,7 @@ describe("computeSessionBreaker — profitability verdict", () => {
     const proven = bucket(state, "ny-early", "SHORT")!;
     expect(proven.insufficient).toBe(false);
     expect(proven.blocked).toBe(false);
-    expect(state.blocked).toHaveLength(17);
+    expect(state.blocked).toHaveLength(19);
   });
 
   it("does not let one side condemn the other in the same session", () => {

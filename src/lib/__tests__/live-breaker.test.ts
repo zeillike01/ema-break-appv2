@@ -6,6 +6,7 @@ import {
   computeLiveLossStreak,
   isBucketOpening,
   measureBucketPaperRecord,
+  SESSION_BUCKET_START_MIN,
   shouldRearmAtBucketOpen,
   withRearmNote,
   type LiveBreakerTrade,
@@ -249,7 +250,14 @@ const close = (hour: number, minute: number, r: number) => ({
 const thick = (hour: number, minute: number, r: number, n = 12) =>
   Array.from({ length: n }, (_, i) => close(hour, Math.min(minute + i, 59), r));
 
-describe("bucketWindowAt — nine half-session buckets", () => {
+describe("bucketWindowAt — ten half-session / Asia-third buckets", () => {
+  it("keeps every start boundary paired with exactly one label", () => {
+    expect(SESSION_BUCKET_START_MIN).toEqual([
+      0, 135, 270, 420, 600, 780, 900, 1020, 1170, 1320,
+    ]);
+    expect(SESSION_BUCKET_START_MIN).toHaveLength(SESSION_BUCKET_LABELS.length);
+  });
+
   it("uses the profit gate's labels character-for-character", () => {
     const labels = Array.from({ length: 24 }, (_, h) => bucketWindowAt(at(h)).label);
     expect(new Set(labels)).toEqual(new Set(SESSION_BUCKET_LABELS));
@@ -258,8 +266,10 @@ describe("bucketWindowAt — nine half-session buckets", () => {
 
   it("maps every boundary exactly (minute precision)", () => {
     expect(bucketWindowAt(at(0)).label).toBe("asia-early");
-    expect(bucketWindowAt(at(3, 29)).label).toBe("asia-early");
-    expect(bucketWindowAt(at(3, 30)).label).toBe("asia-late");
+    expect(bucketWindowAt(at(2, 14)).label).toBe("asia-early");
+    expect(bucketWindowAt(at(2, 15)).label).toBe("asia-mid");
+    expect(bucketWindowAt(at(4, 29)).label).toBe("asia-mid");
+    expect(bucketWindowAt(at(4, 30)).label).toBe("asia-late");
     expect(bucketWindowAt(at(6, 59)).label).toBe("asia-late");
     expect(bucketWindowAt(at(7, 0)).label).toBe("london-early");
     expect(bucketWindowAt(at(9, 59)).label).toBe("london-early");
@@ -277,11 +287,17 @@ describe("bucketWindowAt — nine half-session buckets", () => {
   });
 
   it("gives each window its true start/end and late ends at next midnight", () => {
-    expect(bucketWindowAt(at(3, 30))).toMatchObject({
+    expect(bucketWindowAt(at(2, 15))).toMatchObject({
+      label: "asia-mid",
+      start: at(2, 15),
+      end: at(4, 30),
+      startMin: 135,
+    });
+    expect(bucketWindowAt(at(4, 30))).toMatchObject({
       label: "asia-late",
-      start: at(3, 30),
+      start: at(4, 30),
       end: at(7),
-      startMin: 210,
+      startMin: 270,
     });
     expect(bucketWindowAt(at(19, 30))).toMatchObject({
       label: "ny-late",
@@ -294,19 +310,19 @@ describe("bucketWindowAt — nine half-session buckets", () => {
   });
 
   it("treats only the first 60 minutes as the opening", () => {
-    const win = bucketWindowAt(at(3, 30));
-    expect(isBucketOpening(win, at(3, 30))).toBe(true);
-    expect(isBucketOpening(win, at(4, 29))).toBe(true);
-    expect(isBucketOpening(win, at(4, 30))).toBe(false); // exactly 60 min
-    expect(isBucketOpening(win, at(6))).toBe(false); // mid-bucket
-    expect(isBucketOpening(win, at(3, 29))).toBe(false); // previous bucket
+    const win = bucketWindowAt(at(2, 15));
+    expect(isBucketOpening(win, at(2, 15))).toBe(true);
+    expect(isBucketOpening(win, at(3, 14))).toBe(true);
+    expect(isBucketOpening(win, at(3, 15))).toBe(false); // exactly 60 min
+    expect(isBucketOpening(win, at(4))).toBe(false); // mid-bucket
+    expect(isBucketOpening(win, at(2, 14))).toBe(false); // previous bucket
     expect(BUCKET_OPEN_WINDOW_MS).toBe(H);
   });
 });
 
 describe("measureBucketPaperRecord", () => {
   it("sums BOTH sides of one bucket and calls it profitable when thick and >= +5R", () => {
-    const closes = Array.from({ length: 12 }, (_, i) => close(3, 30 + i, i % 2 ? 0.4 : 0.6));
+    const closes = Array.from({ length: 12 }, (_, i) => close(5, 0 + i, i % 2 ? 0.4 : 0.6));
     const ev = measureBucketPaperRecord("asia-late", closes, 10);
     expect(ev).toMatchObject({ label: "asia-late", closes: 12, minCloses: 10, minNetR: 5, profitable: true });
     expect(ev.netR).toBeCloseTo(6, 6);
@@ -314,34 +330,34 @@ describe("measureBucketPaperRecord", () => {
 
   it("requires +5R net, not merely a green bucket", () => {
     // The real asia-late reading that prompted the rule: 37 closes, +3.67R.
-    const closes = Array.from({ length: 37 }, (_, i) => close(3, 30, i === 0 ? 3.67 : 0));
+    const closes = Array.from({ length: 37 }, (_, i) => close(5, 0, i === 0 ? 3.67 : 0));
     const ev = measureBucketPaperRecord("asia-late", closes, 10);
     expect(ev).toMatchObject({ closes: 37, minCloses: 10, minNetR: 5, profitable: false });
     expect(ev.netR).toBeCloseTo(3.67, 6);
   });
 
   it("accepts exactly +5R as the minimum", () => {
-    const closes = Array.from({ length: 10 }, () => close(3, 40, 0.5));
+    const closes = Array.from({ length: 10 }, () => close(5, 10, 0.5));
     const ev = measureBucketPaperRecord("asia-late", closes, 10);
     expect(ev.netR).toBeCloseTo(5, 6);
     expect(ev.profitable).toBe(true);
   });
 
   it("rejects 4.99R", () => {
-    const closes = Array.from({ length: 10 }, () => close(3, 40, 0.499));
+    const closes = Array.from({ length: 10 }, () => close(5, 10, 0.499));
     const ev = measureBucketPaperRecord("asia-late", closes, 10);
     expect(ev.netR).toBeLessThan(5);
     expect(ev.profitable).toBe(false);
   });
 
   it("does not release a bucket below +5R", () => {
-    const ev = measureBucketPaperRecord("asia-late", thick(3, 30, -0.5), 10);
+    const ev = measureBucketPaperRecord("asia-late", thick(5, 0, -0.5), 10);
     expect(ev.netR).toBeLessThan(0);
     expect(ev.profitable).toBe(false);
   });
 
   it("does not release a thin bucket, however green", () => {
-    const ev = measureBucketPaperRecord("asia-late", thick(3, 30, 2, 9), 10);
+    const ev = measureBucketPaperRecord("asia-late", thick(5, 0, 2, 9), 10);
     expect(ev.closes).toBe(9);
     expect(ev.profitable).toBe(false);
   });
@@ -351,35 +367,35 @@ describe("measureBucketPaperRecord", () => {
     expect(ev).toMatchObject({ closes: 0, netR: 0, profitable: false });
   });
 
-  it("keeps adjacent halves independent — a green half never rescues a red one", () => {
+  it("keeps adjacent buckets independent — a green bucket never rescues a red one", () => {
     const closes = [...thick(0, 0, 1), ...thick(3, 30, -1)];
     const early = measureBucketPaperRecord("asia-early", closes, 10);
-    const late = measureBucketPaperRecord("asia-late", closes, 10);
+    const mid = measureBucketPaperRecord("asia-mid", closes, 10);
     expect(early.profitable).toBe(true);
-    expect(late.profitable).toBe(false);
-    expect(late.netR).toBeCloseTo(-12, 6); // only its own closes
+    expect(mid.profitable).toBe(false);
+    expect(mid.netR).toBeCloseTo(-12, 6); // only its own closes
   });
 
   it("ignores closes with no usable R", () => {
-    const closes = [...thick(3, 30, 0.5, 10), { exitTime: at(4), realizedR: NaN }];
+    const closes = [...thick(5, 0, 0.5, 10), { exitTime: at(6), realizedR: NaN }];
     const ev = measureBucketPaperRecord("asia-late", closes, 10);
     expect(ev.closes).toBe(10);
   });
 });
 
 describe("shouldRearmAtBucketOpen", () => {
-  const disarmedAt = at(3, 0); // asia-early, before asia-late opens
+  const disarmedAt = at(3, 0); // inside asia-mid, before asia-late opens
   const persisted = { disarmedAt, triggeredAt: disarmedAt };
   const evidence = (netR: number, closes = 12) =>
     measureBucketPaperRecord(
       "asia-late",
-      Array.from({ length: closes }, () => close(3, 40, netR / closes)),
+      Array.from({ length: closes }, () => close(5, 10, netR / closes)),
       10,
     );
 
   it("releases at the next bucket's open when its record is profitable and thick", () => {
-    const win = bucketWindowAt(at(3, 40));
-    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, win, evidence(5.2), at(3, 40));
+    const win = bucketWindowAt(at(5, 10));
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, win, evidence(5.2), at(5, 10));
     expect(rel.shouldRearm).toBe(true);
     expect(rel.reason).toBe(
       "asia-late opened at +5.20R over 12 paper closes — re-armed at the open",
@@ -387,34 +403,34 @@ describe("shouldRearmAtBucketOpen", () => {
   });
 
   it("keeps the veto when that bucket is below +5R", () => {
-    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), evidence(3.67), at(3, 40));
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(5, 10)), evidence(3.67), at(5, 10));
     expect(rel.shouldRearm).toBe(false);
     expect(rel.reason).toContain("asia-late");
     expect(rel.reason).toContain("below +5.00R minimum");
   });
 
   it("keeps the veto when that bucket is red", () => {
-    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), evidence(-2.5), at(3, 40));
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(5, 10)), evidence(-2.5), at(5, 10));
     expect(rel.shouldRearm).toBe(false);
     expect(rel.reason).toContain("below +5.00R minimum");
   });
 
   it("keeps the veto when that bucket is thin", () => {
-    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), evidence(6, 9), at(3, 40));
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(5, 10)), evidence(6, 9), at(5, 10));
     expect(rel.shouldRearm).toBe(false);
     expect(rel.reason).toContain("unproven");
   });
 
   it("keeps the veto when the evidence is missing", () => {
-    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), null, at(3, 40));
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(5, 10)), null, at(5, 10));
     expect(rel.shouldRearm).toBe(false);
     expect(rel.reason).toContain("missing");
   });
 
   it("accepts exactly +5R at the release decision", () => {
-    const closes = Array.from({ length: 12 }, () => close(3, 40, 5 / 12));
+    const closes = Array.from({ length: 12 }, () => close(5, 10, 5 / 12));
     const ev = measureBucketPaperRecord("asia-late", closes, 10);
-    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), ev, at(3, 40));
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(5, 10)), ev, at(5, 10));
     expect(ev.netR).toBeCloseTo(5, 6);
     expect(rel.shouldRearm).toBe(true);
   });
@@ -428,45 +444,45 @@ describe("shouldRearmAtBucketOpen", () => {
       profitable: true,
       // minNetR absent, as an object built before the +5R rule would be
     } as any;
-    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(3, 40)), stale, at(3, 40));
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(5, 10)), stale, at(5, 10));
     expect(rel.shouldRearm).toBe(false);
     expect(rel.reason).toContain("below +5.00R minimum");
   });
 
   it("never releases inside the bucket the disarm happened in", () => {
-    // Trip at 03:31, then the SAME asia-late bucket is still in its opening.
-    const trip = { disarmedAt: at(3, 31), triggeredAt: at(3, 31) };
+    // Trip at 05:01, then the SAME asia-late bucket is still in its opening.
+    const trip = { disarmedAt: at(5, 1), triggeredAt: at(5, 1) };
     const rel = shouldRearmAtBucketOpen(
       manualCfg,
       trip,
-      bucketWindowAt(at(3, 40)),
+      bucketWindowAt(at(5, 10)),
       evidence(9),
-      at(3, 40),
+      at(5, 10),
     );
     expect(rel.shouldRearm).toBe(false);
     expect(rel.reason).toContain("trip bucket");
   });
 
   it("never releases after the 60-minute opening window", () => {
-    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(4, 30)), evidence(9), at(4, 30));
+    const rel = shouldRearmAtBucketOpen(manualCfg, persisted, bucketWindowAt(at(5, 30)), evidence(9), at(5, 30));
     expect(rel.shouldRearm).toBe(false);
     expect(rel.reason).toContain("not at its open");
   });
 
-  it("does not merge adjacent halves — wrong-bucket evidence cannot release", () => {
+  it("does not merge adjacent buckets — wrong-bucket evidence cannot release", () => {
     const asiaEarly = measureBucketPaperRecord("asia-early", thick(0, 0, 1), 10);
     const rel = shouldRearmAtBucketOpen(
       manualCfg,
       persisted,
-      bucketWindowAt(at(3, 40)),
+      bucketWindowAt(at(5, 10)),
       asiaEarly,
-      at(3, 40),
+      at(5, 10),
     );
     expect(rel.shouldRearm).toBe(false);
   });
 
   it("never fires in cooldown mode, even with perfect evidence", () => {
-    const rel = shouldRearmAtBucketOpen(cooldownCfg, {}, bucketWindowAt(at(3, 40)), evidence(9), at(3, 40));
+    const rel = shouldRearmAtBucketOpen(cooldownCfg, {}, bucketWindowAt(at(5, 10)), evidence(9), at(5, 10));
     expect(rel.shouldRearm).toBe(false);
     expect(rel.reason).toContain("cooldown");
   });
@@ -475,9 +491,9 @@ describe("shouldRearmAtBucketOpen", () => {
     const rel = shouldRearmAtBucketOpen(
       { ...manualCfg, liveBreakerRearmOnSession: false },
       persisted,
-      bucketWindowAt(at(3, 40)),
+      bucketWindowAt(at(5, 10)),
       evidence(9),
-      at(3, 40),
+      at(5, 10),
     );
     expect(rel.shouldRearm).toBe(false);
     expect(rel.reason).toContain("manual re-arm only");
@@ -485,15 +501,15 @@ describe("shouldRearmAtBucketOpen", () => {
 
   it("does nothing when already armed or disabled", () => {
     expect(
-      shouldRearmAtBucketOpen(manualCfg, {}, bucketWindowAt(at(3, 40)), evidence(9), at(3, 40)).reason,
+      shouldRearmAtBucketOpen(manualCfg, {}, bucketWindowAt(at(5, 10)), evidence(9), at(5, 10)).reason,
     ).toBe("not disarmed");
     expect(
       shouldRearmAtBucketOpen(
         { ...manualCfg, liveBreakerEnabled: false },
         persisted,
-        bucketWindowAt(at(3, 40)),
+        bucketWindowAt(at(5, 10)),
         evidence(9),
-        at(3, 40),
+        at(5, 10),
       ).shouldRearm,
     ).toBe(false);
   });

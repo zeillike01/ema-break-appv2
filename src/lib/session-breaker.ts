@@ -292,16 +292,16 @@ function sideOf(t: SessionBreakerClosedLike): SessionSide | null {
 }
 
 /**
- * The half-session bucket a close is measured under.
+ * The session bucket a close is measured under.
  *
  * Trade records still carry the coarse session of their SIGNAL bar
  * (`paperTrades.session`, written from `sessionOf(signalTime)`), because the
- * allowlists and trade labels stay coarse. The breaker splits that session at
- * its midpoint, so the signal time is the authoritative input: it is the same
- * moment the live entry path buckets. A stored fine-grained label is honoured
- * for forward-compatible rows; legacy rows fall back to signal, ENTRY, then
- * exit time — exit is last because a position can be held across a half
- * boundary, and its close is not the moment the gate decision was made.
+ * allowlists and trade labels stay coarse. The breaker splits that session
+ * into its buckets, so the signal time is the authoritative input: it is the
+ * same moment the live entry path buckets. A stored fine-grained label is
+ * honoured for forward-compatible rows; legacy rows fall back to signal,
+ * ENTRY, then exit time — exit is last because a position can be held across
+ * a bucket boundary, and its close is not the moment the gate was decided.
  */
 function sessionOfClose(t: SessionBreakerClosedLike): string {
   const stored = typeof t.session === "string" ? t.session.trim() : "";
@@ -362,7 +362,7 @@ export function computeSessionBreaker(
     byKey.set(key, next);
   }
 
-  // FULL GRID (2026-10-22): every half-session label × both sides gets a
+  // FULL GRID (2026-10-22): every session-bucket label × both sides gets a
   // bucket, even when the paper book has never closed one. A missing bucket
   // used to mean "no rule applies" — i.e. live was free to trade the one
   // cohort with no evidence at all. Zero closes is the least evidence there

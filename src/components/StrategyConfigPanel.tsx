@@ -1936,7 +1936,7 @@ export function StrategyConfigPanel() {
                   signal is vetoed.{" "}
                   {liveBreakerManualReArm
                     ? liveBreakerRearmOnSession
-                      ? "Two things release it: the Re-arm button, or the next half-session opening with at least 10 paper closes and +5R net on the PAPER book (judged only in the first 60 minutes of a bucket that started after the trip; the trip's own bucket never releases it)."
+                      ? "Two things release it: the Re-arm button, or the next session-bucket opening with at least 10 paper closes and +5R net on the PAPER book (judged only in the first 60 minutes of a bucket that started after the trip; the trip's own bucket never releases it)."
                       : "Only the Re-arm button releases it — not a timer, not a win, not a new day."
                     : "It resumes when its cooldown ends, unless a fresh post-trigger loss re-trips it."}{" "}
                   Exits and SL/TP protection always stay active.
@@ -1949,7 +1949,7 @@ export function StrategyConfigPanel() {
                         DISARMED — {liveBreakerThreshold} consecutive losses (tripped{" "}
                         {new Date(disarmedAt).toLocaleString()}). No entries until you re-arm
                         {liveBreakerManualReArm && liveBreakerRearmOnSession
-                          ? ", or until a later half-session opens profitable on paper"
+                          ? ", or until a later session bucket opens profitable on paper"
                           : ""}
                         .
                       </p>
@@ -2392,7 +2392,7 @@ function SessionBreakerGrid({
           type="button"
           onClick={onRefresh}
           disabled={refreshing}
-          title="Recompute the half-session snapshot now (does not prune the ledger)"
+          title="Recompute the session-bucket snapshot now (does not prune the ledger)"
           className="inline-flex items-center gap-1 rounded-lg border border-white/70 bg-white/45 px-2 py-1 text-[9px] font-bold text-slate-600 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] backdrop-blur-xl transition-all hover:bg-white/75 disabled:opacity-50"
         >
           {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
@@ -2400,13 +2400,13 @@ function SessionBreakerGrid({
         </button>
       </div>
       <p className="mb-2 text-[11px] leading-relaxed text-slate-400">
-        Paper R per half-session × side, last {lookbackDays}d. Times are UTC. Long sessions show their first and second clock halves; late is unsplit.
+        Paper R per session bucket × side, last {lookbackDays}d. Times are UTC. Asia is split into thirds; other long sessions show their first and second clock halves; late is unsplit.
       </p>
       <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-white/60 bg-white/30 px-2.5 py-1.5">
         <div className="min-w-0">
           <p className="text-[10px] font-semibold text-slate-600">Minimum net R</p>
           <p className="text-[9px] leading-snug text-slate-400">
-            Per half-session × side, on top of the {minTrades}-close floor.
+            Per session bucket × side, on top of the {minTrades}-close floor.
           </p>
         </div>
         <InlineNumberInput
@@ -2418,7 +2418,7 @@ function SessionBreakerGrid({
           step={0.5}
           suffix="R"
           showPlus
-          ariaLabel="Minimum net R per half-session and side"
+          ariaLabel="Minimum net R per session bucket and side"
         />
       </div>
       <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-white/60 bg-white/30 px-2.5 py-1.5">
