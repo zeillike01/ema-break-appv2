@@ -142,6 +142,15 @@ export function sessionWindowCutoff(now: number, lookbackDays: number): number {
 }
 
 /**
+ * Minimum retention for the measured paper ledger (days).
+ *
+ * The gate lookbacks are 14 days, but the ledger is kept for 20 so recent
+ * review history survives past the evidence window. Pruning before this floor
+ * would delete trades the operator can still want to inspect.
+ */
+export const SESSION_WINDOW_RETENTION_DAYS = 20;
+
+/**
  * The retention window for the measured paper ledger (days).
  *
  * TWO rankings read that ledger — the session breaker (its own lookback) and
@@ -149,7 +158,8 @@ export function sessionWindowCutoff(now: number, lookbackDays: number): number {
  * deleting rows. Retaining the narrower window would silently starve the wider
  * reader: a 30-day coin ranking over a ledger pruned at 14 days would compute
  * a 14-day record and label it 30. So the ledger keeps the WIDER window, and
- * each reader filters to its own on top (2026-10-21 second-pass audit).
+ * each reader filters to its own on top (2026-10-21 second-pass audit). It is
+ * also never pruned below SESSION_WINDOW_RETENTION_DAYS (2026-11-16).
  */
 export function measuredWindowDays(cfg: {
   sessionBreakerLookbackDays: number;
@@ -157,7 +167,7 @@ export function measuredWindowDays(cfg: {
 }): number {
   const session = Math.min(Math.max(Math.round(cfg.sessionBreakerLookbackDays) || 0, 1), 90);
   const coin = Math.min(Math.max(Math.round(cfg.coinPriorityLookbackDays ?? 0) || 0, 1), 90);
-  return Math.max(session, coin);
+  return Math.max(SESSION_WINDOW_RETENTION_DAYS, session, coin);
 }
 
 /** The subset of a closed row the window/carry math reads. */

@@ -572,14 +572,16 @@ export const refreshSessionBreaker = mutation({
 });
 
 /**
- * SESSION WINDOW PRUNE (2026-10-21) — keep the measured ledger at exactly the
- * lookback window.
+ * SESSION WINDOW PRUNE (2026-10-21) — keep the measured ledger for its
+ * retention window.
  *
  * WHY. The gate answers one question: "is this (session, side) profitable over
- * the last 14 days". A window is only meaningful if the DATA behind it is the
- * same window — so the ledger is pruned to the lookback and the P&L that
- * leaves the window is CARRIED, not lost. The bucket sums then always come
- * from the same evidence, and the table cannot grow without bound.
+ * the last 14 days". That evidence window is only meaningful if the DATA behind
+ * it exists, so the ledger is never pruned below it. Retention is deliberately
+ * longer — SESSION_WINDOW_RETENTION_DAYS (20 days) — so recent review history
+ * survives past the evidence window; the gate still filters to its own 14 days
+ * on read. The P&L that leaves the retained ledger is CARRIED, not lost, and
+ * the table cannot grow without bound.
  *
  * WHAT IT TOUCHES.
  *   · paperTrades rows of the MEASURED book (layer2) whose close is older
@@ -872,8 +874,8 @@ export const getSessionBreakerState = query({
 //     blind/arbitrary scan order.
 //   · RETENTION: every fire deletes snapshot rows older than the lookback
 //     (14 daily rows max), and the refresh also runs the session-window prune
-//     so the paper ledger those buckets are measured from is itself trimmed to
-//     the same 14 days (P&L carried, lifetime counters preserved — see
+//     so the paper ledger those buckets are measured from is trimmed to the
+//     20-day retention floor (P&L carried, lifetime counters preserved — see
 //     pruneSessionWindow).
 //   · Thresholds are read from the PAPER row (the measured book); the LIVE
 //     row's `coinPriorityEnabled` is the arm switch.

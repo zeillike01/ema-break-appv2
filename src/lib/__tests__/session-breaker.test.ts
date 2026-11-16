@@ -9,6 +9,7 @@ import {
   sessionBreakerReason,
   sessionScanVerdict,
   sessionSnapshotMatchesConfig,
+  SESSION_WINDOW_RETENTION_DAYS,
   type SessionScanConfig,
   sessionWindowCarryOf,
   sessionWindowCutoff,
@@ -413,17 +414,23 @@ describe("measuredWindowDays (ledger retention)", () => {
   // TWO rankings read the pruned ledger: the session breaker and the per-coin
   // priority, each with its own lookback. Retaining the narrower one silently
   // starves the wider: a 30-day coin ranking over a 14-day ledger computes 14
-  // days of evidence and labels it 30.
-  it("keeps the wider of the two lookbacks", () => {
+  // days of evidence and labels it 30. The ledger is also never pruned below
+  // the 20-day review-retention floor.
+  it("ships a 20-day retention floor", () => {
+    expect(SESSION_WINDOW_RETENTION_DAYS).toBe(20);
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 14, coinPriorityLookbackDays: 14 })).toBe(20);
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 7, coinPriorityLookbackDays: 7 })).toBe(20);
+  });
+
+  it("keeps the wider of the two lookbacks when it exceeds the floor", () => {
     expect(measuredWindowDays({ sessionBreakerLookbackDays: 14, coinPriorityLookbackDays: 30 })).toBe(30);
     expect(measuredWindowDays({ sessionBreakerLookbackDays: 21, coinPriorityLookbackDays: 7 })).toBe(21);
-    expect(measuredWindowDays({ sessionBreakerLookbackDays: 14, coinPriorityLookbackDays: 14 })).toBe(14);
   });
 
   it("clamps to the documented 1..90 band and survives a missing coin lookback", () => {
-    expect(measuredWindowDays({ sessionBreakerLookbackDays: 0, coinPriorityLookbackDays: 0 })).toBe(1);
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 0, coinPriorityLookbackDays: 0 })).toBe(20);
     expect(measuredWindowDays({ sessionBreakerLookbackDays: 500, coinPriorityLookbackDays: 14 })).toBe(90);
-    expect(measuredWindowDays({ sessionBreakerLookbackDays: 10 })).toBe(10);
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 10 })).toBe(20);
   });
 });
 
