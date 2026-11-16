@@ -880,10 +880,18 @@ async function noteCooldown(
 }
 
 /**
- * Layer 2 cooldowns for the strategy tick — ONE document read, flat forever.
- * Shape matches the old getLayer2Cooldowns rows: { coin, time }.
- * Read-only: if the doc has not been seeded yet this returns empty; the tick
- * seeds it via ensureLayer2Account before consulting cooldowns.
+ * Layer 2 per-pair last-trade times — ONE document read, flat forever.
+ * Shape: { coin, time }.
+ *
+ * WHO READS IT NOW: only the MANUAL-entry guard (1h). The strategy tick
+ * stopped consulting it on 2026-11-16, when the per-pair entry cooldown was
+ * retired for the paper book, so the doc is no longer a strategy-scan input.
+ * It is still stamped on every bot entry and close (noteCooldown) so the
+ * manual guard sees a true last-trade time, and a book reset deletes it
+ * (reset.ts).
+ *
+ * Read-only: if the doc has not been seeded yet this returns empty;
+ * ensureLayer2Account seeds it.
  */
 export const getLayer2Cooldowns = query({
   args: {},

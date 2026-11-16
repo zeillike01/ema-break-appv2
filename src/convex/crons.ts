@@ -88,7 +88,7 @@
  * day at the old 5-min grid (≈ 812K/month, ~81% of quota), 9,024/day at the
  * 15-min grid (≈ 271K, ~27%). Proxy entries ≈ 31 × 96 kline fetches/day minus
  * the HTF saving above (it already skips pairs with an open position /
- * cooldown / blocklist BEFORE fetching, and returns before any fetch at all
+ * blocklist BEFORE fetching, and returns before any fetch at all
  * when the book is disabled). Convex function calls are the cheaper meter:
  * the grid totals ~1,467 invocations/day ≈ 44K/month.
  *
@@ -141,8 +141,9 @@
  * Re-derived at 40 pairs (measured against the deployed grid, 2026-10-22):
  *   layer1-market-data  121/tick ×  96 = 11,616/day   ← 61% of the total
  *   layer2-strategy     ≤40/tick ×  96 = ≤3,840/day   (paper, the sensor; it already
- *                       skips open-position/cooldown pairs BEFORE the fetch — 21
- *                       of 40 pairs evaluated on 2026-10-22, so ~2.0K/day actual)
+ *                       skips open-position pairs BEFORE the fetch — 21 of 40
+ *                       pairs evaluated on 2026-10-22; that rises now the
+ *                       per-pair cooldown is retired)
  *   live-entry           36/tick ×  96 =  3,456/day   (40 minus the coin-priority avoid tier)
  *   exits + advisors     batched       ≈ 1,100/day
  *   ≈ 18-20K requests/day ≈ 550-600K/month ≈ 55-60% of the 1M free tier.

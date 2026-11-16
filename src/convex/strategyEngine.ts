@@ -8,7 +8,6 @@
  *   - Uses 15m candles (400 bars) for proper EMA warming
  *   - Processes pairs in parallel batches (max 6 concurrent)
  *   - Reads balance dynamically from paper account
- *   - Enforces 1-hour cooldown between trades per pair
  *   - Logs all signals to strategySignals table for audit
  *   - Removes dead volCheckBars config
  *   - Excludes incomplete candles from EMA computation
@@ -123,7 +122,6 @@ const RISK_PCT = 0.01; // 1% risk per trade (user config 2026-09-09)
 // status still "ok"). 8 min = 1.6× the cadence, so one missed/slow L1 tick
 // can never blank the strategy scan.
 const STALE_METRICS_MAX_AGE_MS = 8 * 60_000;
-const COOLDOWN_MS = 60 * 60_000; // 1 hour cooldown between trades per pair
 // strategyTick run-guard lease: max time a tick may hold the lock before a
 // crashed tick's lease auto-expires (see acquireStrategyTickLock). Set above
 // the 15-min cron cadence so a slow tick blocks the next fire, but a dead
@@ -1918,7 +1916,7 @@ function rollingWrOf(recentClosed: any[], windowSize: number): number | null {
 /**
  * Zero-vector plumbing-skip row (2026-10-02 flaw-4c; extended 2026-10-06).
  *
- * A skip that fires BEFORE any score exists (cooldown, open-position lock,
+ * A skip that fires BEFORE any score exists (open-position lock,
  * short/bad kline history, no closed signal bar) has no numbers to record, so
  * the row carries the Layer-1 snapshot, the reason and a `plumbing: …` veto
  * label. These are decision records, never entries: nothing reads them to make
@@ -1961,7 +1959,6 @@ async function processPair(
   cfg: StrategyConfig,
   balance: number,
   now: number,
-  recentTrades: Map<string, number>,
   advisor: Record<string, any> | null,
   openCoinSet: Set<string>,
   ctx: any,
@@ -1994,24 +1991,6 @@ async function processPair(
   prefetchedBars?: Map<string, Kline[]>,
 ): Promise<{ pair: string; result: string }> {
   try {
-    // Check cooldown — was there a recent trade on this pair?
-    const lastTradeTime = recentTrades.get(pair);
-    if (lastTradeTime && now - lastTradeTime < COOLDOWN_MS) {
-      const cooldownLeft = Math.round((COOLDOWN_MS - (now - lastTradeTime)) / 60_000);
-      // PLUMBING-SKIP RECORD (2026-10-02, flaw 4c): the cooldown fires before
-      // any signal is computed, so no score vector exists — record the
-      // zero-vector SKIP row (never a decision input; the tick only batches
-      // it into the decision log like every other rejection).
-      sink.rejection = plumbingSkipRow(
-        pair,
-        metrics,
-        `signal not evaluated — cooldown (${cooldownLeft}m left)`,
-        "plumbing: cooldown",
-        now,
-      );
-      return { pair, result: `${pair}: cooldown (${cooldownLeft}m left)` };
-    }
-
     // Open-position lock (2026-09-09, I/O fix): a coin with an OPEN position
     // can't enter regardless of signal — insertTrade's openDup would reject
     // it anyway, but only after the klines + price fetch + enrichment. The
@@ -2020,7 +1999,7 @@ async function processPair(
     // (those rows were the only place the lock's rejected signals showed).
     if (openCoinSet.has(pair)) {
       // PLUMBING-SKIP RECORD (2026-10-02, flaw 4c): same zero-vector SKIP
-      // row as the cooldown above — the lock previously left no trace, so no
+      // row shape the retired cooldown used — the lock previously left no trace, so no
       // lab could price what holding a position costs in forgone entries.
       sink.rejection = plumbingSkipRow(
         pair,
@@ -2991,13 +2970,6 @@ export const strategyTickRun = internalAction({
       };
     }
 
-    // Get recent trade times per pair for cooldown check — scoped to the
-    // LAYER 2 book. getTrades reads the MAIN book only, so using it here made
-    // the 1h per-pair cooldown a permanent no-op for layer2 pairs.
-    const cooldownRows = await ctx.runQuery(api.paperTrading.getLayer2Cooldowns, {});
-    const recentTrades = new Map<string, number>();
-    for (const row of cooldownRows) recentTrades.set(row.coin, row.time);
-
     // Open-position lock (2026-09-09, I/O fix): skip coins already holding an
     // OPEN layer2 position — insertTrade's openDup would reject them anyway,
     // but only AFTER the klines fetch + price fetch + enrichment (~3 MEXC
@@ -3012,11 +2984,10 @@ export const strategyTickRun = internalAction({
     // the session breaker / coin-priority rankings read exactly that record. So
     // paper enters EVERY qualified signal and lets the gates decide.
     //
-    // The only concurrency rules on this book are (a) this one-per-coin lock —
-    // a duplicate guard, not a count cap, since two positions on one coin would
-    // double that pair's exposure and corrupt its per-pair record — and (b) the
-    // 1h per-pair cooldown above. Nothing limits how many PAIRS are open at
-    // once, and both exit paths (rLockExit.layer2ExitTick,
+    // The only concurrency rule on this book is this one-per-coin lock — a
+    // duplicate guard, not a count cap, since two positions on one coin would
+    // double that pair's exposure and corrupt its per-pair record. Nothing
+    // limits how many PAIRS are open at once, and both exit paths (rLockExit.layer2ExitTick,
     // strategyEngine.resolveLayer2Exits) read the open book with collect(), so
     // every extra position is still managed to its stop.
     const openCoins = await ctx.runQuery(api.paperTrading.getLayer2OpenCoins, {});
@@ -3035,8 +3006,8 @@ export const strategyTickRun = internalAction({
     // actions, and hand processPair the series in memory.
     //
     // PURE TRANSPORT: same fetcher, same interval, same bar count, same pacer.
-    // The list is exactly the pairs that would reach the fetch — cooldown and
-    // the open-position lock return BEFORE it (see processPair), so those pairs
+    // The list is exactly the pairs that would reach the fetch — the
+    // open-position lock returns BEFORE it (see processPair), so those pairs
     // are excluded here and still skip with zero reads.
     //
     // Failure is per series: a null entry means "no prefetched series" and
@@ -3044,11 +3015,7 @@ export const strategyTickRun = internalAction({
     // never a signal. Chunked so one action's return value stays small.
     const prefetchPairs = freshMetrics
       .map((m: any) => String(m.pair))
-      .filter((p: string) => {
-        if (openCoinSet.has(p)) return false;
-        const last = recentTrades.get(p);
-        return !(last && now - last < COOLDOWN_MS);
-      });
+      .filter((p: string) => !openCoinSet.has(p));
     const prefetchedBars = new Map<string, Kline[]>();
     const PREFETCH_CHUNK = 10;
     for (let i = 0; i < prefetchPairs.length; i += PREFETCH_CHUNK) {
@@ -3156,7 +3123,7 @@ export const strategyTickRun = internalAction({
       const batchSinks: { rejection?: RejectionRow }[] = batch.map(() => ({}));
       const batchResults = await Promise.all(
         batch.map((metrics: any, i: number) =>
-          processPair(metrics.pair, metrics, cfg, balance, now, recentTrades, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime, exposure, batchSinks[i], bookContext, prefetchedBars)
+          processPair(metrics.pair, metrics, cfg, balance, now, advisorMap, openCoinSet, ctx, advisor1hMap, btcRegime, exposure, batchSinks[i], bookContext, prefetchedBars)
         ),
       );
       for (let i = 0; i < batchResults.length; i++) {

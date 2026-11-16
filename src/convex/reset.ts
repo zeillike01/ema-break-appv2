@@ -37,7 +37,7 @@
  *        longer exist; the existing self-heal (foldLayer2Stats -> full
  *        recompute) rebuilds them from the empty book on the next close.
  *     4. RESET the account(s): balance back to startBalance, and the per-pair /
- *        scan state cleared — a stale lastSignalTimes (the 1h entry cooldown)
+ *        scan state cleared — a stale lastSignalTimes (the retired entry cooldown)
  *        or a pending signal would otherwise suppress the FIRST entry of the
  *        new window, which is exactly the row the new gates are judged from.
  *
@@ -259,13 +259,13 @@ export const resetBookData = mutation({
         });
       }
 
-      // The engine's ACTUAL per-pair cooldown source is the single
-      // `cooldowns` document (read via getLayer2Cooldowns), not
-      // paperAccount.lastSignalTimes — the account reset above never touched
-      // it. A stale map here suppresses the new window's first entries per
-      // pair (up to 1h), which is exactly the row the new gates are judged
-      // from. Delete the doc; ensureCooldownData re-seeds it (empty — the
-      // book is empty) on the next strategy tick.
+      // The `cooldowns` document is still read by the MANUAL-entry guard
+      // (1h, paperTrading.manualOpenTrade) even though the strategy tick
+      // stopped consulting it when the per-pair entry cooldown was retired
+      // (2026-11-16). The account reset above never touched it, so a stale
+      // map would refuse the first manual entry of the new window for up to
+      // 1h. Delete the doc; ensureCooldownData re-seeds it (empty — the book
+      // is empty) on the next strategy tick.
       // The `cooldowns` doc belongs to layer2 only (the proxy book keeps its
       // own per-pair map on its account row), so a reset scoped to any OTHER
       // book must leave it alone rather than clear the layer2 book's cooldowns.
