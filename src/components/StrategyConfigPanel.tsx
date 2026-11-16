@@ -650,14 +650,24 @@ export function StrategyConfigPanel() {
     setSessionSaving(true);
     try {
       await updateConfig({ book, sessionBreakerMinProfitR: next } as any);
+    } catch (e: any) {
+      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
+      setSessionSaving(false);
+      return false;
+    }
+    try {
+      // The threshold is saved now; a refresh failure must not report the save
+      // as failed and must not leave the old snapshot silently enforcing.
       await refreshSessionBreaker({} as any);
       setSessionFlash(
         `profit floor ${next > 0 ? "+" : ""}${next}R · ${new Date().toLocaleTimeString()}`,
       );
       return true;
     } catch (e: any) {
-      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
-      return false;
+      setSessionFlash(
+        `floor saved, but snapshot refresh failed: ${e?.message ?? "press Refresh"}`,
+      );
+      return true;
     } finally {
       setSessionSaving(false);
     }
@@ -2232,8 +2242,11 @@ function ProfitFloorInput({
   }, [value]);
 
   const commit = async () => {
-    const next = Number(draft);
-    if (!Number.isFinite(next) || next === value) {
+    const raw = draft.trim();
+    const next = Number(raw);
+    // Number("") is 0 — an empty field must NOT silently set the floor to 0R
+    // and re-open every profitable bucket.
+    if (raw === "" || !Number.isFinite(next) || next === value) {
       setDraft(String(value));
       return;
     }
