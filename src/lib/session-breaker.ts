@@ -421,6 +421,34 @@ export function sessionBreakerBlock(
   return state.blocked.find((b) => b.session === session && b.side === side);
 }
 
+/** The threshold fields a persisted snapshot must agree with to be usable. */
+export interface SessionSnapshotThresholds {
+  lookbackDays?: number | null;
+  minTrades?: number | null;
+  minProfitR?: number | null;
+}
+
+/**
+ * Does a stored snapshot judge the SAME rule the config asks for now?
+ *
+ * Freshness by age alone is not enough: a threshold edit between two 12h
+ * refreshes would otherwise leave the old floor enforcing for up to 26h. The
+ * snapshot carries the sanitized values it was computed with, so comparing
+ * them is exact and cheap.
+ */
+export function sessionSnapshotMatchesConfig(
+  row: SessionSnapshotThresholds | null | undefined,
+  cfg: SessionBreakerConfig,
+): boolean {
+  if (!row) return false;
+  const c = sanitize(cfg);
+  return (
+    row.lookbackDays === c.sessionBreakerLookbackDays &&
+    row.minTrades === c.sessionBreakerMinTrades &&
+    row.minProfitR === c.sessionBreakerMinProfitR
+  );
+}
+
 /** Human-readable veto line, in the engine's canonical `blocked — …` shape. */
 export function sessionBreakerReason(bucket: SessionBreakerBucket): string {
   if (bucket.insufficient) {

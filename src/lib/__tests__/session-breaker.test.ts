@@ -8,6 +8,7 @@ import {
   sessionBreakerDayKey,
   sessionBreakerReason,
   sessionScanVerdict,
+  sessionSnapshotMatchesConfig,
   type SessionScanConfig,
   sessionWindowCarryOf,
   sessionWindowCutoff,
@@ -16,6 +17,7 @@ import {
   type SessionBreakerClosedLike,
   type SessionBreakerConfig,
 } from "../session-breaker";
+import { DEFAULT_CONFIG } from "../layer2-signal";
 
 const NOW = Date.UTC(2026, 9, 20, 23, 0, 0); // 2026-10-20T23:00Z
 const HOUR = 3_600_000;
@@ -261,6 +263,18 @@ describe("computeSessionBreaker — profitability verdict", () => {
     expect(bucket(atFloor, "ny-early", "LONG")!.blocked).toBe(false);
   });
 
+  it("keeps the shipped config default aligned with the gate default", () => {
+    expect(DEFAULT_CONFIG.sessionBreakerMinProfitR).toBe(
+      SESSION_BREAKER_DEFAULTS.sessionBreakerMinProfitR,
+    );
+    expect(DEFAULT_CONFIG.sessionBreakerMinTrades).toBe(
+      SESSION_BREAKER_DEFAULTS.sessionBreakerMinTrades,
+    );
+    expect(DEFAULT_CONFIG.sessionBreakerLookbackDays).toBe(
+      SESSION_BREAKER_DEFAULTS.sessionBreakerLookbackDays,
+    );
+  });
+
   it("re-opens as soon as the paper record turns profitable (paper keeps trading)", () => {
     const losing = Array.from({ length: 10 }, () => close("late", "SHORT", -0.4)); // −4R
     expect(measuredBlocked(computeSessionBreaker(losing, cfg(), NOW))).toEqual(["late|SHORT"]);
@@ -299,6 +313,35 @@ describe("computeSessionBreaker — data hygiene", () => {
       NOW,
     );
     expect(bucket(state, "late", "SHORT")!.trades).toBe(1);
+  });
+
+  it("only trusts a snapshot computed with the SAME thresholds", () => {
+    const shipped = { ...SESSION_BREAKER_DEFAULTS };
+    expect(
+      sessionSnapshotMatchesConfig(
+        { lookbackDays: 14, minTrades: 10, minProfitR: 5 },
+        shipped,
+      ),
+    ).toBe(true);
+    expect(
+      sessionSnapshotMatchesConfig(
+        { lookbackDays: 14, minTrades: 10, minProfitR: 0 },
+        shipped,
+      ),
+    ).toBe(false);
+    expect(sessionSnapshotMatchesConfig(null, shipped)).toBe(false);
+    // The comparison uses the SANITIZED config the snapshot was written with,
+    // so an out-of-range stored value cannot look permanently stale.
+    expect(
+      sessionSnapshotMatchesConfig(
+        { lookbackDays: 1, minTrades: 1, minProfitR: 5 },
+        cfg({
+          sessionBreakerLookbackDays: 0,
+          sessionBreakerMinTrades: 0,
+          sessionBreakerMinProfitR: 5,
+        }),
+      ),
+    ).toBe(true);
   });
 
   it("clamps a nonsense config instead of dividing by it", () => {

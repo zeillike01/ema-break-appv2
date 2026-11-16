@@ -46,6 +46,7 @@ import {
   emptySessionWindowCarry,
   sessionBreakerDayKey,
   measuredWindowDays,
+  sessionSnapshotMatchesConfig,
   sessionWindowCarryOf,
   sessionWindowCutoff,
   type SessionBreakerBucket,
@@ -459,9 +460,9 @@ export const getBreakerState = query({
 //     Paper is NEVER blocked — it is the sensor, and it has to keep trading so
 //     a blocked bucket can produce the evidence that re-opens it.
 //   · The LIVE entry path (liveBrokerRuntime.processPairLive) reads this
-//     snapshot and refuses a (session, side) whose paper record is not
-//     profitable (sumR <= minProfitR with at least minTrades closes) AND one
-//     that is merely UNPROVEN (fewer than minTrades closes, including zero).
+//     snapshot and refuses a (session, side) whose paper record is under the
+//     profit floor (shipped +5R, with at least minTrades closes) AND one that is
+//     merely UNPROVEN (fewer than minTrades closes, including zero).
 //     Live spends real money, so "not enough evidence" is a refusal, not a
 //     pass; paper is never blocked, so the missing closes keep arriving.
 //   · Refresh: 00:20 + 12:20 UTC. The day's row is upserted on each fire; the
@@ -760,9 +761,11 @@ export const readSessionBreakerBlocked = internalQuery({
       .withIndex("by_day")
       .order("desc")
       .first();
+    const cfg = await resolveSessionBreakerConfig(ctx);
     const fresh =
       row &&
       hasCompleteSessionBreakerGrid(row) &&
+      sessionSnapshotMatchesConfig(row, cfg) &&
       args.now >= row.computedAt &&
       args.now - row.computedAt <= SESSION_BREAKER_MAX_AGE_MS;
     if (fresh) {
@@ -776,7 +779,6 @@ export const readSessionBreakerBlocked = internalQuery({
         blocked: (row.buckets as SessionBreakerBucket[]).filter((b) => b.blocked),
       };
     }
-    const cfg = await resolveSessionBreakerConfig(ctx);
     const state = await readSessionBreakerState(ctx, cfg, args.now);
     return {
       day: sessionBreakerDayKey(args.now),
@@ -834,15 +836,16 @@ export const getSessionBreakerState = query({
       .withIndex("by_day")
       .order("desc")
       .first();
+    const cfg = await resolveSessionBreakerConfig(ctx);
     if (
       row &&
       hasCompleteSessionBreakerGrid(row) &&
+      sessionSnapshotMatchesConfig(row, cfg) &&
       now >= row.computedAt &&
       now - row.computedAt <= SESSION_BREAKER_MAX_AGE_MS
     ) {
       return { ...row, stale: false };
     }
-    const cfg = await resolveSessionBreakerConfig(ctx);
     const state = await readSessionBreakerState(ctx, cfg, now);
     return {
       day: sessionBreakerDayKey(now),
@@ -1527,6 +1530,16 @@ export const updateConfig = mutation({
     }
     const liveMirror: Record<string, any> = {};
     for (const key of ARMED_ON_LIVE) if (key in updates) liveMirror[key] = updates[key];
+    // REVERSE MIRROR (2026-11-16): saving a MEASURED field on the Paper tab
+    // patched only the paper row, so the Live tab's getConfig kept reporting a
+    // stale floor/lookback even though the gate read the new paper value. The
+    // gate is unchanged either way, but the two views disagreeing is how a
+    // later save quietly resurrects an old number. Keep the display row in
+    // step with the row that is actually measured. Merged into the same patch
+    // as the arm switches so one save never writes the live row twice.
+    if (book !== "live") {
+      for (const key of MEASURED_ON_PAPER) if (key in updates) liveMirror[key] = updates[key];
+    }
     if (book !== "live" && Object.keys(liveMirror).length > 0) {
       // Saving the paper row (or the legacy no-book form) must still arm the
       // live reader, which is where the switches are consumed.
