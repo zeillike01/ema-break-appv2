@@ -164,6 +164,24 @@ describe("pruneSessionWindow", () => {
     expect(patches).toEqual([]);
   });
 
+  it("uses the configured retention window", async () => {
+    const now = Date.now();
+    const { ctx } = makeCtx({
+      expired: [],
+      account: { ...ACCOUNT },
+      stats: { ...STATS },
+      config: {
+        name: "ema-momentum",
+        sessionBreakerLookbackDays: 14,
+        sessionWindowRetentionDays: 30,
+      },
+    });
+
+    const result = await (pruneSessionWindow as any)._handler(ctx, {});
+
+    expect(Math.round((Date.now() - result.cutoff) / DAY)).toBe(30);
+  });
+
   it("also removes closes that have no exit time at all", async () => {
     const now = Date.now();
     const { ctx, deletes } = makeCtx({

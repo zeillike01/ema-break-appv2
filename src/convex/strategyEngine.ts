@@ -578,9 +578,9 @@ export const refreshSessionBreaker = mutation({
  * WHY. The gate answers one question: "is this (session, side) profitable over
  * the last 14 days". That evidence window is only meaningful if the DATA behind
  * it exists, so the ledger is never pruned below it. Retention is deliberately
- * longer — SESSION_WINDOW_RETENTION_DAYS (20 days) — so recent review history
- * survives past the evidence window; the gate still filters to its own 14 days
- * on read. The P&L that leaves the retained ledger is CARRIED, not lost, and
+ * longer — `sessionWindowRetentionDays` (default 20 days, editable on the
+ * Profit gate card) — so recent review history survives past the evidence
+ * window; the gate still filters to its own 14 days on read. The P&L that leaves the retained ledger is CARRIED, not lost, and
  * the table cannot grow without bound.
  *
  * WHAT IT TOUCHES.
@@ -1258,6 +1258,7 @@ export const updateConfig = mutation({
     sessionBreakerLookbackDays: v.optional(v.number()),
     sessionBreakerMinTrades: v.optional(v.number()),
     sessionBreakerMinProfitR: v.optional(v.number()),
+    sessionWindowRetentionDays: v.optional(v.number()),
     // COIN PRIORITY (2026-10-21): paper-measured per-coin ranking that orders
     // the LIVE scan (profitable coins first). Ordering only — never a veto.
     coinPriorityEnabled: v.optional(v.boolean()),

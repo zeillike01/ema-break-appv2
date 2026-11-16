@@ -673,6 +673,30 @@ export function StrategyConfigPanel() {
     }
   };
 
+  /**
+   * Ledger retention is a shared config field, but it never changes an entry
+   * decision: it only moves the next prune cutoff. No live-entry confirmation,
+   * and no snapshot refresh — the bucket maths and its 14-day window are
+   * unchanged. measuredWindowDays() still refuses to prune below the gate.
+   */
+  const saveRetentionDays = async (next: number): Promise<boolean> => {
+    if (!Number.isInteger(next) || next < 1 || next > 90) {
+      setSessionFlash("retention must be a whole number of days between 1 and 90");
+      return false;
+    }
+    setSessionSaving(true);
+    try {
+      await updateConfig({ book, sessionWindowRetentionDays: next } as any);
+      setSessionFlash(`ledger retention ${next}d · ${new Date().toLocaleTimeString()}`);
+      return true;
+    } catch (e: any) {
+      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
+      return false;
+    } finally {
+      setSessionSaving(false);
+    }
+  };
+
   const rearmBreaker = async () => {
     setSessionSaving(true);
     try {
@@ -2016,6 +2040,8 @@ export function StrategyConfigPanel() {
             armed={gateArmed}
             minProfitR={sessionBreaker?.minProfitR ?? (config as any)?.sessionBreakerMinProfitR ?? 5}
             onSaveMinProfitR={saveProfitFloor}
+            retentionDays={(config as any)?.sessionWindowRetentionDays ?? 20}
+            onSaveRetentionDays={saveRetentionDays}
             saving={sessionSaving}
             onRefresh={handleRefreshSessionBreaker}
             refreshing={sessionRefreshing}
@@ -2227,14 +2253,26 @@ function SideSwitch({
 }
 
 /* ── Session breaker grid: paper R per session × side ── */
-function ProfitFloorInput({
+function InlineNumberInput({
   value,
   onSave,
   busy,
+  min,
+  max,
+  step,
+  suffix,
+  showPlus = false,
+  ariaLabel,
 }: {
   value: number;
   onSave: (next: number) => Promise<boolean>;
   busy: boolean;
+  min: number;
+  max: number;
+  step: number;
+  suffix: string;
+  showPlus?: boolean;
+  ariaLabel: string;
 }) {
   const [draft, setDraft] = useState(String(value));
   useEffect(() => {
@@ -2255,12 +2293,14 @@ function ProfitFloorInput({
 
   return (
     <div className="flex shrink-0 items-center gap-1">
-      <span className="text-[10px] font-bold text-slate-400">{Number(draft) >= 0 ? "+" : ""}</span>
+      <span className="text-[10px] font-bold text-slate-400">
+        {showPlus && Number(draft) >= 0 ? "+" : ""}
+      </span>
       <input
         type="number"
-        min={-50}
-        max={100}
-        step={0.5}
+        min={min}
+        max={max}
+        step={step}
         value={draft}
         disabled={busy}
         onChange={(e) => setDraft(e.target.value)}
@@ -2268,10 +2308,10 @@ function ProfitFloorInput({
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
         }}
-        aria-label="Minimum net R per half-session and side"
+        aria-label={ariaLabel}
         className="w-12 rounded-lg border border-white/70 bg-white/50 px-1.5 py-0.5 text-right text-[10px] font-bold text-slate-700 tabular-nums outline-none focus:ring-2 focus:ring-sky-300 disabled:opacity-50"
       />
-      <span className="text-[10px] font-bold text-slate-400">R</span>
+      <span className="text-[10px] font-bold text-slate-400">{suffix}</span>
     </div>
   );
 }
@@ -2281,6 +2321,8 @@ function SessionBreakerGrid({
   armed,
   minProfitR,
   onSaveMinProfitR,
+  retentionDays,
+  onSaveRetentionDays,
   saving,
   onRefresh,
   refreshing,
@@ -2289,6 +2331,8 @@ function SessionBreakerGrid({
   armed: boolean;
   minProfitR: number;
   onSaveMinProfitR: (next: number) => Promise<boolean>;
+  retentionDays: number;
+  onSaveRetentionDays: (next: number) => Promise<boolean>;
   saving: boolean;
   onRefresh: () => void | Promise<void>;
   refreshing: boolean;
@@ -2365,7 +2409,35 @@ function SessionBreakerGrid({
             Per half-session × side, on top of the {minTrades}-close floor.
           </p>
         </div>
-        <ProfitFloorInput value={minProfitR} onSave={onSaveMinProfitR} busy={saving} />
+        <InlineNumberInput
+          value={minProfitR}
+          onSave={onSaveMinProfitR}
+          busy={saving}
+          min={-50}
+          max={100}
+          step={0.5}
+          suffix="R"
+          showPlus
+          ariaLabel="Minimum net R per half-session and side"
+        />
+      </div>
+      <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-white/60 bg-white/30 px-2.5 py-1.5">
+        <div className="min-w-0">
+          <p className="text-[10px] font-semibold text-slate-600">Retention</p>
+          <p className="text-[9px] leading-snug text-slate-400">
+            Closed paper trades are pruned after this many days. Never below the gate lookback.
+          </p>
+        </div>
+        <InlineNumberInput
+          value={retentionDays}
+          onSave={onSaveRetentionDays}
+          busy={saving}
+          min={1}
+          max={90}
+          step={1}
+          suffix="d"
+          ariaLabel="Ledger retention in days"
+        />
       </div>
       <p className="mb-2 text-[11px] leading-relaxed text-slate-400">
         {armed

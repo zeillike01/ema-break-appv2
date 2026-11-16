@@ -646,6 +646,9 @@ const schema = defineSchema(
       sessionBreakerLookbackDays: v.optional(v.number()),
       sessionBreakerMinTrades: v.optional(v.number()),
       sessionBreakerMinProfitR: v.optional(v.number()),
+      // Days of closed paper trades kept for review (prune cutoff). Never
+      // applied below the wider gate lookback; default 20.
+      sessionWindowRetentionDays: v.optional(v.number()),
       sessionBreakerSource: v.optional(v.string()),
       // COIN PRIORITY (2026-10-21): orders the LIVE scan by each coin's
       // paper record over the window (profitable first). Snapshot table:

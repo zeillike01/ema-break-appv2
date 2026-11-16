@@ -239,6 +239,11 @@ export interface StrategyConfig {
   sessionBreakerLookbackDays: number;
   sessionBreakerMinTrades: number;
   sessionBreakerMinProfitR: number;
+  // PRUNING RETENTION (2026-11-16): how many days of CLOSED paper trades the
+  // measured ledger keeps. The gate still filters to its own lookback; this
+  // only controls when old rows are deleted. It is never applied below the
+  // wider gate lookback (measuredWindowDays enforces that).
+  sessionWindowRetentionDays: number;
   // COIN PRIORITY (2026-10-21): the live book's scan ORDER. Coins whose paper
   // record over the window is profitable are scanned first, so a scarce
   // position slot goes to the pair that has been making money. NOT a veto —
@@ -588,6 +593,9 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   sessionBreakerLookbackDays: 14,
   sessionBreakerMinTrades: 10,
   sessionBreakerMinProfitR: 5,
+  // Keep a longer review window than the 14-day gate: closed paper trades are
+  // pruned after 20 days unless the operator changes it on the Profit gate card.
+  sessionWindowRetentionDays: 20,
   // Coin priority defaults (2026-10-21): same 14-day window and 10-close
   // evidence floor as the session breaker, so the two rankings cannot
   // disagree about what counts as a record. Shipped ON — ordering only.
@@ -807,6 +815,8 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
       c.sessionBreakerMinTrades ?? DEFAULT_CONFIG.sessionBreakerMinTrades,
     sessionBreakerMinProfitR:
       c.sessionBreakerMinProfitR ?? DEFAULT_CONFIG.sessionBreakerMinProfitR,
+    sessionWindowRetentionDays:
+      c.sessionWindowRetentionDays ?? DEFAULT_CONFIG.sessionWindowRetentionDays,
     // Coin priority: same pass-through shape as the session knobs.
     coinPriorityEnabled:
       c.coinPriorityEnabled ?? DEFAULT_CONFIG.coinPriorityEnabled,

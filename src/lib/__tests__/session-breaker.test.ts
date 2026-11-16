@@ -9,7 +9,7 @@ import {
   sessionBreakerReason,
   sessionScanVerdict,
   sessionSnapshotMatchesConfig,
-  SESSION_WINDOW_RETENTION_DAYS,
+  DEFAULT_SESSION_WINDOW_RETENTION_DAYS,
   type SessionScanConfig,
   sessionWindowCarryOf,
   sessionWindowCutoff,
@@ -274,6 +274,9 @@ describe("computeSessionBreaker — profitability verdict", () => {
     expect(DEFAULT_CONFIG.sessionBreakerLookbackDays).toBe(
       SESSION_BREAKER_DEFAULTS.sessionBreakerLookbackDays,
     );
+    expect(DEFAULT_CONFIG.sessionWindowRetentionDays).toBe(
+      DEFAULT_SESSION_WINDOW_RETENTION_DAYS,
+    );
   });
 
   it("re-opens as soon as the paper record turns profitable (paper keeps trading)", () => {
@@ -416,10 +419,36 @@ describe("measuredWindowDays (ledger retention)", () => {
   // starves the wider: a 30-day coin ranking over a 14-day ledger computes 14
   // days of evidence and labels it 30. The ledger is also never pruned below
   // the 20-day review-retention floor.
-  it("ships a 20-day retention floor", () => {
-    expect(SESSION_WINDOW_RETENTION_DAYS).toBe(20);
+  it("ships a 20-day retention default", () => {
+    expect(DEFAULT_SESSION_WINDOW_RETENTION_DAYS).toBe(20);
     expect(measuredWindowDays({ sessionBreakerLookbackDays: 14, coinPriorityLookbackDays: 14 })).toBe(20);
     expect(measuredWindowDays({ sessionBreakerLookbackDays: 7, coinPriorityLookbackDays: 7 })).toBe(20);
+  });
+
+  it("honours a configured retention window without going below the gate lookback", () => {
+    expect(
+      measuredWindowDays({
+        sessionBreakerLookbackDays: 14,
+        coinPriorityLookbackDays: 14,
+        sessionWindowRetentionDays: 30,
+      }),
+    ).toBe(30);
+    // A retention shorter than the gate's evidence window cannot prune the
+    // rows the gate still reads.
+    expect(
+      measuredWindowDays({
+        sessionBreakerLookbackDays: 14,
+        coinPriorityLookbackDays: 14,
+        sessionWindowRetentionDays: 7,
+      }),
+    ).toBe(14);
+    expect(
+      measuredWindowDays({
+        sessionBreakerLookbackDays: 14,
+        coinPriorityLookbackDays: 14,
+        sessionWindowRetentionDays: 1,
+      }),
+    ).toBe(14);
   });
 
   it("keeps the wider of the two lookbacks when it exceeds the floor", () => {

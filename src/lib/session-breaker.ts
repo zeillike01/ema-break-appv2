@@ -142,13 +142,14 @@ export function sessionWindowCutoff(now: number, lookbackDays: number): number {
 }
 
 /**
- * Minimum retention for the measured paper ledger (days).
+ * Default retention for the measured paper ledger (days).
  *
- * The gate lookbacks are 14 days, but the ledger is kept for 20 so recent
- * review history survives past the evidence window. Pruning before this floor
- * would delete trades the operator can still want to inspect.
+ * The gate lookbacks are 14 days, but the ledger is kept for 20 by default so
+ * recent review history survives past the evidence window. The operator can
+ * change this from the Profit gate card; it is never pruned below the wider of
+ * the two gate lookbacks.
  */
-export const SESSION_WINDOW_RETENTION_DAYS = 20;
+export const DEFAULT_SESSION_WINDOW_RETENTION_DAYS = 20;
 
 /**
  * The retention window for the measured paper ledger (days).
@@ -158,16 +159,25 @@ export const SESSION_WINDOW_RETENTION_DAYS = 20;
  * deleting rows. Retaining the narrower window would silently starve the wider
  * reader: a 30-day coin ranking over a ledger pruned at 14 days would compute
  * a 14-day record and label it 30. So the ledger keeps the WIDER window, and
- * each reader filters to its own on top (2026-10-21 second-pass audit). It is
- * also never pruned below SESSION_WINDOW_RETENTION_DAYS (2026-11-16).
+ * each reader filters to its own on top (2026-10-21 second-pass audit). The
+ * operator-configurable retention is never allowed to prune below either gate
+ * lookback (2026-11-16).
  */
 export function measuredWindowDays(cfg: {
   sessionBreakerLookbackDays: number;
   coinPriorityLookbackDays?: number;
+  sessionWindowRetentionDays?: number;
 }): number {
   const session = Math.min(Math.max(Math.round(cfg.sessionBreakerLookbackDays) || 0, 1), 90);
   const coin = Math.min(Math.max(Math.round(cfg.coinPriorityLookbackDays ?? 0) || 0, 1), 90);
-  return Math.max(SESSION_WINDOW_RETENTION_DAYS, session, coin);
+  const retention = Math.min(
+    Math.max(
+      Math.round(cfg.sessionWindowRetentionDays ?? DEFAULT_SESSION_WINDOW_RETENTION_DAYS) || 0,
+      1,
+    ),
+    90,
+  );
+  return Math.max(retention, session, coin);
 }
 
 /** The subset of a closed row the window/carry math reads. */
