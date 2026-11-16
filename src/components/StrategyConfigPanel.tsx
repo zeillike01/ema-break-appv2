@@ -628,6 +628,41 @@ export function StrategyConfigPanel() {
     }
   };
 
+  /**
+   * Profit floor is measured on the PAPER row and enforced on LIVE. updateConfig
+   * mirrors it to the paper row when saved from the Live tab, so either tab
+   * writes the number the gate actually reads. The snapshot is refreshed in the
+   * same action: the live entry path reads a fresh snapshot, and waiting for the
+   * twice-daily cron would leave the old floor in force.
+   */
+  const saveProfitFloor = async (next: number): Promise<boolean> => {
+    if (!Number.isFinite(next) || next < -50 || next > 100) {
+      setSessionFlash("profit floor must be between -50R and +100R");
+      return false;
+    }
+    if (
+      !(await askLiveConfirm(
+        `Setting the session profit floor to ${next > 0 ? "+" : ""}${next}R — buckets under it will refuse LIVE entries.`,
+      ))
+    ) {
+      return false;
+    }
+    setSessionSaving(true);
+    try {
+      await updateConfig({ book, sessionBreakerMinProfitR: next } as any);
+      await refreshSessionBreaker({} as any);
+      setSessionFlash(
+        `profit floor ${next > 0 ? "+" : ""}${next}R · ${new Date().toLocaleTimeString()}`,
+      );
+      return true;
+    } catch (e: any) {
+      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
+      return false;
+    } finally {
+      setSessionSaving(false);
+    }
+  };
+
   const rearmBreaker = async () => {
     setSessionSaving(true);
     try {
@@ -1969,6 +2004,9 @@ export function StrategyConfigPanel() {
           <SessionBreakerGrid
             state={sessionBreaker}
             armed={gateArmed}
+            minProfitR={sessionBreaker?.minProfitR ?? (config as any)?.sessionBreakerMinProfitR ?? 5}
+            onSaveMinProfitR={saveProfitFloor}
+            saving={sessionSaving}
             onRefresh={handleRefreshSessionBreaker}
             refreshing={sessionRefreshing}
           />
@@ -2179,21 +2217,73 @@ function SideSwitch({
 }
 
 /* ── Session breaker grid: paper R per session × side ── */
+function ProfitFloorInput({
+  value,
+  onSave,
+  busy,
+}: {
+  value: number;
+  onSave: (next: number) => Promise<boolean>;
+  busy: boolean;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = async () => {
+    const next = Number(draft);
+    if (!Number.isFinite(next) || next === value) {
+      setDraft(String(value));
+      return;
+    }
+    if (!(await onSave(next))) setDraft(String(value));
+  };
+
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <span className="text-[10px] font-bold text-slate-400">{Number(draft) >= 0 ? "+" : ""}</span>
+      <input
+        type="number"
+        min={-50}
+        max={100}
+        step={0.5}
+        value={draft}
+        disabled={busy}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => void commit()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        aria-label="Minimum net R per half-session and side"
+        className="w-12 rounded-lg border border-white/70 bg-white/50 px-1.5 py-0.5 text-right text-[10px] font-bold text-slate-700 tabular-nums outline-none focus:ring-2 focus:ring-sky-300 disabled:opacity-50"
+      />
+      <span className="text-[10px] font-bold text-slate-400">R</span>
+    </div>
+  );
+}
+
 function SessionBreakerGrid({
   state,
   armed,
+  minProfitR,
+  onSaveMinProfitR,
+  saving,
   onRefresh,
   refreshing,
 }: {
   state: BreakerStateLike | undefined;
   armed: boolean;
+  minProfitR: number;
+  onSaveMinProfitR: (next: number) => Promise<boolean>;
+  saving: boolean;
   onRefresh: () => void | Promise<void>;
   refreshing: boolean;
 }) {
   const buckets = state?.buckets ?? [];
   const minTrades = state?.minTrades ?? 10;
   const lookbackDays = state?.lookbackDays ?? 14;
-  const minProfitR = state?.minProfitR ?? 0;
+  const floorLabel = `${minProfitR > 0 ? "+" : ""}${minProfitR}R`;
   const byKey = new Map<string, BreakerBucketLike>();
   for (const b of buckets) byKey.set(`${b.session}|${b.side}`, b);
   const closedCount = buckets.filter((b) => b.blocked).length;
@@ -2253,9 +2343,20 @@ function SessionBreakerGrid({
         </button>
       </div>
       <p className="mb-2 text-[11px] leading-relaxed text-slate-400">
-        Paper R per half-session × side, last {lookbackDays}d. Times are UTC. Long sessions show their first and second clock halves; late is unsplit.{" "}
+        Paper R per half-session × side, last {lookbackDays}d. Times are UTC. Long sessions show their first and second clock halves; late is unsplit.
+      </p>
+      <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-white/60 bg-white/30 px-2.5 py-1.5">
+        <div className="min-w-0">
+          <p className="text-[10px] font-semibold text-slate-600">Minimum net R</p>
+          <p className="text-[9px] leading-snug text-slate-400">
+            Per half-session × side, on top of the {minTrades}-close floor.
+          </p>
+        </div>
+        <ProfitFloorInput value={minProfitR} onSave={onSaveMinProfitR} busy={saving} />
+      </div>
+      <p className="mb-2 text-[11px] leading-relaxed text-slate-400">
         {armed
-          ? `A bucket at or below ${minProfitR > 0 ? "+" : ""}${minProfitR}R refuses LIVE entries, and so does one under the ${minTrades}-close floor — live does not trade unproven sessions. Paper keeps trading both either way.`
+          ? `A bucket under ${floorLabel} net refuses LIVE entries, and so does one under the ${minTrades}-close floor — live does not trade unproven sessions. Paper keeps trading both either way.`
           : "The gate is off, so no bucket is refused — the numbers are shown for reference."}
       </p>
       <div className="grid grid-cols-[minmax(0,1fr)_3.7rem_3.7rem] items-center gap-x-1 gap-y-0.5">
@@ -2289,7 +2390,7 @@ function SessionBreakerGrid({
                           : closed && thin
                             ? `${bucket.title} ${side}: ${b.trades} paper close(s) < ${b.minTrades ?? minTrades} — too little evidence, LIVE entries refused`
                             : closed
-                              ? `${bucket.title} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — LIVE entries refused`
+                              ? `${bucket.title} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — under the ${floorLabel} floor, LIVE entries refused`
                               : thin
                                 ? `${bucket.title} ${side}: ${b.trades} paper close(s) — under the sample floor, allowed only because the gate is off`
                                 : `${bucket.title} ${side}: ${fmtBucketR(b.sumR)} over ${b.trades} closes — open`

@@ -228,13 +228,13 @@ export interface StrategyConfig {
   // SESSION PROFITABILITY BREAKER (2026-10-20): paper measures, LIVE enforces.
   // The paper ledger is bucketed by (session, side) over the lookback window;
   // a bucket with at least `sessionBreakerMinTrades` closes is closed to LIVE
-  // entries while its realized R is <= `sessionBreakerMinProfitR` (0 = "must
-  // be profitable"). Paper itself is never blocked — it is the sensor that
-  // keeps producing the evidence a bucket needs to re-open. Thresholds live in
-  // the PAPER row (the source), while `sessionBreakerEnabled` is read from the
-  // LIVE row to arm/enforce the gate. `sessionBreakerSource` is deliberately
-  // NOT a knob — it is the paper ledger by definition. Pure logic:
-  // src/lib/session-breaker.ts.
+  // entries while its realized R is under `sessionBreakerMinProfitR` (default
+  // +5R since 2026-11-16: clear the number, not merely zero). Paper itself is
+  // never blocked — it is the sensor that keeps producing the evidence a bucket
+  // needs to re-open. Thresholds live in the PAPER row (the source), while
+  // `sessionBreakerEnabled` is read from the LIVE row to arm/enforce the gate.
+  // `sessionBreakerSource` is deliberately NOT a knob — it is the paper ledger
+  // by definition. Pure logic: src/lib/session-breaker.ts.
   sessionBreakerEnabled: boolean;
   sessionBreakerLookbackDays: number;
   sessionBreakerMinTrades: number;
@@ -580,14 +580,14 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // under-5R bucket keeps the veto and the next bucket's open is judged —
   // never a timer, never the trip bucket.
   liveBreakerRearmOnSession: true,
-  // Session profitability defaults (2026-10-20): 14-day lookback, judge a
-  // bucket after 10 closes, require it to be strictly profitable (R > 0) for
+  // Session profitability defaults (2026-11-16): 14-day lookback, judge a
+  // bucket after 10 closes, and require at least +5R net on that bucket for
   // live entries. Shipped ON; every threshold is exposed so the panel can
   // loosen it without a deploy.
   sessionBreakerEnabled: true,
   sessionBreakerLookbackDays: 14,
   sessionBreakerMinTrades: 10,
-  sessionBreakerMinProfitR: 0,
+  sessionBreakerMinProfitR: 5,
   // Coin priority defaults (2026-10-21): same 14-day window and 10-close
   // evidence floor as the session breaker, so the two rankings cannot
   // disagree about what counts as a record. Shipped ON — ordering only.

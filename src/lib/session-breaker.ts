@@ -17,11 +17,12 @@
  *
  * THE RULE. Bucket the paper ledger by (session, side) over the lookback
  * window. A bucket with at least `minTrades` closes is BLOCKED for live entries
- * while its realized R is at or below `minProfitR` (default 0 = "must be
- * profitable"). A bucket with FEWER closes than that is BLOCKED too: an
- * unproven session is not a safe session, and live spends real money on the
- * answer. `insufficient` records which of the two reasons applies, so the veto
- * line says "too little evidence" instead of pretending the bucket lost money.
+ * while its realized R is below `minProfitR` (default +5R, 2026-11-16: a green
+ * sample is not enough, the bucket must clear a real edge). A bucket with FEWER
+ * closes than that is BLOCKED too: an unproven session is not a safe session,
+ * and live spends real money on the answer. `insufficient` records which of the
+ * two reasons applies, so the veto line says "too little evidence" instead of
+ * pretending the bucket lost money.
  *
  * WHY UNPROVEN CLOSES LIVE (2026-10-22, operator rule). "Fail open on a thin
  * sample" was the wrong default for the book that pays for its mistakes: a
@@ -51,7 +52,8 @@ export type SessionSide = "LONG" | "SHORT";
 export const SESSION_BREAKER_DEFAULTS = {
   sessionBreakerLookbackDays: 14,
   sessionBreakerMinTrades: 10,
-  sessionBreakerMinProfitR: 0,
+  /** Minimum net R a bucket must show to stay open for live entries (+5R). */
+  sessionBreakerMinProfitR: 5,
 } as const;
 
 export interface SessionBreakerConfig {
@@ -59,8 +61,9 @@ export interface SessionBreakerConfig {
   sessionBreakerMinTrades: number;
   /**
    * Minimum realized R a bucket must show to stay OPEN for live entries.
-   * 0 = "must be profitable" (sumR <= 0 blocks). Set it above 0 to demand a
-   * margin, or below 0 to tolerate a small loss.
+   * Shipped floor is +5R (2026-11-16). A positive floor is inclusive (a bucket
+   * at exactly +5R passes). At or below 0 it keeps the strict-profitability
+   * rule (sumR <= floor blocks). Set it below 0 to tolerate a small loss.
    */
   sessionBreakerMinProfitR: number;
 }
@@ -369,16 +372,22 @@ export function computeSessionBreaker(
       // TWO ways to be refused, and the order matters only for the label:
       //   · insufficient — fewer closes than the floor; the sample cannot
       //     support a verdict either way, so live does not bet on it.
-      //   · unprofitable — enough closes and sumR <= minProfitR. `<=` on
-      //     purpose: a flat bucket (0R) has not proven profitable.
+      //   · below the floor — enough closes and sumR under minProfitR. A
+      //     POSITIVE floor is inclusive ("at least +5R" passes); at or below
+      //     zero the strict-profitability rule stays (a flat 0R bucket has not
+      //     proven profitable).
       const insufficient = b.trades < c.sessionBreakerMinTrades;
+      const belowFloor =
+        c.sessionBreakerMinProfitR > 0
+          ? sumR < c.sessionBreakerMinProfitR
+          : sumR <= c.sessionBreakerMinProfitR;
       return {
         ...b,
         sumR,
         winRate: b.trades > 0 ? b.wins / b.trades : null,
         insufficient,
         minTrades: c.sessionBreakerMinTrades,
-        blocked: insufficient || sumR <= c.sessionBreakerMinProfitR,
+        blocked: insufficient || belowFloor,
       };
     })
     .sort((a, b) => a.session.localeCompare(b.session) || a.side.localeCompare(b.side));
@@ -418,7 +427,7 @@ export function sessionBreakerReason(bucket: SessionBreakerBucket): string {
     const floor = bucket.minTrades != null ? ` < ${bucket.minTrades}` : "";
     return `session has too little evidence: ${bucket.session} ${bucket.side} ${bucket.trades} paper close(s)${floor}`;
   }
-  return `session not profitable: ${bucket.session} ${bucket.side} ${bucket.sumR.toFixed(2)}R over ${bucket.trades} trades`;
+  return `session below the profit floor: ${bucket.session} ${bucket.side} ${bucket.sumR.toFixed(2)}R over ${bucket.trades} trades`;
 }
 
 // ── WHOLE-TICK SESSION PRISON (2026-10-22, cron I/O) ─────────────────────────

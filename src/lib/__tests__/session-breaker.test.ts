@@ -21,10 +21,13 @@ const NOW = Date.UTC(2026, 9, 20, 23, 0, 0); // 2026-10-20T23:00Z
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 
+// These tests exercise the bucketing / window math, so they use the legacy
+// zero floor ("must be profitable"). The shipped +5R floor has dedicated
+// coverage below, where the config is built from SESSION_BREAKER_DEFAULTS.
 const cfg = (over: Partial<SessionBreakerConfig> = {}): SessionBreakerConfig => ({
   sessionBreakerLookbackDays: SESSION_BREAKER_DEFAULTS.sessionBreakerLookbackDays,
   sessionBreakerMinTrades: SESSION_BREAKER_DEFAULTS.sessionBreakerMinTrades,
-  sessionBreakerMinProfitR: SESSION_BREAKER_DEFAULTS.sessionBreakerMinProfitR,
+  sessionBreakerMinProfitR: 0,
   ...over,
 });
 
@@ -241,6 +244,23 @@ describe("computeSessionBreaker — profitability verdict", () => {
     expect(bucket(state, "ny-early", "LONG")!.blocked).toBe(true);
   });
 
+  it("ships a +5R floor: +4.9R is refused and exactly +5R stays open", () => {
+    const shipped = { ...SESSION_BREAKER_DEFAULTS };
+    const justBelow = computeSessionBreaker(
+      Array.from({ length: 10 }, () => close("ny-early", "LONG", 0.49)), // +4.9R
+      shipped,
+      NOW,
+    );
+    expect(bucket(justBelow, "ny-early", "LONG")!.blocked).toBe(true);
+
+    const atFloor = computeSessionBreaker(
+      Array.from({ length: 10 }, () => close("ny-early", "LONG", 0.5)), // +5R
+      shipped,
+      NOW,
+    );
+    expect(bucket(atFloor, "ny-early", "LONG")!.blocked).toBe(false);
+  });
+
   it("re-opens as soon as the paper record turns profitable (paper keeps trading)", () => {
     const losing = Array.from({ length: 10 }, () => close("late", "SHORT", -0.4)); // −4R
     expect(measuredBlocked(computeSessionBreaker(losing, cfg(), NOW))).toEqual(["late|SHORT"]);
@@ -292,7 +312,8 @@ describe("computeSessionBreaker — data hygiene", () => {
       NOW,
     );
     expect(state.minTrades).toBe(1);
-    expect(state.minProfitR).toBe(0);
+    // A non-finite floor falls back to the shipped +5R default, not zero.
+    expect(state.minProfitR).toBe(SESSION_BREAKER_DEFAULTS.sessionBreakerMinProfitR);
     expect(state.blocked.filter((b) => b.trades > 0)).toHaveLength(1);
   });
 });
@@ -321,7 +342,7 @@ describe("sessionBreakerBlock", () => {
   it("produces the engine's canonical reason line", () => {
     const b = sessionBreakerBlock(state, "late", "SHORT")!;
     expect(sessionBreakerReason(b)).toBe(
-      "session not profitable: late SHORT -4.00R over 10 trades",
+      "session below the profit floor: late SHORT -4.00R over 10 trades",
     );
   });
 });
@@ -435,8 +456,8 @@ describe("sessionScanVerdict — whole-tick session prison (live only)", () => {
 
   it("names both vetoes in the summary line", () => {
     const v = sessionScanVerdict(scanCfg(), "london", blockedBoth);
-    expect(v.longBlockedBy).toBe("session not profitable: london LONG -1.84R over 12 trades");
-    expect(v.shortBlockedBy).toBe("session not profitable: london SHORT -2.34R over 33 trades");
+    expect(v.longBlockedBy).toBe("session below the profit floor: london LONG -1.84R over 12 trades");
+    expect(v.shortBlockedBy).toBe("session below the profit floor: london SHORT -2.34R over 33 trades");
     expect(v.reason).toContain("london");
     expect(v.reason).toContain("LONG blocked");
     expect(v.reason).toContain("SHORT blocked");
@@ -452,7 +473,7 @@ describe("sessionScanVerdict — whole-tick session prison (live only)", () => {
     const v = sessionScanVerdict(scanCfg(), "late", thinBoth);
     expect(v.skip).toBe(true);
     expect(v.longBlockedBy).toBe("session has too little evidence: late LONG 3 paper close(s) < 10");
-    expect(v.shortBlockedBy).toContain("session not profitable: late SHORT");
+    expect(v.shortBlockedBy).toContain("session below the profit floor: late SHORT");
   });
 
   it("uses the half-session bucket for the breaker while the allowlist stays coarse", () => {
@@ -470,7 +491,7 @@ describe("sessionScanVerdict — whole-tick session prison (live only)", () => {
       ],
     };
     const v = sessionScanVerdict(scanCfg(), "london", halfBlocked, "london-late");
-    expect(v.longBlockedBy).toBe("session not profitable: london-late LONG -1.84R over 12 trades");
+    expect(v.longBlockedBy).toBe("session below the profit floor: london-late LONG -1.84R over 12 trades");
     expect(v.shortBlockedBy).toBeNull();
     expect(v.skip).toBe(false);
   });
