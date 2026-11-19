@@ -586,9 +586,8 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // never a timer, never the trip bucket.
   liveBreakerRearmOnSession: true,
   // Session profitability defaults (2026-11-16, back to 14 on 2026-11-19):
-  // 14-day lookback, judge a
-  // bucket after 10 closes, and require at least +5R net on that bucket for
-  // live entries. Shipped ON; every threshold is exposed so the panel can
+  // 14-day lookback, judge a bucket after 10 closes, and require at least +5R
+  // net on that bucket for live entries. Shipped ON; every threshold is exposed so the panel can
   // loosen it without a deploy.
   sessionBreakerEnabled: true,
   sessionBreakerLookbackDays: 14,

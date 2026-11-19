@@ -95,7 +95,7 @@ describe("pruneSessionWindow", () => {
     const expired = [
       {
         _id: "old-1",
-        exitTime: now - 20 * DAY,
+        exitTime: now - 16 * DAY,
         pnlUsd: 12.5,
         totalFeesUsd: 0.4,
         realizedR: 1.2,

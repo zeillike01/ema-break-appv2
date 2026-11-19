@@ -295,7 +295,7 @@ describe("computeSessionBreaker — profitability verdict", () => {
     const recent = Array.from({ length: 10 }, () => close("late", "SHORT", -0.5, 1));
     expect(measuredBlocked(computeSessionBreaker(recent, cfg(), NOW))).toEqual(["late|SHORT"]);
 
-    const old = Array.from({ length: 10 }, () => close("late", "SHORT", -0.5, 21 * 24));
+    const old = Array.from({ length: 10 }, () => close("late", "SHORT", -0.5, 15 * 24));
     // The losing closes age out; the bucket does not re-open — it falls back to
     // unproven (0 closes), which the grid refuses too.
     const state = computeSessionBreaker(old, cfg(), NOW);
@@ -312,7 +312,7 @@ describe("computeSessionBreaker — data hygiene", () => {
         { session: "late", type: "SHORT", exitTime: NOW, realizedR: null },
         { session: "late", type: "SHORT", exitTime: null, realizedR: -1 },
         { session: "late", type: "SHORT", exitTime: NOW + DAY, realizedR: -1 },
-        { session: "late", type: "SHORT", exitTime: NOW - 21 * DAY, realizedR: -1 },
+        { session: "late", type: "SHORT", exitTime: NOW - 15 * DAY, realizedR: -1 },
         close("late", "SHORT", -1),
       ],
       cfg({ sessionBreakerMinTrades: 1 }),
