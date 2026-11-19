@@ -50,7 +50,7 @@ export type SessionSide = "LONG" | "SHORT";
 
 /** Coarse, documented defaults — they mirror the stored config rows. */
 export const SESSION_BREAKER_DEFAULTS = {
-  sessionBreakerLookbackDays: 20,
+  sessionBreakerLookbackDays: 14,
   sessionBreakerMinTrades: 10,
   /** Minimum net R a bucket must show to stay open for live entries (+5R). */
   sessionBreakerMinProfitR: 5,
@@ -144,12 +144,12 @@ export function sessionWindowCutoff(now: number, lookbackDays: number): number {
 /**
  * Default retention for the measured paper ledger (days).
  *
- * The session gate and ledger both default to 20 days, so the stored history
- * always covers the evidence window. The operator can raise retention for
- * review from the Profit gate card; it is never pruned below the wider of the
- * two gate lookbacks.
+ * The session gate and the ledger both default to 14 days, so the stored
+ * history always covers the evidence window. The operator can raise retention
+ * for review from the Profit gate card; it is never pruned below the wider of
+ * the two gate lookbacks.
  */
-export const DEFAULT_SESSION_WINDOW_RETENTION_DAYS = 20;
+export const DEFAULT_SESSION_WINDOW_RETENTION_DAYS = 14;
 
 /**
  * The retention window for the measured paper ledger (days).

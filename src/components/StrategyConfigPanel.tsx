@@ -677,7 +677,7 @@ export function StrategyConfigPanel() {
   /**
    * Ledger retention is a shared config field, but it never changes an entry
    * decision: it only moves the next prune cutoff. No live-entry confirmation,
-   * and no snapshot refresh — the bucket maths and its 20-day window are
+   * and no snapshot refresh — the bucket maths and its 14-day window are
    * unchanged. measuredWindowDays() still refuses to prune below the gate.
    */
   const saveRetentionDays = async (next: number): Promise<boolean> => {
@@ -2041,7 +2041,7 @@ export function StrategyConfigPanel() {
             armed={gateArmed}
             minProfitR={sessionBreaker?.minProfitR ?? (config as any)?.sessionBreakerMinProfitR ?? 5}
             onSaveMinProfitR={saveProfitFloor}
-            retentionDays={(config as any)?.sessionWindowRetentionDays ?? 20}
+            retentionDays={(config as any)?.sessionWindowRetentionDays ?? 14}
             onSaveRetentionDays={saveRetentionDays}
             saving={sessionSaving}
             onRefresh={handleRefreshSessionBreaker}

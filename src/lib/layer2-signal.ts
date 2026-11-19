@@ -585,17 +585,18 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // under-5R bucket keeps the veto and the next bucket's open is judged —
   // never a timer, never the trip bucket.
   liveBreakerRearmOnSession: true,
-  // Session profitability defaults (2026-11-16): 20-day lookback, judge a
+  // Session profitability defaults (2026-11-16, back to 14 on 2026-11-19):
+  // 14-day lookback, judge a
   // bucket after 10 closes, and require at least +5R net on that bucket for
   // live entries. Shipped ON; every threshold is exposed so the panel can
   // loosen it without a deploy.
   sessionBreakerEnabled: true,
-  sessionBreakerLookbackDays: 20,
+  sessionBreakerLookbackDays: 14,
   sessionBreakerMinTrades: 10,
   sessionBreakerMinProfitR: 5,
-  // Match the gate window: closed paper trades are pruned after 20 days unless
+  // Match the gate window: closed paper trades are pruned after 14 days unless
   // the operator changes it on the Profit gate card.
-  sessionWindowRetentionDays: 20,
+  sessionWindowRetentionDays: 14,
   // Coin priority defaults (2026-10-21): its own 14-day window and the same
   // 10-close evidence floor as the session breaker. Shipped ON — ordering only.
   coinPriorityEnabled: true,

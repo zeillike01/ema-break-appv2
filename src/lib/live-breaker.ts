@@ -12,7 +12,7 @@
  *     (b) SESSION-BUCKET OPEN evidence (2026-11-15, `liveBreakerRearmOnSession`,
  *         default ON). Only the opening 60 minutes of a bucket that STARTED
  *         AFTER the disarm is judged, and the evidence is that ONE bucket's
- *         own paper record over the session-gate lookback (default 20 days),
+ *         own paper record over the session-gate lookback (default 14 days),
  *         both sides summed. It must close at least `sessionBreakerMinTrades`
  *         (10) trades AND at least +5R net (2026-11-15) — merely green is not
  *         enough to re-arm a live-money book. The bucket the trip happened in

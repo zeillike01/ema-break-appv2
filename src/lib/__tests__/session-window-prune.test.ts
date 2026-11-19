@@ -1,5 +1,5 @@
 /**
- * SESSION WINDOW PRUNE (2026-10-21) — the 20-day retention window.
+ * SESSION WINDOW PRUNE (2026-10-21) — the 14-day retention window.
  *
  * The prune removes the paper rows that aged out of the window. Three things
  * must hold afterwards, and they are what these tests pin down:
@@ -118,7 +118,7 @@ describe("pruneSessionWindow", () => {
     const result = await (pruneSessionWindow as any)._handler(ctx, {});
 
     expect(result.pruned).toBe(2);
-    expect(Math.round((Date.now() - result.cutoff) / DAY)).toBe(20);
+    expect(Math.round((Date.now() - result.cutoff) / DAY)).toBe(14);
     expect(result.carry.trades).toBe(2);
     expect(result.carry.wins).toBe(1);
     expect(result.carry.realizedPnlUsd).toBeCloseTo(9.25, 9);
@@ -204,7 +204,7 @@ describe("pruneSessionWindow", () => {
 
   it("drops the daily snapshots older than the window and keeps the recent ones", async () => {
     const now = Date.now();
-    const cutoffDay = new Date(now - 20 * DAY).toISOString().slice(0, 10);
+    const cutoffDay = new Date(now - 14 * DAY).toISOString().slice(0, 10);
     const today = new Date(now).toISOString().slice(0, 10);
     const { ctx, deletes } = makeCtx({
       expired: [],

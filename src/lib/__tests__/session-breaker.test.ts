@@ -325,7 +325,7 @@ describe("computeSessionBreaker — data hygiene", () => {
     const shipped = { ...SESSION_BREAKER_DEFAULTS };
     expect(
       sessionSnapshotMatchesConfig(
-        { lookbackDays: 20, minTrades: 10, minProfitR: 5 },
+        { lookbackDays: 14, minTrades: 10, minProfitR: 5 },
         shipped,
       ),
     ).toBe(true);
@@ -420,11 +420,11 @@ describe("measuredWindowDays (ledger retention)", () => {
   // priority, each with its own lookback. Retaining the narrower one silently
   // starves the wider: a 30-day coin ranking over a 14-day ledger computes 14
   // days of evidence and labels it 30. The ledger is also never pruned below
-  // the 20-day review-retention floor.
-  it("ships a 20-day retention default", () => {
-    expect(DEFAULT_SESSION_WINDOW_RETENTION_DAYS).toBe(20);
-    expect(measuredWindowDays({ sessionBreakerLookbackDays: 14, coinPriorityLookbackDays: 14 })).toBe(20);
-    expect(measuredWindowDays({ sessionBreakerLookbackDays: 7, coinPriorityLookbackDays: 7 })).toBe(20);
+  // the 14-day floor.
+  it("ships a 14-day retention default", () => {
+    expect(DEFAULT_SESSION_WINDOW_RETENTION_DAYS).toBe(14);
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 14, coinPriorityLookbackDays: 14 })).toBe(14);
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 7, coinPriorityLookbackDays: 7 })).toBe(14);
   });
 
   it("honours a configured retention window without going below the gate lookback", () => {
@@ -459,9 +459,9 @@ describe("measuredWindowDays (ledger retention)", () => {
   });
 
   it("clamps to the documented 1..90 band and survives a missing coin lookback", () => {
-    expect(measuredWindowDays({ sessionBreakerLookbackDays: 0, coinPriorityLookbackDays: 0 })).toBe(20);
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 0, coinPriorityLookbackDays: 0 })).toBe(14);
     expect(measuredWindowDays({ sessionBreakerLookbackDays: 500, coinPriorityLookbackDays: 14 })).toBe(90);
-    expect(measuredWindowDays({ sessionBreakerLookbackDays: 10 })).toBe(20);
+    expect(measuredWindowDays({ sessionBreakerLookbackDays: 10 })).toBe(14);
   });
 });
 

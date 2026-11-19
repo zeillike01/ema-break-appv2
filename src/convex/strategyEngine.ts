@@ -296,6 +296,55 @@ export const ensureLayer2GateMigration = mutation({
   },
 });
 
+/**
+ * SESSION WINDOW → 14 DAYS (2026-11-19) — one-shot, idempotent stamp.
+ *
+ * WHY. Both stored config rows carried a 20-day session gate lookback and a
+ * 20-day ledger retention (2026-11-16). The prune cutoff is
+ * max(retention, session lookback, coin lookback), so BOTH keys have to move
+ * for closed paper trades to be pruned at 14 days again — writing retention
+ * alone is silently raised back to the gate lookback by measuredWindowDays().
+ *
+ * FILL-ONLY, like the era stamps: a row is patched only while that key still
+ * holds exactly 20, so an operator's own value is never overwritten and a
+ * second run is a no-op.
+ */
+export const applyFourteenDaySessionWindow = mutation({
+  args: {},
+  handler: async (ctx): Promise<string[]> => {
+    const notes: string[] = [];
+    for (const name of ["ema-momentum", "live"] as const) {
+      const row = await readConfigRow(ctx, name);
+      if (!row) {
+        notes.push(`config[${name}]: no row`);
+        continue;
+      }
+      const patch: Record<string, any> = {};
+      for (const key of [
+        "sessionBreakerLookbackDays",
+        "sessionWindowRetentionDays",
+      ]) {
+        if ((row as any)[key] === 20) patch[key] = 14;
+      }
+      if (Object.keys(patch).length === 0) {
+        notes.push(`config[${name}]: already at 14d — untouched`);
+        continue;
+      }
+      patch.updatedAt = Date.now();
+      patch.updatedBy = "session-window-14d";
+      await ctx.db.patch(row._id, patch as any);
+      notes.push(
+        `config[${name}]: ` +
+          Object.keys(patch)
+            .filter((k) => k.endsWith("Days"))
+            .map((k) => `${k}=14`)
+            .join(" · "),
+      );
+    }
+    return notes;
+  },
+});
+
 // ── SHARED GATE CONFIG (2026-10-21) ─────────────────────────────────────────
 // ONE tuning surface. Every GATE field now resolves from the PAPER row for BOTH
 // books, and a save writes the gate fields to both rows — so a threshold can
@@ -574,9 +623,9 @@ export const refreshSessionBreaker = mutation({
  * retention window.
  *
  * WHY. The gate answers one question: "is this (session, side) profitable over
- * the last `sessionBreakerLookbackDays`" (default 20). That evidence window is
+ * the last `sessionBreakerLookbackDays`" (default 14). That evidence window is
  * only meaningful if the DATA behind it exists, so the ledger is never pruned
- * below it. `sessionWindowRetentionDays` (default 20, editable on the Profit
+ * below it. `sessionWindowRetentionDays` (default 14, editable on the Profit
  * gate card) sets the retention floor; the gate still filters to its own
  * lookback on read. The P&L that leaves the retained ledger is CARRIED, not
  * lost, and the table cannot grow without bound.
@@ -873,7 +922,7 @@ export const getSessionBreakerState = query({
 //   · RETENTION: every fire deletes snapshot rows older than the lookback
 //     (14 daily rows max), and the refresh also runs the session-window prune
 //     so the paper ledger those buckets are measured from is trimmed to the
-//     20-day retention floor (P&L carried, lifetime counters preserved — see
+//     14-day retention floor (P&L carried, lifetime counters preserved — see
 //     pruneSessionWindow).
 //   · Thresholds are read from the PAPER row (the measured book); the LIVE
 //     row's `coinPriorityEnabled` is the arm switch.
