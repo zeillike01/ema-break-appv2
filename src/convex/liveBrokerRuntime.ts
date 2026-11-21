@@ -57,6 +57,7 @@ import { clampRiskPct } from "../lib/costs";
 import { contractMetaFull } from "../lib/contract-meta";
 import { entryGuardBlock, riskPctUnset, type ContractMeta } from "../lib/entry-guards";
 import { getBtcRegimeCached } from "./btcRegimeCache";
+import { btcFlushVetoBlocks, SHADOW_TAG_BTC_FLUSH_SHORT } from "../lib/btc-flush-veto";
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
 import { scheduleExecRecord } from "./executionRecord";
 import { d1ShadowTags } from "../lib/d1-shadow";
@@ -1598,6 +1599,9 @@ async function logPlumbingSkip(
     atrPct: number;
     timestamp: number;
     veto: string;
+    // Record-only tags (2026-11-21): the cohort a veto removed, so the
+    // decision row stays screenable (same column the paper rows use).
+    shadowTags?: string[];
     // RECORD-ONLY fast EMA context from the tick's cached 4h verdict.
     btcFastEma?: number;
     btcFastEmaSlopePct?: number;
@@ -1629,6 +1633,8 @@ async function processPairLive(
   advisor1hMap?: Record<string, any> | null,
   btcRegime?: BtcRegimeContext,
   btcCloses?: readonly { openTime: number; close: number }[],
+  /** BTC's last CLOSED 1h % change (once per tick) — the flush veto's input. */
+  btcChange1h?: number,
   /**
    * PAPER-fed session profitability snapshot (2026-10-20), shared by every
    * pair in the tick. `null`/`undefined` = gate off (fail open).
@@ -1809,6 +1815,39 @@ async function processPairLive(
     if(signal.side==="SHORT"&&cfg.shortFlowGate&&(metrics.flowBias??0)>=0){const f=typeof metrics.flowBias==="number"?metrics.flowBias.toFixed(2):String(metrics.flowBias??"?"),flowSilent=metrics.flowValid===false;return{pair,result:flowSilent?`${pair}: SHORT blocked — no flow reading`:`${pair}: SHORT blocked — no sell flow (${f})`,entered:false};}
     const htfGateOn=signal.side==="SHORT"?cfg.htfGateShort:cfg.htfGateLong, htfEma=signal.side==="SHORT"?cfg.htfShortEma:cfg.htfLongEma, htfTf=cfg.htfTf==="1h"?"1h":"4h";
     if(htfGateOn){const tfMs=htfTf==="1h"?60*60_000:4*60*60_000,expected=newestClosedBarOpen(tfMs,Date.now()),cached:any=await ctx.runQuery(api.htfCache.getHtf,{coin:pair,tf:htfTf,period:htfEma}).catch(()=>null);let htf:"up"|"down"|"flat"|undefined;if(cached&&cached.barOpenTime>=expected)htf=htfVerdictOf(cached);else{const raw=htfTf==="1h"?await fetchHtfTrend1hRaw(pair,htfEma):await fetchHtfTrend4hRaw(pair,htfEma);htf=raw?htfVerdictOf(raw):undefined;if(raw)await ctx.runMutation(api.htfCache.putHtf,{coin:pair,tf:htfTf,period:htfEma,barOpenTime:raw.barOpenTime,ema:raw.ema,close:raw.close}).catch(()=>{});}const label=htfTf==="1h"?"1H":"4H";if(signal.side==="SHORT"&&htf==="up")return{pair,result:`${pair}: SHORT blocked — last ${label} close ABOVE ${label} EMA ${htfEma} (HTF gate, price-vs-EMA)`,entered:false};if(signal.side==="LONG"&&htf==="down")return{pair,result:`${pair}: LONG blocked — last ${label} close BELOW ${label} EMA ${htfEma} (HTF gate, price-vs-EMA)`,entered:false};}
+    // BTC 1H FLUSH VETO (2026-11-21, SHORT side, ships OFF). Live twin of the
+    // paper gate: skip a SHORT while BTC's last closed hour fell 0.6% or more —
+    // the breakdown it wants to sell has already printed. The decision row
+    // carries the forward-record tag so the removed cohort stays priced.
+    const flushBlock = btcFlushVetoBlocks({
+      enabled: cfg.btcFlushShortVetoEnabled === true,
+      side: signal.side,
+      btcChange1h,
+    });
+    if (flushBlock) {
+      await logPlumbingSkip(ctx, {
+        ...btcFastEmaRecord(btcRegime),
+        shadowTags: [SHADOW_TAG_BTC_FLUSH_SHORT],
+        pair,
+        side: signal.side,
+        entryPrice: 0,
+        longScore: signal.longScore,
+        shortScore: signal.shortScore,
+        reasons: signal.reasons ?? [],
+        blockers: signal.blockers ?? [],
+        emaFast: signal.emaFast,
+        emaSlow: signal.emaSlow,
+        imbalance: metrics.imbalance,
+        flowBias: metrics.flowBias,
+        fundingRate: metrics.fundingRate,
+        spreadPct: metrics.spreadPct,
+        atrPct: metrics.atrPct,
+        timestamp: now,
+        veto: flushBlock,
+      });
+      return { pair, result: `${pair}: ${signal.side} blocked — ${flushBlock}`, entered: false };
+    }
+
     if (!(balanceUsd > 0)) {
       return { pair, result: `${pair}: skip — no USDT balance`, entered: false };
     }
@@ -2639,6 +2678,23 @@ export const liveEntryTick = action({
         btcRegime = await getBtcRegimeCached(ctx);
       }
 
+      // BTC 1H FLUSH VETO read (2026-11-21, SHORT side — src/lib/btc-flush-veto.ts).
+      // ONE 3-bar 1h read per tick, shared by every pair, and only while the
+      // gate is armed: btcChange1h is BTC's last CLOSED hourly candle, the same
+      // number the paper engine stamps at entry. Fail-open (undefined) so a
+      // read failure can never freeze a side.
+      let btcChange1h: number | undefined;
+      if (cfg.btcFlushShortVetoEnabled === true) {
+        const k1h: any[] = await fetchKlines("BTC", "1h", 3).catch(() => []);
+        if (k1h.length >= 2) {
+          const last = k1h[k1h.length - 1]?.close;
+          const prev = k1h[k1h.length - 2]?.close;
+          if (typeof last === "number" && typeof prev === "number" && prev > 0) {
+            btcChange1h = ((last - prev) / prev) * 100;
+          }
+        }
+      }
+
       // FAIL OPEN (reverted 2026-09-11): mirror of the paper engine — a
       // missing/stale advisor doc must not blackout live entries. The earlier
       // fail-closed version returned status "advisor-stale" with scanned: 0,
@@ -2891,6 +2947,7 @@ export const liveEntryTick = action({
                 advisor1hMap,
                 btcRegime,
                 btcCloses,
+                btcChange1h,
                 sessionBreaker,
                 coinPriority,
               ),

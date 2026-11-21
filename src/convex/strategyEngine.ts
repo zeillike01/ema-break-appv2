@@ -38,6 +38,7 @@ import {
   type BtcRegimeContext,
 } from "../lib/btc-regime";
 import { getBtcRegimeCached } from "./btcRegimeCache";
+import { btcFlushVetoBlocks, SHADOW_TAG_BTC_FLUSH_SHORT } from "../lib/btc-flush-veto";
 import { resolveSignalBarTime, tryAcquireLease, validateKlines } from "../lib/strategy-utils";
 import { SESSION_BUCKET_LABELS } from "../lib/trade-context";
 import {
@@ -1168,6 +1169,9 @@ export const updateConfig = mutation({
     chopGateFloor: v.optional(v.number()),
     chopGateFloorLong: v.optional(v.union(v.null(), v.number())),
     chopGateFloorShort: v.optional(v.union(v.null(), v.number())),
+    // BTC 1H flush veto, SHORT side (2026-11-21, both books, ships OFF).
+    // Optional so an absent key leaves the gate at whatever the row holds.
+    btcFlushShortVetoEnabled: v.optional(v.boolean()),
     // Volatility floor (2026-09-27, armed paper + live): block a side when the
     // decision bar's ATR% is below the floor. Shared + per-side overrides
     // (nullable = inherit the shared value, NOT "off"). See src/lib/vol-floor.ts.
@@ -2682,6 +2686,26 @@ async function processPair(
     // a local indexed query; the enrichment below is the MEXC-bound half.
     const oiCtx = await ctx.runQuery(api.marketData.getOiContext, { pair }).catch(() => null);
     const enrich = await buildTradeEnrichment(ctx, pair, klines, signalBarTime, oiCtx);
+    // BTC 1H FLUSH VETO (2026-11-21, SHORT side, ships OFF — src/lib/btc-flush-veto.ts).
+    // Runs HERE because btcChange1h is only known once the enrichment has read
+    // BTC's 1h series; everything above is the shared scoring/veto chain, so a
+    // candidate that reaches this point is otherwise a live entry. The removal
+    // is priced forward: the sink's decision row (written by logRejections with
+    // this tag) keeps the cohort measurable without a replay.
+    const flushBlock = btcFlushVetoBlocks({
+      enabled: cfg.btcFlushShortVetoEnabled === true,
+      side: signal.side,
+      btcChange1h: enrich.btcChange1h,
+    });
+    if (flushBlock) {
+      if (sink.rejection) {
+        sink.rejection.shadowTags = [
+          ...(sink.rejection.shadowTags ?? []),
+          SHADOW_TAG_BTC_FLUSH_SHORT,
+        ];
+      }
+      return { pair, result: `${pair}: ${signal.side} blocked — ${flushBlock}` };
+    }
     // STALL shadow tags (2026-10-06, record-only — src/lib/stall-shadow.ts):
     // the Rule B/F forward record, read off the enrichment strings the ledger
     // pricing used (htfTrend1h / btcTrendAtEntry / atrPctAtEntry — zero extra

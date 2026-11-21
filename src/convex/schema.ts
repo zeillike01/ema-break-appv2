@@ -813,6 +813,16 @@ const schema = defineSchema(
       // shared floor), same pattern as shortTakeProfitPct.
       chopGateFloorLong: v.optional(v.union(v.null(), v.number())),
       chopGateFloorShort: v.optional(v.union(v.null(), v.number())),
+      // BTC 1H FLUSH VETO — SHORT side only (2026-11-21, BOTH books, SHIPS
+      // OFF): skip a SHORT while BTC's last CLOSED 1h candle fell 0.6% or
+      // more — the breakdown the setup sells has already printed, and the
+      // bounce that follows tags the stop. Measured on 437 closed paper
+      // shorts: that cohort ran 39.6% wins / +0.000R, 64% stops (vs 44%) and a
+      // 0.66R median peak (vs 1.54R); SHORT-only because the mirror reading on
+      // LONGs has no edge. Pure rule in src/lib/btc-flush-veto.ts. Shared gate
+      // (mirrored to both config rows on save) — both engines read it. OPT-IN:
+      // only an explicit stored true arms it, so a reset never re-arms it.
+      btcFlushShortVetoEnabled: v.optional(v.boolean()),
       // 15m VOLATILITY FLOOR (2026-09-27, armed on both books): block a side
       // when the decision bar's own ATR% is below the floor. Shared knob plus
       // per-side overrides, the chop-gate pattern (nullable = "inherit the

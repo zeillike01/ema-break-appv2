@@ -415,6 +415,11 @@ export function StrategyConfigPanel() {
   // BOTH sides while the pair's own 4H tape is a sideways weave. The numbers
   // (period / floor) ride the shared FIELDS save path in the Filters group.
   const [chopGateEnabled, setChopGateEnabled] = useState(false);
+  // BTC 1H FLUSH VETO (2026-11-21, SHORT side, both books, ships OFF): skip a
+  // SHORT while BTC's last closed hourly candle fell 0.6% or more. Shared gate
+  // — saving it on either tab mirrors it to the other row, and both engines
+  // read it (src/lib/btc-flush-veto.ts).
+  const [btcFlushShortVetoEnabled, setBtcFlushShortVetoEnabled] = useState(false);
   const liveBreaker = {
     enabled: liveBreakerEnabled,
     // MANUAL DISARM (2026-10-22): stamped by the entry tick after N
@@ -516,6 +521,7 @@ export function StrategyConfigPanel() {
     setLiveBreakerEnabled((config as any).liveBreakerEnabled !== false);
     setChaseGuardEnabled((config as any).chaseGuardEnabled === true);
     setChopGateEnabled((config as any).chopGateEnabled === true);
+    setBtcFlushShortVetoEnabled((config as any).btcFlushShortVetoEnabled === true);
     setAdvisorEnabled((config as any).advisorEnabled === true);
     setAdvisorMode((config as any).advisorMode ?? "both");
     setAdvisor1hEnabled((config as any).advisor1hEnabled === true);
@@ -735,6 +741,22 @@ export function StrategyConfigPanel() {
       setSessionFlash(`4H chop gate ${next ? "on" : "off"} · ${new Date().toLocaleTimeString()}`);
     } catch (e: any) {
       setChopGateEnabled(!next);
+      setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
+    } finally {
+      setSessionSaving(false);
+    }
+  };
+
+  const toggleBtcFlushVeto = async () => {
+    if (!(await askLiveConfirm("Changing the BTC 1H flush veto — when on, SHORT entries are skipped while BTC's last closed 1H candle fell 0.6% or more. It is a SHARED gate: this arms it on BOTH books, and the removed cohort keeps being recorded as a shadow tag."))) return;
+    const next = !btcFlushShortVetoEnabled;
+    setBtcFlushShortVetoEnabled(next);
+    setSessionSaving(true);
+    try {
+      await updateConfig({ book, btcFlushShortVetoEnabled: next } as any);
+      setSessionFlash(`BTC 1H flush veto ${next ? "on" : "off"} · both books · ${new Date().toLocaleTimeString()}`);
+    } catch (e: any) {
+      setBtcFlushShortVetoEnabled(!next);
       setSessionFlash(`save failed: ${e?.message ?? "try again"}`);
     } finally {
       setSessionSaving(false);
@@ -1091,6 +1113,7 @@ export function StrategyConfigPanel() {
       setLiveBreakerEnabled(result.config.liveBreakerEnabled !== false);
       setChaseGuardEnabled(result.config.chaseGuardEnabled === true);
       setChopGateEnabled(result.config.chopGateEnabled === true);
+      setBtcFlushShortVetoEnabled(result.config.btcFlushShortVetoEnabled === true);
       setAdvisorEnabled(result.config.advisorEnabled === true);
       setAdvisorMode(result.config.advisorMode ?? "both");
       setAdvisor1hMode(result.config.advisor1hMode ?? "");
@@ -1368,6 +1391,33 @@ export function StrategyConfigPanel() {
             on={chopGateEnabled}
             disabled={sessionSaving}
             onToggle={toggleChopGate}
+          />
+        </section>
+
+        {/* ── BTC 1H flush veto (SHORT side, both books) ── */}
+        <section className="rounded-2xl border border-white/60 bg-white/40 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] backdrop-blur-xl">
+          <div className="mb-1.5 flex items-center justify-between">
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">BTC flush veto</h4>
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">SHORT</span>
+          </div>
+          <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
+            Skips <strong className="font-semibold text-slate-500">SHORT</strong> entries while BTC&apos;s last closed 1H
+            candle fell <strong className="font-semibold text-slate-500">0.6% or more</strong>. A short fired into a BTC
+            flush is selling a breakdown that already printed: on 437 closed paper shorts that cohort ran 39.6% wins for
+            +0.00R with 64% stopped out (vs 44%) and a 0.66R median peak (vs 1.54R). It repeated in both halves, per day
+            and with any single day removed. SHARED gate — it arms on both books and the removed cohort keeps being
+            recorded as the <code className="text-[10px]">btc-flush-short</code> shadow tag.
+          </p>
+          <GateRow
+            title="Skip shorts into a BTC 1H flush"
+            blurb={
+              btcFlushShortVetoEnabled
+                ? "SHORT skipped while BTC's last closed 1H candle is at or below -0.6% · both books"
+                : "shorts allowed regardless of BTC's last closed hour"
+            }
+            on={btcFlushShortVetoEnabled}
+            disabled={sessionSaving}
+            onToggle={toggleBtcFlushVeto}
           />
         </section>
 

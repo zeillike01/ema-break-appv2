@@ -140,6 +140,15 @@ export interface StrategyConfig {
   chopGateFloor: number;               // shared ER floor, both sides (0.25)
   chopGateFloorLong: number | null;    // per-side override; null = shared
   chopGateFloorShort: number | null;   // per-side override; null = shared
+  // ── BTC 1H FLUSH VETO (2026-11-21, both books, SHIPS OFF) ──
+  // Skip a SHORT while BTC's last CLOSED 1h candle fell 0.6% or more. The
+  // 2026-11-21 shorts study: that cohort ran 39.6% wins / +0.000R with a 64%
+  // stop rate (vs 44%), repeated in both halves and stayed negative within
+  // every day. SHORT only — the LONG mirror has no edge. Pure rule in
+  // src/lib/btc-flush-veto.ts; fail-open on a missing BTC reading. Enforced by
+  // BOTH engines (paper strategyEngine, live liveBrokerRuntime). OPT-IN: only
+  // an explicit stored true arms it.
+  btcFlushShortVetoEnabled: boolean;
   // ── 15m VOLATILITY FLOOR (2026-09-27, user decision) ──────────────────
   // Block a side when the decision bar's own ATR% is below the floor — the
   // "dead tape" veto. Same shape as the chop gate's per-side floor: a shared
@@ -522,6 +531,9 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // both sides, no per-side override by default.
   chopGateEnabled: false,
   chopGatePeriod: 10,
+  // BTC 1H flush veto (2026-11-21): ships OFF, like every unproven gate. The
+  // armed state lives in the stored config row; a reset disarms it.
+  btcFlushShortVetoEnabled: false,
   chopGateFloor: 0.25,
   chopGateFloorLong: null,
   chopGateFloorShort: null,
@@ -759,6 +771,9 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     btcRegimeLongSlopeMin:
       c.btcRegimeLongSlopeMin ?? DEFAULT_CONFIG.btcRegimeLongSlopeMin,
     chopGateEnabled: c.chopGateEnabled ?? DEFAULT_CONFIG.chopGateEnabled,
+    // OPT-IN, like the down-block: ONLY an explicit stored true arms it, so a
+    // fresh/reset row can never silently start refusing shorts.
+    btcFlushShortVetoEnabled: c.btcFlushShortVetoEnabled === true,
     chopGatePeriod: c.chopGatePeriod ?? DEFAULT_CONFIG.chopGatePeriod,
     chopGateFloor: c.chopGateFloor ?? DEFAULT_CONFIG.chopGateFloor,
     chopGateFloorLong: c.chopGateFloorLong ?? DEFAULT_CONFIG.chopGateFloorLong,

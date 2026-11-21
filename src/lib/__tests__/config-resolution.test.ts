@@ -45,8 +45,28 @@ describe("resolveConfig — BTC regime knobs", () => {
 
   it("never returns undefined for a knob the engines read", () => {
     const cfg = resolveConfig({}) as any;
-    for (const key of ["btcRegimeEnabled", "btcRegimeDownBlock", "btcRegimeLongSlopeMin", "htfTf"]) {
+    for (const key of ["btcRegimeEnabled", "btcRegimeDownBlock", "btcRegimeLongSlopeMin", "htfTf", "btcFlushShortVetoEnabled"]) {
       expect(cfg[key], key).not.toBeUndefined();
     }
+  });
+});
+
+// BTC 1H flush veto (2026-11-21). Both engines read this knob, so an allowlist
+// that dropped it would leave the gate permanently inert — the exact silent
+// failure btcRegimeDownBlock had until 2026-10-25.
+describe("resolveConfig — BTC 1H flush veto", () => {
+  it("ships OFF and stays off for an unset or reset row", () => {
+    expect(resolveConfig(null).btcFlushShortVetoEnabled).toBe(false);
+    expect(resolveConfig({}).btcFlushShortVetoEnabled).toBe(false);
+  });
+
+  it("arms only on an explicit stored true", () => {
+    expect(resolveConfig({ btcFlushShortVetoEnabled: true }).btcFlushShortVetoEnabled).toBe(true);
+    expect(resolveConfig({ btcFlushShortVetoEnabled: false }).btcFlushShortVetoEnabled).toBe(false);
+  });
+
+  it("survives the paper resolver used by the paper engine", () => {
+    expect(resolvePaperConfig({ btcFlushShortVetoEnabled: true }).btcFlushShortVetoEnabled).toBe(true);
+    expect(resolvePaperConfig(null).btcFlushShortVetoEnabled).toBe(false);
   });
 });
