@@ -34,6 +34,8 @@
     "lab:a-plus": "bun run src/lib/run-a-plus-strategy.ts",
     "lab:paperquality": "bun run src/lib/run-paper-quality-lab.ts",
     "lab:layer2-diagnosis": "bun run src/lib/run-layer2-loss-diagnosis.ts",
+    "lab:longwinners": "bun convex data paperTrades --limit 3000 --format jsonLines | bun run src/lib/run-long-winner-lab.ts --book=paper",
+    "lab:longwinners:live": "bun convex data liveTrades --limit 1000 --format jsonLines | bun run src/lib/run-long-winner-lab.ts --book=live",
     "backtest:chopgate": "bun run src/lib/run-4h-chop-gate-lab.ts",
     "backtest:displacement": "bun run src/lib/run-displacement-lab.ts",
     "audit:live": "bun run src/lib/audit-live-book.ts",
