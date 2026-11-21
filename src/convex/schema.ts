@@ -198,6 +198,27 @@ const schema = defineSchema(
       // ── Tier 2: multi-timeframe confluence (logged at entry) ──
       htfEma20_4h: v.optional(v.number()), // 4H EMA20 value at entry
       htfEma50_4h: v.optional(v.number()), // 4H EMA50 value at entry
+      // ── 4H EMA8/EMA75 snapshot (2026-11-21, RECORD-ONLY) ──
+      // The 2026-11-21 shorts study had to REBUILD these from MEXC klines
+      // because no closed row carried them: the pair's htfEma20/50 stop short of
+      // the fast (8) and gate (75) periods, and BTC's own 4h levels were never
+      // stored at all. Both are now stamped at entry from the newest CLOSED 4h
+      // bar, SMA-seeded exactly like the BTC regime gate (lib/btc-regime.ts
+      // emaSeeded) and cut by the same 18-bar slope lookback, so a stored
+      // reading is directly comparable to the gate's own numbers.
+      // NO gate, score, size, veto or exit reads any of these — they exist so
+      // future analysis is exact instead of a kline reconstruction. Undefined
+      // (never 0) when the 4h series was too short or the fetch failed.
+      htfEma8_4h: v.optional(v.number()), // pair 4H EMA8 at the newest closed bar
+      htfEma75_4h: v.optional(v.number()), // pair 4H EMA75 (the HTF gate's line)
+      htfEma8SlopePct_4h: v.optional(v.number()), // pair EMA8 slope, 18 closed bars, %
+      htfEma75SlopePct_4h: v.optional(v.number()), // pair EMA75 slope, 18 closed bars, %
+      htfClose4h: v.optional(v.number()), // pair close of that closed 4H bar (the reading's anchor)
+      btcEma8_4h: v.optional(v.number()), // BTC 4H EMA8 (regime fast EMA) at entry
+      btcEma75_4h: v.optional(v.number()), // BTC 4H EMA75 (regime line) at entry
+      btcEma8SlopePct_4h: v.optional(v.number()), // BTC EMA8 slope, 18 closed bars, %
+      btcEma75SlopePct_4h: v.optional(v.number()), // BTC EMA75 slope, 18 closed bars, %
+      btcClose4h: v.optional(v.number()), // BTC close of that closed 4H bar
       htfTrend1h: v.optional(v.string()), // "up" | "down" | "flat" — 1H EMA slope
       htfVol4h: v.optional(v.number()), // 4H volume at entry bar
       htfVol4hAvg: v.optional(v.number()), // 4H 20-bar volume average

@@ -21,6 +21,10 @@ import type { ActionCtx, MutationCtx } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { requireOperator } from "./users";
 import type { Kline } from "../lib/types";
+// 4H EMA8/EMA75 record (2026-11-21, record-only): the SAME SMA-seeded
+// construction and slope lookback the BTC regime gate uses, so a stamped
+// reading is comparable to the gate's own numbers instead of a re-derivation.
+import { BTC_REGIME_LOOKBACK, emaSeeded } from "../lib/btc-regime";
 import { PAIR_CONFIGS } from "../lib/pair-config";
 import { latestTradeTimeByCoin, bookSeedBalance } from "../lib/trade-utils";
 // Session-window carry (2026-10-21): the P&L of rows that aged out of the
@@ -149,6 +153,60 @@ function atrPct(k15: Kline[]): number | undefined {
   return last > 0 ? (atr / last) * 100 : undefined;
 }
 
+/**
+ * 4H EMA8/EMA75 readings at the newest CLOSED bar (2026-11-21, RECORD-ONLY).
+ *
+ * `emaSeeded` is the SMA-seeded construction the BTC regime gate uses
+ * (src/lib/btc-regime.ts) and the slope uses that gate's 18-bar lookback, so a
+ * stored reading compares directly with the gate's own numbers. NO gate,
+ * score, size, veto or exit reads these: they are here so a closed row carries
+ * the exact fast/slow 4h context instead of needing a kline rebuild (the
+ * 2026-11-21 shorts study had to reconstruct every row from MEXC bars).
+ *
+ * Returns undefined — never a partial or zero-filled reading — when the
+ * series is too short to seed EMA75 or to reach 18 bars back.
+ */
+function ema4hRead(
+  closes4h: number[],
+):
+  | {
+      close: number;
+      ema8: number;
+      ema75: number;
+      slope8Pct: number;
+      slope75Pct: number;
+    }
+  | undefined {
+  const n = closes4h.length;
+  const i = n - 1;
+  const j = i - BTC_REGIME_LOOKBACK;
+  if (n < 2 || j < 0) return undefined;
+  const e8 = emaSeeded(closes4h, 8);
+  const e75 = emaSeeded(closes4h, 75);
+  const e8n = e8[i]!;
+  const e8p = e8[j]!;
+  const e75n = e75[i]!;
+  const e75p = e75[j]!;
+  const close = closes4h[i]!;
+  if (
+    !Number.isFinite(close) ||
+    !Number.isFinite(e8n) ||
+    !Number.isFinite(e8p) ||
+    !Number.isFinite(e75n) ||
+    !Number.isFinite(e75p) ||
+    e8p <= 0 ||
+    e75p <= 0
+  )
+    return undefined;
+  return {
+    close,
+    ema8: e8n,
+    ema75: e75n,
+    slope8Pct: ((e8n - e8p) / e8p) * 100,
+    slope75Pct: ((e75n - e75p) / e75p) * 100,
+  };
+}
+
 /** 4H EMA50 slope regime: trend-up / trend-down / chop over the last 24h. */
 function classifyRegime4h(k4h: Kline[]): string {
   if (k4h.length < 60) return "unknown";
@@ -218,6 +276,17 @@ export async function buildTradeEnrichment(
   let btcChange1h: number | undefined;
   let htfEma20_4h: number | undefined;
   let htfEma50_4h: number | undefined;
+  // 4H EMA8/EMA75 record (2026-11-21, record-only — see schema note).
+  let htfEma8_4h: number | undefined;
+  let htfEma75_4h: number | undefined;
+  let htfEma8SlopePct_4h: number | undefined;
+  let htfEma75SlopePct_4h: number | undefined;
+  let htfClose4h: number | undefined;
+  let btcEma8_4h: number | undefined;
+  let btcEma75_4h: number | undefined;
+  let btcEma8SlopePct_4h: number | undefined;
+  let btcEma75SlopePct_4h: number | undefined;
+  let btcClose4h: number | undefined;
   let htfTrend1h: string | undefined;
   let htfVol4h: number | undefined;
   let htfVol4hAvg: number | undefined;
@@ -238,8 +307,14 @@ export async function buildTradeEnrichment(
   await Promise.all([
     // Tier 2 + regime: ONE 4h fetch feeds classifyRegime4h AND the HTF-EMA
     // HTF block (ema20/50 levels, volume, distance to swing S/R).
-    fetchMexcKlines(ctx, coin, "4h", 80)
-      .then((k4h) => {
+    // NOTE (2026-11-21): the fetch depth is 300 so the record-only EMA8/EMA75
+    // readings below get a converged series (EMA75 needs a 75-bar seed plus
+    // recursion). The LEGACY fields keep their exact old inputs: classifyRegime4h
+    // and htfEma20/50/vol/swing all read `k4h` = the last 80 bars of this same
+    // fetch, so their stored values are unchanged. Still ONE 4h request.
+    fetchMexcKlines(ctx, coin, "4h", 300)
+      .then((k4hFull) => {
+        const k4h = k4hFull.slice(-80);
         regime = classifyRegime4h(k4h);
         if (k4h.length >= 50) {
           const closes4h = k4h.map((k) => k.close);
@@ -266,6 +341,17 @@ export async function buildTradeEnrichment(
             (Math.abs(currentPrice - swingHigh) / currentPrice) * 100,
             (Math.abs(currentPrice - swingLow) / currentPrice) * 100,
           ).toFixed(4);
+        }
+        // RECORD-ONLY 4h EMA8/EMA75 (2026-11-21): from the SAME fetch, but over
+        // the FULL depth rather than the legacy 80-bar slice, because EMA75
+        // needs its 75-bar seed. Nothing reads these.
+        const pair4h = ema4hRead(k4hFull.map((k) => k.close));
+        if (pair4h) {
+          htfEma8_4h = +pair4h.ema8.toFixed(8);
+          htfEma75_4h = +pair4h.ema75.toFixed(8);
+          htfEma8SlopePct_4h = +pair4h.slope8Pct.toFixed(4);
+          htfEma75SlopePct_4h = +pair4h.slope75Pct.toFixed(4);
+          htfClose4h = +pair4h.close.toFixed(8);
         }
       })
       .catch(() => {}),
@@ -347,6 +433,23 @@ export async function buildTradeEnrichment(
             100;
       })
       .catch(() => {}),
+    // BTC 4h EMA8/EMA75 (2026-11-21, RECORD-ONLY): the regime gate's own two
+    // lines, stamped at entry so a closed row needs no kline rebuild. This is
+    // ONE extra 4h kline page per entry (300 bars, a single relay request) and
+    // it is intentionally independent of btcRegimeCache: a cold or stale cache
+    // must never leave the record blank.
+    fetchMexcKlines(ctx, "BTC", "4h", 300)
+      .then((k4h) => {
+        const btc4h = ema4hRead(k4h.map((k) => k.close));
+        if (btc4h) {
+          btcEma8_4h = +btc4h.ema8.toFixed(8);
+          btcEma75_4h = +btc4h.ema75.toFixed(8);
+          btcEma8SlopePct_4h = +btc4h.slope8Pct.toFixed(4);
+          btcEma75SlopePct_4h = +btc4h.slope75Pct.toFixed(4);
+          btcClose4h = +btc4h.close.toFixed(8);
+        }
+      })
+      .catch(() => {}),
     // 20-level order book → bid/ask imbalance
     relayDepth(ctx, coin)
       .then((book) => {
@@ -404,6 +507,17 @@ export async function buildTradeEnrichment(
     atrPctAtEntry: volPct,
     htfEma20_4h,
     htfEma50_4h,
+    // Record-only 4h EMA8/EMA75 snapshot (2026-11-21) — see schema note.
+    htfEma8_4h,
+    htfEma75_4h,
+    htfEma8SlopePct_4h,
+    htfEma75SlopePct_4h,
+    htfClose4h,
+    btcEma8_4h,
+    btcEma75_4h,
+    btcEma8SlopePct_4h,
+    btcEma75SlopePct_4h,
+    btcClose4h,
     htfTrend1h,
     htfVol4h,
     htfVol4hAvg,
@@ -1389,6 +1503,19 @@ export const insertTrade = mutation({
     dayOfWeek: v.optional(v.number()),
     htfEma20_4h: v.optional(v.number()),
     htfEma50_4h: v.optional(v.number()),
+    // Record-only 4h EMA8/EMA75 snapshot (2026-11-21). MUST be declared here:
+    // an undeclared field is silently stripped by the validator (same bug
+    // class as the H4 shadow tags below), which would leave every new row blank.
+    htfEma8_4h: v.optional(v.number()),
+    htfEma75_4h: v.optional(v.number()),
+    htfEma8SlopePct_4h: v.optional(v.number()),
+    htfEma75SlopePct_4h: v.optional(v.number()),
+    htfClose4h: v.optional(v.number()),
+    btcEma8_4h: v.optional(v.number()),
+    btcEma75_4h: v.optional(v.number()),
+    btcEma8SlopePct_4h: v.optional(v.number()),
+    btcEma75SlopePct_4h: v.optional(v.number()),
+    btcClose4h: v.optional(v.number()),
     htfTrend1h: v.optional(v.string()),
     htfVol4h: v.optional(v.number()),
     htfVol4hAvg: v.optional(v.number()),
@@ -2201,6 +2328,19 @@ export const patchTradeFields = mutation({
     fundingCostUsd: v.optional(v.number()),
     htfEma20_4h: v.optional(v.number()),
     htfEma50_4h: v.optional(v.number()),
+    // Record-only 4h EMA8/EMA75 snapshot (2026-11-21). MUST be declared here:
+    // an undeclared field is silently stripped by the validator (same bug
+    // class as the H4 shadow tags below), which would leave every new row blank.
+    htfEma8_4h: v.optional(v.number()),
+    htfEma75_4h: v.optional(v.number()),
+    htfEma8SlopePct_4h: v.optional(v.number()),
+    htfEma75SlopePct_4h: v.optional(v.number()),
+    htfClose4h: v.optional(v.number()),
+    btcEma8_4h: v.optional(v.number()),
+    btcEma75_4h: v.optional(v.number()),
+    btcEma8SlopePct_4h: v.optional(v.number()),
+    btcEma75SlopePct_4h: v.optional(v.number()),
+    btcClose4h: v.optional(v.number()),
     htfTrend1h: v.optional(v.string()),
     htfVol4h: v.optional(v.number()),
     htfVol4hAvg: v.optional(v.number()),
