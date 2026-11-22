@@ -45,36 +45,37 @@
  */
 
 import * as fs from "node:fs";
+import {
+  FEATURES,
+  LONG_GATES,
+  STABILITY_GATES,
+  auc,
+  aucZ,
+  detectBook,
+  isWin,
+  mean,
+  median,
+  num,
+  pht,
+  phtDay,
+  phtStamp,
+  propZ,
+  realizedR,
+  selectLongs,
+  stampCoverage,
+  str,
+  welchZ,
+  type BookLabel,
+  type Row,
+} from "./long-winner-study";
+
+const rs = realizedR;
 
 // ── Input ────────────────────────────────────────────────────────────────────
 
-const PHT_OFFSET_MS = 8 * 3600_000;
 const BOOTSTRAP_DRAWS = 5_000;
 const BOOTSTRAP_SEED = 7;
 const MIN_SIDE = 20; // a feature needs this many winners AND losers to print
-
-type Row = Record<string, unknown>;
-
-function isNum(v: unknown): v is number {
-  return typeof v === "number" && Number.isFinite(v);
-}
-
-function num(r: Row, k: string): number | null {
-  const v = r[k];
-  return isNum(v) ? v : null;
-}
-
-function str(r: Row, k: string): string | null {
-  const v = r[k];
-  return typeof v === "string" ? v : null;
-}
-
-/** Missing value as a fallback — the gate predicates below treat a missing
- *  reading as failing the condition, never as passing it. */
-function numOr(r: Row, k: string, fallback: number): number {
-  const v = num(r, k);
-  return v === null ? fallback : v;
-}
 
 function readArg(prefix: string): string | null {
   const hit = process.argv.find((a) => a.startsWith(prefix));
@@ -130,8 +131,15 @@ function readRows(raw: string): Row[] {
   return rows;
 }
 
-const book = (readArg("--book=") ?? "paper") === "live" ? "live" : "paper";
 const allRows = readRows(readRaw());
+const explicitBook = readArg("--book=");
+// No flag? Read the book off the rows. Defaulting to PAPER used to mislabel a
+// liveTrades dump as paper; rows that identify neither book print UNKNOWN.
+const book: BookLabel = explicitBook
+  ? explicitBook === "live"
+    ? "LIVE"
+    : "PAPER"
+  : detectBook(allRows);
 if (allRows.length === 0) {
   console.error(
     "No rows read. Usage:\n" +
@@ -141,11 +149,7 @@ if (allRows.length === 0) {
   process.exit(1);
 }
 
-const longs = allRows
-  .filter((r) => (str(r, "type") ?? "").toUpperCase() === "LONG")
-  .filter((r) => str(r, "status") === null || str(r, "status") === "closed")
-  .filter((r) => num(r, "realizedR") !== null && num(r, "entryTime") !== null)
-  .sort((a, b) => (num(a, "entryTime") ?? 0) - (num(b, "entryTime") ?? 0));
+const longs = selectLongs(allRows);
 
 if (longs.length === 0) {
   console.error(`No closed LONGs with a numeric realizedR in ${allRows.length} rows — nothing to study.`);
@@ -153,66 +157,7 @@ if (longs.length === 0) {
 }
 
 // ── Stats ────────────────────────────────────────────────────────────────────
-
-function mean(a: number[]): number | null {
-  return a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
-}
-
-function median(a: number[]): number | null {
-  if (!a.length) return null;
-  const s = [...a].sort((x, y) => x - y);
-  const n = s.length;
-  return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
-}
-
-/** P(random winner > random loser), ties counted 0.5 via average ranks. */
-function auc(pos: number[], neg: number[]): number | null {
-  if (!pos.length || !neg.length) return null;
-  const all = [
-    ...pos.map((v) => ({ v, cls: 1 })),
-    ...neg.map((v) => ({ v, cls: 0 })),
-  ].sort((a, b) => a.v - b.v);
-  const rankOf = new Map<number, number>();
-  let i = 0;
-  while (i < all.length) {
-    let j = i;
-    while (j + 1 < all.length && all[j + 1].v === all[i].v) j++;
-    rankOf.set(all[i].v, (i + j) / 2 + 1);
-    i = j + 1;
-  }
-  let rankSum = 0;
-  for (const v of pos) rankSum += rankOf.get(v) ?? 0;
-  const u = rankSum - (pos.length * (pos.length + 1)) / 2;
-  return u / (pos.length * neg.length);
-}
-
-/** Hanley–McNeil standard error on the AUC. */
-function aucZ(a: number, n1: number, n2: number): number | null {
-  const q1 = a / (2 - a);
-  const q2 = (2 * a * a) / (1 + a);
-  const se = Math.sqrt(
-    (a * (1 - a) + (n1 - 1) * (q1 - a * a) + (n2 - 1) * (q2 - a * a)) / (n1 * n2),
-  );
-  return se > 0 ? (a - 0.5) / se : null;
-}
-
-function welchZ(a: number[], b: number[]): number | null {
-  if (a.length < 2 || b.length < 2) return null;
-  const ma = mean(a)!;
-  const mb = mean(b)!;
-  const va = a.reduce((s, x) => s + (x - ma) ** 2, 0) / (a.length - 1);
-  const vb = b.reduce((s, x) => s + (x - mb) ** 2, 0) / (b.length - 1);
-  const se = Math.sqrt(va / a.length + vb / b.length);
-  return se > 0 ? (ma - mb) / se : null;
-}
-
-function propZ(winA: number, nA: number, winB: number, nB: number): number | null {
-  if (!nA || !nB) return null;
-  const p = (winA + winB) / (nA + nB);
-  const se = Math.sqrt(p * (1 - p) * (1 / nA + 1 / nB));
-  return se > 0 ? (winA / nA - winB / nB) / se : null;
-}
-
+// mean/median/AUC/z live in ./long-winner-study, where a vitest pins them.
 /** mulberry32 — small, fast, and seed-stable across Bun versions. */
 function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -246,26 +191,6 @@ function stars(z: number | null): string {
   return a >= 3 ? "***" : a >= 2.2 ? "**" : a >= 1.65 ? "*" : "";
 }
 
-function pht(ms: number): Date {
-  return new Date(ms + PHT_OFFSET_MS);
-}
-
-function phtDay(ms: number): string {
-  return pht(ms).toISOString().slice(0, 10);
-}
-
-function phtStamp(ms: number): string {
-  return pht(ms).toISOString().slice(0, 16).replace("T", " ");
-}
-
-function rs(r: Row): number {
-  return num(r, "realizedR") ?? 0;
-}
-
-function isWin(r: Row): boolean {
-  return rs(r) > 0;
-}
-
 function cohortLine(g: Row[]): string {
   if (!g.length) return "n=0";
   const R = g.map(rs);
@@ -285,71 +210,9 @@ function cohortLine(g: Row[]): string {
 
 // ── Entry-time feature readers ───────────────────────────────────────────────
 //
-// `_derived_*` names are computed from the raw stamped fields. They are kept
-// because the raw 4H block is what was missing on the 2026-11-21 cohort; if a
-// rerun prints "skip (nW=0, nL=0)" on those rows, the stamps are still absent.
-
-function relTo(pairKey: string, baseKey: string): (r: Row) => number | null {
-  return (r) => {
-    const p = num(r, pairKey);
-    const b = num(r, baseKey);
-    if (p === null || b === null || b === 0) return null;
-    return ((p - b) / b) * 100;
-  };
-}
-
-const FEATURES: { label: string; get: (r: Row) => number | null }[] = [
-  { label: "longScore", get: (r) => num(r, "longScore") },
-  { label: "shortScore", get: (r) => num(r, "shortScore") },
-  { label: "btcChange1h", get: (r) => num(r, "btcChange1h") },
-  { label: "btcEma8Slope4h", get: (r) => num(r, "btcEma8SlopePct_4h") },
-  { label: "btcEma75Slope4h", get: (r) => num(r, "btcEma75SlopePct_4h") },
-  { label: "btcVsEma8_4h", get: relTo("btcClose4h", "btcEma8_4h") },
-  { label: "btcVsEma75_4h", get: relTo("btcClose4h", "btcEma75_4h") },
-  { label: "htfSlope8_4h", get: (r) => num(r, "htfEma8SlopePct_4h") },
-  { label: "htfSlope75_4h", get: (r) => num(r, "htfEma75SlopePct_4h") },
-  { label: "pairVsEma20_4h", get: relTo("htfClose4h", "htfEma20_4h") },
-  { label: "pairVsEma50_4h", get: relTo("htfClose4h", "htfEma50_4h") },
-  { label: "distToSwingSr", get: (r) => num(r, "distToSwingSr") },
-  { label: "d1R5Pct", get: (r) => num(r, "d1R5Pct") },
-  { label: "d1StochK", get: (r) => num(r, "d1StochK") },
-  { label: "d1UpWickPct", get: (r) => num(r, "d1UpWickPct") },
-  { label: "atrPct", get: (r) => num(r, "atrPctAtEntry") },
-  { label: "volRatio", get: (r) => num(r, "volRatioAtEntry") },
-  { label: "spreadPct", get: (r) => num(r, "spreadPct") },
-  { label: "bidAskImb", get: (r) => num(r, "bidAskImbalance") },
-  { label: "streak", get: (r) => num(r, "consecutiveStreak") },
-  { label: "oiDelta", get: (r) => num(r, "openInterestDelta") },
-  { label: "pairVsBtc1h", get: (r) => num(r, "pairVsBtc1h") },
-  {
-    label: "fundingBps",
-    get: (r) => {
-      const v = num(r, "fundingRate");
-      return v === null ? null : v * 10_000;
-    },
-  },
-  { label: "rollingWr20", get: (r) => num(r, "rollingWr20") },
-  {
-    label: "htfVolExp",
-    get: (r) => {
-      const v = num(r, "htfVol4h");
-      const avg = num(r, "htfVol4hAvg");
-      return v === null || avg === null || avg === 0 ? null : v / avg;
-    },
-  },
-  {
-    label: "hourPHT",
-    get: (r) => {
-      const t = num(r, "entryTime");
-      if (t === null) return null;
-      const d = pht(t);
-      return d.getUTCHours() + d.getUTCMinutes() / 60;
-    },
-  },
-  { label: "leverage", get: (r) => num(r, "leverage") },
-  { label: "sizeCoin", get: (r) => num(r, "sizeCoin") },
-  { label: "trailStartR", get: (r) => num(r, "trailStartR") },
-];
+// FEATURES lives in ./long-winner-study. The extension readers derive from the
+// raw 4H stamps, so a cohort without those stamps prints "skip (nW=0, nL=0)"
+// for them — the coverage block above says how many LONGs carry each stamp.
 
 const winners = longs.filter(isWin);
 const losers = longs.filter((r) => !isWin(r));
@@ -374,7 +237,8 @@ function base(): void {
 
   console.log("=== LONG WINNERS vs LOSERS — entry/close-stamped study ===");
   console.log(
-    `source rows ${allRows.length}  book=${book.toUpperCase()}  closed LONGs ${longs.length}  ` +
+    `source rows ${allRows.length}  book=${book}${explicitBook ? " (--book)" : " (from rows)"}  ` +
+      `closed LONGs ${longs.length}  ` +
       `${phtStamp(first)} → ${phtStamp(last)} PHT`,
   );
   console.log(
@@ -412,14 +276,24 @@ function coverage(): void {
     }
     console.log("  (missing ≠ zero: a gate reading one of these sees no reading)");
   }
-  const stamp = ["btcEma8_4h", "btcEma75_4h", "btcClose4h", "htfClose4h", "htfEma8_4h", "htfEma75_4h"];
-  const stamped = stamp.filter((k) => longs.some((r) => r[k] !== null && r[k] !== undefined));
+  const cover = stampCoverage(longs);
+  console.log("\n  4H STAMP COVERAGE on LONGs (share of the cohort carrying each stamp)");
+  for (const c of cover.columns) {
+    console.log(`  ${c.column.padEnd(14)} ${String(c.n).padStart(3)}/${cover.n}  ${pct(c.n, cover.n).padStart(6)}`);
+  }
   console.log(
-    `  4H stamp block: ${stamped.length}/${stamp.length} columns populated` +
-      (stamped.length < stamp.length
-        ? " — BTC-vs-EMA extension is NOT testable on this cohort yet"
-        : " — extension features below are live"),
+    `  all six stamps: ${cover.complete}/${cover.n} LONGs (${pct(cover.complete, cover.n)})  ` +
+      `any stamp: ${cover.partial}/${cover.n} (${pct(cover.partial, cover.n)})`,
   );
+  if (cover.complete === cover.n && cover.n > 0) {
+    console.log("  → extension features below are testable on every LONG");
+  } else if (cover.complete === 0) {
+    console.log("  → extension features below are NOT testable on this cohort yet");
+  } else {
+    console.log(
+      `  → extension features below are testable on only the ${cover.complete} fully stamped LONGs`,
+    );
+  }
 }
 
 function univariate(): void {
@@ -627,54 +501,9 @@ function directional(): void {
   split("btcTrendAtEntry", "up", "down");
 }
 
-type Gate = { name: string; keep: (r: Row) => boolean };
-
-function gates(stabilityOnly = false): Gate[] {
-  const list: Gate[] = [
-    { name: "A) htfTrend1h == up", keep: (r) => str(r, "htfTrend1h") === "up" },
-    { name: "B) NOT btcTrendAtEntry == up", keep: (r) => str(r, "btcTrendAtEntry") !== "up" },
-    { name: "C) pairVsBtc1h >= 0.4", keep: (r) => numOr(r, "pairVsBtc1h", -9) >= 0.4 },
-    { name: "D) atrPctAtEntry >= 0.8", keep: (r) => numOr(r, "atrPctAtEntry", 0) >= 0.8 },
-    { name: "E) bidAskImbalance < 0.5", keep: (r) => numOr(r, "bidAskImbalance", 9) < 0.5 },
-    { name: "F) d1StochK < 20", keep: (r) => numOr(r, "d1StochK", 99) < 20 },
-    {
-      name: "G) htf up AND btcTrend != up",
-      keep: (r) => str(r, "htfTrend1h") === "up" && str(r, "btcTrendAtEntry") !== "up",
-    },
-    {
-      name: "H) htf up AND pairVsBtc1h >= 0.4",
-      keep: (r) => str(r, "htfTrend1h") === "up" && numOr(r, "pairVsBtc1h", -9) >= 0.4,
-    },
-    {
-      name: "I) htf up AND atr >= 0.8",
-      keep: (r) => str(r, "htfTrend1h") === "up" && numOr(r, "atrPctAtEntry", 0) >= 0.8,
-    },
-    {
-      name: "J) htf up AND btc!=up AND pvB>=0.4 AND atr>=0.8",
-      keep: (r) =>
-        str(r, "htfTrend1h") === "up" &&
-        str(r, "btcTrendAtEntry") !== "up" &&
-        numOr(r, "pairVsBtc1h", -9) >= 0.4 &&
-        numOr(r, "atrPctAtEntry", 0) >= 0.8,
-    },
-    {
-      name: "K) pairVsBtc1h>=0.4 AND atr>=0.8",
-      keep: (r) => numOr(r, "pairVsBtc1h", -9) >= 0.4 && numOr(r, "atrPctAtEntry", 0) >= 0.8,
-    },
-    {
-      name: "L) htf up AND atr>=0.8 AND bidAsk<0.5",
-      keep: (r) =>
-        str(r, "htfTrend1h") === "up" &&
-        numOr(r, "atrPctAtEntry", 0) >= 0.8 &&
-        numOr(r, "bidAskImbalance", 9) < 0.5,
-    },
-  ];
-  return stabilityOnly ? list.filter((g) => ["A)", "B)", "G)", "C)", "D)"].some((p) => g.name.startsWith(p))) : list;
-}
-
 function gateTable(): void {
   console.log("\n=== CANDIDATE LONG GATES (counterfactual: keep = trade allowed) ===");
-  for (const g of gates()) {
+  for (const g of LONG_GATES) {
     const keep = longs.filter(g.keep);
     const drop = longs.filter((r) => !g.keep(r));
     console.log(g.name);
@@ -697,7 +526,7 @@ function stability(): void {
   console.log(`\n=== HALVES (split at ${phtStamp(mid)} PHT) ===`);
   console.log(` H1: all      ${cohortLine(h1)}`);
   console.log(` H2: all      ${cohortLine(h2)}`);
-  for (const g of gates(true)) {
+  for (const g of STABILITY_GATES) {
     const k1 = h1.filter(g.keep);
     const k2 = h2.filter(g.keep);
     console.log(` H1: ${g.name.padEnd(34)} ${cohortLine(k1)}`);
@@ -705,7 +534,7 @@ function stability(): void {
   }
 
   console.log("\n=== PER-DAY DELTA: kept (LONG allowed) minus dropped ===");
-  for (const g of gates(true)) {
+  for (const g of STABILITY_GATES) {
     const per = new Map<string, { keep: Row[]; drop: Row[] }>();
     for (const r of longs) {
       const day = phtDay(num(r, "entryTime")!);
@@ -734,7 +563,7 @@ function stability(): void {
 
   console.log(`\n=== BOOTSTRAP ${BOOTSTRAP_DRAWS} (seed ${BOOTSTRAP_SEED}): avgR difference KEEP minus DROP ===`);
   const rand = rng(BOOTSTRAP_SEED);
-  for (const g of gates(true)) {
+  for (const g of STABILITY_GATES) {
     const k = longs.filter(g.keep).map(rs);
     const x = longs.filter((r) => !g.keep(r)).map(rs);
     if (k.length < 2 || x.length < 2) {
