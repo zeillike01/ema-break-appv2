@@ -63,53 +63,53 @@ describe("computeSessionBreaker — bucketing", () => {
       [
         close("late", "SHORT", -1),
         close("late", "SHORT", -1),
-        close("ny-early", "SHORT", 2),
-        close("ny-early", "LONG", -1),
+        close("ny-1", "SHORT", 2),
+        close("ny-1", "LONG", -1),
       ],
       cfg({ sessionBreakerMinTrades: 1 }),
       NOW,
     );
     expect(bucket(state, "late", "SHORT")!.sumR).toBe(-2);
-    expect(bucket(state, "ny-early", "SHORT")!.sumR).toBe(2);
-    expect(bucket(state, "ny-early", "LONG")!.sumR).toBe(-1);
-    expect(measuredBlocked(state)).toEqual(["late|SHORT", "ny-early|LONG"]);
+    expect(bucket(state, "ny-1", "SHORT")!.sumR).toBe(2);
+    expect(bucket(state, "ny-1", "LONG")!.sumR).toBe(-1);
+    expect(measuredBlocked(state)).toEqual(["late|SHORT", "ny-1|LONG"]);
   });
 
   it("reads the side from `side` as well as `type`", () => {
     const state = computeSessionBreaker(
-      [{ session: "asia-early", side: "LONG", exitTime: NOW - HOUR, realizedR: -1 }],
+      [{ session: "asia-1", side: "LONG", exitTime: NOW - HOUR, realizedR: -1 }],
       cfg({ sessionBreakerMinTrades: 1 }),
       NOW,
     );
-    expect(bucket(state, "asia-early", "LONG")!.trades).toBe(1);
+    expect(bucket(state, "asia-1", "LONG")!.trades).toBe(1);
   });
 
   it("splits a legacy coarse stored session by its signal time", () => {
     // Older paper rows carry only `session: "asia"`; the breaker must still
     // place them in the correct half rather than leaving a coarse bucket.
-    const signalTime = Date.UTC(2026, 9, 20, 4, 0); // 04:00Z ⇒ asia-mid
+    const signalTime = Date.UTC(2026, 9, 20, 4, 0); // 04:00Z ⇒ asia-3
     const state = computeSessionBreaker(
       [{ session: "asia", signalTime, exitTime: NOW, type: "SHORT", realizedR: -1 }],
       cfg({ sessionBreakerMinTrades: 1 }),
       NOW,
     );
-    expect(bucket(state, "asia-mid", "SHORT")!.trades).toBe(1);
-    expect(bucket(state, "asia-early", "SHORT")!.trades).toBe(0);
+    expect(bucket(state, "asia-3", "SHORT")!.trades).toBe(1);
+    expect(bucket(state, "asia-1", "SHORT")!.trades).toBe(0);
   });
 
   it("prefers entryTime over exitTime when a legacy row has no signalTime", () => {
-    // Opened at 14:50Z and closed at 15:10Z — the position crosses the LDN–NY
-    // midpoint. Without a signalTime the ENTRY decides the half; bucketing on
-    // the exit would move the evidence into the next half.
-    const entryTime = Date.UTC(2026, 9, 20, 14, 50);
-    const exitTime = Date.UTC(2026, 9, 20, 15, 10);
+    // Opened at 15:40Z and closed at 15:50Z — the position crosses the LDN–NY
+    // third boundary. Without a signalTime the ENTRY decides the third;
+    // bucketing on the exit would move the evidence into the next one.
+    const entryTime = Date.UTC(2026, 9, 20, 15, 40);
+    const exitTime = Date.UTC(2026, 9, 20, 15, 50);
     const state = computeSessionBreaker(
       [{ session: "ldn-ny", entryTime, exitTime, type: "SHORT", realizedR: -1 }],
       cfg({ sessionBreakerMinTrades: 1 }),
       NOW,
     );
-    expect(bucket(state, "ldn-ny-early", "SHORT")!.trades).toBe(1);
-    expect(bucket(state, "ldn-ny-late", "SHORT")!.trades).toBe(0);
+    expect(bucket(state, "ldn-ny-2", "SHORT")!.trades).toBe(1);
+    expect(bucket(state, "ldn-ny-3", "SHORT")!.trades).toBe(0);
   });
 
   it("falls back to the session of the signal bar when the stored label is missing", () => {
@@ -122,18 +122,18 @@ describe("computeSessionBreaker — bucketing", () => {
     );
     // The fallback labels the observed bucket; the grid adds the rest.
     expect(bucket(state, "late", "SHORT")!.trades).toBe(1);
-    expect(state.buckets).toHaveLength(20);
+    expect(state.buckets).toHaveLength(28);
   });
 });
 
 describe("computeSessionBreaker — profitability verdict", () => {
   it("leaves a profitable bucket open", () => {
     const state = computeSessionBreaker(
-      Array.from({ length: 10 }, () => close("ny-early", "SHORT", 0.5)),
+      Array.from({ length: 10 }, () => close("ny-1", "SHORT", 0.5)),
       cfg(),
       NOW,
     );
-    expect(bucket(state, "ny-early", "SHORT")!.blocked).toBe(false);
+    expect(bucket(state, "ny-1", "SHORT")!.blocked).toBe(false);
     expect(measuredBlocked(state)).toEqual([]);
   });
 
@@ -163,107 +163,115 @@ describe("computeSessionBreaker — profitability verdict", () => {
     // 2026-10-22 operator rule: live spends real money, so a thin sample is a
     // refusal. It must be labelled as missing evidence, never as a loss.
     const state = computeSessionBreaker(
-      Array.from({ length: 9 }, () => close("ny-early", "LONG", 1)),
+      Array.from({ length: 9 }, () => close("ny-1", "LONG", 1)),
       cfg(),
       NOW,
     );
-    const b = bucket(state, "ny-early", "LONG")!;
+    const b = bucket(state, "ny-1", "LONG")!;
     expect(b.trades).toBe(9);
     expect(b.insufficient).toBe(true);
     expect(b.blocked).toBe(true);
-    expect(measuredBlocked(state)).toEqual(["ny-early|LONG"]);
+    expect(measuredBlocked(state)).toEqual(["ny-1|LONG"]);
     expect(sessionBreakerReason(b)).toBe(
-      "session has too little evidence: ny-early LONG 9 paper close(s) < 10",
+      "session has too little evidence: ny-1 LONG 9 paper close(s) < 10",
     );
   });
 
   it("emits the full session × side grid so a never-measured cohort cannot be traded", () => {
     const state = computeSessionBreaker([], cfg(), NOW);
-    expect(state.buckets).toHaveLength(20);
-    expect(state.blocked).toHaveLength(20);
+    expect(state.buckets).toHaveLength(28);
+    expect(state.blocked).toHaveLength(28);
     expect(state.buckets.map((b) => b.session)).toEqual([
-      "asia-early",
-      "asia-early",
-      "asia-late",
-      "asia-late",
-      "asia-mid",
-      "asia-mid",
+      "asia-1",
+      "asia-1",
+      "asia-2",
+      "asia-2",
+      "asia-3",
+      "asia-3",
+      "asia-4",
+      "asia-4",
       "late",
       "late",
-      "ldn-ny-early",
-      "ldn-ny-early",
-      "ldn-ny-late",
-      "ldn-ny-late",
-      "london-early",
-      "london-early",
-      "london-late",
-      "london-late",
-      "ny-early",
-      "ny-early",
-      "ny-late",
-      "ny-late",
+      "ldn-ny-1",
+      "ldn-ny-1",
+      "ldn-ny-2",
+      "ldn-ny-2",
+      "ldn-ny-3",
+      "ldn-ny-3",
+      "london-1",
+      "london-1",
+      "london-2",
+      "london-2",
+      "london-3",
+      "london-3",
+      "ny-1",
+      "ny-1",
+      "ny-2",
+      "ny-2",
+      "ny-3",
+      "ny-3",
     ]);
-    const empty = bucket(state, "ny-early", "SHORT")!;
+    const empty = bucket(state, "ny-1", "SHORT")!;
     expect(empty.trades).toBe(0);
     expect(empty.insufficient).toBe(true);
     expect(empty.minTrades).toBe(10);
     expect(sessionBreakerReason(empty)).toBe(
-      "session has too little evidence: ny-early SHORT 0 paper close(s) < 10",
+      "session has too little evidence: ny-1 SHORT 0 paper close(s) < 10",
     );
     // And it refuses a live entry exactly like a losing bucket does.
-    expect(sessionBreakerBlock(state, "ny-early", "SHORT")).toBeDefined();
+    expect(sessionBreakerBlock(state, "ny-1", "SHORT")).toBeDefined();
   });
 
   it("keeps a proven-profitable bucket open while the unproven grid stays closed", () => {
     const state = computeSessionBreaker(
-      Array.from({ length: 10 }, () => close("ny-early", "SHORT", 0.5)),
+      Array.from({ length: 10 }, () => close("ny-1", "SHORT", 0.5)),
       cfg(),
       NOW,
     );
-    const proven = bucket(state, "ny-early", "SHORT")!;
+    const proven = bucket(state, "ny-1", "SHORT")!;
     expect(proven.insufficient).toBe(false);
     expect(proven.blocked).toBe(false);
-    expect(state.blocked).toHaveLength(19);
+    expect(state.blocked).toHaveLength(27);
   });
 
   it("does not let one side condemn the other in the same session", () => {
     const state = computeSessionBreaker(
       [
-        ...Array.from({ length: 10 }, () => close("asia-early", "SHORT", -0.5)),
-        ...Array.from({ length: 10 }, () => close("asia-early", "LONG", 0.5)),
+        ...Array.from({ length: 10 }, () => close("asia-1", "SHORT", -0.5)),
+        ...Array.from({ length: 10 }, () => close("asia-1", "LONG", 0.5)),
       ],
       cfg(),
       NOW,
     );
-    expect(bucket(state, "asia-early", "SHORT")!.blocked).toBe(true);
-    expect(bucket(state, "asia-early", "LONG")!.blocked).toBe(false);
-    expect(bucket(state, "asia-early", "LONG")!.insufficient).toBe(false);
+    expect(bucket(state, "asia-1", "SHORT")!.blocked).toBe(true);
+    expect(bucket(state, "asia-1", "LONG")!.blocked).toBe(false);
+    expect(bucket(state, "asia-1", "LONG")!.insufficient).toBe(false);
   });
 
   it("honours a higher profit floor", () => {
     const state = computeSessionBreaker(
-      Array.from({ length: 10 }, () => close("ny-early", "LONG", 0.5)), // +5R
+      Array.from({ length: 10 }, () => close("ny-1", "LONG", 0.5)), // +5R
       cfg({ sessionBreakerMinProfitR: 6 }),
       NOW,
     );
-    expect(bucket(state, "ny-early", "LONG")!.blocked).toBe(true);
+    expect(bucket(state, "ny-1", "LONG")!.blocked).toBe(true);
   });
 
   it("ships a +5R floor: +4.9R is refused and exactly +5R stays open", () => {
     const shipped = { ...SESSION_BREAKER_DEFAULTS };
     const justBelow = computeSessionBreaker(
-      Array.from({ length: 10 }, () => close("ny-early", "LONG", 0.49)), // +4.9R
+      Array.from({ length: 10 }, () => close("ny-1", "LONG", 0.49)), // +4.9R
       shipped,
       NOW,
     );
-    expect(bucket(justBelow, "ny-early", "LONG")!.blocked).toBe(true);
+    expect(bucket(justBelow, "ny-1", "LONG")!.blocked).toBe(true);
 
     const atFloor = computeSessionBreaker(
-      Array.from({ length: 10 }, () => close("ny-early", "LONG", 0.5)), // +5R
+      Array.from({ length: 10 }, () => close("ny-1", "LONG", 0.5)), // +5R
       shipped,
       NOW,
     );
-    expect(bucket(atFloor, "ny-early", "LONG")!.blocked).toBe(false);
+    expect(bucket(atFloor, "ny-1", "LONG")!.blocked).toBe(false);
   });
 
   it("keeps the shipped config default aligned with the gate default", () => {
@@ -352,7 +360,7 @@ describe("computeSessionBreaker — data hygiene", () => {
 
   it("clamps a nonsense config instead of dividing by it", () => {
     const state = computeSessionBreaker(
-      Array.from({ length: 10 }, () => close("ny-early", "LONG", -1)),
+      Array.from({ length: 10 }, () => close("ny-1", "LONG", -1)),
       cfg({
         sessionBreakerLookbackDays: 0,
         sessionBreakerMinTrades: 0,
@@ -379,7 +387,7 @@ describe("sessionBreakerBlock", () => {
     // No closes at all is still a refusal now — but for lack of evidence.
     expect(sessionBreakerBlock(state, "late", "LONG")?.insufficient).toBe(true);
     expect(sessionBreakerBlock(state, "late", "LONG")?.trades).toBe(0);
-    expect(sessionBreakerBlock(state, "ny-early", "SHORT")?.insufficient).toBe(true);
+    expect(sessionBreakerBlock(state, "ny-1", "SHORT")?.insufficient).toBe(true);
   });
 
   it("fails open on a missing/empty snapshot or an unknown side", () => {
@@ -561,7 +569,7 @@ describe("sessionScanVerdict — whole-tick session prison (live only)", () => {
     const halfBlocked = {
       blocked: [
         {
-          session: "london-late",
+          session: "london-3",
           side: "LONG" as const,
           trades: 12,
           wins: 4,
@@ -571,8 +579,8 @@ describe("sessionScanVerdict — whole-tick session prison (live only)", () => {
         },
       ],
     };
-    const v = sessionScanVerdict(scanCfg(), "london", halfBlocked, "london-late");
-    expect(v.longBlockedBy).toBe("session below the profit floor: london-late LONG -1.84R over 12 trades");
+    const v = sessionScanVerdict(scanCfg(), "london", halfBlocked, "london-3");
+    expect(v.longBlockedBy).toBe("session below the profit floor: london-3 LONG -1.84R over 12 trades");
     expect(v.shortBlockedBy).toBeNull();
     expect(v.skip).toBe(false);
   });

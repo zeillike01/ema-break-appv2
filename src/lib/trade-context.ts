@@ -47,24 +47,43 @@ export type Candle = {
 export const SESSION_LABELS = ["asia", "london", "ldn-ny", "ny", "late"] as const;
 
 /**
- * The session breaker's finer buckets: Asia is split into thirds (the 7-hour
- * session does not divide into whole hours, so the boundaries are 02:15 and
- * 04:30 to stay on the 15m grid and as even as possible); the other long
- * sessions are split at their clock midpoint, while `late` (two hours) stays
- * whole. The allowlists and trade records keep the coarse SESSION_LABELS
- * above; only the profitability gate and its card use these keys.
+ * The session breaker's finer buckets (2026-11-26): Asia is split into
+ * quarters (7h ⇒ 105 min each, exactly on the 15m grid), while London,
+ * London–New York and New York are split into thirds; `late` (two hours)
+ * stays whole.
+ *
+ * A third does not divide onto the 15m grid for those sessions, so their
+ * boundaries are the nearest grid minutes to an even split: L–NY 75/90/75
+ * (14:15, 15:45) and NY 105/90/105 (18:45, 20:15). Every boundary lands on a
+ * bar open, so no 15m signal straddles two buckets.
+ *
+ * The allowlists and trade records keep the coarse SESSION_LABELS above; only
+ * the profitability gate and its card use these keys.
  */
 export const SESSION_BUCKETS = [
-  { key: "asia-early", group: "Asia", label: "Asia 1", hours: "00:00–02:14", title: "Asia first third · 00:00–02:14 UTC" },
-  { key: "asia-mid", group: "Asia", label: "Asia 2", hours: "02:15–04:29", title: "Asia second third · 02:15–04:29 UTC" },
-  { key: "asia-late", group: "Asia", label: "Asia 3", hours: "04:30–06:59", title: "Asia final third · 04:30–06:59 UTC" },
-  { key: "london-early", group: "London", label: "Lon 1", hours: "07:00–09:59", title: "London first half · 07:00–09:59 UTC" },
-  { key: "london-late", group: "London", label: "Lon 2", hours: "10:00–12:59", title: "London second half · 10:00–12:59 UTC" },
-  { key: "ldn-ny-early", group: "L–NY", label: "L–NY 1", hours: "13:00–14:59", title: "London–New York first half · 13:00–14:59 UTC" },
-  { key: "ldn-ny-late", group: "L–NY", label: "L–NY 2", hours: "15:00–16:59", title: "London–New York second half · 15:00–16:59 UTC" },
-  { key: "ny-early", group: "NY", label: "NY 1", hours: "17:00–19:29", title: "New York first half · 17:00–19:29 UTC" },
-  { key: "ny-late", group: "NY", label: "NY 2", hours: "19:30–21:59", title: "New York second half · 19:30–21:59 UTC" },
+  { key: "asia-1", group: "Asia", label: "Asia 1", hours: "00:00–01:44", title: "Asia first quarter · 00:00–01:44 UTC" },
+  { key: "asia-2", group: "Asia", label: "Asia 2", hours: "01:45–03:29", title: "Asia second quarter · 01:45–03:29 UTC" },
+  { key: "asia-3", group: "Asia", label: "Asia 3", hours: "03:30–05:14", title: "Asia third quarter · 03:30–05:14 UTC" },
+  { key: "asia-4", group: "Asia", label: "Asia 4", hours: "05:15–06:59", title: "Asia final quarter · 05:15–06:59 UTC" },
+  { key: "london-1", group: "London", label: "Lon 1", hours: "07:00–08:59", title: "London first third · 07:00–08:59 UTC" },
+  { key: "london-2", group: "London", label: "Lon 2", hours: "09:00–10:59", title: "London second third · 09:00–10:59 UTC" },
+  { key: "london-3", group: "London", label: "Lon 3", hours: "11:00–12:59", title: "London final third · 11:00–12:59 UTC" },
+  { key: "ldn-ny-1", group: "L–NY", label: "L–NY 1", hours: "13:00–14:14", title: "London–New York first third · 13:00–14:14 UTC" },
+  { key: "ldn-ny-2", group: "L–NY", label: "L–NY 2", hours: "14:15–15:44", title: "London–New York second third · 14:15–15:44 UTC" },
+  { key: "ldn-ny-3", group: "L–NY", label: "L–NY 3", hours: "15:45–16:59", title: "London–New York final third · 15:45–16:59 UTC" },
+  { key: "ny-1", group: "NY", label: "NY 1", hours: "17:00–18:44", title: "New York first third · 17:00–18:44 UTC" },
+  { key: "ny-2", group: "NY", label: "NY 2", hours: "18:45–20:14", title: "New York second third · 18:45–20:14 UTC" },
+  { key: "ny-3", group: "NY", label: "NY 3", hours: "20:15–21:59", title: "New York final third · 20:15–21:59 UTC" },
   { key: "late", group: "Late", label: "Late", hours: "22:00–23:59", title: "Late · 22:00–23:59 UTC (unsplit)" },
+] as const;
+
+/**
+ * Bucket starts in minutes since UTC midnight, index-aligned with
+ * SESSION_BUCKETS — the single source of truth for the boundaries, so the
+ * mapping function, the gate and the card cannot drift apart.
+ */
+export const SESSION_BUCKET_START_MIN = [
+  0, 105, 210, 315, 420, 540, 660, 780, 855, 945, 1020, 1125, 1215, 1320,
 ] as const;
 
 export const SESSION_BUCKET_LABELS = SESSION_BUCKETS.map((b) => b.key);
@@ -80,23 +99,18 @@ export function sessionOf(ms: number): string {
 }
 
 /**
- * The half-session bucket containing `ms`, in UTC. Long sessions split at
- * their midpoint (03:30, 10:00, 15:00, 19:30); `late` is unchanged.
- * The 15m signal grid means every boundary lands exactly on a bar open.
+ * The session bucket containing `ms`, in UTC: the last boundary at or before
+ * that minute (boundaries come from SESSION_BUCKET_START_MIN). Every boundary
+ * is on the 15m grid, so a signal bar never straddles two buckets.
  */
 export function sessionBucketOf(ms: number): string {
   const d = new Date(ms);
   const m = d.getUTCHours() * 60 + d.getUTCMinutes();
-  if (m < 135) return "asia-early";
-  if (m < 270) return "asia-mid";
-  if (m < 420) return "asia-late";
-  if (m < 600) return "london-early";
-  if (m < 780) return "london-late";
-  if (m < 900) return "ldn-ny-early";
-  if (m < 1020) return "ldn-ny-late";
-  if (m < 1170) return "ny-early";
-  if (m < 1320) return "ny-late";
-  return "late";
+  let i = 0;
+  for (let k = 1; k < SESSION_BUCKET_START_MIN.length; k++) {
+    if (m >= SESSION_BUCKET_START_MIN[k]) i = k;
+  }
+  return SESSION_BUCKET_LABELS[i];
 }
 
 /**

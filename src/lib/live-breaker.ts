@@ -46,7 +46,11 @@
  * Pure logic — unit-tested in src/lib/__tests__/live-breaker.test.ts.
  */
 
-import { SESSION_BUCKET_LABELS, sessionBucketOf } from "./trade-context";
+import {
+  SESSION_BUCKET_LABELS,
+  SESSION_BUCKET_START_MIN,
+  sessionBucketOf,
+} from "./trade-context";
 
 export interface LiveBreakerConfig {
   liveBreakerEnabled: boolean;
@@ -238,21 +242,24 @@ export function computeLiveBreakerState(
 // that just failed. So the rule looks at the NEXT bucket's OPENING: the first
 // 60 minutes after its start, once that start is after the disarm. Evidence is
 // that one bucket's own paper record over the session-gate lookback, both
-// sides summed. Adjacent buckets are independent: a green asia-early cannot
-// rescue a red asia-late, and the trip bucket can never release itself.
+// sides summed. Adjacent buckets are independent: a green asia-1 cannot
+// rescue a red asia-4, and the trip bucket can never release itself.
 //
-// Boundaries are MINUTES since UTC midnight so 02:15, 04:30 and 19:30 exist —
-// hours would round them. Labels are the profit gate's keys verbatim
-// (trade-context.SESSION_BUCKET_LABELS); a mismatch would silently miss the
-// evidence and fail closed.
+// Boundaries are MINUTES since UTC midnight so 01:45, 03:30, 05:15, 14:15,
+// 15:45, 18:45 and 20:15 exist — hours would round them. Labels are the profit
+// gate's keys verbatim (trade-context.SESSION_BUCKET_LABELS); a mismatch would
+// silently miss the evidence and fail closed.
 //
 // Paper is the sensor. The disarmed book takes no entries, so its own P&L stops
 // producing records the moment the pre-trip positions close out: a live-fed
 // release would deadlock. Paper keeps trading through the same config, so its
 // closes are the shadow record of what live would have been doing.
 
-/** Bucket starts in minutes since UTC midnight — the profit gate's boundaries. */
-export const SESSION_BUCKET_START_MIN = [0, 135, 270, 420, 600, 780, 900, 1020, 1170, 1320] as const;
+/**
+ * Bucket starts in minutes since UTC midnight — re-exported from the profit
+ * gate's own table so the two can never disagree.
+ */
+export { SESSION_BUCKET_START_MIN };
 
 /** How long after a bucket start the release may be judged. */
 export const BUCKET_OPEN_WINDOW_MS = 60 * MINUTE_MS;

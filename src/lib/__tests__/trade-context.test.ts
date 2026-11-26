@@ -25,29 +25,40 @@ describe("sessionOf — UTC-hour buckets (engine parity)", () => {
   });
 });
 
-describe("sessionBucketOf — long-session halves at the clock midpoint", () => {
-  it("splits Asia into thirds at 02:15 and 04:30 on the 15m grid", () => {
-    expect(sessionBucketOf(UTC(0))).toBe("asia-early");
-    expect(sessionBucketOf(UTC(2, 14))).toBe("asia-early");
-    expect(sessionBucketOf(UTC(2, 15))).toBe("asia-mid");
-    expect(sessionBucketOf(UTC(4, 29))).toBe("asia-mid");
-    expect(sessionBucketOf(UTC(4, 30))).toBe("asia-late");
-    expect(sessionBucketOf(UTC(6, 59))).toBe("asia-late");
+describe("sessionBucketOf — Asia quarters, thirds for the other long sessions", () => {
+  it("splits Asia into quarters at 01:45, 03:30 and 05:15 on the 15m grid", () => {
+    expect(sessionBucketOf(UTC(0))).toBe("asia-1");
+    expect(sessionBucketOf(UTC(1, 44))).toBe("asia-1");
+    expect(sessionBucketOf(UTC(1, 45))).toBe("asia-2");
+    expect(sessionBucketOf(UTC(3, 29))).toBe("asia-2");
+    expect(sessionBucketOf(UTC(3, 30))).toBe("asia-3");
+    expect(sessionBucketOf(UTC(5, 14))).toBe("asia-3");
+    expect(sessionBucketOf(UTC(5, 15))).toBe("asia-4");
+    expect(sessionBucketOf(UTC(6, 59))).toBe("asia-4");
   });
 
-  it("splits London, LDN–NY and NY at their midpoints", () => {
-    expect(sessionBucketOf(UTC(7))).toBe("london-early");
-    expect(sessionBucketOf(UTC(9, 59))).toBe("london-early");
-    expect(sessionBucketOf(UTC(10))).toBe("london-late");
-    expect(sessionBucketOf(UTC(12, 59))).toBe("london-late");
-    expect(sessionBucketOf(UTC(13))).toBe("ldn-ny-early");
-    expect(sessionBucketOf(UTC(14, 59))).toBe("ldn-ny-early");
-    expect(sessionBucketOf(UTC(15))).toBe("ldn-ny-late");
-    expect(sessionBucketOf(UTC(16, 59))).toBe("ldn-ny-late");
-    expect(sessionBucketOf(UTC(17))).toBe("ny-early");
-    expect(sessionBucketOf(UTC(19, 29))).toBe("ny-early");
-    expect(sessionBucketOf(UTC(19, 30))).toBe("ny-late");
-    expect(sessionBucketOf(UTC(21, 59))).toBe("ny-late");
+  it("splits London into thirds at 09:00 and 11:00", () => {
+    expect(sessionBucketOf(UTC(7))).toBe("london-1");
+    expect(sessionBucketOf(UTC(8, 59))).toBe("london-1");
+    expect(sessionBucketOf(UTC(9))).toBe("london-2");
+    expect(sessionBucketOf(UTC(10, 59))).toBe("london-2");
+    expect(sessionBucketOf(UTC(11))).toBe("london-3");
+    expect(sessionBucketOf(UTC(12, 59))).toBe("london-3");
+  });
+
+  it("splits LDN–NY and NY into thirds on the nearest 15m boundary", () => {
+    expect(sessionBucketOf(UTC(13))).toBe("ldn-ny-1");
+    expect(sessionBucketOf(UTC(14, 14))).toBe("ldn-ny-1");
+    expect(sessionBucketOf(UTC(14, 15))).toBe("ldn-ny-2");
+    expect(sessionBucketOf(UTC(15, 44))).toBe("ldn-ny-2");
+    expect(sessionBucketOf(UTC(15, 45))).toBe("ldn-ny-3");
+    expect(sessionBucketOf(UTC(16, 59))).toBe("ldn-ny-3");
+    expect(sessionBucketOf(UTC(17))).toBe("ny-1");
+    expect(sessionBucketOf(UTC(18, 44))).toBe("ny-1");
+    expect(sessionBucketOf(UTC(18, 45))).toBe("ny-2");
+    expect(sessionBucketOf(UTC(20, 14))).toBe("ny-2");
+    expect(sessionBucketOf(UTC(20, 15))).toBe("ny-3");
+    expect(sessionBucketOf(UTC(21, 59))).toBe("ny-3");
   });
 
   it("leaves late unsplit", () => {
