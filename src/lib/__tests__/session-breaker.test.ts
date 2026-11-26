@@ -98,18 +98,18 @@ describe("computeSessionBreaker — bucketing", () => {
   });
 
   it("prefers entryTime over exitTime when a legacy row has no signalTime", () => {
-    // Opened at 15:40Z and closed at 15:50Z — the position crosses the LDN–NY
-    // third boundary. Without a signalTime the ENTRY decides the third;
+    // Opened at 15:55Z and closed at 16:05Z — the position crosses the LDN–NY
+    // quarter boundary. Without a signalTime the ENTRY decides the quarter;
     // bucketing on the exit would move the evidence into the next one.
-    const entryTime = Date.UTC(2026, 9, 20, 15, 40);
-    const exitTime = Date.UTC(2026, 9, 20, 15, 50);
+    const entryTime = Date.UTC(2026, 9, 20, 15, 55);
+    const exitTime = Date.UTC(2026, 9, 20, 16, 5);
     const state = computeSessionBreaker(
       [{ session: "ldn-ny", entryTime, exitTime, type: "SHORT", realizedR: -1 }],
       cfg({ sessionBreakerMinTrades: 1 }),
       NOW,
     );
-    expect(bucket(state, "ldn-ny-2", "SHORT")!.trades).toBe(1);
-    expect(bucket(state, "ldn-ny-3", "SHORT")!.trades).toBe(0);
+    expect(bucket(state, "ldn-ny-3", "SHORT")!.trades).toBe(1);
+    expect(bucket(state, "ldn-ny-4", "SHORT")!.trades).toBe(0);
   });
 
   it("falls back to the session of the signal bar when the stored label is missing", () => {
@@ -122,7 +122,7 @@ describe("computeSessionBreaker — bucketing", () => {
     );
     // The fallback labels the observed bucket; the grid adds the rest.
     expect(bucket(state, "late", "SHORT")!.trades).toBe(1);
-    expect(state.buckets).toHaveLength(28);
+    expect(state.buckets).toHaveLength(32);
   });
 });
 
@@ -179,8 +179,8 @@ describe("computeSessionBreaker — profitability verdict", () => {
 
   it("emits the full session × side grid so a never-measured cohort cannot be traded", () => {
     const state = computeSessionBreaker([], cfg(), NOW);
-    expect(state.buckets).toHaveLength(28);
-    expect(state.blocked).toHaveLength(28);
+    expect(state.buckets).toHaveLength(32);
+    expect(state.blocked).toHaveLength(32);
     expect(state.buckets.map((b) => b.session)).toEqual([
       "asia-1",
       "asia-1",
@@ -198,6 +198,8 @@ describe("computeSessionBreaker — profitability verdict", () => {
       "ldn-ny-2",
       "ldn-ny-3",
       "ldn-ny-3",
+      "ldn-ny-4",
+      "ldn-ny-4",
       "london-1",
       "london-1",
       "london-2",
@@ -210,6 +212,8 @@ describe("computeSessionBreaker — profitability verdict", () => {
       "ny-2",
       "ny-3",
       "ny-3",
+      "ny-4",
+      "ny-4",
     ]);
     const empty = bucket(state, "ny-1", "SHORT")!;
     expect(empty.trades).toBe(0);
@@ -231,7 +235,7 @@ describe("computeSessionBreaker — profitability verdict", () => {
     const proven = bucket(state, "ny-1", "SHORT")!;
     expect(proven.insufficient).toBe(false);
     expect(proven.blocked).toBe(false);
-    expect(state.blocked).toHaveLength(27);
+    expect(state.blocked).toHaveLength(31);
   });
 
   it("does not let one side condemn the other in the same session", () => {

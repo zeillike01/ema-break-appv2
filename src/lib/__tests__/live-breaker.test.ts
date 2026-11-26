@@ -237,7 +237,7 @@ describe("computeLiveBreakerState — legacy cooldown (manualReArm: false)", () 
 });
 
 // ── HALF-SESSION OPEN RELEASE (2026-11-15) ──────────────────────────────────
-// Fourteen UTC session buckets (Asia quarters, London/L–NY/NY thirds, late
+// Sixteen UTC session buckets (Asia, L–NY and NY quarters, London thirds, late
 // whole), boundaries in minutes since midnight — see SESSION_BUCKET_START_MIN.
 
 const DAY = Date.UTC(2026, 9, 23);
@@ -250,10 +250,10 @@ const close = (hour: number, minute: number, r: number) => ({
 const thick = (hour: number, minute: number, r: number, n = 12) =>
   Array.from({ length: n }, (_, i) => close(hour, Math.min(minute + i, 59), r));
 
-describe("bucketWindowAt — fourteen session buckets", () => {
+describe("bucketWindowAt — sixteen session buckets", () => {
   it("keeps every start boundary paired with exactly one label", () => {
     expect(SESSION_BUCKET_START_MIN).toEqual([
-      0, 105, 210, 315, 420, 540, 660, 780, 855, 945, 1020, 1125, 1215, 1320,
+      0, 105, 210, 315, 420, 540, 660, 780, 840, 900, 960, 1020, 1095, 1170, 1245, 1320,
     ]);
     expect(SESSION_BUCKET_START_MIN).toHaveLength(SESSION_BUCKET_LABELS.length);
   });
@@ -280,17 +280,21 @@ describe("bucketWindowAt — fourteen session buckets", () => {
     expect(bucketWindowAt(at(11, 0)).label).toBe("london-3");
     expect(bucketWindowAt(at(12, 59)).label).toBe("london-3");
     expect(bucketWindowAt(at(13, 0)).label).toBe("ldn-ny-1");
-    expect(bucketWindowAt(at(14, 14)).label).toBe("ldn-ny-1");
-    expect(bucketWindowAt(at(14, 15)).label).toBe("ldn-ny-2");
-    expect(bucketWindowAt(at(15, 44)).label).toBe("ldn-ny-2");
-    expect(bucketWindowAt(at(15, 45)).label).toBe("ldn-ny-3");
-    expect(bucketWindowAt(at(16, 59)).label).toBe("ldn-ny-3");
+    expect(bucketWindowAt(at(13, 59)).label).toBe("ldn-ny-1");
+    expect(bucketWindowAt(at(14, 0)).label).toBe("ldn-ny-2");
+    expect(bucketWindowAt(at(14, 59)).label).toBe("ldn-ny-2");
+    expect(bucketWindowAt(at(15, 0)).label).toBe("ldn-ny-3");
+    expect(bucketWindowAt(at(15, 59)).label).toBe("ldn-ny-3");
+    expect(bucketWindowAt(at(16, 0)).label).toBe("ldn-ny-4");
+    expect(bucketWindowAt(at(16, 59)).label).toBe("ldn-ny-4");
     expect(bucketWindowAt(at(17, 0)).label).toBe("ny-1");
-    expect(bucketWindowAt(at(18, 44)).label).toBe("ny-1");
-    expect(bucketWindowAt(at(18, 45)).label).toBe("ny-2");
-    expect(bucketWindowAt(at(20, 14)).label).toBe("ny-2");
-    expect(bucketWindowAt(at(20, 15)).label).toBe("ny-3");
-    expect(bucketWindowAt(at(21, 59)).label).toBe("ny-3");
+    expect(bucketWindowAt(at(18, 14)).label).toBe("ny-1");
+    expect(bucketWindowAt(at(18, 15)).label).toBe("ny-2");
+    expect(bucketWindowAt(at(19, 29)).label).toBe("ny-2");
+    expect(bucketWindowAt(at(19, 30)).label).toBe("ny-3");
+    expect(bucketWindowAt(at(20, 44)).label).toBe("ny-3");
+    expect(bucketWindowAt(at(20, 45)).label).toBe("ny-4");
+    expect(bucketWindowAt(at(21, 59)).label).toBe("ny-4");
     expect(bucketWindowAt(at(22, 0)).label).toBe("late");
   });
 
@@ -307,11 +311,11 @@ describe("bucketWindowAt — fourteen session buckets", () => {
       end: at(5, 15),
       startMin: 210,
     });
-    expect(bucketWindowAt(at(20, 15))).toMatchObject({
-      label: "ny-3",
-      start: at(20, 15),
+    expect(bucketWindowAt(at(20, 45))).toMatchObject({
+      label: "ny-4",
+      start: at(20, 45),
       end: at(22),
-      startMin: 1215,
+      startMin: 1245,
     });
     expect(bucketWindowAt(at(23)).end).toBe(DAY + 24 * H);
     expect(bucketWindowAt(at(0)).start).toBe(DAY);

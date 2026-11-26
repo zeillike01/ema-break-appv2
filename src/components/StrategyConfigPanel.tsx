@@ -2451,7 +2451,7 @@ function SessionBreakerGrid({
         </button>
       </div>
       <p className="mb-2 text-[11px] leading-relaxed text-slate-400">
-        Paper R per session bucket × side, last {lookbackDays}d. Times are UTC. Asia is split into quarters; London, L–NY and NY into thirds; late is unsplit.
+        Paper R per session bucket × side, last {lookbackDays}d. Times are UTC. Asia, L–NY and NY are split into quarters; London into thirds; late is unsplit.
       </p>
       <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-white/60 bg-white/30 px-2.5 py-1.5">
         <div className="min-w-0">

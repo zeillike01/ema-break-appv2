@@ -245,8 +245,8 @@ export function computeLiveBreakerState(
 // sides summed. Adjacent buckets are independent: a green asia-1 cannot
 // rescue a red asia-4, and the trip bucket can never release itself.
 //
-// Boundaries are MINUTES since UTC midnight so 01:45, 03:30, 05:15, 14:15,
-// 15:45, 18:45 and 20:15 exist — hours would round them. Labels are the profit
+// Boundaries are MINUTES since UTC midnight so 01:45, 03:30, 05:15, 18:15,
+// 19:30 and 20:45 exist — hours would round them. Labels are the profit
 // gate's keys verbatim (trade-context.SESSION_BUCKET_LABELS); a mismatch would
 // silently miss the evidence and fail closed.
 //

@@ -25,7 +25,7 @@ describe("sessionOf — UTC-hour buckets (engine parity)", () => {
   });
 });
 
-describe("sessionBucketOf — Asia quarters, thirds for the other long sessions", () => {
+describe("sessionBucketOf — Asia/L–NY/NY quarters, London thirds", () => {
   it("splits Asia into quarters at 01:45, 03:30 and 05:15 on the 15m grid", () => {
     expect(sessionBucketOf(UTC(0))).toBe("asia-1");
     expect(sessionBucketOf(UTC(1, 44))).toBe("asia-1");
@@ -46,19 +46,26 @@ describe("sessionBucketOf — Asia quarters, thirds for the other long sessions"
     expect(sessionBucketOf(UTC(12, 59))).toBe("london-3");
   });
 
-  it("splits LDN–NY and NY into thirds on the nearest 15m boundary", () => {
+  it("splits LDN–NY into equal 60-minute quarters on the 15m grid", () => {
     expect(sessionBucketOf(UTC(13))).toBe("ldn-ny-1");
-    expect(sessionBucketOf(UTC(14, 14))).toBe("ldn-ny-1");
-    expect(sessionBucketOf(UTC(14, 15))).toBe("ldn-ny-2");
-    expect(sessionBucketOf(UTC(15, 44))).toBe("ldn-ny-2");
-    expect(sessionBucketOf(UTC(15, 45))).toBe("ldn-ny-3");
-    expect(sessionBucketOf(UTC(16, 59))).toBe("ldn-ny-3");
+    expect(sessionBucketOf(UTC(13, 59))).toBe("ldn-ny-1");
+    expect(sessionBucketOf(UTC(14))).toBe("ldn-ny-2");
+    expect(sessionBucketOf(UTC(14, 59))).toBe("ldn-ny-2");
+    expect(sessionBucketOf(UTC(15))).toBe("ldn-ny-3");
+    expect(sessionBucketOf(UTC(15, 59))).toBe("ldn-ny-3");
+    expect(sessionBucketOf(UTC(16))).toBe("ldn-ny-4");
+    expect(sessionBucketOf(UTC(16, 59))).toBe("ldn-ny-4");
+  });
+
+  it("splits NY into equal 75-minute quarters at 18:15, 19:30 and 20:45", () => {
     expect(sessionBucketOf(UTC(17))).toBe("ny-1");
-    expect(sessionBucketOf(UTC(18, 44))).toBe("ny-1");
-    expect(sessionBucketOf(UTC(18, 45))).toBe("ny-2");
-    expect(sessionBucketOf(UTC(20, 14))).toBe("ny-2");
-    expect(sessionBucketOf(UTC(20, 15))).toBe("ny-3");
-    expect(sessionBucketOf(UTC(21, 59))).toBe("ny-3");
+    expect(sessionBucketOf(UTC(18, 14))).toBe("ny-1");
+    expect(sessionBucketOf(UTC(18, 15))).toBe("ny-2");
+    expect(sessionBucketOf(UTC(19, 29))).toBe("ny-2");
+    expect(sessionBucketOf(UTC(19, 30))).toBe("ny-3");
+    expect(sessionBucketOf(UTC(20, 44))).toBe("ny-3");
+    expect(sessionBucketOf(UTC(20, 45))).toBe("ny-4");
+    expect(sessionBucketOf(UTC(21, 59))).toBe("ny-4");
   });
 
   it("leaves late unsplit", () => {
