@@ -1854,8 +1854,11 @@ async function processPairLive(
     if (btcRegime && btcRegimeBlocks(btcRegime.regime, signal.side)) {
       return { pair, result: `${pair}: ${signal.side} blocked — BTC regime ${btcRegime.regime}`, entered: false };
     }
-    if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
-      return { pair, result: `${pair}: ${signal.side} blocked — BTC DOWN-BLOCK`, entered: false };
+    // DOWN-BLOCK (LIVE ONLY since 2026-11-27): the paper engine never refuses a
+    // down tape, so this switch is the live book's alone. Defaults ON — only an
+    // explicit stored false disarms it (see layer2-signal btcRegimeDownBlockLive).
+    if ((cfg as any).btcRegimeDownBlockLive !== false && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
+      return { pair, result: `${pair}: ${signal.side} blocked — BTC DOWN-BLOCK (live-only gate)`, entered: false };
     }
 
     // LONG-SLOPE MINIMUM (2026-10-25, live copies paper). The paper engine has
@@ -2713,7 +2716,7 @@ export const liveEntryTick = action({
       // DOWN-BLOCK SCAN SKIP (2026-10-28). In a "down" regime with the block
       // on, every pair is refused at the same gate, so stop before the balance
       // read and the scan. Fail-open: no verdict => no skip.
-      if (btcRegime && btcDownBlockSkipsScan(btcRegime, (cfg as any).btcRegimeDownBlock)) {
+      if (btcRegime && btcDownBlockSkipsScan(btcRegime, (cfg as any).btcRegimeDownBlockLive !== false)) {
         const note = scanNote(
           `0 scanned · BTC DOWN-BLOCK active (regime down, slope ${btcRegime.slopePct.toFixed(2)}%) — both sides refused, scan skipped`,
         );

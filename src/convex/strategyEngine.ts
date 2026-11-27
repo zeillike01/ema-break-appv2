@@ -34,7 +34,6 @@ import { CHOP_GATE_DEFAULTS, chopGateVerdict } from "../lib/chop-gate";
 import {
   btcFastEmaRecord,
   btcRegimeBlocks,
-  btcRegimeDownBlocks,
   type BtcRegimeContext,
 } from "../lib/btc-regime";
 import { getBtcRegimeCached } from "./btcRegimeCache";
@@ -321,6 +320,10 @@ export const ensureLayer2GateMigration = mutation({
 const PER_BOOK_CONFIG_KEYS = [
   "allowLong",
   "allowShort",
+  // LIVE-ONLY DOWN-BLOCK (2026-11-27): paper keeps trading through a down tape
+  // (it is the sensor), so this switch belongs to live alone and must never be
+  // mirrored from — or to — the paper row.
+  "btcRegimeDownBlockLive",
   "sessionBreakerEnabled",
   "sessionBreakerLookbackDays",
   "sessionBreakerMinTrades",
@@ -1402,11 +1405,13 @@ export const updateConfig = mutation({
     // BTC regime side gate (2026-09-13, layer2-v3): block LONG while BTC's
     // 4h EMA75 slope is chop, SHORT while up (±0.5% / 18 closed bars).
     btcRegimeEnabled: v.optional(v.boolean()),
-    // DOWN-BLOCK (2026-09-14, layer2-v4): additionally block BOTH sides in
-    // regime "down" (layer2-only — the proxy's best cohort lives in down).
-    // OPT-IN (2026-11-10): unset resolves OFF; only the confirmed card switch
-    // writes true.
+    // RETIRED (2026-11-27) — no engine reads it. Stored values stay on the row
+    // (Convex cannot drop a field without a migration write); the LIVE gate is
+    // `btcRegimeDownBlockLive` below.
     btcRegimeDownBlock: v.optional(v.boolean()),
+    // LIVE-ONLY DOWN-BLOCK (2026-11-27): refuses BOTH sides in regime "down"
+    // on the live book only. Defaults ON; an explicit false disarms.
+    btcRegimeDownBlockLive: v.optional(v.boolean()),
     // LONG-SLOPE MIN (2026-09-16, PAPER-ONLY quality experiment): LONG also
     // requires BTC's 4h EMA75 slope ≥ this % (0/undefined = off, fail-open).
     // Quality lab (run-layer2-quality-lab.ts, 11.8 months, parity exact):
@@ -2375,16 +2380,13 @@ async function processPair(
       };
     }
 
-    // DOWN-BLOCK (2026-09-14, layer2-v4): in regime "down", block BOTH
-    // sides. LAYER2-ONLY: the proxy engine never reads this knob. Fails open
-    // with the same undefined-verdict contract as above. The forward-test
-    // record was retired 2026-11-14; the gate itself still runs.
-    if ((cfg as any).btcRegimeDownBlock && btcRegime && btcRegimeDownBlocks(btcRegime.regime)) {
-      return {
-        pair,
-        result: `${pair}: ${signal.side} blocked — BTC 4h regime DOWN-BLOCK (slope ${btcRegime.slopePct.toFixed(2)}%)`,
-      };
-    }
+    // DOWN-BLOCK — LIVE ONLY (2026-11-27). This engine deliberately has NO
+    // down-block: when the operator asked for "down block on for live only",
+    // paper was the book that had to keep trading. Paper is the sensor every
+    // gate is measured on, so a down tape must still produce the entries a live
+    // refusal will later be priced against; blocking here would starve the
+    // evidence that decides whether live's refusal was right. The live engine
+    // (liveBrokerRuntime.processPairLive) enforces `btcRegimeDownBlockLive`.
 
     // LONG-SLOPE MIN (2026-09-16 — quality lab, 11.8 months, parity exact):
     // residual poison = LONGs while BTC's 4h EMA75 slope is up but feeble

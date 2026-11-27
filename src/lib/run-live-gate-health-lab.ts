@@ -235,7 +235,7 @@ add(9, "htf-ema75", "4H EMA75 price-vs-EMA gate", `htfGateLong/Short, EMA${cfg.h
 const regimeNow = btcRegime?.regime ?? "unknown";
 add(10, "btc-regime", "BTC regime side gate", "btcRegimeEnabled", "OK",
   `Cached verdict "${regimeNow}" (slope ${btcRegime?.slopePct?.toFixed(2) ?? "—"}%, bar ${btcRegime ? iso(btcRegime.barOpenTime) : "—"}). Rule: LONG dies in chop, SHORT dies in up, so TODAY this gate blocks every SHORT and passes every LONG.`);
-add(11, "btc-downblock", "BTC DOWN-BLOCK (both sides)", "btcRegimeDownBlock", regimeNow === "down" ? "OK" : "IDLE",
+add(11, "btc-downblock", "BTC DOWN-BLOCK (both sides, LIVE only)", "btcRegimeDownBlockLive", regimeNow === "down" ? "OK" : "IDLE",
   `Armed and correctly wired, but it only fires in regime "down" and the cached regime is "${regimeNow}", so it is inactive right now. Inactive-by-regime is the intended behaviour, not a dead knob — unlike the 1H advisor above, which is unreachable at ANY regime.`);
 
 add(12, "short-flow", "Short flow gate", "shortFlowGate", "OK",

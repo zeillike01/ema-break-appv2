@@ -121,7 +121,21 @@ export interface StrategyConfig {
   // it; an unset, reset or newly created row resolves OFF. The confirmed
   // switch on its card is the only UI writer — no migration/default re-arms it.
   btcRegimeEnabled: boolean;
+  /** RETIRED switch (2026-11-27) — no engine reads it any more. Kept on the
+   *  config row because stored values cannot be removed from a Convex document
+   *  without a migration write; see `btcRegimeDownBlockLive` for the gate. */
   btcRegimeDownBlock: boolean;
+  /**
+   * LIVE-ONLY DOWN-BLOCK (2026-11-27). Refuses BOTH sides while BTC's 4h
+   * regime is "down" — enforced by liveBrokerRuntime only. The paper book is
+   * the sensor every gate is measured on, so it must keep trading through a
+   * down tape: strategyEngine.processPair no longer reads any down-block.
+   * DEFAULT ON (operator direction, 2026-11-27): live spends real money, so an
+   * unset/reset live row protects the book; ONLY an explicit stored false
+   * disarms it, written by the confirmed switch on the DOWN-BLOCK card.
+   * Fail-open on a missing regime verdict, like every other BTC-regime gate.
+   */
+  btcRegimeDownBlockLive: boolean;
   btcRegimeLongSlopeMin: number;
   // ── 4H CHOPPINESS GATE (2026-09-22, both books, SHIPS OFF) ──
   // Blocks BOTH sides while the pair's own 4H Kaufman Efficiency Ratio
@@ -680,6 +694,9 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // A fresh/reset/unset row must resolve OFF; only an explicit stored true,
   // written by the confirmed switch on its card, arms it.
   btcRegimeDownBlock: false,
+  // LIVE-ONLY down-block (2026-11-27): ON unless the live row explicitly says
+  // false. Paper never reads it — see the interface note.
+  btcRegimeDownBlockLive: true,
   btcRegimeLongSlopeMin: 0,
   shortTakeProfitPct: null, // null = shorts use takeProfitPct (2R); live set to 2.25 (1.5R) 2026-09-09
   // R-lock trailing exit (2026-09-20): start 1.5R, 0.25R ratchet, 8R full
@@ -768,6 +785,9 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     // config reset silently re-arms the experiment.
     btcRegimeEnabled: c.btcRegimeEnabled !== false,
     btcRegimeDownBlock: c.btcRegimeDownBlock === true,
+    // Live-only down-block: DEFAULT ON (2026-11-27), so only an explicit stored
+    // false disarms it. Read by liveBrokerRuntime alone.
+    btcRegimeDownBlockLive: c.btcRegimeDownBlockLive !== false,
     btcRegimeLongSlopeMin:
       c.btcRegimeLongSlopeMin ?? DEFAULT_CONFIG.btcRegimeLongSlopeMin,
     chopGateEnabled: c.chopGateEnabled ?? DEFAULT_CONFIG.chopGateEnabled,

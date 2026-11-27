@@ -794,11 +794,16 @@ const schema = defineSchema(
       // BTC's 4h EMA75 slope is chop, SHORT while it is up (±0.5% over 18
       // closed bars). Raw row flag, `!== false` fail-safe default ON.
       btcRegimeEnabled: v.optional(v.boolean()),
-      // DOWN-BLOCK (2026-09-14, layer2-v4, layer2 rows only): also block
-      // BOTH sides while regime is "down" (grind-fix lab cohort −137.2R).
-      // OPT-IN (2026-11-10): only an explicit stored true arms it; unset
-      // resolves OFF. The card's confirmed switch is the only UI writer.
+      // RETIRED switch (2026-11-27): neither engine reads it any more. The
+      // field stays on the row because Convex cannot drop a stored key without
+      // a migration write; see btcRegimeDownBlockLive below.
       btcRegimeDownBlock: v.optional(v.boolean()),
+      // LIVE-ONLY DOWN-BLOCK (2026-11-27, live row only): block BOTH sides on
+      // the live book while regime is "down" (grind-fix lab cohort −137.2R).
+      // Paper never reads it — the sensor keeps trading through a down tape.
+      // Fail-safe DEFAULT ON: only an explicit stored false disarms it, written
+      // by the confirmed switch on the DOWN-BLOCK card.
+      btcRegimeDownBlockLive: v.optional(v.boolean()),
       // 4H CHOPPINESS GATE (2026-09-22, layer2 paper + live rows, SHIPS OFF):
       // block BOTH sides while the pair's own 4H Kaufman Efficiency Ratio
       // ER(period) < floor (optional per-side override). Pure math in

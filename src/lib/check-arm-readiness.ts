@@ -62,6 +62,7 @@ type Config = {
   blocklist?: string[];
   btcRegimeEnabled?: boolean;
   btcRegimeDownBlock?: boolean;
+  btcRegimeDownBlockLive?: boolean;
   allowLong?: boolean;
   allowShort?: boolean;
   maxEmaStretchPct?: number;
@@ -118,14 +119,14 @@ console.log("\n── 2 · REGIME (which side is even permitted) ──");
 console.log(
   `  BTC 4h regime         ${regime.regime} (slope ${f1(regime.slopePct ?? 0)}%) · price ${btcPx} vs 4h EMA75 ${regime.ema?.toFixed(0)} = ${btcDist >= 0 ? "+" : ""}${f1(btcDist)}%`,
 );
-const downBlockOn = liveCfg.btcRegimeDownBlock === true;
+const downBlockOn = liveCfg.btcRegimeDownBlockLive !== false;
 const downBlocked = regime.regime === "down" && downBlockOn;
 const longsOnly = regime.regime === "up";
 const shortsOnly = regime.regime === "chop";
 const sideGate = downBlocked
-  ? "BOTH SIDES blocked — btcRegimeDownBlock"
+  ? "BOTH SIDES blocked — btcRegimeDownBlockLive (live only; paper keeps trading)"
   : regime.regime === "down"
-    ? "both sides permitted — down-block OFF (opt-in)"
+    ? "both sides permitted — live down-block switched OFF"
     : longsOnly
       ? "LONG ONLY — every SHORT is blocked by the BTC regime gate"
       : shortsOnly

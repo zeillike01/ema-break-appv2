@@ -43,9 +43,19 @@ describe("resolveConfig — BTC regime knobs", () => {
     expect(cfg.fundingMode).toBe("off");
   });
 
+  it("the LIVE-ONLY down-block defaults ON and only an explicit false disarms it", () => {
+    expect(resolveConfig(null).btcRegimeDownBlockLive).toBe(true);
+    expect(resolveConfig({}).btcRegimeDownBlockLive).toBe(true);
+    expect(resolveConfig({ btcRegimeDownBlockLive: true }).btcRegimeDownBlockLive).toBe(true);
+    expect(resolveConfig({ btcRegimeDownBlockLive: false }).btcRegimeDownBlockLive).toBe(false);
+    // Paper resolves the same value but never enforces it (strategyEngine has
+    // no down-block check); the switch exists for liveBrokerRuntime alone.
+    expect(resolvePaperConfig({ btcRegimeDownBlockLive: false }).btcRegimeDownBlockLive).toBe(false);
+  });
+
   it("never returns undefined for a knob the engines read", () => {
     const cfg = resolveConfig({}) as any;
-    for (const key of ["btcRegimeEnabled", "btcRegimeDownBlock", "btcRegimeLongSlopeMin", "htfTf", "btcFlushShortVetoEnabled"]) {
+    for (const key of ["btcRegimeEnabled", "btcRegimeDownBlock", "btcRegimeDownBlockLive", "btcRegimeLongSlopeMin", "htfTf", "btcFlushShortVetoEnabled"]) {
       expect(cfg[key], key).not.toBeUndefined();
     }
   });
