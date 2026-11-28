@@ -14,8 +14,10 @@
  * WHAT IT REPORTS, in the order the decision actually goes:
  *   1. STATE   — armed or not, balance, open positions, sizing, breaker.
  *   2. REGIME  — BTC's 4h position vs its EMA 75, and which SIDE that permits.
- *                With btcRegimeDownBlock on, both sides are closed for the whole
- *                universe; that is a gate, not an opinion.
+ *                With the LIVE down-block (`btcRegimeDownBlockLive`, default ON)
+ *                both sides are closed for the whole universe on the live book;
+ *                that is a gate, not an opinion. Paper has no down-block at all
+ *                (live-only since 2026-11-27) and keeps trading the down tape.
  *   3. TAPE    — how extended the universe is above its own 4h EMA 75. The 4H
  *                filter stops SELECTING when everything has run: it is
  *                permissive everywhere, so the advisor does all the work.
@@ -61,6 +63,7 @@ type LiveAccount = {
 type Config = {
   blocklist?: string[];
   btcRegimeEnabled?: boolean;
+  /** RETIRED 2026-11-27 — no engine reads it; the live gate is the key below. */
   btcRegimeDownBlock?: boolean;
   btcRegimeDownBlockLive?: boolean;
   allowLong?: boolean;

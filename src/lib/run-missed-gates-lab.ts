@@ -463,7 +463,9 @@ out.push("## 1. The two config rows, resolved through the engines' own query");
 out.push("");
 out.push("| knob | paper (`ema-momentum`) | live (`live`) | divergent? |");
 out.push("|---|---|---|---|");
-const knobs: [string, (c: any) => unknown][] = [
+// Third element = "live": the knob exists only on the live book (paper has no
+// such gate), so the paper cell is stated as n/a instead of being compared.
+const knobs: [string, (c: any) => unknown, ("both" | "live")?][] = [
   ["blocklist", (c) => `${(c.blocklist ?? []).length} pairs`],
   ["longSessions", (c) => (c.longSessions ?? []).length ? (c.longSessions as string[]).join(", ") : "[] (all)"],
   ["advisorEnabled (4H)", (c) => String(c.advisorEnabled)],
@@ -473,18 +475,22 @@ const knobs: [string, (c: any) => unknown][] = [
   ["advisor1hMode", (c) => String(c.advisor1hMode ?? c.advisorMode)],
   ["advisor1hLongThreshold", (c) => String(c.advisor1hLongThreshold ?? c.advisorLongThreshold)],
   ["htfGateLong / htfLongEma", (c) => `${c.htfGateLong} / ${c.htfLongEma} ${c.htfTf ?? "4h"}`],
-  ["btcRegimeEnabled / DownBlock", (c) => `${c.btcRegimeEnabled} / ${c.btcRegimeDownBlock}`],
+  [
+    "btcRegimeEnabled / DownBlock (live-only)",
+    (c) => `${c.btcRegimeEnabled} / ${c.btcRegimeDownBlockLive !== false ? "ON" : "OFF"}`,
+    "live",
+  ],
   ["h4PullbackBigBlock / DeadBlock", (c) => `${c.h4PullbackBigBlock} / ${c.h4PullbackDeadBlock}`],
   ["chaseGuardEnabled", (c) => String(c.chaseGuardEnabled)],
   ["maxNetBtcBeta", (c) => String(c.maxNetBtcBeta)],
   ["liveBreakerEnabled", (c) => String(c.liveBreakerEnabled)],
 ];
 const divergent: string[] = [];
-for (const [name, get] of knobs) {
-  const a = String(get(paperCfg));
+for (const [name, get, scope] of knobs) {
+  const a = scope === "live" ? "— (no down-block on paper)" : String(get(paperCfg));
   const b = String(get(liveCfg));
-  if (a !== b) divergent.push(name);
-  out.push(`| \`${name}\` | ${a} | ${b} | ${a === b ? "no" : "**YES**"} |`);
+  if (scope !== "live" && a !== b) divergent.push(name);
+  out.push(`| \`${name}\` | ${a} | ${b} | ${scope === "live" ? "live only" : a === b ? "no" : "**YES**"} |`);
 }
 out.push("");
 out.push(

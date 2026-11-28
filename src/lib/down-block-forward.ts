@@ -2,11 +2,14 @@
  * DOWN-BLOCK FORWARD TEST — pure scoring. (2026-10-25)
  *
  * WHAT THIS MEASURES
- * The BTC 4h DOWN-BLOCK (`btcRegimeDownBlock`) refuses BOTH sides while the
- * regime is "down". Its evidence is a historical cohort study (Jun–Jul grind:
- * SHORT-in-down −84.3R). This module prices the cohort FORWARD, one setup at a
- * time, so the live record can confirm or refute it instead of re-reading the
- * same backtest.
+ * The BTC 4h DOWN-BLOCK refuses BOTH sides while the regime is "down". It is
+ * LIVE-ONLY since 2026-11-27: the live book reads `btcRegimeDownBlockLive`
+ * (default ON), while the paper engine has no down-block and keeps trading the
+ * tape — paper is the sensor the refusal is measured against. The retired
+ * shared key `btcRegimeDownBlock` is stored but read by nothing.
+ * Its evidence is a historical cohort study (Jun–Jul grind: SHORT-in-down
+ * −84.3R). This module prices the cohort FORWARD, one setup at a time, so the
+ * live record can confirm or refute it instead of re-reading the same backtest.
  *
  * THE PRE-REGISTERED TEST (fixed before the first row was recorded, so the
  * result cannot be tuned after the fact):

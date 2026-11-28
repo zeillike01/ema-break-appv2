@@ -537,7 +537,7 @@ out.push("| `advisor1hEnabled` | **absent → off** (`=== true` in `resolveConfi
 out.push("| `h4PullbackBigBlock` / `h4PullbackDeadBlock` | **true / true** | absent (default off) | live is the PERMISSIVE book on the 4H pullback clauses |");
 out.push("| `btcRegimeLongSlopeMin` | 1 | absent | paper is the STRICTER book on BTC long-slope |");
 out.push("| `htfGateLong/Short` + `htfLongEma` | true/true, 4h EMA75 | true/true, 4h EMA75 | identical |");
-out.push("| `btcRegimeEnabled` / `btcRegimeDownBlock` | true / true | true / true | identical (both enforce in `strategyEngine` and `processPairLive`) |");
+out.push("| `btcRegimeEnabled` / down-block | true / **none — paper has no down-block** | true / `btcRegimeDownBlockLive` (default ON) | NOT identical: since 2026-11-27 the down-block is live-only (`processPairLive`), so paper keeps taking signals a down tape makes live refuse — a source of never-taken paper signals, not a live defect |");
 out.push("| `allowLong` / `allowShort` | true / true | true / true | identical — the 0-short live book is signal scarcity in this window, not a switch |");
 out.push("| `chaseGuardEnabled` | false | absent → **false** | OFF on both — cannot have blocked anything |");
 out.push("| `maxNetBtcBeta` | 0 | absent → **0** | beta cap OFF on both (`> 0` arms it) — cannot have blocked anything |");
