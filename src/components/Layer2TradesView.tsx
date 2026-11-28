@@ -35,7 +35,18 @@ import {
   pht,
   signedUsd,
 } from "@/components/ui-kit";
-import { Activity, ArrowUpRight, Brain, Clock, ListOrdered, Loader2, Square, Zap } from "lucide-react";
+import {
+  Activity,
+  ArrowUpRight,
+  Brain,
+  Clock,
+  ListOrdered,
+  Loader2,
+  Square,
+  TrendingDown,
+  TrendingUp,
+  Zap,
+} from "lucide-react";
 
 const START_BALANCE = 150;
 const PAGE_SIZE = 5;
@@ -98,6 +109,13 @@ export function Layer2TradesView() {
   const signals = useQuery((api as any).strategyEngine.getRecentSignals, { limit: 20 });
   const strategyStates = useQuery((api as any).strategyEngine.getAllStrategyStates);
   const config = useQuery((api as any).strategyEngine.getConfig);
+  // BTC 4h EMA75 slope — the shared regime cache the engines gate on (one
+  // tiny doc read, no per-render market call). Shown beside the session chip
+  // because the two together are the "where are we" line: which session the
+  // entry is stamped with, and what BTC's higher-timeframe slope permits.
+  const btcRegime = useQuery((api as any).btcRegimeCache.getBtcRegime, {});
+  const btcSlopePct: number | undefined =
+    typeof btcRegime?.slopePct === "number" ? btcRegime.slopePct : undefined;
   // ensureLayer2Stats is a MUTATION (seeds the bookStats doc) — must be called
   // through useMutation, not useAction; the wrong hook makes the call fail
   // server-side whenever the stats doc is missing.
@@ -296,6 +314,23 @@ export function Layer2TradesView() {
               title="Current UTC-hour session — the label the engine stamps on entries (asia 00–07Z · london 07–13Z · ldn-ny 13–17Z · ny 17–22Z · late 22–24Z)"
             >
               <Clock className="size-3" /> {SESSION_LABEL[sessionOf(now)] ?? sessionOf(now)} · {utcClock(now)}Z
+            </Chip>
+            <Chip
+              tone={btcSlopePct === undefined ? "neutral" : btcSlopePct < 0 ? "warn" : "up"}
+              title="BTC 4h EMA75 slope from the shared regime cache — the higher-timeframe verdict both books gate on. Negative = falling. LIVE refuses both sides while the regime is down (live-only since 2026-11-27); paper keeps trading."
+            >
+              {btcSlopePct === undefined ? (
+                <Activity className="size-3" />
+              ) : btcSlopePct < 0 ? (
+                <TrendingDown className="size-3" />
+              ) : (
+                <TrendingUp className="size-3" />
+              )}
+              BTC 4h EMA75{" "}
+              {btcSlopePct === undefined
+                ? "…"
+                : `${btcSlopePct >= 0 ? "+" : "−"}${Math.abs(btcSlopePct).toFixed(2)}%`}
+              {btcRegime?.regime ? ` · ${String(btcRegime.regime).toUpperCase()}` : ""}
             </Chip>
             <Chip tone="brand">
               <Activity className="size-3" /> cron every 15m
