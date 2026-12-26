@@ -832,6 +832,12 @@ const schema = defineSchema(
       // refuses a new SHORT whose stored q is below 3. Unset resolves ON (the
       // resolver reads `!== false`); only an explicit false disarms it.
       entryQualityShortGate: v.optional(v.boolean()),
+      // LONG MOMENTUM GATE (2026-12-27, LIVE LONG only, default ON): refuses a
+      // new LONG unless BTC's 1h change AND the coin's 2h change are both above
+      // 0 (closed 15m candles). Unset resolves ON (the resolver reads
+      // `!== false`); only an explicit false disarms it. See
+      // src/lib/long-momentum.ts.
+      longMomentumGate: v.optional(v.boolean()),
       // 15m VOLATILITY FLOOR (2026-09-27, armed on both books): block a side
       // when the decision bar's own ATR% is below the floor. Shared knob plus
       // per-side overrides, the chop-gate pattern (nullable = "inherit the

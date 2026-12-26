@@ -173,6 +173,14 @@ export interface StrategyConfig {
   // An incomplete score (missing reading) fails open — a data blackout must
   // never freeze a side.
   entryQualityShortGate?: boolean;
+  // ── LONG MOMENTUM GATE (2026-12-27, LIVE book only, LONG side) ────────
+  // Refuse a new live LONG unless BOTH momentum readings are above 0: BTC's
+  // change over the last hour and the coin's own change over the last 2 hours
+  // (closed 15m candles; see src/lib/long-momentum.ts). SHORT entries and the
+  // PAPER book never read this flag. DEFAULT ON: an unset/reset row protects
+  // the live book, and only an explicit stored false disarms it. A missing
+  // reading fails open and is journaled, exactly like the short quality gate.
+  longMomentumGate?: boolean;
   // ── 15m VOLATILITY FLOOR (2026-09-27, user decision) ──────────────────
   // Block a side when the decision bar's own ATR% is below the floor — the
   // "dead tape" veto. Same shape as the chop gate's per-side floor: a shared
@@ -561,6 +569,9 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // Entry quality gate (2026-12-26): ON for the live SHORT side. Unset means
   // ON, so a config reset keeps the protection; explicit false disarms it.
   entryQualityShortGate: true,
+  // Long momentum gate (2026-12-27): ON for the live LONG side. Unset means
+  // ON, so a config reset keeps the protection; explicit false disarms it.
+  longMomentumGate: true,
   chopGateFloor: 0.25,
   chopGateFloorLong: null,
   chopGateFloorShort: null,
@@ -810,6 +821,9 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     // ENTRY QUALITY GATE (2026-12-26): resolved ON unless the stored row says
     // false. `!== false` is deliberate: an unset field must mean ON, not OFF.
     entryQualityShortGate: c.entryQualityShortGate !== false,
+    // LONG MOMENTUM GATE (2026-12-27): resolved ON unless the stored row says
+    // false — an unset field must mean ON, not OFF.
+    longMomentumGate: c.longMomentumGate !== false,
     chopGatePeriod: c.chopGatePeriod ?? DEFAULT_CONFIG.chopGatePeriod,
     chopGateFloor: c.chopGateFloor ?? DEFAULT_CONFIG.chopGateFloor,
     chopGateFloorLong: c.chopGateFloorLong ?? DEFAULT_CONFIG.chopGateFloorLong,

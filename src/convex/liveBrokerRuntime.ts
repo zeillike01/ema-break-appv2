@@ -59,6 +59,7 @@ import { entryGuardBlock, riskPctUnset, type ContractMeta } from "../lib/entry-g
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { btcFlushVetoBlocks, SHADOW_TAG_BTC_FLUSH_SHORT } from "../lib/btc-flush-veto";
 import { scoreEntryQuality, entryQualityBlocks } from "../lib/entry-quality";
+import { longMomentumBlocks, longMomentumMissing } from "../lib/long-momentum";
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
 import { scheduleExecRecord } from "./executionRecord";
 import { d1ShadowTags } from "../lib/d1-shadow";
@@ -1637,6 +1638,12 @@ async function processPairLive(
   /** BTC's last CLOSED 1h % change (once per tick) — the flush veto's input. */
   btcChange1h?: number,
   /**
+   * BTC's change over the last hour from closed 15m candles (once per tick) —
+   * the 2026-12-27 long momentum gate's input. Separate from `btcChange1h`
+   * above, which reads hourly candles.
+   */
+  btcMomentum1h?: number,
+  /**
    * PAPER-fed session profitability snapshot (2026-10-20), shared by every
    * pair in the tick. `null`/`undefined` = gate off (fail open).
    */
@@ -1891,6 +1898,35 @@ async function processPairLive(
     if (qualityBlock) {
       await logPlumbingSkip(ctx, { ...btcFastEmaRecord(btcRegime), pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: qualityBlock });
       return { pair, result: `${pair}: ${signal.side} blocked — ${qualityBlock}`, entered: false };
+    }
+
+    // LONG MOMENTUM GATE (2026-12-27, LIVE, LONG side, default ON). Both
+    // readings must be strictly above 0: BTC's change over the last hour
+    // (closed 15m candles, computed once per tick) and the coin's own 2h
+    // change (the 8-bar change already derived above — no extra request).
+    // A missing reading fails OPEN and is journaled, so a data blackout can
+    // never freeze the long side. SHORT entries return early inside the gate.
+    const longMomentum = {
+      enabled: cfg.longMomentumGate !== false,
+      side: signal.side,
+      btcChange1h: btcMomentum1h,
+      coinChange2h: priceChange2h,
+    };
+    const momentumBlock = longMomentumBlocks(longMomentum);
+    if (momentumBlock) {
+      await logPlumbingSkip(ctx, { ...btcFastEmaRecord(btcRegime), pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: momentumBlock });
+      return { pair, result: `${pair}: ${signal.side} blocked — ${momentumBlock}`, entered: false };
+    }
+    if (longMomentumMissing(longMomentum)) {
+      await ctx
+        .runMutation(api.strategyEngine.logEntryError, {
+          pair,
+          side: signal.side,
+          kind: "long-momentum-missing",
+          message: `long momentum check missing (BTC 1h ${btcMomentum1h ?? "n/a"}, coin 2h ${priceChange2h ?? "n/a"}) — entry allowed`,
+          timestamp: now,
+        })
+        .catch(() => {});
     }
 
     if (!(balanceUsd > 0)) {
@@ -2751,6 +2787,20 @@ export const liveEntryTick = action({
         }
       }
 
+      // BTC 15m MOMENTUM (2026-12-27, long momentum gate): the gate's
+      // definition is the 15m series — BTC's last closed 15m close vs the
+      // close 4 bars (1 hour) earlier. ONE 5-bar read per tick, shared by
+      // every pair. Fail-open (undefined) so a read failure never blocks.
+      let btcMomentum1h: number | undefined;
+      {
+        const k15: any[] = await fetchKlines("BTC", "15m", 5).catch(() => []);
+        const last = k15[k15.length - 1]?.close;
+        const ref = k15[k15.length - 5]?.close;
+        if (typeof last === "number" && typeof ref === "number" && ref > 0) {
+          btcMomentum1h = +(((last - ref) / ref) * 100).toFixed(4);
+        }
+      }
+
       // ENTRY QUALITY (2026-12-26): per-coin win rate over that coin's last 20
       // closed live trades. ONE read per tick, shared by every pair; a failed
       // read leaves the map empty, which makes the score incomplete and the
@@ -3028,6 +3078,7 @@ export const liveEntryTick = action({
                 btcRegime,
                 btcCloses,
                 btcChange1h,
+                btcMomentum1h,
                 sessionBreaker,
                 coinPriority,
                 coinWinRate20Map,
