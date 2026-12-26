@@ -828,6 +828,10 @@ const schema = defineSchema(
       // (mirrored to both config rows on save) — both engines read it. OPT-IN:
       // only an explicit stored true arms it, so a reset never re-arms it.
       btcFlushShortVetoEnabled: v.optional(v.boolean()),
+      // ENTRY QUALITY GATE (2026-12-26, LIVE SHORT only, default ON):
+      // refuses a new SHORT whose stored q is below 3. Unset resolves ON (the
+      // resolver reads `!== false`); only an explicit false disarms it.
+      entryQualityShortGate: v.optional(v.boolean()),
       // 15m VOLATILITY FLOOR (2026-09-27, armed on both books): block a side
       // when the decision bar's own ATR% is below the floor. Shared knob plus
       // per-side overrides, the chop-gate pattern (nullable = "inherit the
@@ -1193,6 +1197,19 @@ const schema = defineSchema(
       // ride — its absence here cost the decision record 3 days (see the
       // logRejections note in strategyEngine.ts).
       d1StochK: v.optional(v.number()),
+      // ── ENTRY QUALITY (2026-12-26, LIVE, RECORD + SHORT GATE) ────────────
+      // q is the 5-check score (-5..+5, see src/lib/entry-quality.ts) and the
+      // four raw inputs below it are stored beside it so the score can be
+      // re-derived and priced later without reconstructing anything from
+      // klines. Missing input = q absent (the gate then fails open).
+      q: v.optional(v.number()),
+      qScore: v.optional(v.number()), // alias of q (older readers)
+      priceChange2h: v.optional(v.number()), // pair % change over the 2h before entry
+      pairChange2h: v.optional(v.number()), // alias of priceChange2h
+      coinWinRate20: v.optional(v.number()), // this coin's last-20 win rate, percent
+      coinWr20: v.optional(v.number()), // alias of coinWinRate20
+      // The other two raw inputs already live here: btcChange1h and
+      // bidAskImbalance (bid share 0-1) are declared in the enrichment block.
       // ── Execution record (2026-10-10, Stage 3 — RECORD-ONLY) ────────────
       // Same shape as paperTrades.exec: intended vs fill, liq level at entry,
       // decision→order latency, rejects/partials, stop trigger vs fill, and

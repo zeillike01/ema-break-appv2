@@ -163,6 +163,16 @@ export interface StrategyConfig {
   // BOTH engines (paper strategyEngine, live liveBrokerRuntime). OPT-IN: only
   // an explicit stored true arms it.
   btcFlushShortVetoEnabled: boolean;
+  // ── ENTRY QUALITY GATE (2026-12-26, LIVE book only, SHORT side) ──────
+  // Refuse a new live SHORT whose 5-check entry quality score q is below 3
+  // (see src/lib/entry-quality.ts: side, 2h price change, BTC 1h change,
+  // coin last-20 win rate, bid/ask imbalance). Longs, paper, exits, stops,
+  // trailing, sizing, slots, session filters and the BTC 4H regime block are
+  // untouched by this flag. DEFAULT ON: an unset/reset row protects the live
+  // book, and only an explicit stored false (or a resolved false) disarms it.
+  // An incomplete score (missing reading) fails open — a data blackout must
+  // never freeze a side.
+  entryQualityShortGate?: boolean;
   // ── 15m VOLATILITY FLOOR (2026-09-27, user decision) ──────────────────
   // Block a side when the decision bar's own ATR% is below the floor — the
   // "dead tape" veto. Same shape as the chop gate's per-side floor: a shared
@@ -548,6 +558,9 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // BTC 1H flush veto (2026-11-21): ships OFF, like every unproven gate. The
   // armed state lives in the stored config row; a reset disarms it.
   btcFlushShortVetoEnabled: false,
+  // Entry quality gate (2026-12-26): ON for the live SHORT side. Unset means
+  // ON, so a config reset keeps the protection; explicit false disarms it.
+  entryQualityShortGate: true,
   chopGateFloor: 0.25,
   chopGateFloorLong: null,
   chopGateFloorShort: null,
@@ -794,6 +807,9 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
     // OPT-IN, like the down-block: ONLY an explicit stored true arms it, so a
     // fresh/reset row can never silently start refusing shorts.
     btcFlushShortVetoEnabled: c.btcFlushShortVetoEnabled === true,
+    // ENTRY QUALITY GATE (2026-12-26): resolved ON unless the stored row says
+    // false. `!== false` is deliberate: an unset field must mean ON, not OFF.
+    entryQualityShortGate: c.entryQualityShortGate !== false,
     chopGatePeriod: c.chopGatePeriod ?? DEFAULT_CONFIG.chopGatePeriod,
     chopGateFloor: c.chopGateFloor ?? DEFAULT_CONFIG.chopGateFloor,
     chopGateFloorLong: c.chopGateFloorLong ?? DEFAULT_CONFIG.chopGateFloorLong,

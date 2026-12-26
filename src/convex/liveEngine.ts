@@ -705,6 +705,23 @@ export const getLiveRecentClosedByExit = internalQuery({
 });
 
 /**
+ * Newest CLOSES by EXIT time, wide enough to seed a per-coin last-20 win rate
+ * (entry quality score, 2026-12-26). One read per entry tick; the caller keeps
+ * the newest 20 per coin. Fails open: a read error means no reading.
+ */
+export const getLiveRecentClosedByQuality = internalQuery({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(500, Math.max(1, args.limit ?? 400));
+    return await ctx.db
+      .query("liveTrades")
+      .withIndex("by_status_exitTime", (q) => q.eq("status", "closed"))
+      .order("desc")
+      .take(limit);
+  },
+});
+
+/**
  * Durable breaker transition log (2026-10-23).
  *
  * The breaker's own state is three fields on the liveAccount doc, and its
@@ -944,6 +961,14 @@ export const recordLiveEntry = internalMutation({
     // the d1-stoch candidate shipped; without this declaration the ENTIRE
     // recordLiveEntry call is rejected the moment a reading carries one.
     d1StochK: v.optional(v.number()),
+    // ── Entry quality (2026-12-26): the 5-check q and its four raw inputs ──
+    // See src/lib/entry-quality.ts. Aliases are accepted for older readers.
+    q: v.optional(v.number()),
+    qScore: v.optional(v.number()),
+    priceChange2h: v.optional(v.number()),
+    pairChange2h: v.optional(v.number()),
+    coinWinRate20: v.optional(v.number()),
+    coinWr20: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     let intent: any = args.intentId ? await ctx.db.get(args.intentId) : null;
@@ -1038,6 +1063,11 @@ export const recordLiveEntry = internalMutation({
       d1UpWickPct: args.d1UpWickPct,
       d1R5Pct: args.d1R5Pct,
       d1StochK: args.d1StochK,
+      // Entry quality (2026-12-26): raw inputs + q, and their aliases — the
+      // first non-null name wins so either spelling lands on the row.
+      q: args.q ?? args.qScore,
+      priceChange2h: args.priceChange2h ?? args.pairChange2h,
+      coinWinRate20: args.coinWinRate20 ?? args.coinWr20,
     });
 
     const acc = await ctx.db
@@ -1455,6 +1485,21 @@ export const updateLiveEnrichment = internalMutation({
       atrPctAtEntry: v.optional(v.number()),
       htfEma20_4h: v.optional(v.number()),
       htfEma50_4h: v.optional(v.number()),
+      // 4H EMA8/EMA75 snapshot + volume ratio (2026-11-21): buildTradeEnrichment
+      // has returned these since that day, but they were missing HERE — so the
+      // whole patch threw ArgumentValidationError and the broker's catch ate
+      // it. Result: NO live row got btcChange1h or bidAskImbalance either.
+      volRatioAtEntry: v.optional(v.number()),
+      htfEma8_4h: v.optional(v.number()),
+      htfEma75_4h: v.optional(v.number()),
+      htfEma8SlopePct_4h: v.optional(v.number()),
+      htfEma75SlopePct_4h: v.optional(v.number()),
+      htfClose4h: v.optional(v.number()),
+      btcEma8_4h: v.optional(v.number()),
+      btcEma75_4h: v.optional(v.number()),
+      btcEma8SlopePct_4h: v.optional(v.number()),
+      btcEma75SlopePct_4h: v.optional(v.number()),
+      btcClose4h: v.optional(v.number()),
       htfTrend1h: v.optional(v.string()),
       htfVol4h: v.optional(v.number()),
       htfVol4hAvg: v.optional(v.number()),

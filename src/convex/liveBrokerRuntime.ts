@@ -58,6 +58,7 @@ import { contractMetaFull } from "../lib/contract-meta";
 import { entryGuardBlock, riskPctUnset, type ContractMeta } from "../lib/entry-guards";
 import { getBtcRegimeCached } from "./btcRegimeCache";
 import { btcFlushVetoBlocks, SHADOW_TAG_BTC_FLUSH_SHORT } from "../lib/btc-flush-veto";
+import { scoreEntryQuality, entryQualityBlocks } from "../lib/entry-quality";
 import { evalShadowTags, extAtrApprox, h4GateBlocks, PULLBACK_EXT_ATR, rsi7FromCloses } from "../lib/h4-shadow";
 import { scheduleExecRecord } from "./executionRecord";
 import { d1ShadowTags } from "../lib/d1-shadow";
@@ -1655,6 +1656,12 @@ async function processPairLive(
   coinPriority?: {
     buckets: { coin: string; trades: number; sumR: number; winRate: number | null; tier: string }[];
   } | null,
+  /**
+   * Per-coin WIN RATE (percent) over that coin's last 20 closed live trades,
+   * built ONCE per tick (entry quality check 4). Missing coin = no reading =
+   * incomplete score = gate fails open.
+   */
+  coinWinRate20Map?: Map<string, number> | null,
 ): Promise<{ pair: string; result: string; entered: boolean; pending?: boolean }> {
   try {
     // LIVE-UNIVERSE EXCLUSION (2026-10-25): a pair barred from this book (BTC)
@@ -1846,6 +1853,44 @@ async function processPairLive(
         veto: flushBlock,
       });
       return { pair, result: `${pair}: ${signal.side} blocked — ${flushBlock}`, entered: false };
+    }
+
+    // ENTRY QUALITY SCORE (2026-12-26, LIVE, SHORT gate). Five checks, one
+    // point each — src/lib/entry-quality.ts owns the thresholds. Every input is
+    // already in hand: the 2h change comes from the 15m bars fetched above (8
+    // bars = 2h, no extra request), btcChange1h is the tick-level read, the
+    // coin win rate is the tick's per-coin map, and the bid share is derived
+    // from the tick's imbalance. A missing reading stores nothing and never
+    // blocks or delays the entry.
+    const qRefIdx = closes.length - 1 - 8;
+    const qRefClose = qRefIdx >= 0 ? closes[qRefIdx] : undefined;
+    const qLastClose = closes[closes.length - 1];
+    const priceChange2h =
+      typeof qRefClose === "number" && qRefClose > 0 && typeof qLastClose === "number"
+        ? +(((qLastClose - qRefClose) / qRefClose) * 100).toFixed(4)
+        : undefined;
+    // metrics.imbalance is (bid-ask)/(bid+ask) in -1..1; the score's check is
+    // the bid SHARE of the book in 0..1.
+    const bidAskShare =
+      typeof metrics.imbalance === "number" && Number.isFinite(metrics.imbalance)
+        ? +((metrics.imbalance + 1) / 2).toFixed(4)
+        : undefined;
+    const coinWinRate20 = coinWinRate20Map?.get(pair);
+    const entryQuality = scoreEntryQuality({
+      side: signal.side,
+      priceChange2h,
+      btcChange1h,
+      coinWinRate20,
+      bidAskImbalance: bidAskShare,
+    });
+    const qualityBlock = entryQualityBlocks({
+      enabled: cfg.entryQualityShortGate !== false,
+      side: signal.side,
+      q: entryQuality.q,
+    });
+    if (qualityBlock) {
+      await logPlumbingSkip(ctx, { ...btcFastEmaRecord(btcRegime), pair, side: signal.side, entryPrice: 0, longScore: signal.longScore, shortScore: signal.shortScore, reasons: signal.reasons ?? [], blockers: signal.blockers ?? [], emaFast: signal.emaFast, emaSlow: signal.emaSlow, imbalance: metrics.imbalance, flowBias: metrics.flowBias, fundingRate: metrics.fundingRate, spreadPct: metrics.spreadPct, atrPct: metrics.atrPct, timestamp: now, veto: qualityBlock });
+      return { pair, result: `${pair}: ${signal.side} blocked — ${qualityBlock}`, entered: false };
     }
 
     if (!(balanceUsd > 0)) {
@@ -2154,6 +2199,14 @@ async function processPairLive(
       // off, since no beta is measured then.
       btcBetaAtEntry: entryBeta,
       netBtcBetaAtEntry: entryBeta != null ? +(cap.netBeta ?? 0).toFixed(4) : undefined,
+      // Entry quality (2026-12-26): the 5-check q plus its four raw inputs, so
+      // the score is stored raw and can be re-derived later. Undefined when a
+      // reading was missing — never 0 in its place.
+      q: entryQuality.q ?? undefined,
+      priceChange2h,
+      coinWinRate20,
+      btcChange1h,
+      bidAskImbalance: bidAskShare,
       // H4 shadow tags (2026-09-23): record-only forward test, paper parity.
       ...shadowFields,
     });
@@ -2681,13 +2734,13 @@ export const liveEntryTick = action({
         btcRegime = await getBtcRegimeCached(ctx);
       }
 
-      // BTC 1H FLUSH VETO read (2026-11-21, SHORT side — src/lib/btc-flush-veto.ts).
-      // ONE 3-bar 1h read per tick, shared by every pair, and only while the
-      // gate is armed: btcChange1h is BTC's last CLOSED hourly candle, the same
-      // number the paper engine stamps at entry. Fail-open (undefined) so a
-      // read failure can never freeze a side.
+      // BTC 1H CHANGE read — BTC's last CLOSED hourly candle. TWO readers: the
+      // 2026-11-21 flush veto (while armed) and the 2026-12-26 entry quality
+      // score (check 3), so it is now computed on EVERY tick. ONE 3-bar 1h read
+      // per tick, shared by every pair. Fail-open (undefined) so a read failure
+      // can never freeze a side.
       let btcChange1h: number | undefined;
-      if (cfg.btcFlushShortVetoEnabled === true) {
+      {
         const k1h: any[] = await fetchKlines("BTC", "1h", 3).catch(() => []);
         if (k1h.length >= 2) {
           const last = k1h[k1h.length - 1]?.close;
@@ -2697,6 +2750,30 @@ export const liveEntryTick = action({
           }
         }
       }
+
+      // ENTRY QUALITY (2026-12-26): per-coin win rate over that coin's last 20
+      // closed live trades. ONE read per tick, shared by every pair; a failed
+      // read leaves the map empty, which makes the score incomplete and the
+      // gate fail open — a database hiccup must never block an entry.
+      const coinWinRate20Map = new Map<string, number>();
+      try {
+        const recentQuality: any[] = await ctx
+          .runQuery(internal.liveEngine.getLiveRecentClosedByQuality, { limit: 400 })
+          .catch(() => []);
+        const perCoin = new Map<string, any[]>();
+        for (const t of recentQuality) {
+          if (!t?.coin) continue;
+          const rows = perCoin.get(t.coin) ?? [];
+          if (rows.length >= 20) continue;
+          rows.push(t);
+          perCoin.set(t.coin, rows);
+        }
+        for (const [coin, rows] of perCoin) {
+          if (rows.length === 0) continue;
+          const wins = rows.filter((r) => (r.pnlUsd ?? 0) > 0).length;
+          coinWinRate20Map.set(coin, +((wins / rows.length) * 100).toFixed(2));
+        }
+      } catch { /* fail open: no map = no reading */ }
 
       // FAIL OPEN (reverted 2026-09-11): mirror of the paper engine — a
       // missing/stale advisor doc must not blackout live entries. The earlier
@@ -2953,6 +3030,7 @@ export const liveEntryTick = action({
                 btcChange1h,
                 sessionBreaker,
                 coinPriority,
+                coinWinRate20Map,
               ),
             ),
           );
