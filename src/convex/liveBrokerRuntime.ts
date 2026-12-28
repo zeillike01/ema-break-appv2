@@ -69,7 +69,7 @@ import { getD1ShadowCached } from "./d1ShadowCache";
 import { buildTradeEnrichment } from "./paperTrading";
 import { estimateBtcBeta, netBtcBeta, signedBeta, betaCapBlocks, BTC_BETA_FALLBACK } from "../lib/btc-beta";
 import { resolveSignalBarTime, validateKlines } from "../lib/strategy-utils";
-import { resolveConfig, computeLayer2Signal, resolveFundingRate, evaluateChaseGuard, mergePendingSignal, type PendingSignal } from "../lib/layer2-signal";
+import { resolveConfig, resolveLiveConfig, computeLayer2Signal, resolveFundingRate, evaluateChaseGuard, mergePendingSignal, type PendingSignal } from "../lib/layer2-signal";
 import { hydratePendingAnchors, describePendingDrops } from "../lib/pending-session";
 import {
   sessionBreakerBlock,
@@ -2480,7 +2480,7 @@ export const liveEntryTick = action({
       // configs — the strategy console panel controls one book at a time, so
       // a session/switch edit can never leak across books.
       const configRecord: any = await ctx.runQuery(api.strategyEngine.getConfig, { book: "live" });
-      const cfg: any = resolveConfig(configRecord);
+      const cfg: any = resolveLiveConfig(configRecord);
 
       // One-time layer2 HTF-gate era stamp (idempotent; see
       // ensureLayer2GateMigration in strategyEngine.ts) — keeps the live row
