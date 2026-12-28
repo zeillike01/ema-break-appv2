@@ -614,6 +614,8 @@ const schema = defineSchema(
       // EMA settings
       emaFast: v.number(), // fast EMA period (default 7)
       emaSlow: v.number(), // slow EMA period (default 30)
+      longEmaFast: v.optional(v.number()), // long-side fast EMA (default 7)
+      longEmaSlow: v.optional(v.number()), // long-side slow EMA (default 30)
       gapThreshold: v.number(), // EMA gap % to trigger bonus (default 0.02)
       // Scoring thresholds
       minScore: v.number(), // minimum score to qualify (default 8 for EMA-only)

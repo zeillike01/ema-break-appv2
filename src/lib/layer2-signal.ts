@@ -28,6 +28,12 @@ export { wilderRsi };
 export interface StrategyConfig {
   emaFast: number;
   emaSlow: number;
+  // LONG-SIDE EMA periods (2026-12-28): the long entry signal, the long gap
+  // bonus and the long hard trend gate use this pair. Defaults 7/30 = same as
+  // emaFast/emaSlow, so behaviour is unchanged until a book overrides them
+  // (paper ships 5/20). Shorts always use emaFast/emaSlow.
+  longEmaFast: number;
+  longEmaSlow: number;
   gapThreshold: number;
   minScore: number;
   minGap: number;
@@ -492,6 +498,8 @@ export const DEFAULT_CONFIG: StrategyConfig = {
   // 7/30 to match schema docs, labs, and production.
   emaFast: 7,
   emaSlow: 30,
+  longEmaFast: 7,
+  longEmaSlow: 30,
   gapThreshold: 0.02,
   minScore: 8,
   // DEAD KNOB, DOCUMENTED 2026-09-22. `minGap` asks the winning side to beat
@@ -771,6 +779,8 @@ export function resolveConfig(record: Record<string, any> | null | undefined): S
   return {
     emaFast: c.emaFast ?? DEFAULT_CONFIG.emaFast,
     emaSlow: c.emaSlow ?? DEFAULT_CONFIG.emaSlow,
+    longEmaFast: c.longEmaFast ?? DEFAULT_CONFIG.longEmaFast,
+    longEmaSlow: c.longEmaSlow ?? DEFAULT_CONFIG.longEmaSlow,
     gapThreshold: c.gapThreshold ?? DEFAULT_CONFIG.gapThreshold,
     minScore: c.minScore ?? DEFAULT_CONFIG.minScore,
     minGap: c.minGap ?? DEFAULT_CONFIG.minGap,
@@ -1010,6 +1020,17 @@ export function resolvePaperConfig(record: Record<string, any> | null | undefine
 }
 
 /**
+ * Resolve the live-book config. The long-side EMA pair is SCOPED to paper
+ * trading: the live book keeps 7/30 for both sides even if its row carries
+ * longEmaFast/longEmaSlow (e.g. via a shared panel save). Force the long pair
+ * to equal the short pair so live behaviour is unchanged.
+ */
+export function resolveLiveConfig(record: Record<string, any> | null | undefined): StrategyConfig {
+  const c = resolveConfig(record);
+  return { ...c, longEmaFast: c.emaFast, longEmaSlow: c.emaSlow };
+}
+
+/**
  * Convert a Layer 1 funding snapshot into an entry-safe value. A numeric zero
  * is a valid neutral funding rate only when the snapshot explicitly says the
  * fetch succeeded; missing validity fails closed instead of becoming neutral.
@@ -1238,20 +1259,34 @@ export function computeLayer2Signal(
   const emaFastVal = emaFastArr[emaFastArr.length - 1] ?? 0;
   const emaSlowVal = emaSlowArr[emaSlowArr.length - 1] ?? 0;
 
+  // Long-side EMA pair (2026-12-28): the LONG entry signal uses this pair;
+  // the SHORT side keeps emaFast/emaSlow. Defaults make them identical, so a
+  // book that never overrides them behaves exactly as before.
+  const longEmaFastArr = ema(closes, cfg.longEmaFast);
+  const longEmaSlowArr = ema(closes, cfg.longEmaSlow);
+  const longEmaFastVal = longEmaFastArr[longEmaFastArr.length - 1] ?? 0;
+  const longEmaSlowVal = longEmaSlowArr[longEmaSlowArr.length - 1] ?? 0;
+
   if (cfg.noEmaTerm) {
     components.push({ k: "ema", long: 0, short: 0, v: emaFastVal - emaSlowVal });
-  } else if (emaFastVal > emaSlowVal) {
-    longScore += 16;
-    shortScore -= 10;
-    components.push({ k: "ema", long: 16, short: -10, v: emaFastVal - emaSlowVal });
-    reasons.push(`EMA${cfg.emaFast} > EMA${cfg.emaSlow} (bullish momentum)`);
-  } else if (emaFastVal < emaSlowVal) {
-    shortScore += 16;
-    longScore -= 10;
-    components.push({ k: "ema", long: -10, short: 16, v: emaFastVal - emaSlowVal });
-    reasons.push(`EMA${cfg.emaFast} < EMA${cfg.emaSlow} (bearish momentum)`);
   } else {
-    components.push({ k: "ema", long: 0, short: 0, v: 0 });
+    let emaLong = 0;
+    let emaShort = 0;
+    if (longEmaFastVal > longEmaSlowVal) { longScore += 16; emaLong = 16; }
+    else if (longEmaFastVal < longEmaSlowVal) { longScore -= 10; emaLong = -10; }
+    if (emaFastVal < emaSlowVal) { shortScore += 16; emaShort = 16; }
+    else if (emaFastVal > emaSlowVal) { shortScore -= 10; emaShort = -10; }
+    components.push({ k: "ema", long: emaLong, short: emaShort, v: emaFastVal - emaSlowVal });
+    const longReason =
+      longEmaFastVal > longEmaSlowVal ? `EMA${cfg.longEmaFast} > EMA${cfg.longEmaSlow} (bullish momentum)` :
+      longEmaFastVal < longEmaSlowVal ? `EMA${cfg.longEmaFast} < EMA${cfg.longEmaSlow} (bearish momentum)` :
+      null;
+    const shortReason =
+      emaFastVal < emaSlowVal ? `EMA${cfg.emaFast} < EMA${cfg.emaSlow} (bearish momentum)` :
+      emaFastVal > emaSlowVal ? `EMA${cfg.emaFast} > EMA${cfg.emaSlow} (bullish momentum)` :
+      null;
+    if (longReason) reasons.push(longReason);
+    if (shortReason && shortReason !== longReason) reasons.push(shortReason);
   }
 
   // 1b. SuperTrend chart-trend term (lab-only, off by default — see config).
@@ -1301,18 +1336,20 @@ export function computeLayer2Signal(
   }
 
   // Strong separation
-  const emaGapPct = emaSlowVal > 0 ? ((emaFastVal - emaSlowVal) / emaSlowVal) * 100 : 0;
-  if (emaGapPct > cfg.gapThreshold) {
-    longScore += 6;
-    components.push({ k: "gap", long: 6, short: 0, v: emaGapPct });
-    reasons.push(`Strong bullish EMA gap (${emaGapPct.toFixed(3)}%)`);
-  } else if (emaGapPct < -cfg.gapThreshold) {
-    shortScore += 6;
-    components.push({ k: "gap", long: 0, short: 6, v: emaGapPct });
-    reasons.push(`Strong bearish EMA gap (${emaGapPct.toFixed(3)}%)`);
-  } else {
-    components.push({ k: "gap", long: 0, short: 0, v: emaGapPct });
+  const longGapPct = longEmaSlowVal > 0 ? ((longEmaFastVal - longEmaSlowVal) / longEmaSlowVal) * 100 : 0;
+  const shortGapPct = emaSlowVal > 0 ? ((emaFastVal - emaSlowVal) / emaSlowVal) * 100 : 0;
+  const emaGapPct = shortGapPct;
+  let gapLong = 0;
+  let gapShort = 0;
+  if (longGapPct > cfg.gapThreshold) {
+    longScore += 6; gapLong = 6;
+    reasons.push(`Strong bullish EMA gap (${longGapPct.toFixed(3)}%)`);
   }
+  if (shortGapPct < -cfg.gapThreshold) {
+    shortScore += 6; gapShort = 6;
+    reasons.push(`Strong bearish EMA gap (${shortGapPct.toFixed(3)}%)`);
+  }
+  components.push({ k: "gap", long: gapLong, short: gapShort, v: emaGapPct });
 
   // 2. Order Book Imbalance (from Layer 1)
   const imbScore = imbalance * cfg.bookWeight;
@@ -1465,7 +1502,7 @@ export function computeLayer2Signal(
   const shortInBand =
     rsiPb != null && rsiPb >= cfg.rsiPullbackShortMin && rsiPb <= cfg.rsiPullbackShortMax;
   if (cfg.rsiPullbackMode === "bonus" && cfg.rsiPullbackWeight !== 0 && rsiPb != null) {
-    if (longInBand && emaFastVal > emaSlowVal) {
+    if (longInBand && longEmaFastVal > longEmaSlowVal) {
       longScore += cfg.rsiPullbackWeight;
       components.push({ k: "rsiBand", long: cfg.rsiPullbackWeight, short: 0, v: rsiPb });
       reasons.push(`RSI(${rsiPbPeriod}) ${rsiPb.toFixed(1)} in pullback band [${cfg.rsiPullbackLongMin}-${cfg.rsiPullbackLongMax}] (+${cfg.rsiPullbackWeight})`);
@@ -1494,8 +1531,8 @@ export function computeLayer2Signal(
   // veto the stretch/RSI guards assume (those fire on the symptom of a bad
   // entry, these on the cause). Ties block: LONG needs emaFast > emaSlow,
   // SHORT needs emaFast < emaSlow — both strict.
-  if (side === "LONG" && cfg.longTrendGate && emaFastVal <= emaSlowVal) {
-    reasons.push(`EMA${cfg.emaFast} <= EMA${cfg.emaSlow} — hard trend gate blocks LONG (no score compensation)`);
+  if (side === "LONG" && cfg.longTrendGate && longEmaFastVal <= longEmaSlowVal) {
+    reasons.push(`EMA${cfg.longEmaFast} <= EMA${cfg.longEmaSlow} — hard trend gate blocks LONG (no score compensation)`);
     side = null;
     trendBlocked = true;
   }

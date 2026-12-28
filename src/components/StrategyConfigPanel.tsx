@@ -113,6 +113,8 @@ const FIELDS: FieldDef[] = [
   // EMA
   { key: "emaFast", label: "Fast EMA", type: "number", min: 2, max: 50, step: 1, group: "EMA" },
   { key: "emaSlow", label: "Slow EMA", type: "number", min: 5, max: 100, step: 1, group: "EMA" },
+  { key: "longEmaFast", label: "Long Fast EMA", type: "number", min: 2, max: 50, step: 1, group: "EMA" },
+  { key: "longEmaSlow", label: "Long Slow EMA", type: "number", min: 5, max: 100, step: 1, group: "EMA" },
   { key: "gapThreshold", label: "Gap threshold", type: "number", min: 0, max: 1, step: 0.01, group: "EMA", suffix: "%" },
   // Scoring
   { key: "minScore", label: "Min score", type: "number", min: 0, max: 100, step: 1, group: "Scoring" },

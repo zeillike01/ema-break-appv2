@@ -318,6 +318,10 @@ export const ensureLayer2GateMigration = mutation({
 // Everything else (EMA, scoring, risk, filters, advisor, session allowlists,
 // blocklist) is shared.
 const PER_BOOK_CONFIG_KEYS = [
+  // Long-side EMA pair (2026-12-28): paper ships 5/20, live stays 7/30, so
+  // these must NOT be mirrored between books.
+  "longEmaFast",
+  "longEmaSlow",
   "allowLong",
   "allowShort",
   // LIVE-ONLY DOWN-BLOCK (2026-11-27): paper keeps trading through a down tape
@@ -1136,7 +1140,8 @@ export const updateConfig = mutation({
     book: v.optional(v.union(v.literal("paper"), v.literal("live"))),
     emaFast: v.optional(v.number()),
     emaSlow: v.optional(v.number()),
-    gapThreshold: v.optional(v.number()),
+    longEmaFast: v.optional(v.number()),
+    longEmaSlow: v.optional(v.number()),    gapThreshold: v.optional(v.number()),
     minScore: v.optional(v.number()),
     minGap: v.optional(v.number()),
     stopLossPct: v.optional(v.number()),
